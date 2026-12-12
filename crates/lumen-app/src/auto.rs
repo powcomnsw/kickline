@@ -6,7 +6,7 @@
 
 use crate::{stage, theme, View};
 use eframe::egui::{self, Color32, RichText, Vec2};
-use lumen_core::{playbook, scenes, Genre, Section};
+use lumen_core::{playbook, scenes, AutoMix, Genre, Section};
 
 /// Add `name` to `list` when it is switched off, take it out when it is on.
 fn allow(list: &mut Vec<String>, name: &str, on: bool) {
@@ -68,9 +68,28 @@ pub fn card(v: &mut View, ui: &mut egui::Ui) {
         ui.add(egui::Slider::new(&mut v.e.comp.director.energy, 0.0..=1.0).show_value(false)).on_hover_text("How energetic Auto is overall");
         ui.label(RichText::new("Wild").color(t.weak).size(t.text_size - 2.0));
     });
+    ui.horizontal(|ui| {
+        for m in AutoMix::ALL {
+            let sel = v.e.comp.director.mix == m;
+            if ui.selectable_label(sel, m.name()).on_hover_text(m.note()).clicked() {
+                v.e.comp.director.mix = m;
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Change every").color(t.weak).size(t.text_size - 2.0));
+        ui.add(egui::DragValue::new(&mut v.e.comp.director.change_bars).range(1..=32).suffix(" bars"));
+        let mut lock = !v.e.comp.director.palettes;
+        if ui.checkbox(&mut lock, "Lock colours").on_hover_text("Auto keeps the palette you picked instead of changing it").changed() {
+            v.e.comp.director.palettes = !lock;
+        }
+    });
     if !on {
-        ui.label(RichText::new("Auto runs its own layers under yours. Turn it on and Kickline follows the music.").color(t.weak).size(t.text_size - 2.0));
+        ui.label(RichText::new("Turn Auto on and Kickline follows the music. With Auto off, only your own layers play.").color(t.weak).size(t.text_size - 2.0));
         return;
+    }
+    if v.e.comp.director.mix == AutoMix::Alone && v.e.comp.layers.iter().any(|l| !l.bypass && l.active.is_some()) {
+        ui.colored_label(t.warn, "Your layers are paused while Auto is on");
     }
     ui.add_space(4.0);
     let d = &v.e.comp.director_rt;
@@ -110,7 +129,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         section_box(ui, "Auto mode", |ui| {
-            ui.label(RichText::new("Kickline runs a wash, some motion and accents of its own, chosen from the effects and colours you allow below. It changes on the bar, crossfades, and follows the song: calm in a breakdown, building up, then full power on the drop. Your own layers always sit on top.").color(t.weak).size(t.text_size - 1.0));
+            ui.label(RichText::new("Kickline runs a wash, some motion and accents of its own, chosen from the effects and colours you allow below. It changes on the bar, crossfades, and follows the song: calm in a breakdown, building up, then full power on the drop. Choose below whether your own layers play too.").color(t.weak).size(t.text_size - 1.0));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.checkbox(&mut v.e.comp.director.on, "Auto on");
@@ -142,10 +161,22 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 ui.label(RichText::new("for motion; washes stay twice as long, accents half").color(t.weak).size(t.text_size - 2.0));
             });
             ui.horizontal(|ui| {
-                ui.label("When you play a layer, Auto drops to");
-                ui.spacing_mut().slider_width = 120.0;
-                ui.add(egui::Slider::new(&mut v.e.comp.director.under_manual, 0.0..=1.0).custom_formatter(|x, _| format!("{:.0}%", x * 100.0)));
+                ui.label("While Auto is on");
+                for m in AutoMix::ALL {
+                    let sel = v.e.comp.director.mix == m;
+                    if ui.selectable_label(sel, m.name()).clicked() {
+                        v.e.comp.director.mix = m;
+                    }
+                }
             });
+            ui.label(RichText::new(v.e.comp.director.mix.note()).color(t.weak).size(t.text_size - 2.0));
+            if v.e.comp.director.mix == AutoMix::Layered {
+                ui.horizontal(|ui| {
+                    ui.label("When you play a layer, Auto drops to");
+                    ui.spacing_mut().slider_width = 120.0;
+                    ui.add(egui::Slider::new(&mut v.e.comp.director.under_manual, 0.0..=1.0).custom_formatter(|x, _| format!("{:.0}%", x * 100.0)));
+                });
+            }
             ui.checkbox(&mut v.e.comp.director.flash_safe, "Flash-safe: never use strobing effects");
             ui.checkbox(&mut v.e.comp.director.palettes, "Let Auto change the colour palette");
             ui.checkbox(&mut v.e.comp.director.show_mode, "Show mode: keep output and Auto on all night, and keep looking for the music")

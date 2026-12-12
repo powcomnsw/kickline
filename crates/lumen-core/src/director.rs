@@ -108,11 +108,41 @@ impl Genre {
     }
 }
 
+/// How Auto shares the stage with the layers you play yourself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AutoMix {
+    /// While Auto is on, only Auto plays; your layers wait until you switch Auto off.
+    #[default]
+    Alone,
+    /// Auto plays underneath your layers and lets down while one of yours plays.
+    Layered,
+}
+
+impl AutoMix {
+    pub const ALL: [AutoMix; 2] = [AutoMix::Alone, AutoMix::Layered];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            AutoMix::Alone => "Auto only",
+            AutoMix::Layered => "With my layers",
+        }
+    }
+
+    pub fn note(self) -> &'static str {
+        match self {
+            AutoMix::Alone => "Your own layers stay quiet while Auto is on. Switch Auto off and they come back.",
+            AutoMix::Layered => "Auto plays under your layers and lets down while one of them plays.",
+        }
+    }
+}
+
 /// Auto mode's settings, saved with the show.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DirectorSettings {
     pub on: bool,
+    /// Whether your own layers play while Auto is on.
+    pub mix: AutoMix,
     pub genre: Genre,
     /// Calm (0) to wild (1).
     pub energy: f32,
@@ -140,6 +170,7 @@ impl Default for DirectorSettings {
     fn default() -> Self {
         DirectorSettings {
             on: false,
+            mix: AutoMix::Alone,
             genre: Genre::House,
             energy: 0.5,
             change_bars: 4,

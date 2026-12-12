@@ -72,7 +72,7 @@ rig.
 <tr>
 <td valign="top">
 <h3>Auto mode: a lighting director</h3>
-<p>Press <b>AUTO</b> (or <b>A</b>) and Kickline runs a wash, motion for each group and accents on the drums by itself: calm in a breakdown, rising through a build-up, everything on the drop. Tell it the style of music (house, techno, EDM, trance, drum &amp; bass, hip-hop), choose which effects and colours it may use, and it changes on the bar and crossfades. It steps back while you play your own layers, and <b>HOLD</b> (<b>H</b>) freezes the look.</p>
+<p>Press <b>AUTO</b> (or <b>A</b>) and Kickline runs a wash, motion for each group and accents on the drums by itself: calm in a breakdown, rising through a build-up, everything on the drop. Tell it the style of music (house, techno, EDM, trance, drum &amp; bass, hip-hop), choose which effects and colours it may use, and it changes on the bar and crossfades. Choose <b>Auto only</b> (your own layers stay quiet while Auto is on, and come back when you switch it off) or <b>With my layers</b> (Auto steps back while you play). Energy, how often it changes and locking the colours are on the Play screen's Auto card, and <b>HOLD</b> (<b>H</b>) freezes the look.</p>
 </td>
 <td valign="top">
 <h3>See the music</h3>

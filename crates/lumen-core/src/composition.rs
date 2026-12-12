@@ -450,14 +450,25 @@ impl Composition {
         }
     }
 
-    /// Layers from the top: yours, then Auto's.
+    /// Your layers count: Auto is off, or it plays with them.
+    fn mine_play(&self) -> bool {
+        !self.director.on || self.director.mix == crate::director::AutoMix::Layered
+    }
+
+    /// Layers from the top: yours (unless Auto plays alone), then Auto's.
     fn stack(&self) -> impl DoubleEndedIterator<Item = &Layer> + '_ {
-        self.layers.iter().chain(self.auto.iter())
+        let mine = if self.mine_play() { &self.layers[..] } else { &[] };
+        mine.iter().chain(self.auto.iter())
+    }
+
+    /// One of your own layers is playing and is heard.
+    pub fn user_playing(&self) -> bool {
+        self.mine_play() && self.layers.iter().any(|l| !l.bypass && l.active.is_some() && l.opacity > 0.0)
     }
 
     /// One frame of Auto mode.
     fn run_director(&mut self) {
-        let user_playing = self.layers.iter().any(|l| !l.bypass && l.active.is_some() && l.opacity > 0.0);
+        let user_playing = self.user_playing();
         let input = DirectorInput {
             audio: &self.audio,
             beat: self.beat,
@@ -954,6 +965,32 @@ mod tests {
         v.as_object_mut().unwrap().remove("director");
         let back: Composition = serde_json::from_value(v).unwrap();
         assert!(!back.director.on);
+    }
+
+    #[test]
+    fn auto_alone_mutes_my_layers_and_layered_keeps_them() {
+        use crate::director::AutoMix;
+        let mut c = Composition::new(16, 8, 6);
+        let mut mine = Layer::new("Mine", 1);
+        mine.clips[0] = Some(Clip::new("Red", Generator::Solid { color: crate::palette::Paint::Rgb([1.0, 0.0, 0.0]) }));
+        mine.active = Some(0);
+        mine.target = Some("left".into());
+        c.layers = vec![mine];
+        // Auto off: my layer plays whatever the mix says.
+        assert_eq!(c.targeted_groups(), vec!["left".to_string()]);
+        c.director.on = true;
+        // Auto only (the default): my layers go quiet and Auto doesn't duck for them.
+        assert_eq!(c.director.mix, AutoMix::Alone);
+        assert!(!c.targeted_groups().contains(&"left".to_string()), "my layer still plays under Auto-only");
+        assert!(!c.user_playing(), "Auto must not duck for a muted layer");
+        // With my layers: both play, and Auto lets down for mine.
+        c.director.mix = AutoMix::Layered;
+        assert!(c.targeted_groups().contains(&"left".to_string()));
+        assert!(c.user_playing());
+        // Switching Auto off brings my layers straight back.
+        c.director.mix = AutoMix::Alone;
+        c.director.on = false;
+        assert!(c.targeted_groups().contains(&"left".to_string()));
     }
 
     #[test]
