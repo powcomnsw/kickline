@@ -12,6 +12,7 @@
 
 <p align="center">
   <b><a href="https://github.com/powcomnsw/kickline/releases/latest">Download for Mac</a></b>
+  &nbsp;·&nbsp; <a href="docs/wiki/README.md">User guide</a>
   &nbsp;·&nbsp; <a href="#quick-start">Quick start</a>
   &nbsp;·&nbsp; <a href="#features">Features</a>
   &nbsp;·&nbsp; <a href="#saving-your-show">Saving</a>
@@ -121,6 +122,8 @@ rig.
 Two screens: **Play** for the show, **Set up** for outputs, the stage (groups,
 looks, stage profiles), the fixture library, music, DMX values and diagnostics.
 To try everything at once: **Set up → Stage → Start a show from the example stage**.
+
+New to Kickline? The **[user guide](docs/wiki/README.md)** walks through everything step by step, with screenshots.
 
 ## Saving your show
 
