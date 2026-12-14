@@ -77,6 +77,47 @@ const CELL: Vec2 = Vec2::new(96.0, 54.0);
 const NAME_W: f32 = 168.0;
 
 /// One clip slot: a live mini-preview of the clip with its name on top.
+/// An effect drawn small (32 × 18), for thumbnails. Strip effects run along
+/// four little strips so you can see them move.
+pub fn thumb(g: &Generator, beat: f64, audio: &AudioBands, palette: &[Rgb; 4]) -> Frame {
+    let mut f = Frame::transparent(32, 18);
+    if let Generator::Strip(sc) = g {
+        for (k, row) in [2usize, 6, 10, 14].into_iter().enumerate() {
+            for x in 0..32 {
+                let px = StripPixel { fixture: k, fixtures: 4, index: x, count: 32, x: x as f32 / 31.0, y: 0.0 };
+                let col = sc.shade(px, beat, audio, palette);
+                f.pixels[row * 32 + x] = col;
+                f.pixels[(row + 1) * 32 + x] = col;
+            }
+        }
+    } else {
+        g.render(&mut f, beat, audio, palette);
+    }
+    f
+}
+
+/// Paint a thumbnail frame into `inner`.
+pub fn paint_thumb(p: &egui::Painter, inner: Rect, f: &Frame) {
+    let (cw, ch) = (inner.width() / f.width as f32, inner.height() / f.height as f32);
+    let painter = p.with_clip_rect(inner.shrink(1.0));
+    for y in 0..f.height {
+        for x in 0..f.width {
+            let px = f.get(x, y);
+            if px.a <= 0.0 {
+                continue;
+            }
+            let k = px.a.clamp(0.0, 1.0);
+            let col = Color32::from_rgb(
+                (px.r.clamp(0.0, 1.0) * k * 255.0) as u8,
+                (px.g.clamp(0.0, 1.0) * k * 255.0) as u8,
+                (px.b.clamp(0.0, 1.0) * k * 255.0) as u8,
+            );
+            let r = Rect::from_min_size(inner.min + Vec2::new(x as f32 * cw, y as f32 * ch), Vec2::new(cw + 0.5, ch + 0.5));
+            painter.rect_filled(r, 0.0, col);
+        }
+    }
+}
+
 fn clip_cell(ui: &mut egui::Ui, size: Vec2, clip: Option<&Clip>, active: bool, color: Color32, beat: f64, audio: &AudioBands, palette: &[Rgb; 4]) -> egui::Response {
     let t = theme::current();
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
@@ -91,41 +132,10 @@ fn clip_cell(ui: &mut egui::Ui, size: Vec2, clip: Option<&Clip>, active: bool, c
         }
         Some(c) => {
             // Render the clip itself, small, as its thumbnail.
-            let mut f = Frame::transparent(32, 18);
-            if let Generator::Strip(sc) = c.generator {
-                // Four little strips, so you can see it run along each one.
-                for (k, row) in [2usize, 6, 10, 14].into_iter().enumerate() {
-                    for x in 0..32 {
-                        let px = StripPixel { fixture: k, fixtures: 4, index: x, count: 32, x: x as f32 / 31.0, y: 0.0 };
-                        let col = sc.shade(px, beat, audio, palette);
-                        f.pixels[row * 32 + x] = col;
-                        f.pixels[(row + 1) * 32 + x] = col;
-                    }
-                }
-            } else {
-                c.generator.render(&mut f, beat, audio, palette);
-            }
+            let f = thumb(&c.generator, beat, audio, palette);
             let inner = rect;
             p.rect_filled(inner, radius, Color32::BLACK);
-            let (cw, ch) = (inner.width() / f.width as f32, inner.height() / f.height as f32);
-            let clip_rect = inner.shrink(1.0);
-            let painter = p.with_clip_rect(clip_rect);
-            for y in 0..f.height {
-                for x in 0..f.width {
-                    let px = f.get(x, y);
-                    if px.a <= 0.0 {
-                        continue;
-                    }
-                    let k = px.a.clamp(0.0, 1.0);
-                    let col = Color32::from_rgb(
-                        (px.r.clamp(0.0, 1.0) * k * 255.0) as u8,
-                        (px.g.clamp(0.0, 1.0) * k * 255.0) as u8,
-                        (px.b.clamp(0.0, 1.0) * k * 255.0) as u8,
-                    );
-                    let r = Rect::from_min_size(inner.min + Vec2::new(x as f32 * cw, y as f32 * ch), Vec2::new(cw + 0.5, ch + 0.5));
-                    painter.rect_filled(r, 0.0, col);
-                }
-            }
+            paint_thumb(&p, inner, &f);
             // Name on a dark band at the bottom so it's readable over any colour.
             let band = Rect::from_min_max(egui::pos2(inner.min.x, inner.max.y - (size.y * 0.36).clamp(14.0, 22.0)), inner.max);
             p.rect_filled(band, CornerRadius { nw: 0, ne: 0, sw: t.radius, se: t.radius }, Color32::from_black_alpha(190));

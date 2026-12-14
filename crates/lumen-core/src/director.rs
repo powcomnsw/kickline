@@ -205,6 +205,8 @@ pub struct Input<'a> {
     pub roles: &'a crate::roles::RoleMap,
     /// The music has gone quiet for good (the feed stalled or stopped): play a calm idle look.
     pub idle: bool,
+    /// The shape each group makes on the stage.
+    pub shapes: &'a [(String, crate::shape::Shape)],
 }
 
 #[derive(Clone, Debug)]
@@ -384,7 +386,35 @@ impl Director {
 
     /// Put a look on the slots: each role gets its move, crossfading from what
     /// it was playing (a role the look doesn't use fades out).
-    fn apply_look(&mut self, look: &'static Look, inp: &Input, auto: &mut [Layer], instant: bool, beat: f64) {
+    /// The look's motion for one group: as written, or (when it wouldn't read
+    /// on the group's shape) the nearest effect in energy that does.
+    fn fit_shape(s: &DirectorSettings, m: playbook::Move, shape: crate::shape::Shape, section: Section) -> playbook::Move {
+        use crate::shape::suits;
+        let bank = scenes::bank();
+        let strip = |name: &str| bank.iter().find(|sc| sc.name == name).is_some_and(|sc| sc.generator.is_strip());
+        if suits(m.effect, strip(m.effect), shape) {
+            return m;
+        }
+        let mid = |e: (f32, f32)| (e.0 + e.1) / 2.0;
+        let want = mid(scenes::tags_for(m.effect).energy);
+        bank.iter()
+            .filter(|sc| {
+                let t = scenes::tags_for(&sc.name);
+                t.role == scenes::Role::Motion
+                    && t.suits(section)
+                    && !(s.flash_safe && t.strobe)
+                    && !s.off_effects.contains(&sc.name)
+                    && suits(&sc.name, sc.generator.is_strip(), shape)
+            })
+            .min_by(|a, b| {
+                let da = (mid(scenes::tags_for(&a.name).energy) - want).abs();
+                let db = (mid(scenes::tags_for(&b.name).energy) - want).abs();
+                da.total_cmp(&db).then_with(|| a.name.cmp(&b.name))
+            })
+            .map_or(m, |sc| playbook::Move { effect: sc.name.as_str(), ..m })
+    }
+
+    fn apply_look(&mut self, s: &DirectorSettings, look: &'static Look, inp: &Input, auto: &mut [Layer], instant: bool, beat: f64) {
         self.look = Some(look);
         self.look_name = look.id.to_string();
         self.bars_in_look = 0;
@@ -394,6 +424,11 @@ impl Director {
                 Role::Wash => look.wash,
                 Role::Motion => look.motion,
                 Role::Accent => look.accent,
+            };
+            let shape = self.slots[si].group.as_ref().and_then(|g| inp.shapes.iter().find(|(n, _)| n == g)).map(|(_, sh)| *sh);
+            let mv = match (role, shape) {
+                (Role::Motion, Some(sh)) => mv.map(|m| Self::fit_shape(s, m, sh, inp.section)),
+                _ => mv,
             };
             let new = 1 - self.slots[si].cur;
             let gen = mv.and_then(|m| playbook::generator_for(&m, inp.drops, inp.section).map(|g| (m, g)));
@@ -560,18 +595,18 @@ impl Director {
         let long_section = !matches!(inp.section, Section::Pause | Section::Drop) || inp.beats_in >= bar_beats * 8;
         let stale = self.look.is_some_and(|l| !self.look_ok(s, l, inp.steady));
         if let Some(l) = self.preview.take().and_then(playbook::find) {
-            self.apply_look(l, inp, auto, true, beat);
+            self.apply_look(s, l, inp, auto, true, beat);
         }
         // The music has stopped for good: idle calmly rather than go dark.
         let idle_changed = inp.idle != self.idle;
         self.idle = inp.idle;
         if idle_changed && inp.idle {
-            self.apply_look(&playbook::IDLE, inp, auto, false, beat);
+            self.apply_look(s, &playbook::IDLE, inp, auto, false, beat);
         }
         let want_new = (idle_changed && !inp.idle) || (!inp.idle && (self.look.is_none() || stale || (changed && !self.hold) || (!self.hold && line && self.bars_in_look >= min_bars && long_section)));
         if want_new {
             if let Some(look) = self.pick_look(s, inp.section, inp.steady) {
-                self.apply_look(look, inp, auto, instant, beat);
+                self.apply_look(s, look, inp, auto, instant, beat);
                 if inp.section == Section::Drop && changed {
                     // A drop lands with a one-bar impact before its look settles.
                     self.impact_until = beat + bar_beats as f64;
@@ -664,13 +699,14 @@ mod tests {
         drops: u32,
         roles: crate::roles::RoleMap,
         idle: bool,
+        shapes: Vec<(String, crate::shape::Shape)>,
     }
 
     impl Rig {
         fn new() -> Self {
             let mut d = Director::default();
             d.seed(7);
-            Rig { d, s: DirectorSettings { on: true, ..Default::default() }, auto: Vec::new(), pal: Palettes::default(), audio: AudioBands::default(), beat: 0.0, groups: Vec::new(), user: false, phrase: Default::default(), steady: true, drops: 0, roles: Default::default(), idle: false }
+            Rig { d, s: DirectorSettings { on: true, ..Default::default() }, auto: Vec::new(), pal: Palettes::default(), audio: AudioBands::default(), beat: 0.0, groups: Vec::new(), user: false, phrase: Default::default(), steady: true, drops: 0, roles: Default::default(), idle: false, shapes: Vec::new() }
         }
 
         /// Play `beats` beats of a section (20 steps a beat). Returns the effect names seen.
@@ -679,7 +715,7 @@ mod tests {
             for b in 0..beats * 20 {
                 self.audio.set(AudioBand::Level, 0.7);
                 self.phrase.update(self.beat, None, 4);
-                let inp = Input { audio: &self.audio, beat: self.beat, section, beats_in: b / 20, groups: &self.groups, user_playing: self.user, phrase: self.phrase, steady: self.steady, drops: self.drops, roles: &self.roles, idle: self.idle };
+                let inp = Input { audio: &self.audio, beat: self.beat, section, beats_in: b / 20, groups: &self.groups, user_playing: self.user, phrase: self.phrase, steady: self.steady, drops: self.drops, roles: &self.roles, idle: self.idle, shapes: &self.shapes };
                 self.d.step(&self.s, &inp, &mut self.auto, &mut self.pal);
                 for (_, n) in &self.d.now {
                     if !n.is_empty() && !seen.contains(n) {
@@ -939,7 +975,7 @@ mod tests {
     fn self_step(r: &mut Rig, section: Section, beats_in: u32) {
         r.audio.set(AudioBand::Level, 0.7);
         r.phrase.update(r.beat, None, 4);
-        let inp = Input { audio: &r.audio, beat: r.beat, section, beats_in, groups: &r.groups, user_playing: r.user, phrase: r.phrase, steady: r.steady, drops: r.drops, roles: &r.roles, idle: r.idle };
+        let inp = Input { audio: &r.audio, beat: r.beat, section, beats_in, groups: &r.groups, user_playing: r.user, phrase: r.phrase, steady: r.steady, drops: r.drops, roles: &r.roles, idle: r.idle, shapes: &r.shapes };
         r.d.step(&r.s, &inp, &mut r.auto, &mut r.pal);
         r.beat += 0.05;
     }
@@ -1120,5 +1156,33 @@ mod tests {
         r.play(Section::Pause, 8);
         assert_ne!(r.d.look_name, "idle");
         assert!(brightest(&r) < 0.12);
+    }
+
+    #[test]
+    fn auto_gives_each_group_effects_that_read_on_its_shape() {
+        use crate::shape::{suits, Shape};
+        let strip = |name: &str| crate::scenes::bank().iter().find(|s| s.name == name).is_some_and(|s| s.generator.is_strip());
+        let motion_on = |r: &Rig, g: &str| r.d.slots.iter().find(|s| s.role == Role::Motion && s.group.as_deref() == Some(g)).map(|s| s.name.clone()).unwrap();
+        let mut r = Rig::new();
+        r.groups = vec!["triangle".into(), "dot".into(), "rest".into()];
+        r.shapes = vec![("triangle".into(), Shape::Loop), ("dot".into(), Shape::Spot), ("rest".into(), Shape::Mixed)];
+        let (mut swapped, mut looks) = (0, 0);
+        for _ in 0..30 {
+            r.play(Section::Groove, 8);
+            r.play(Section::Melodic, 8);
+            let look = playbook::find(&r.d.look_name).unwrap();
+            let Some(written) = look.motion.map(|m| m.effect) else { continue };
+            looks += 1;
+            let tri = motion_on(&r, "triangle");
+            assert!(suits(&tri, strip(&tri), Shape::Loop), "{} on a loop in {}", tri, look.id);
+            let dot = motion_on(&r, "dot");
+            assert!(suits(&dot, strip(&dot), Shape::Spot), "{} on a spot in {}", dot, look.id);
+            // A mixed group plays the look as written.
+            assert_eq!(motion_on(&r, "rest"), written);
+            if tri != written {
+                swapped += 1;
+            }
+        }
+        assert!(looks > 5 && swapped > 0, "{looks} looks, {swapped} swapped");
     }
 }

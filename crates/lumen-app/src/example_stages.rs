@@ -374,4 +374,23 @@ mod tests {
         assert!(late.iter().all(|x| x.hit_age_ms < 50.0), "hits are timed back by their sound's age, not the time since: {:?}", late.last());
         assert!(late.iter().all(|x| !x.output_on && x.packets == 0));
     }
+
+    #[test]
+    fn example_stages_are_read_as_the_shapes_they_are() {
+        use lumen_core::shape::Shape;
+        let of = |p: &crate::project::Project, g: &str| crate::engine::group_shapes(&p.output).into_iter().find(|(n, _)| n == g).map(|(_, s)| s);
+        let dj = crate::stage::example_show();
+        assert_eq!(of(&dj, "Triangle"), Some(Shape::Loop));
+        assert_eq!(of(&dj, "Square"), Some(Shape::Loop));
+        assert_eq!(of(&dj, "Centre matrix"), Some(Shape::Panel));
+        let face = face_show();
+        assert_eq!(of(&face, "Head"), Some(Shape::Loop));
+        assert!(matches!(of(&face, "Brow left"), Some(Shape::Line { .. })));
+        assert!(matches!(of(&dragon_show(), "Spine"), Some(Shape::Line { .. })));
+        // A rig from a user report, if one is lying around.
+        if let Ok(text) = std::fs::read_to_string("/tmp/user_rig.json") {
+            let p: crate::project::Project = serde_json::from_str(&text).unwrap();
+            eprintln!("user rig: {:?}", crate::engine::group_shapes(&p.output).iter().map(|(g, s)| format!("{g}={}", s.name())).collect::<Vec<_>>());
+        }
+    }
 }

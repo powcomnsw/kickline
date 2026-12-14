@@ -11,6 +11,7 @@ mod example_stages;
 mod fixture_editor;
 mod guide;
 mod link;
+mod layout;
 mod log;
 mod paths;
 mod perform;
@@ -32,6 +33,8 @@ use std::time::Duration;
 /// Play: performing. Set up: outputs, fixtures, groups, music, diagnostics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
+    /// Just the lights, full size.
+    Watch,
     Play,
     Setup,
 }
@@ -115,6 +118,8 @@ pub struct LumenApp {
     pub guide: guide::Guide,
     pub mode: Mode,
     pub page: Page,
+    /// Panel widths the user dragged.
+    pub layout: layout::Layout,
     pub play: clips::State,
     pub stage: stage::State,
     pub backdrop: backdrop::State,
@@ -186,6 +191,7 @@ impl LumenApp {
             session: project::Session::new(path, first_run),
             guide: guide::Guide::starting(first_run),
             mode: Mode::Play,
+            layout: layout::Layout::load(),
             page: Page::Output,
             play: Default::default(),
             stage: Default::default(),
@@ -320,7 +326,7 @@ impl View<'_> {
                 }
                 ui.add_space(10.0);
                 // Play | Set up
-                for (m, name) in [(Mode::Setup, "Set up"), (Mode::Play, "Play")] {
+                for (m, name) in [(Mode::Setup, "Set up"), (Mode::Play, "Play"), (Mode::Watch, "Watch")] {
                     let sel = self.s.mode == m;
                     let b = egui::Button::new(egui::RichText::new(name).font(theme::bold(t.text_size)).color(if sel { t.on_accent } else { t.weak }))
                         .fill(if sel { t.accent } else { t.raised })
@@ -680,6 +686,12 @@ impl eframe::App for LumenApp {
         if !ctx.egui_wants_keyboard_input() {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 v.s.play.inspect = None;
+                if v.s.mode == Mode::Watch {
+                    v.s.mode = Mode::Play;
+                }
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::W) && !i.modifiers.command) {
+                v.s.mode = if v.s.mode == Mode::Watch { Mode::Play } else { Mode::Watch };
             }
             if ctx.input(|i| i.key_pressed(egui::Key::B) && !i.modifiers.command) {
                 v.e.blackout = !v.e.blackout;
@@ -702,15 +714,22 @@ impl eframe::App for LumenApp {
         }
         egui::Panel::top("top").show(ui, |ui| v.top_bar(ui));
         match v.mode {
+            Mode::Watch => {
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::from_rgb(4, 4, 4)).inner_margin(egui::Margin::same(12))).show(ui, |ui| watch_page(&mut v, ui));
+            }
             Mode::Play => {
-                egui::Panel::right("play_side").exact_size(340.0).resizable(false).show(ui, |ui| v.play_side(ui));
+                // Drag the edge to make the settings wider or the clip grid wider.
+                let w = v.s.layout.width("play_side", 400.0);
+                let r = egui::Panel::right("play_side").default_size(w).min_size(300.0).max_size(900.0).resizable(true).show(ui, |ui| v.play_side(ui));
+                v.s.layout.seen("play_side", r.response.rect.width());
                 egui::CentralPanel::default().show(ui, |ui| {
                     wave::strip(&mut v, ui);
                     clips::ui(&mut v, ui)
                 });
             }
             Mode::Setup => {
-                egui::Panel::left("nav").exact_size(200.0).resizable(false).show(ui, |ui| {
+                let w = v.s.layout.width("nav", 200.0);
+                let r = egui::Panel::left("nav").default_size(w).min_size(150.0).max_size(360.0).resizable(true).show(ui, |ui| {
                     v.setup_nav(ui);
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                         ui.add_space(8.0);
@@ -726,9 +745,11 @@ impl eframe::App for LumenApp {
                         ui.weak("Theme");
                     });
                 });
+                v.s.layout.seen("nav", r.response.rect.width());
                 egui::CentralPanel::default().show(ui, |ui| v.setup_page(ui));
             }
         }
+        v.s.layout.save_when_idle(&ctx);
         guide::ui(&mut v, &ctx);
         recent_card(&mut v, &ctx);
         v.route_windows();
@@ -908,6 +929,8 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
             project::new_show_from(&mut v, "Dragon stage", example_stages::dragon_show());
         } else if arg == "--example-stage" {
             project::new_show_from(&mut v, "DJ stage", stage::example_show());
+        } else if arg == "--watch" {
+            v.s.mode = Mode::Watch;
         } else if let Some(p) = arg.strip_prefix("--page=") {
             v.s.mode = Mode::Setup;
             v.s.page = match p {
@@ -950,4 +973,33 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
             panic!("test crash requested with --test-crash");
         }
     }
+}
+
+/// Watch: the lights as big as the window allows, with one quiet line of what's going on.
+fn watch_page(v: &mut View, ui: &mut egui::Ui) {
+    let t = theme::current();
+    let line_h = t.text_size + 10.0;
+    let avail = ui.available_size() - Vec2::new(0.0, line_h);
+    ui.vertical_centered(|ui| {
+        stage::paint_lights(ui, v, avail, &|_| None);
+    });
+    ui.horizontal(|ui| {
+        let sec = v.e.comp.sections.current();
+        ui.label(egui::RichText::new("●").color(stage::section_color(sec)));
+        ui.label(egui::RichText::new(sec.name()).color(t.weak));
+        ui.label(egui::RichText::new(format!("{:.1} BPM", v.e.comp.bpm)).color(t.weak));
+        util::beat_dots(ui, v.e.comp.beat);
+        if v.e.comp.director.on {
+            let look = &v.e.comp.director_rt.look_name;
+            ui.label(egui::RichText::new(format!("Auto · {}", if look.is_empty() { "waiting" } else { look })).color(t.weak));
+        }
+        if v.e.blackout {
+            ui.colored_label(t.err, "BLACKOUT");
+        } else if !v.e.output_enabled {
+            ui.colored_label(t.warn, "DMX off: only this screen shows the lights");
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(egui::RichText::new("W or Esc to go back").color(t.weak).size(t.text_size - 2.0));
+        });
+    });
 }

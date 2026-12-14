@@ -51,7 +51,7 @@ pub fn card(v: &mut View, ui: &mut egui::Ui) {
             v.e.comp.director_rt.hold = !hold;
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Auto settings…").clicked() {
+            if ui.small_button("Pick looks…").on_hover_text("Choose which looks Auto plays, by sight").clicked() {
                 v.s.mode = crate::Mode::Setup;
                 v.s.page = crate::Page::Auto;
             }
@@ -136,6 +136,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 ui.label(RichText::new("(A on the keyboard)").color(t.weak).size(t.text_size - 2.0));
             });
         });
+        section_box(ui, "Looks for each part of a song", |ui| look_picker(v, ui));
         section_box(ui, "Style of music", |ui| {
             ui.label(RichText::new("This tells Kickline what a groove looks like (drum & bass and hip-hop have two kicks a bar, not four) and how fast to change.").color(t.weak).size(t.text_size - 2.0));
             ui.add_space(4.0);
@@ -183,47 +184,22 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 .on_hover_text("Saved with the show. When the app opens it switches output and Auto on and keeps trying to find your last music source (for example rekordbox) until it does.");
         });
         let groups = v.e.output.group_names();
+        let shapes = crate::engine::group_shapes(&v.e.output);
         section_box(ui, "Groups", |ui| {
+            ui.label(RichText::new("Kickline reads the shape each group makes and gives it effects that show on that shape: things run along a line, round a loop, across a panel, and a small spot pulses.").color(t.weak).size(t.text_size - 2.0));
             if groups.is_empty() {
                 ui.label(RichText::new("No groups yet, so Auto's motion covers all your lights. Make groups in Set up → Stage and each one gets its own motion.").color(t.weak).size(t.text_size - 2.0));
             }
             for g in &groups {
                 let mut on = !v.e.comp.director.off_groups.contains(g);
-                if ui.checkbox(&mut on, g).on_hover_text("Untick to keep Auto's motion off this group").changed() {
-                    allow(&mut v.e.comp.director.off_groups, g, on);
-                }
-            }
-        });
-        section_box(ui, "Looks for each part of a song", |ui| {
-            ui.label(RichText::new("Auto plays these in a shuffled order: every look once before any repeats. Untick the ones you don't want. Preview plays one now.").color(t.weak).size(t.text_size - 3.0));
-            for s in Section::ALL {
-                ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("●").color(stage::section_color(s)));
-                    ui.label(RichText::new(s.name()).font(theme::bold(t.text_size)));
-                    ui.label(RichText::new(s.note()).color(t.weak).size(t.text_size - 3.0));
+                    if ui.checkbox(&mut on, g).on_hover_text("Untick to keep Auto's motion off this group").changed() {
+                        allow(&mut v.e.comp.director.off_groups, g, on);
+                    }
+                    if let Some((_, sh)) = shapes.iter().find(|(n, _)| n == g) {
+                        ui.label(RichText::new(sh.name()).color(t.weak).size(t.text_size - 2.0));
+                    }
                 });
-                for l in playbook::looks_for(s) {
-                    let mut on = !v.e.comp.director.off_looks.iter().any(|o| o == l.id);
-                    ui.horizontal(|ui| {
-                        if ui.checkbox(&mut on, "").changed() {
-                            allow(&mut v.e.comp.director.off_looks, l.id, on);
-                        }
-                        let now = v.e.comp.director_rt.look_name == l.id;
-                        left_label(ui, 150.0, RichText::new(look_title(l.id)).color(if now { t.accent } else if on { t.text } else { t.weak }));
-                        let moves: Vec<&str> = l.moves().map(|m| m.effect).collect();
-                        ui.label(RichText::new(if moves.is_empty() { "dark".to_string() } else { moves.join(" + ") }).color(t.weak).size(t.text_size - 3.0));
-                        if l.strobe() {
-                            ui.colored_label(t.warn, "strobe");
-                        }
-                        if ui.small_button("Preview").clicked() {
-                            if !v.e.comp.director.on {
-                                toggle_auto(v);
-                            }
-                            v.e.comp.director_rt.preview = Some(l.id);
-                        }
-                    });
-                }
             }
         });
         section_box(ui, "Effects Auto may use", |ui| {
@@ -307,4 +283,108 @@ fn section_box(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) 
         add(ui);
     });
     ui.add_space(8.0);
+}
+
+/// Off/on for one look.
+fn set_look(v: &mut View, id: &str, on: bool) {
+    allow(&mut v.e.comp.director.off_looks, id, on);
+}
+
+/// Pick Auto's looks by sight: a tab per part of the song, a card per look
+/// with the look itself playing in it. Click a card to switch it on or off,
+/// right-click to see it on the lights now.
+pub fn look_picker(v: &mut View, ui: &mut egui::Ui) {
+    let t = theme::current();
+    let id = ui.make_persistent_id("look_picker_section");
+    let mut sec: Section = ui.data(|d| d.get_temp(id)).unwrap_or(Section::Groove);
+    ui.horizontal_wrapped(|ui| {
+        for s in Section::ALL {
+            let all: Vec<_> = playbook::looks_for(s).collect();
+            let on = all.iter().filter(|l| !v.e.comp.director.off_looks.iter().any(|o| o == l.id)).count();
+            let label = RichText::new(format!("{}  {on}/{}", s.name(), all.len())).color(if on == 0 { t.warn } else { t.text });
+            if ui.selectable_label(sec == s, label).on_hover_text(s.note()).clicked() {
+                sec = s;
+            }
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(id, sec));
+    let looks: Vec<&'static playbook::Look> = playbook::looks_for(sec).collect();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Quick:").color(t.weak).size(t.text_size - 2.0));
+        if ui.small_button("All on").clicked() {
+            looks.iter().for_each(|l| set_look(v, l.id, true));
+        }
+        if ui.small_button("All off").clicked() {
+            looks.iter().for_each(|l| set_look(v, l.id, false));
+        }
+        if ui.small_button("Calm only").on_hover_text("Only gentle looks, no strobes").clicked() {
+            looks.iter().for_each(|l| set_look(v, l.id, l.calm()));
+        }
+        if ui.small_button("No strobes").clicked() {
+            looks.iter().filter(|l| l.strobe()).for_each(|l| set_look(v, l.id, false));
+        }
+    });
+    ui.label(RichText::new("Click a look to switch it on or off. Right-click to play it on the lights now.").color(t.weak).size(t.text_size - 3.0));
+    ui.add_space(4.0);
+    let pal = v.e.comp.palettes.current(v.e.comp.beat);
+    let (beat, audio) = (v.e.comp.beat, v.e.bands);
+    let playing = v.e.comp.director_rt.look_name.clone();
+    let (mut toggle, mut preview) = (None, None);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(8.0);
+        for l in &looks {
+            let on = !v.e.comp.director.off_looks.iter().any(|o| o == l.id);
+            let (rect, r) = ui.allocate_exact_size(Vec2::new(176.0, 146.0), egui::Sense::click());
+            let p = ui.painter_at(rect);
+            p.rect_filled(rect, t.radius, t.panel);
+            // The look itself, playing.
+            let pic = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), 88.0));
+            p.rect_filled(pic, t.radius, Color32::BLACK);
+            let mut f = lumen_core::Frame::black(32, 18);
+            for m in l.moves() {
+                if let Some(g) = playbook::generator_for(m, 0, sec) {
+                    let one = crate::clips::thumb(&g, beat, &audio, &pal);
+                    lumen_core::blend::composite(&mut f, &one, lumen_core::BlendMode::Add, m.level.clamp(0.3, 1.0));
+                }
+            }
+            crate::clips::paint_thumb(&p, pic, &f);
+            if !on {
+                p.rect_filled(pic, t.radius, Color32::from_black_alpha(170));
+            }
+            let text = egui::Rect::from_min_max(egui::pos2(rect.min.x + 8.0, pic.max.y + 4.0), rect.max - Vec2::new(8.0, 4.0));
+            p.text(text.left_top(), egui::Align2::LEFT_TOP, look_title(l.id), theme::bold(t.text_size - 1.0), if on { t.text } else { t.weak });
+            let moves: Vec<&str> = l.moves().map(|m| m.effect).collect();
+            let line = if moves.is_empty() { "dark".to_string() } else { moves.join(" + ") };
+            let g = p.layout(line, egui::FontId::proportional(t.text_size - 3.5), t.weak, text.width());
+            p.galley(text.left_top() + Vec2::new(0.0, 17.0), g, t.weak);
+            // On/off badge, strobe warning, and "playing now".
+            let badge = egui::Rect::from_min_size(pic.right_top() + Vec2::new(-44.0, 6.0), Vec2::new(38.0, 18.0));
+            p.rect_filled(badge, 9.0, if on { t.accent } else { t.raised });
+            p.text(badge.center(), egui::Align2::CENTER_CENTER, if on { "ON" } else { "OFF" }, theme::bold(t.text_size - 4.0), if on { t.on_accent } else { t.weak });
+            if l.strobe() {
+                let b = egui::Rect::from_min_size(pic.left_top() + Vec2::new(6.0, 6.0), Vec2::new(52.0, 18.0));
+                p.rect_filled(b, 9.0, Color32::from_black_alpha(200));
+                p.text(b.center(), egui::Align2::CENTER_CENTER, "strobe", egui::FontId::proportional(t.text_size - 4.0), t.warn);
+            }
+            let now = v.e.comp.director.on && playing == l.id;
+            let edge = if now { stage::section_color(sec) } else if r.hovered() { t.line } else { Color32::TRANSPARENT };
+            p.rect_stroke(rect, t.radius, egui::Stroke::new(if now { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+            if r.clicked() {
+                toggle = Some((l.id, !on));
+            }
+            if r.secondary_clicked() {
+                preview = Some(l.id);
+            }
+            r.on_hover_text(if now { "Playing now" } else if on { "Auto may play this. Click to switch off." } else { "Off. Click to let Auto play it." });
+        }
+    });
+    if let Some((id, on)) = toggle {
+        set_look(v, id, on);
+    }
+    if let Some(id) = preview {
+        if !v.e.comp.director.on {
+            toggle_auto(v);
+        }
+        v.e.comp.director_rt.preview = Some(id);
+    }
 }

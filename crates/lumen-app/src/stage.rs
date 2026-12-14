@@ -161,10 +161,14 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
     if v.s.stage.group.is_none() {
         v.s.stage.group = groups.first().cloned();
     }
-    egui::Panel::left("stage_groups").default_size(250.0).resizable(false).show(ui, |ui| groups_list(v, ui, &groups));
-    egui::Panel::right("stage_looks").default_size(360.0).resizable(false).show(ui, |ui| {
+    let w = v.s.layout.width("stage_groups", 250.0);
+    let r = egui::Panel::left("stage_groups").default_size(w).min_size(180.0).max_size(500.0).resizable(true).show(ui, |ui| groups_list(v, ui, &groups));
+    v.s.layout.seen("stage_groups", r.response.rect.width());
+    let w = v.s.layout.width("stage_looks", 360.0);
+    let r = egui::Panel::right("stage_looks").default_size(w).min_size(260.0).max_size(800.0).resizable(true).show(ui, |ui| {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| looks_panel(v, ui));
     });
+    v.s.layout.seen("stage_looks", r.response.rect.width());
     egui::CentralPanel::default().show(ui, |ui| {
         let sel = v.s.stage.group.clone();
         ui.horizontal(|ui| {

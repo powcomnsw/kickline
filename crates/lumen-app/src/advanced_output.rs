@@ -24,6 +24,40 @@ pub struct State {
     /// "Add a controller" form, when open.
     pub controller: Option<lumen_fixtures::ControllerSetup>,
     controller_error: Option<String>,
+    /// Canvas zoom (0 means 1, the whole stage) and pan in screen points.
+    zoom: f32,
+    pan: Vec2,
+}
+
+impl State {
+    fn zoom(&self) -> f32 {
+        if self.zoom > 0.0 { self.zoom } else { 1.0 }
+    }
+}
+
+/// The smallest and largest zoom on the stage canvas.
+const ZOOM_RANGE: (f32, f32) = (1.0, 12.0);
+
+/// The stage as drawn at `zoom` and `pan` inside `view` (the whole stage at
+/// zoom 1). Everything on the canvas is placed and hit-tested through this.
+pub(crate) fn zoomed(view: egui::Rect, zoom: f32, pan: Vec2) -> egui::Rect {
+    egui::Rect::from_min_size(view.min + pan, view.size() * zoom)
+}
+
+/// Zoom by `factor` keeping the point under `at` still, and keep some of
+/// the stage in view.
+pub(crate) fn zoom_at(view: egui::Rect, zoom: f32, pan: Vec2, factor: f32, at: egui::Pos2) -> (f32, Vec2) {
+    let z1 = (zoom * factor).clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
+    let k = z1 / zoom;
+    let rel = at - view.min;
+    let pan = rel - (rel - pan) * k;
+    (z1, clamp_pan(view, z1, pan))
+}
+
+/// The stage can't be pushed out of the view: at most its far edge reaches the view's.
+pub(crate) fn clamp_pan(view: egui::Rect, zoom: f32, pan: Vec2) -> Vec2 {
+    let extra = view.size() * (zoom - 1.0);
+    Vec2::new(pan.x.clamp(-extra.x, 0.0), pan.y.clamp(-extra.y, 0.0))
 }
 
 struct ArrayForm {
@@ -948,22 +982,23 @@ fn controller_form(o: &mut AdvancedOutput, st: &mut State, ui: &mut egui::Ui) {
 pub fn ui(app: &mut View, ui: &mut egui::Ui) {
     let View { e, s } = app;
     let (output, frame, st, routes, dmx) = (&mut e.output, &e.frame, &mut s.ao, &e.routes, &e.dmx);
-    let (windows, fe) = (&mut s.windows, &mut s.fe);
+    let (windows, fe, layout) = (&mut s.windows, &mut s.fe, &mut s.layout);
     let (test, out_on, sweep) = (&mut e.test, &mut e.output_enabled, &mut e.sweep);
     let watcher = s.nodes.clone();
     let nodes = watcher.nodes();
     let mut edit_type = None;
     let aspect = output.aspect;
-    egui::Panel::left("ao_left")
-        .default_size(290.0)
+    let r = egui::Panel::left("ao_left")
+        .default_size(layout.width("ao_left", 290.0))
         .resizable(true)
         .show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| lumiverse_panel(output, st, routes, &nodes, &watcher, sweep, out_on, ui, true, false));
         });
+    layout.seen("ao_left", r.response.rect.width());
 
     // Inspector: the selected fixture, or the selected output's settings.
-    egui::Panel::right("ao_inspector")
-        .default_size(310.0)
+    let r = egui::Panel::right("ao_inspector")
+        .default_size(layout.width("ao_inspector", 310.0))
         .resizable(true)
         .show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("ao_insp").show(ui, |ui| match st.selected.filter(|&i| i < output.fixtures.len()) {
@@ -991,17 +1026,59 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
                 }
             });
         });
+    layout.seen("ao_inspector", r.response.rect.width());
 
     egui::CentralPanel::default().show(ui, |ui| {
+        let mut zoom_by = None;
+        let mut fit = false;
         ui.horizontal(|ui| {
             ui.label("Drag to move · corner handle to resize · round handle to rotate");
             ui.checkbox(&mut st.show_pixels, "Show pixel colours");
+            ui.separator();
+            if ui.button("−").on_hover_text("Zoom out (pinch, or ⌘ and scroll)").clicked() {
+                zoom_by = Some(1.0 / 1.4);
+            }
+            ui.label(format!("{:.0}%", st.zoom() * 100.0));
+            if ui.button("+").on_hover_text("Zoom in (pinch, or ⌘ and scroll)").clicked() {
+                zoom_by = Some(1.4);
+            }
+            if ui.add_enabled(st.zoom() > 1.0, egui::Button::new("Fit")).on_hover_text("Show the whole stage").clicked() {
+                fit = true;
+            }
+            if st.zoom() > 1.0 {
+                ui.weak("Scroll, or drag with the middle button or space held, to move around");
+            }
         });
         let avail = ui.available_size() - Vec2::new(0.0, 8.0);
         let w = avail.x.min(avail.y.max(100.0) * aspect);
         let (resp, painter) =
             ui.allocate_painter(Vec2::new(w, w / aspect), Sense::click_and_drag());
-        let rect = resp.rect;
+        let view = resp.rect;
+        let painter = painter.with_clip_rect(view);
+        // Zoom and pan.
+        if fit {
+            st.zoom = 1.0;
+            st.pan = Vec2::ZERO;
+        }
+        if let Some(f) = zoom_by {
+            (st.zoom, st.pan) = zoom_at(view, st.zoom(), st.pan, f, view.center());
+        }
+        if resp.hovered() {
+            let (pinch, scroll, at, space, middle) = ui.input(|i| {
+                (i.zoom_delta(), i.smooth_scroll_delta, i.pointer.hover_pos(), i.key_down(egui::Key::Space), i.pointer.middle_down())
+            });
+            if (pinch - 1.0).abs() > 1e-4 {
+                (st.zoom, st.pan) = zoom_at(view, st.zoom(), st.pan, pinch, at.unwrap_or(view.center()));
+            } else if st.zoom() > 1.0 && scroll != Vec2::ZERO {
+                st.pan = clamp_pan(view, st.zoom(), st.pan + scroll);
+            }
+            if st.zoom() > 1.0 && (space || middle) {
+                let d = ui.input(|i| i.pointer.delta());
+                st.pan = clamp_pan(view, st.zoom(), st.pan + d);
+            }
+        }
+        let panning = st.zoom() > 1.0 && ui.input(|i| i.key_down(egui::Key::Space) || i.pointer.middle_down());
+        let rect = zoomed(view, st.zoom(), st.pan);
         paint_frame(&painter, rect, frame);
         painter.rect_filled(
             rect,
@@ -1010,7 +1087,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
         );
 
         // --- interaction
-        if let Some(pos) = resp.interact_pointer_pos() {
+        if let Some(pos) = resp.interact_pointer_pos().filter(|_| !panning) {
             if resp.drag_started() || resp.clicked() {
                 // Hit-test where the button went down, not where the drag was
                 // recognised: thin strips are easy to slip off otherwise.
@@ -1152,6 +1229,23 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zooming_keeps_the_point_under_the_pointer_still_and_the_stage_in_view() {
+        let view = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), Vec2::new(800.0, 450.0));
+        let at = egui::pos2(700.0, 200.0);
+        let before = to_canvas(zoomed(view, 1.0, Vec2::ZERO), at);
+        let (z, pan) = zoom_at(view, 1.0, Vec2::ZERO, 2.0, at);
+        assert_eq!(z, 2.0);
+        let after = to_canvas(zoomed(view, z, pan), at);
+        assert!((before.0 - after.0).abs() < 1e-5 && (before.1 - after.1).abs() < 1e-5, "{before:?} {after:?}");
+        // Zooming out past the whole stage stops at the whole stage.
+        let (z, pan) = zoom_at(view, z, pan, 0.1, at);
+        assert_eq!((z, pan), (1.0, Vec2::ZERO));
+        // Panning can't push the stage out of view.
+        assert_eq!(clamp_pan(view, 2.0, Vec2::new(-5000.0, 300.0)), Vec2::new(-800.0, 0.0));
+    }
+
     use lumen_output::ArtNode;
     use std::time::{Duration, Instant};
 

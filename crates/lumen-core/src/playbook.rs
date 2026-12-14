@@ -90,6 +90,21 @@ impl Look {
         self.moves().any(|m| effect_needs_beat(m.effect))
     }
 
+    /// How energetic the look is (0 calm, 1 full power): the middle of its
+    /// effects' energy ranges, on average. A dark look is 0.
+    pub fn energy(&self) -> f32 {
+        let (sum, n) = self.moves().fold((0.0, 0), |(s, n), m| {
+            let e = scenes::tags_for(m.effect).energy;
+            (s + (e.0 + e.1) / 2.0, n + 1)
+        });
+        if n == 0 { 0.0 } else { sum / n as f32 }
+    }
+
+    /// Gentle: no strobe and no more than middling energy.
+    pub fn calm(&self) -> bool {
+        !self.strobe() && self.energy() <= 0.55
+    }
+
     pub fn uses(&self, effect: &str) -> bool {
         self.moves().any(|m| m.effect == effect)
     }
@@ -272,6 +287,26 @@ impl Bag {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn looks_rate_their_energy_so_auto_can_be_kept_calm() {
+        for s in Section::ALL {
+            for l in looks_for(s) {
+                let e = l.energy();
+                assert!((0.0..=1.0).contains(&e), "{} {e}", l.id);
+                if l.strobe() {
+                    assert!(!l.calm(), "{} strobes but counts as calm", l.id);
+                }
+            }
+        }
+        // Pauses are gentler than drops on average.
+        let avg = |s: Section| {
+            let ls: Vec<_> = looks_for(s).collect();
+            ls.iter().map(|l| l.energy()).sum::<f32>() / ls.len() as f32
+        };
+        assert!(avg(Section::Pause) < avg(Section::Drop), "pause {} drop {}", avg(Section::Pause), avg(Section::Drop));
+        assert!(looks_for(Section::Pause).any(|l| l.calm()));
+    }
 
     fn rng() -> impl FnMut() -> f32 {
         let mut x = 0x1234_5678_9ABC_DEF1u64;

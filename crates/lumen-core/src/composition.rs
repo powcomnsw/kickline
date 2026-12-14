@@ -223,6 +223,9 @@ pub struct Composition {
     /// What each group is for (set by the engine from the stage).
     #[serde(skip)]
     pub auto_roles: crate::roles::RoleMap,
+    /// The shape each group makes (set by the engine from the stage).
+    #[serde(skip)]
+    pub auto_shapes: Vec<(String, crate::shape::Shape)>,
     /// The music has stopped for good (set by the engine).
     #[serde(skip)]
     pub idle: bool,
@@ -273,6 +276,7 @@ impl Composition {
             director_rt: Director::default(),
             auto_groups: Vec::new(),
             auto_roles: Default::default(),
+            auto_shapes: Vec::new(),
             idle: false,
             look_level: 1.0,
             beat: 0.0,
@@ -309,6 +313,7 @@ impl Composition {
         new.director_rt = std::mem::take(&mut self.director_rt);
         new.auto_groups = std::mem::take(&mut self.auto_groups);
         new.auto_roles = std::mem::take(&mut self.auto_roles);
+        new.auto_shapes = std::mem::take(&mut self.auto_shapes);
         new.look_level = self.look_level;
         *self = new;
     }
@@ -480,6 +485,7 @@ impl Composition {
             steady: self.steady,
             drops: self.memory.drops,
             roles: &self.auto_roles,
+            shapes: &self.auto_shapes,
             idle: self.idle,
         };
         self.director_rt.step(&self.director, &input, &mut self.auto, &mut self.palettes);

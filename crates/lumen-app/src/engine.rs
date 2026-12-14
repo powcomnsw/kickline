@@ -422,6 +422,10 @@ impl Engine {
             if self.comp.auto_roles != self.output.roles {
                 self.comp.auto_roles = self.output.roles.clone();
             }
+            let shapes = group_shapes(&self.output);
+            if self.comp.auto_shapes != shapes {
+                self.comp.auto_shapes = shapes;
+            }
         }
         self.update_audio(dt);
         let t = Instant::now();
@@ -1435,4 +1439,28 @@ mod tests {
             assert!(worst < 5.0, "99% of ticks should take under 5 ms, but the 99th percentile is {worst:.2} ms");
         }
     }
+}
+
+/// The shape each group makes on the stage, from where its fixtures sit.
+pub fn group_shapes(o: &lumen_fixtures::AdvancedOutput) -> Vec<(String, lumen_core::shape::Shape)> {
+    use lumen_core::shape::{classify, Piece};
+    let aspect = o.aspect.max(0.1);
+    o.group_names()
+        .into_iter()
+        .map(|g| {
+            let pieces: Vec<Piece> = o
+                .fixtures
+                .iter()
+                .filter(|f| f.groups.contains(&g))
+                .filter_map(|f| {
+                    let t = o.types.get(f.type_id)?;
+                    let c = f.corners(aspect);
+                    // Stage space: the same units across and down.
+                    let at = |p: (f32, f32), q: (f32, f32)| ((p.0 + q.0) / 2.0 * aspect, (p.1 + q.1) / 2.0);
+                    Some(Piece { a: at(c[0], c[3]), b: at(c[1], c[2]), rows: t.rows.max(1), pixels: t.columns.max(1) * t.rows.max(1) })
+                })
+                .collect();
+            (g, classify(&pieces))
+        })
+        .collect()
 }

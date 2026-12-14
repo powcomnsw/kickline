@@ -17,6 +17,7 @@ pub mod roles;
 pub mod director;
 pub mod scenes;
 pub mod set;
+pub mod shape;
 pub mod sections;
 pub mod strip;
 
