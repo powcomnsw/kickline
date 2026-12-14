@@ -78,6 +78,8 @@ pub struct Recorder {
 
 /// How long the music must be silent before the lights idle (a real pause before a drop is a few seconds).
 const IDLE_AFTER_S: f64 = 12.0;
+/// The oldest a hit's sound is ever taken to be when timing the beat grid.
+const MAX_HIT_AGE_S: f64 = 0.25;
 
 /// One change in what Auto was showing, kept so a night can be reviewed.
 #[derive(Clone, Debug)]
@@ -339,11 +341,15 @@ impl Engine {
         if audio_on {
             let strength = self.bands.raw[1] + self.bands.raw[2];
             let (k, s) = (self.bands.hits[0], self.bands.hits[1]);
+            // Time each hit by when it played, not when this tick noticed it:
+            // a hit can be a whole frame old by now, which used to make the
+            // beat grid sit late by up to a frame and wander with the frame rate.
+            let played_at = self.time_s - self.hit_age_s();
             if k > self.seen_hits[0] {
-                self.tracker.onset(self.time_s, strength, false);
+                self.tracker.onset(played_at, strength, false);
             }
             if s > self.seen_hits[1] {
-                self.tracker.onset(self.time_s, strength, true);
+                self.tracker.onset(played_at, strength, true);
             }
             self.seen_hits = [k, s];
         } else {
@@ -379,6 +385,7 @@ impl Engine {
             tempo_conf: r.tempo_conf,
             bar_conf: r.bar_conf,
             locked: r.locked,
+            bar_len: self.tracker.beats_per_bar.clamp(2, 12) as f64,
         });
         let lookahead = (self.sync.lookahead_ms / 1000.0) as f64;
         let out = self.clock.step(dt, audio_clock.as_ref(), link_clock.as_ref(), self.manual_bpm, lookahead);
@@ -434,6 +441,26 @@ impl Engine {
                 );
             }
         }
+    }
+
+    /// How long ago the newest hit actually played: the time since the
+    /// analyser saw it, how old it already was then, and (for a live feed)
+    /// the driver's input latency. Capped so a stale hit can't drag the grid.
+    fn hit_age_s(&self) -> f64 {
+        let (at, age, input_us) = match &self.audio {
+            AudioSource::Off => return 0.0,
+            AudioSource::Demo { analyzer, .. } => (analyzer.last_hit_at, analyzer.last_hit_age, 0),
+            AudioSource::Live(f) => {
+                let input_us = f.health.input_latency_us.load(std::sync::atomic::Ordering::Relaxed);
+                match f.analyzer.lock() {
+                    Ok(a) => (a.last_hit_at, a.last_hit_age, input_us),
+                    Err(_) => return 0.0,
+                }
+            }
+        };
+        let Some(at) = at else { return 0.0 };
+        let s = at.elapsed().as_secs_f64() + age.as_secs_f64() + input_us as f64 / 1e6;
+        s.clamp(0.0, MAX_HIT_AGE_S)
     }
 
     /// Read the analysis from the audio source (before the clock is decided).

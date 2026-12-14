@@ -90,6 +90,10 @@ impl Default for Settings {
     }
 }
 
+/// Typical time from a kick's start to its detection (measured on the demo
+/// beat: 7 to 8 ms at every kick response).
+pub const DETECT_DELAY_S: f32 = 0.008;
+
 /// Signals quieter than this (RMS) are treated as silence.
 const GATE: f32 = 0.0015;
 
@@ -183,6 +187,12 @@ pub struct Analyzer {
     pub wake: Option<Arc<Wake>>,
     /// When the most recent hit was detected (for latency measurement).
     pub last_hit_at: Option<Instant>,
+    /// How old the hit's sound already was at `last_hit_at`: the samples that
+    /// came after it in the same buffer, plus the detector's own delay. Add
+    /// the driver's input latency to get back to when it actually played.
+    pub last_hit_age: Duration,
+    /// Samples still to come in the buffer being processed.
+    buf_left: usize,
     /// Tests: keep base_ratio as set instead of taking it from kick_response.
     kick_ratio_locked: bool,
 }
@@ -218,6 +228,8 @@ impl Analyzer {
             out: AudioBands::default(),
             wake: None,
             last_hit_at: None,
+            last_hit_age: Duration::ZERO,
+            buf_left: 0,
             kick_ratio_locked: false,
         }
     }
@@ -259,7 +271,8 @@ impl Analyzer {
 
     pub fn process(&mut self, samples: &[f32]) {
         let g = self.settings.gain;
-        for &s in samples {
+        let n = samples.len();
+        for (i, &s) in samples.iter().enumerate() {
             let x = s * g;
             for b in &mut self.bands {
                 let y = match &mut b.filter {
@@ -274,6 +287,7 @@ impl Analyzer {
             }
             self.in_hop += 1;
             if self.in_hop == self.hop {
+                self.buf_left = n - 1 - i;
                 self.end_hop();
                 self.in_hop = 0;
             }
@@ -362,6 +376,7 @@ impl Analyzer {
         }
         if any_hit {
             self.last_hit_at = Some(Instant::now());
+            self.last_hit_age = Duration::from_secs_f32(self.buf_left as f32 / self.fs + DETECT_DELAY_S);
             if let Some(w) = &self.wake {
                 w.notify();
             }
@@ -382,6 +397,20 @@ mod tests {
         let s: Vec<f32> = (0..FS as usize).map(|i| 0.5 * (2.0 * PI * freq * i as f32 / FS).sin()).collect();
         a.process(&s);
         a.bands()
+    }
+
+    /// A hit is timed by when it played: a hit early in a long buffer is
+    /// reported as that much older, so the beat grid doesn't sit late.
+    #[test]
+    fn a_hit_knows_how_old_its_sound_is() {
+        let mut a = Analyzer::new(FS);
+        let mut beat = DemoBeat::new(FS, 120.0);
+        // 4.1 s in one buffer: the last kick played at 4.0 s, 0.1 s before its end.
+        let mut buf = vec![0.0; (4.1 * FS) as usize];
+        beat.fill(&mut buf);
+        a.process(&buf);
+        let age = a.last_hit_age.as_secs_f32();
+        assert!((age - 0.1).abs() < 0.01, "age {age}");
     }
 
     /// The arranged demo track, through the real analyser, into the section

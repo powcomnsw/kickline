@@ -13,7 +13,10 @@
 //! The rules:
 //! 1. The audio decides the beat whenever the tracker is locked.
 //! 2. Link's tempo is used when it agrees with the audio (allowing half and
-//!    double), and carries the tempo through a breakdown.
+//!    double), and carries the tempo through a breakdown. When it agrees and
+//!    Link's beat sits within a fifth of a beat of the audio's, Link's beat
+//!    is used too (keeping the audio's beat numbers): it's the DJ software's
+//!    own grid, with none of the tracker's detection delay or wobble.
 //! 3. If Link and the audio disagree for more than a few bars, the audio
 //!    wins and `note` says so in plain words.
 //! 4. With no locked tracker, Link's beat is used if it's there; the tracker
@@ -31,7 +34,14 @@ pub struct AudioClock {
     pub tempo_conf: f32,
     pub bar_conf: f32,
     pub locked: bool,
+    /// Beats in a bar (0 means 4).
+    pub bar_len: f64,
 }
+
+/// How far Link's beat may sit from the audio's (in beats) and still be
+/// followed. Further than this, one of them has the grid wrong and the
+/// audio wins.
+pub const LINK_PHASE_TOL: f64 = 0.2;
 
 /// What Ableton Link says (the raw beat, with no lookahead).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -72,6 +82,8 @@ pub struct ClockOut {
     pub bar_pos: Option<f64>,
     /// The beat can be trusted: looks that need it may play.
     pub steady: bool,
+    /// The beat is Link's grid (the audio still decides the tempo and bar).
+    pub link_phase: bool,
     /// A sentence for the UI when something is off.
     pub note: Option<String>,
 }
@@ -138,10 +150,24 @@ impl Clock {
                     Some(l) if self.link_agreed && same_tempo(a.tempo, l.tempo, 0.015) => fold_to(l.tempo, a.tempo),
                     _ => a.tempo,
                 };
-                out.analysis_beat = a.beat;
+                // And Link's beat, when it agrees, keeping the audio's numbering.
+                let mut beat = a.beat;
+                let mut bar_pos = a.bar_pos;
+                if let Some(l) = l.filter(|l| self.link_agreed && same_tempo(a.tempo, l.tempo, 0.015)) {
+                    let r = fold_to(l.tempo, a.tempo) / l.tempo;
+                    let lb = l.beat * r;
+                    let delta = lb + (a.beat - lb).round() - a.beat;
+                    if delta.abs() <= LINK_PHASE_TOL {
+                        beat = a.beat + delta;
+                        let k = if a.bar_len > 0.0 { a.bar_len } else { 4.0 };
+                        bar_pos = (a.bar_pos + delta).rem_euclid(k);
+                        out.link_phase = true;
+                    }
+                }
+                out.analysis_beat = beat;
                 out.tempo = tempo;
                 out.source = ClockSource::Audio;
-                out.bar_pos = (a.bar_conf > 0.2).then_some(a.bar_pos);
+                out.bar_pos = (a.bar_conf > 0.2).then_some(bar_pos);
                 out.steady = a.locked || a.tempo_conf > 0.1;
             }
             (None, Some(l)) => {
@@ -176,13 +202,52 @@ mod tests {
     use super::*;
 
     fn locked(tempo: f64, beat: f64) -> AudioClock {
-        AudioClock { tempo, beat, bar_pos: 0.0, tempo_conf: 0.9, bar_conf: 0.0, locked: true }
+        AudioClock { tempo, beat, bar_pos: 0.0, tempo_conf: 0.9, bar_conf: 0.0, locked: true, bar_len: 4.0 }
+    }
+
+    #[test]
+    fn links_beat_is_followed_when_it_agrees_keeping_the_audio_numbering() {
+        let mut c = Clock::default();
+        // The tracker hears the beat 0.06 late; Link (rekordbox's grid) is on it.
+        let link = LinkClock { peers: 1, tempo: 128.0, beat: 500.06 };
+        let mut a = locked(128.0, 10.0);
+        a.bar_pos = 2.0;
+        a.bar_conf = 0.9;
+        let o = c.step(0.02, Some(&a), Some(&link), 120.0, 0.0);
+        assert!((o.analysis_beat - 10.06).abs() < 1e-9, "{}", o.analysis_beat);
+        assert!((o.bar_pos.unwrap() - 2.06).abs() < 1e-9);
+        assert!(o.link_phase);
+        // Just before the "1": the bar position wraps rather than going negative.
+        let link = LinkClock { peers: 1, tempo: 128.0, beat: 499.9 };
+        let mut a = locked(128.0, 12.05);
+        a.bar_pos = 0.05;
+        a.bar_conf = 0.9;
+        let o = c.step(0.02, Some(&a), Some(&link), 120.0, 0.0);
+        assert!((o.analysis_beat - 11.9).abs() < 1e-9, "{}", o.analysis_beat);
+        assert!((o.bar_pos.unwrap() - 3.9).abs() < 1e-9);
+        // At half tempo, Link's beats count double.
+        let link = LinkClock { peers: 1, tempo: 64.0, beat: 250.02 };
+        let o = c.step(0.02, Some(&locked(128.0, 30.0)), Some(&link), 120.0, 0.0);
+        assert!((o.analysis_beat - 30.04).abs() < 1e-9, "{}", o.analysis_beat);
+    }
+
+    #[test]
+    fn links_beat_is_ignored_when_its_phase_is_far_off() {
+        let mut c = Clock::default();
+        let link = LinkClock { peers: 1, tempo: 128.0, beat: 500.4 };
+        let o = c.step(0.02, Some(&locked(128.0, 10.0)), Some(&link), 120.0, 0.0);
+        assert_eq!(o.analysis_beat, 10.0);
+        assert!(!o.link_phase);
+        // Nor when the tempos disagree.
+        let link = LinkClock { peers: 1, tempo: 100.0, beat: 500.05 };
+        let o = Clock::default().step(0.02, Some(&locked(128.0, 10.0)), Some(&link), 120.0, 0.0);
+        assert_eq!(o.analysis_beat, 10.0);
     }
 
     #[test]
     fn audio_decides_the_beat_when_locked() {
         let mut c = Clock::default();
-        let link = LinkClock { peers: 1, tempo: 128.0, beat: 500.3 };
+        let link = LinkClock { peers: 1, tempo: 128.0, beat: 500.7 };
         let o = c.step(0.02, Some(&locked(128.0, 10.25)), Some(&link), 120.0, 0.0);
         assert_eq!(o.source, ClockSource::Audio);
         assert_eq!(o.analysis_beat, 10.25);
