@@ -898,21 +898,19 @@ fn clock_checks(app: &View) -> Vec<Check> {
     }
     let mut st = Status::Pass;
     let mut hint = None;
-    if let Some(l) = link {
+    if link.is_some() {
         let (followed, with_link) = app.e.trace.link_share(now, 60.0);
         if with_link > 0 {
-            detail += &format!("; Link's grid followed {followed} of the last {with_link} s");
+            detail += &format!("; rekordbox's grid led {followed} of the last {with_link} s");
         }
-        let audio = app.e.trace.samples().last().map_or(0.0, |s| s.audio_tempo);
-        if !c.link_phase && audio > 0.0 && !lumen_core::clock::same_tempo(audio, l.tempo, 0.015) {
+        if c.note.is_some() {
             st = Status::Warn;
-            detail += &format!("; Link says {:.2} BPM but the music sounds like {audio:.2}", l.tempo);
-            hint = Some("Kickline only follows Link when its tempo matches what it hears. Check rekordbox's tempo, or that the playing deck is the Link master.");
-        } else if !c.link_phase && c.source == lumen_core::ClockSource::Audio {
-            st = Status::Warn;
-            detail += "; Link's beat is too far from what Kickline hears to follow";
-            hint = Some("Usually a beat grid that's off in rekordbox, or a track that's still being mixed in.");
+            hint = Some("The lights follow rekordbox's grid. If they feel off, check the track's beat grid in rekordbox, or that the playing deck is the tempo master.");
         }
+    } else if app.e.sync.link_enabled {
+        st = Status::Warn;
+        detail += "; Link is on but rekordbox isn't sharing, so the beat is guessed from the sound";
+        hint = Some("In rekordbox (Performance mode) press LINK. The beat is much steadier from rekordbox than from the sound.");
     }
     if let Some(n) = &c.note {
         detail += &format!(" ({n})");

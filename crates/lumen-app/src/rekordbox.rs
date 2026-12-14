@@ -133,8 +133,12 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>) -> Result<()
     if top.is_some() && top != *last_top {
         let p = &recent[0];
         analysis = Some(p.anlz.as_deref().map(load_analysis).unwrap_or_else(|| Err("rekordbox hasn't analysed this track".into())).map(|a| (p.content_id.clone(), a)));
-        let seen = unix_now();
-        change = Some(Change { seen_unix: seen, after_s: p.added_unix.map(|a| seen - a), track: p.label() });
+        // The track already playing when Kickline started isn't a change: it
+        // says nothing about how quickly rekordbox logs one.
+        if last_top.is_some() {
+            let seen = unix_now();
+            change = Some(Change { seen_unix: seen, after_s: p.added_unix.map(|a| seen - a), track: p.label() });
+        }
         *last_top = top;
     }
     set(&|s| {

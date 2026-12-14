@@ -39,17 +39,18 @@ pub enum Part {
 
 impl DemoBeat {
     /// Bars per arrangement cycle.
-    pub const CYCLE_BARS: i64 = 20;
+    pub const CYCLE_BARS: i64 = 28;
 
     /// Which part of the arrangement a beat falls in.
     pub fn part(beat: i64) -> Part {
         let bar = beat.div_euclid(4).rem_euclid(Self::CYCLE_BARS);
         let in_bar = beat.rem_euclid(4);
         match bar {
+            // Eight-bar parts, like real dance music, and a four-bar build.
             0..=7 => Part::Drop,
-            8..=11 => Part::Groove,
-            12..=15 => Part::Breakdown,
-            19 if in_bar == 3 => Part::Pause,
+            8..=15 => Part::Groove,
+            16..=23 => Part::Breakdown,
+            27 if in_bar == 3 => Part::Pause,
             _ => Part::Build,
         }
     }
@@ -112,7 +113,7 @@ impl DemoBeat {
                 }
                 _ => {
                     // Build: a snare roll that speeds up and a rising noise sweep.
-                    let bar_in = beat_idx.div_euclid(4).rem_euclid(DemoBeat::CYCLE_BARS) - 16;
+                    let bar_in = beat_idx.div_euclid(4).rem_euclid(DemoBeat::CYCLE_BARS) - 24;
                     let per_beat = [1.0, 2.0, 4.0, 4.0][bar_in.clamp(0, 3) as usize];
                     let step = spb / per_beat;
                     let ts = tb % step;

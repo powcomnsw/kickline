@@ -139,10 +139,10 @@ mod tests {
         let mut bands = AudioBands::default();
         let (mut t, mut beat) = (0.0f64, 0.0f64);
         let parts: [(u8, u32, u32, f32, f32, f32); 3] = [
-            // mark, beats, kicks per beat, low, high, level
-            (5, 48, 1, 1.0, 0.5, 1.0),
-            (1, 48, 1, 0.5, 0.35, 0.65),
-            (2, 48, 0, 0.12, 0.25, 0.4),
+            // mark, half-beat steps (64: eight bars, a phrase), kicks per step, low, high, level
+            (5, 64, 1, 1.0, 0.5, 1.0),
+            (1, 64, 1, 0.5, 0.35, 0.65),
+            (2, 64, 0, 0.12, 0.25, 0.4),
         ];
         for (mark, beats, kicks, low, high, level) in parts {
             for b in 0..beats {

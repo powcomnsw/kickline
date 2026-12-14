@@ -74,6 +74,10 @@ const FAST_DROP_BASS: f32 = 0.55;
 const FAST_PAUSE_LEVEL: f32 = 0.1;
 /// How long (in beats) that near-silence must last, with no kick, to be a pause.
 const FAST_PAUSE_BEATS: f64 = 0.25;
+/// Bars a part of the song lasts at least before an ordinary change (a drop
+/// or a cut to silence can still land at once). Dance music moves in phrases
+/// of eight bars or more.
+const HOLD_BARS: u32 = 8;
 
 /// What was heard during one beat.
 #[derive(Clone, Copy, Debug, Default)]
@@ -298,7 +302,8 @@ impl SectionDetector {
         self.ref_low = (self.ref_low * 0.996).max(sample.low);
         self.ref_level = (self.ref_level * 0.996).max(sample.level);
         let guess = self.classify();
-        let changed = self.decide(guess);
+        let on_the_one = idx.rem_euclid(self.profile.beats_per_bar.clamp(2, 12) as i64) == 0;
+        let changed = self.decide(guess, on_the_one);
         let pending = if self.candidate.is_some() { 0.6 } else { 1.0 };
         let settled = (self.beats_in as f32 / self.profile.settle_beats.max(1) as f32).clamp(0.0, 1.0);
         self.reading.confidence = ((0.25 + 0.75 * settled) * pending).clamp(0.0, 1.0);
@@ -320,6 +325,7 @@ impl SectionDetector {
         };
         let drop = new_kick && matches!(self.current, Section::BuildUp | Section::Pause) && low_now / self.ref_low.max(1e-6) > FAST_DROP_BASS;
         let pause = matches!(self.current, Section::BuildUp | Section::Drop | Section::Groove)
+            && self.beats_in >= self.profile.beats_per_bar.clamp(2, 12)
             && self.quiet_from.is_some_and(|t| beat - t >= FAST_PAUSE_BEATS);
         let to = if drop {
             Section::Drop
@@ -399,27 +405,35 @@ impl SectionDetector {
         self.current
     }
 
-    fn decide(&mut self, guess: Section) -> Option<Section> {
+    fn decide(&mut self, guess: Section, on_the_one: bool) -> Option<Section> {
         if guess == self.current {
             self.candidate = None;
             return None;
         }
-        // The pause and the drop land at once; anything else has to hold for a bar.
-        let instant = matches!(guess, Section::Pause)
+        let bar = self.profile.beats_per_bar.clamp(2, 12);
+        // The pause (after at least a bar of the part before) and the drop
+        // land at once, and a pause ends as soon as the music is back.
+        let instant = (guess == Section::Pause && self.beats_in >= bar)
             || (guess == Section::Drop && matches!(self.current, Section::BuildUp | Section::Pause))
             || (self.current == Section::Pause && guess != Section::Pause);
         let held = match self.candidate {
             Some((s, k)) if s == guess => k + 1,
             _ => 1,
         };
-        if instant || held >= self.profile.settle_beats.max(1) {
+        // Anything else: the new part has to hold for a moment, the old one
+        // has had its phrase, and the change lands on the one.
+        // (The first part heard needs no phrase behind it.)
+        let first = self.past.is_empty();
+        let ordinary = held >= self.profile.settle_beats.max(1) && (first || self.beats_in >= HOLD_BARS * bar && on_the_one);
+        if instant || ordinary {
             self.past.push_back((self.current, self.beats_in));
             while self.past.len() > 24 {
                 self.past.pop_front();
             }
             self.current = guess;
             self.candidate = None;
-            self.beats_in = 0;
+            // A part that had to prove itself began when it was first heard.
+            self.beats_in = if instant { 0 } else { held - 1 };
             Some(guess)
         } else {
             self.candidate = Some((guess, held));
@@ -525,6 +539,49 @@ mod tests {
         let ch = play(&mut d, &mut a, &mut beat, 8, drop);
         assert_eq!(d.current(), Section::Drop, "{ch:?}");
         assert!(ch[0].0 - start < 1.5, "drop caught late: {ch:?}");
+    }
+
+    /// Real songs move in phrases: a part lasts at least eight bars, and
+    /// ordinary changes land on the first beat of a bar. (The report from a
+    /// drum & bass set showed a change every five seconds.)
+    #[test]
+    fn parts_last_at_least_eight_bars_and_change_on_the_one() {
+        let mut d = SectionDetector::default();
+        let mut a = AudioBands::default();
+        let mut beat = 0.0;
+        play(&mut d, &mut a, &mut beat, 32, |a, _| beat_bands(1, 0, 1.0, 0.5, 1.0)(a));
+        // Music that flips between groove and breakdown every two bars.
+        let ch = play(&mut d, &mut a, &mut beat, 160, |a, b| {
+            if (b / 8) % 2 == 0 { beat_bands(1, 0, 0.5, 0.35, 0.65)(a) } else { beat_bands(0, (b % 4 == 2) as u32, 0.12, 0.25, 0.4)(a) }
+        });
+        assert!(!ch.is_empty());
+        for w in ch.windows(2) {
+            assert!(w[1].0 - w[0].0 >= 31.9, "changed after {:.1} beats: {ch:?}", w[1].0 - w[0].0);
+        }
+        for c in &ch {
+            assert_eq!((c.0.floor() as i64).rem_euclid(4), 0, "not on the one: {ch:?}");
+        }
+    }
+
+    /// After the drop lands, a build-up sound a bar later doesn't take it straight back.
+    #[test]
+    fn a_drop_holds_its_phrase() {
+        let mut d = SectionDetector::default();
+        let mut a = AudioBands::default();
+        let mut beat = 0.0;
+        let drop = |a: &mut AudioBands, _| beat_bands(1, 0, 1.0, 0.5, 1.0)(a);
+        play(&mut d, &mut a, &mut beat, 32, drop);
+        let build = |a: &mut AudioBands, b: u32| {
+            let k = b as f32 / 32.0;
+            beat_bands(0, 1 + b / 6, 0.1, 0.25 + 0.6 * k, 0.45 + 0.4 * k)(a)
+        };
+        play(&mut d, &mut a, &mut beat, 40, build);
+        assert_eq!(d.current(), Section::BuildUp);
+        let ch = play(&mut d, &mut a, &mut beat, 4, drop);
+        assert_eq!(ch.last().map(|c| c.1), Some(Section::Drop));
+        let ch = play(&mut d, &mut a, &mut beat, 16, build);
+        assert!(ch.is_empty(), "{ch:?}");
+        assert_eq!(d.current(), Section::Drop);
     }
 
     /// The drop and the pause must not wait for the beat to end.
@@ -681,7 +738,8 @@ mod tests {
             d.set_profile(GenreProfile { settle_beats: settle, ..Default::default() });
             let mut a = AudioBands::default();
             let mut beat = 0.0;
-            play(&mut d, &mut a, &mut beat, 24, |a, _| beat_bands(1, 0, 0.5, 0.3, 0.6)(a));
+            // A full phrase of groove first: a part holds at least eight bars.
+            play(&mut d, &mut a, &mut beat, 40, |a, _| beat_bands(1, 0, 0.5, 0.3, 0.6)(a));
             let start = beat;
             let ch = play(&mut d, &mut a, &mut beat, 32, |a, _| beat_bands(0, 0, 0.12, 0.25, 0.4)(a));
             ch.first().map(|c| c.0 - start).expect("melodic never arrived")

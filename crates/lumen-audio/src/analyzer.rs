@@ -458,18 +458,19 @@ mod tests {
         for b in 6..32 {
             assert_eq!(at(b), Section::Drop, "beat {b}: {s}");
         }
-        for b in 40..48 {
+        for b in 40..64 {
             assert_eq!(at(b), Section::Groove, "beat {b}: {s}");
         }
-        for b in 54..64 {
+        for b in 72..96 {
             assert_eq!(at(b), Section::Melodic, "beat {b}: {s}");
         }
-        for b in 70..79 {
+        // The build follows an eight-bar breakdown, so it shows from its second bar.
+        for b in 104..111 {
             assert_eq!(at(b), Section::BuildUp, "beat {b}: {s}");
         }
         // The log holds the section at the start of each beat, so the pause
-        // (beat 79) shows from beat 80 and the drop (beat 80) from beat 81.
-        assert_eq!(DemoBeat::part(79), Part::Pause);
+        // (the last beat) shows from the next cycle's first and the drop from its second.
+        assert_eq!(DemoBeat::part(cycle - 1), Part::Pause);
         let next = |b: i64| log.iter().find(|l| l.0 == start + b).map(|l| l.1);
         assert_eq!(next(cycle), Some(Section::Pause), "{s}");
         assert_eq!(next(cycle + 1), Some(Section::Drop), "{s}");
