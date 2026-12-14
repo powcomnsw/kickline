@@ -1,0 +1,392 @@
+//! What rekordbox is playing, read from its own library.
+//!
+//! rekordbox keeps its library in an encrypted SQLite file (master.db). Every
+//! track it plays is added to its history there, and its analysis of each
+//! track (beat grid, phrases) sits in ANLZ files beside it. This module looks
+//! at the newest history entries every couple of seconds, read-only, and
+//! loads the analysis of the newest track.
+//!
+//! How to find and open the library follows unbox (erikrichardlarson/unbox)
+//! and pyrekordbox (dylanljones/pyrekordbox, MIT): the path is in rekordbox's
+//! options.json, and the key is the one every rekordbox 6 and 7 install
+//! uses, kept here scrambled the same way pyrekordbox keeps it.
+
+use lumen_core::anlz::{self, Analysis};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// One track from rekordbox's history.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Played {
+    pub content_id: String,
+    pub title: String,
+    pub artist: String,
+    pub bpm: f32,
+    pub length_s: u32,
+    /// When rekordbox wrote it into its history, as it recorded it.
+    pub added: String,
+    /// That time as seconds since 1970, when it could be read.
+    pub added_unix: Option<f64>,
+    /// Its analysis file (ANLZ0000.DAT), if rekordbox analysed it.
+    #[serde(skip)]
+    pub anlz: Option<PathBuf>,
+}
+
+impl Played {
+    pub fn label(&self) -> String {
+        match (self.artist.is_empty(), self.title.is_empty()) {
+            (false, false) => format!("{} – {}", self.artist, self.title),
+            (true, false) => self.title.clone(),
+            _ => "(untitled)".into(),
+        }
+    }
+}
+
+/// A new track at the top of the history, and when Kickline saw it.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Change {
+    /// Seconds since 1970 when Kickline first saw it.
+    pub seen_unix: f64,
+    /// How long after rekordbox wrote it Kickline saw it (seconds), when known.
+    pub after_s: Option<f64>,
+    pub track: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum State {
+    /// Not looked yet.
+    #[default]
+    Starting,
+    /// No rekordbox library on this computer.
+    NotFound,
+    /// Reading it.
+    Reading,
+    /// Found but couldn't be read.
+    Error(String),
+}
+
+/// What's known now, shared with the screen.
+#[derive(Debug, Default)]
+pub struct Status {
+    pub state: State,
+    pub db: Option<PathBuf>,
+    /// Newest first.
+    pub recent: Vec<Played>,
+    /// The analysis of the newest track (its content id with it).
+    pub analysis: Option<(String, Analysis)>,
+    pub analysis_error: Option<String>,
+    pub changes: Vec<Change>,
+    pub polls: u64,
+}
+
+impl Status {
+    pub fn now(&self) -> Option<&Played> {
+        self.recent.first()
+    }
+}
+
+/// Start watching rekordbox's history in the background.
+pub fn start() -> Arc<Mutex<Status>> {
+    let status = Arc::new(Mutex::new(Status::default()));
+    let s = status.clone();
+    let _ = std::thread::Builder::new().name("rekordbox".into()).spawn(move || run(s));
+    status
+}
+
+fn run(status: Arc<Mutex<Status>>) {
+    let mut last_top: Option<String> = None;
+    loop {
+        let wait = match poll(&status, &mut last_top) {
+            Ok(()) => 2,
+            Err(None) => 15,
+            Err(Some(_)) => 5,
+        };
+        std::thread::sleep(Duration::from_secs(wait));
+    }
+}
+
+/// One look. `Err(None)`: no library here; `Err(Some(e))`: couldn't read it.
+fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>) -> Result<(), Option<String>> {
+    let set = |f: &dyn Fn(&mut Status)| {
+        if let Ok(mut s) = status.lock() {
+            f(&mut s);
+        }
+    };
+    let Some(db) = find_db() else {
+        set(&|s| s.state = State::NotFound);
+        return Err(None);
+    };
+    let recent = match read_history(&db, 5) {
+        Ok(r) => r,
+        Err(e) => {
+            set(&|s| {
+                s.state = State::Error(e.clone());
+                s.db = Some(db.clone());
+            });
+            return Err(Some(e));
+        }
+    };
+    let top = recent.first().map(|p| p.content_id.clone());
+    let mut analysis = None;
+    let mut change = None;
+    if top.is_some() && top != *last_top {
+        let p = &recent[0];
+        analysis = Some(p.anlz.as_deref().map(load_analysis).unwrap_or_else(|| Err("rekordbox hasn't analysed this track".into())).map(|a| (p.content_id.clone(), a)));
+        let seen = unix_now();
+        change = Some(Change { seen_unix: seen, after_s: p.added_unix.map(|a| seen - a), track: p.label() });
+        *last_top = top;
+    }
+    set(&|s| {
+        s.state = State::Reading;
+        s.db = Some(db.clone());
+        s.recent = recent.clone();
+        s.polls += 1;
+        match &analysis {
+            Some(Ok(a)) => {
+                s.analysis = Some(a.clone());
+                s.analysis_error = None;
+            }
+            Some(Err(e)) => {
+                s.analysis = None;
+                s.analysis_error = Some(e.clone());
+            }
+            None => {}
+        }
+        if let Some(c) = &change {
+            s.changes.push(c.clone());
+            if s.changes.len() > 40 {
+                s.changes.remove(0);
+            }
+        }
+    });
+    Ok(())
+}
+
+fn unix_now() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+}
+
+/// Where rekordbox keeps its settings (options.json) and, by default, its library.
+fn options_path() -> PathBuf {
+    if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join("Pioneer/rekordboxAgent/storage/options.json")
+    } else {
+        home().join("Library/Application Support/Pioneer/rekordboxAgent/storage/options.json")
+    }
+}
+
+/// The library file: from options.json, else where rekordbox puts it by default.
+pub fn find_db() -> Option<PathBuf> {
+    if let Some(p) = std::fs::read_to_string(options_path()).ok().and_then(|t| db_path_from_options(&t)) {
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    let default = if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join("Pioneer/rekordbox/master.db")
+    } else {
+        home().join("Library/Pioneer/rekordbox/master.db")
+    };
+    default.exists().then_some(default)
+}
+
+/// `{"options": [["db-path", "/Users/…/master.db"], …]}`
+fn db_path_from_options(text: &str) -> Option<PathBuf> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    v.get("options")?.as_array()?.iter().find_map(|kv| {
+        let kv = kv.as_array()?;
+        (kv.first()?.as_str()? == "db-path").then(|| kv.get(1)?.as_str().map(PathBuf::from)).flatten()
+    })
+}
+
+/// The library key, scrambled as pyrekordbox keeps it (base85, XOR, zlib).
+const BLOB: &[u8] = b"PN_Pq^*N>(JYe*u^8;Yg76HuZ<mR13S?=>)b9;DpoTXV(6ItkU`}8*m6tx_I{Solh_N#dfe{v=";
+const BLOB_KEY: &[u8] = b"657f48f84c437cc1";
+
+fn db_key() -> Option<String> {
+    let data = b85decode(BLOB)?;
+    let xored: Vec<u8> = data.iter().enumerate().map(|(i, b)| b ^ BLOB_KEY[i % BLOB_KEY.len()]).collect();
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut flate2::read::ZlibDecoder::new(&xored[..]), &mut out).ok()?;
+    Some(out)
+}
+
+/// Python's `base64.b85decode` (the RFC 1924 alphabet).
+fn b85decode(s: &[u8]) -> Option<Vec<u8>> {
+    const ALPHA: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~";
+    let pad = (5 - s.len() % 5) % 5;
+    let mut out = Vec::with_capacity(s.len() / 5 * 4 + 4);
+    let padded: Vec<u8> = s.iter().copied().chain(std::iter::repeat_n(b'~', pad)).collect();
+    for chunk in padded.chunks(5) {
+        let mut acc: u64 = 0;
+        for &c in chunk {
+            acc = acc * 85 + ALPHA.iter().position(|&a| a == c)? as u64;
+        }
+        if acc > u32::MAX as u64 {
+            return None;
+        }
+        out.extend((acc as u32).to_be_bytes());
+    }
+    out.truncate(out.len() - pad);
+    Some(out)
+}
+
+/// The newest `n` tracks in rekordbox's history, read-only.
+fn read_history(db: &Path, n: usize) -> Result<Vec<Played>, String> {
+    use rusqlite::{Connection, OpenFlags};
+    let key = db_key().ok_or("couldn't unscramble the library key")?;
+    let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| format!("couldn't open {}: {e}", db.display()))?;
+    conn.busy_timeout(Duration::from_millis(500)).ok();
+    conn.execute_batch(&format!("PRAGMA key = '{key}'; PRAGMA query_only = 1;")).map_err(|e| e.to_string())?;
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
+        .map_err(|e| format!("couldn't unlock the library (a rekordbox update may have changed it): {e}"))?;
+    let share = db.parent().unwrap_or(Path::new("")).join("share");
+    let mut st = conn
+        .prepare(
+            "SELECT c.ID, IFNULL(c.Title, ''), IFNULL(a.Name, ''), IFNULL(c.BPM, 0), IFNULL(c.Length, 0), \
+             IFNULL(c.AnalysisDataPath, ''), CAST(h.created_at AS TEXT) \
+             FROM djmdSongHistory AS h JOIN djmdContent AS c ON h.ContentID = c.ID \
+             LEFT JOIN djmdArtist AS a ON c.ArtistID = a.ID \
+             ORDER BY h.created_at DESC LIMIT ?1",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = st
+        .query_map([n as i64], |r| {
+            let anlz: String = r.get(5)?;
+            let added: String = r.get(6)?;
+            Ok(Played {
+                content_id: r.get::<_, String>(0)?,
+                title: r.get(1)?,
+                artist: r.get(2)?,
+                bpm: r.get::<_, i64>(3)? as f32 / 100.0,
+                length_s: r.get::<_, i64>(4)?.max(0) as u32,
+                added_unix: parse_time(&added),
+                added,
+                anlz: (!anlz.is_empty()).then(|| share.join(anlz.trim_start_matches(['/', '\\']))),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+/// The beat grid (.DAT) and phrases (.EXT) of a track.
+fn load_analysis(dat: &Path) -> Result<Analysis, String> {
+    let mut a = anlz::parse(&std::fs::read(dat).map_err(|e| format!("{}: {e}", dat.display()))?)?;
+    if let Ok(ext) = std::fs::read(dat.with_extension("EXT")) {
+        a.merge(anlz::parse(&ext)?);
+    }
+    Ok(a)
+}
+
+/// "2026-12-14 07:41:03.123 +00:00" (rekordbox's own format) as seconds since 1970.
+fn parse_time(s: &str) -> Option<f64> {
+    let s = s.trim();
+    let (date, rest) = s.split_once([' ', 'T'])?;
+    let mut d = date.split('-').map(|x| x.parse::<i64>().ok());
+    let (y, mo, da) = (d.next()??, d.next()??, d.next()??);
+    let (time, tz) = match rest.find(['+', '-']) {
+        Some(i) => (rest[..i].trim(), Some(rest[i..].trim())),
+        None => (rest.trim(), None),
+    };
+    let mut t = time.split(':');
+    let (h, mi) = (t.next()?.parse::<i64>().ok()?, t.next()?.parse::<i64>().ok()?);
+    let sec = t.next().map_or(Some(0.0), |x| x.parse::<f64>().ok())?;
+    let off = match tz {
+        Some(z) => {
+            let sign = if z.starts_with('-') { -1 } else { 1 };
+            let z = &z[1..];
+            let (zh, zm) = z.split_once(':').unwrap_or((z, "0"));
+            sign * (zh.parse::<i64>().ok()? * 3600 + zm.parse::<i64>().ok()? * 60)
+        }
+        None => 0,
+    };
+    // Days since 1970 (Howard Hinnant's algorithm).
+    let y2 = if mo <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let doy = (153 * (mo + if mo > 2 { -3 } else { 9 }) + 2) / 5 + da - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    Some((days * 86400 + h * 3600 + mi * 60 - off) as f64 + sec)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_library_key_unscrambles() {
+        let k = db_key().unwrap();
+        assert_eq!(k.len(), 64);
+        assert!(k.starts_with("402fd"), "doesn't look like rekordbox's key");
+        assert!(k.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn base85_matches_python() {
+        // base64.b85encode(b"hello world") == b"Xk~0{Zy<MXa%^M"
+        assert_eq!(b85decode(b"Xk~0{Zy<MXa%^M").unwrap(), b"hello world");
+        assert_eq!(b85decode(b"").unwrap(), b"");
+    }
+
+    #[test]
+    fn finds_the_library_path_in_options() {
+        let t = r#"{"options": [["db-path", "/Users/a/Library/Pioneer/rekordbox/master.db"], ["dp", "x"]]}"#;
+        assert_eq!(db_path_from_options(t), Some(PathBuf::from("/Users/a/Library/Pioneer/rekordbox/master.db")));
+        let t = r#"{"options": [["dp", "x"], ["db-path", "C:\\rb\\master.db"]]}"#;
+        assert_eq!(db_path_from_options(t), Some(PathBuf::from("C:\\rb\\master.db")));
+        assert_eq!(db_path_from_options("{}"), None);
+        assert_eq!(db_path_from_options("nonsense"), None);
+    }
+
+    #[test]
+    fn reads_rekordboxs_time_stamps() {
+        assert_eq!(parse_time("1970-01-01 00:00:00.000 +00:00"), Some(0.0));
+        assert_eq!(parse_time("2026-12-14 07:41:03.500 +00:00"), Some(1797234063.5));
+        // The same moment written in Sydney time.
+        assert_eq!(parse_time("2026-12-14 18:41:03.500 +11:00"), Some(1797234063.5));
+        assert_eq!(parse_time("2026-12-14 07:41:03"), Some(1797234063.0));
+        assert_eq!(parse_time("yesterday"), None);
+    }
+
+    /// A library written with the key, read back the way Kickline reads rekordbox's.
+    #[test]
+    fn reads_the_newest_history_from_an_encrypted_library() {
+        let dir = std::env::temp_dir().join(format!("kickline-rb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("share/PIONEER/USBANLZ/abc")).unwrap();
+        let db = dir.join("master.db");
+        {
+            let c = rusqlite::Connection::open(&db).unwrap();
+            c.execute_batch(&format!(
+                "PRAGMA key = '{}';
+                 CREATE TABLE djmdContent (ID TEXT, Title TEXT, ArtistID TEXT, BPM INTEGER, Length INTEGER, AnalysisDataPath TEXT);
+                 CREATE TABLE djmdArtist (ID TEXT, Name TEXT);
+                 CREATE TABLE djmdSongHistory (ID TEXT, ContentID TEXT, created_at DATETIME);
+                 INSERT INTO djmdArtist VALUES ('a1', 'Sub Focus');
+                 INSERT INTO djmdContent VALUES ('c1', 'Older', 'a1', 17400, 300, '');
+                 INSERT INTO djmdContent VALUES ('c2', 'Newer', 'a1', 17450, 280, '/PIONEER/USBANLZ/abc/ANLZ0000.DAT');
+                 INSERT INTO djmdSongHistory VALUES ('h1', 'c1', '2026-12-14 07:40:00.000 +00:00');
+                 INSERT INTO djmdSongHistory VALUES ('h2', 'c2', '2026-12-14 07:44:10.000 +00:00');",
+                db_key().unwrap()
+            ))
+            .unwrap();
+        }
+        let r = read_history(&db, 5).unwrap();
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].label(), "Sub Focus – Newer");
+        assert_eq!(r[0].bpm, 174.5);
+        assert_eq!(r[0].anlz.as_deref(), Some(dir.join("share/PIONEER/USBANLZ/abc/ANLZ0000.DAT").as_path()));
+        assert!(r[0].added_unix.is_some());
+        assert_eq!(r[1].anlz, None);
+        // Without the key it can't be read at all.
+        let plain = rusqlite::Connection::open(&db).unwrap();
+        assert!(plain.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

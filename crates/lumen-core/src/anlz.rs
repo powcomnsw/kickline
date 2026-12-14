@@ -1,0 +1,352 @@
+//! rekordbox's analysis files (ANLZ0000.DAT / .EXT): the beat grid and the
+//! phrases (intro, up, down, chorus, outro...) rekordbox found in a track.
+//!
+//! Layout from Deep Symmetry's crate-digger (`rekordbox_anlz.ksy`) and
+//! pyrekordbox: a "PMAI" header, then tagged sections; every number is
+//! big-endian. The phrase tag (PSSI) can be scrambled with a known XOR
+//! pattern, which is undone here.
+
+use crate::sections::Section;
+
+/// One beat of rekordbox's grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GridBeat {
+    /// 1 to 4: where the beat sits in its bar (1 is the downbeat).
+    pub in_bar: u16,
+    pub bpm: f32,
+    /// When it plays, from the start of the track.
+    pub ms: u32,
+}
+
+/// The overall feel rekordbox gave the track; it decides what the phrase numbers mean.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mood {
+    High,
+    Mid,
+    Low,
+}
+
+/// The kind of a phrase, as rekordbox shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhraseKind {
+    Intro,
+    Up,
+    Down,
+    Chorus,
+    Verse(u8),
+    Bridge,
+    Outro,
+    Unknown(u16),
+}
+
+impl PhraseKind {
+    fn from(mood: Mood, id: u16) -> Self {
+        use PhraseKind::*;
+        match (mood, id) {
+            (_, 1) => Intro,
+            (Mood::High, 2) => Up,
+            (Mood::High, 3) => Down,
+            (Mood::High, 5) => Chorus,
+            (Mood::High, 6) => Outro,
+            (Mood::Mid, 2..=7) => Verse((id - 1) as u8),
+            (Mood::Low, 2..=4) => Verse(1),
+            (Mood::Low, 5..=7) => Verse(2),
+            (Mood::Mid | Mood::Low, 8) => Bridge,
+            (Mood::Mid | Mood::Low, 9) => Chorus,
+            (Mood::Mid | Mood::Low, 10) => Outro,
+            _ => Unknown(id),
+        }
+    }
+
+    pub fn name(self) -> String {
+        match self {
+            PhraseKind::Intro => "Intro".into(),
+            PhraseKind::Up => "Up".into(),
+            PhraseKind::Down => "Down".into(),
+            PhraseKind::Chorus => "Chorus".into(),
+            PhraseKind::Verse(n) => format!("Verse {n}"),
+            PhraseKind::Bridge => "Bridge".into(),
+            PhraseKind::Outro => "Outro".into(),
+            PhraseKind::Unknown(n) => format!("Phrase {n}"),
+        }
+    }
+
+    /// The part of the song Kickline's looks are written for.
+    pub fn section(self) -> Section {
+        match self {
+            PhraseKind::Up => Section::BuildUp,
+            PhraseKind::Chorus => Section::Drop,
+            PhraseKind::Down | PhraseKind::Bridge => Section::Melodic,
+            PhraseKind::Intro | PhraseKind::Outro | PhraseKind::Verse(_) | PhraseKind::Unknown(_) => Section::Groove,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Phrase {
+    /// The beat it starts on (rekordbox counts beats from 1).
+    pub beat: u16,
+    pub kind: PhraseKind,
+    /// A fill (drum roll, riser) starts on this beat, before the next phrase.
+    pub fill_from: Option<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Phrases {
+    pub mood: Mood,
+    /// The beat the last phrase ends on.
+    pub end_beat: u16,
+    pub list: Vec<Phrase>,
+}
+
+/// What one analysis file held.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Analysis {
+    pub grid: Vec<GridBeat>,
+    pub phrases: Option<Phrases>,
+}
+
+impl Analysis {
+    /// Merge what another file of the same track held (.DAT has the grid, .EXT the phrases).
+    pub fn merge(&mut self, other: Analysis) {
+        if self.grid.is_empty() {
+            self.grid = other.grid;
+        }
+        if self.phrases.is_none() {
+            self.phrases = other.phrases;
+        }
+    }
+}
+
+/// The pattern rekordbox scrambles phrase data with ("Kanzen-niRikaishita", each byte plus 0x80).
+const XOR_MASK: [u8; 19] = [0xCB, 0xE1, 0xEE, 0xFA, 0xE5, 0xEE, 0xAD, 0xEE, 0xE9, 0xD2, 0xE9, 0xEB, 0xE1, 0xE9, 0xF3, 0xE8, 0xE9, 0xF4, 0xE1];
+
+fn u16_at(b: &[u8], i: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(b.get(i..i + 2)?.try_into().ok()?))
+}
+
+fn u32_at(b: &[u8], i: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?))
+}
+
+/// Read an analysis file. Anything it doesn't recognise is skipped; a file
+/// that isn't one at all is an error.
+pub fn parse(data: &[u8]) -> Result<Analysis, String> {
+    if data.get(0..4) != Some(b"PMAI") {
+        return Err("not a rekordbox analysis file".into());
+    }
+    let len_header = u32_at(data, 4).ok_or("file too short")? as usize;
+    let len_file = (u32_at(data, 8).ok_or("file too short")? as usize).min(data.len());
+    let mut out = Analysis::default();
+    let mut i = len_header;
+    while i + 12 <= len_file {
+        let tag = &data[i..i + 4];
+        let len_tag = u32_at(data, i + 8).ok_or("bad tag")? as usize;
+        if len_tag < 12 || i + len_tag > len_file {
+            break;
+        }
+        let t = &data[i..i + len_tag];
+        match tag {
+            b"PQTZ" => out.grid = grid(t),
+            b"PSSI" => out.phrases = phrases(t),
+            _ => {}
+        }
+        i += len_tag;
+    }
+    Ok(out)
+}
+
+fn grid(t: &[u8]) -> Vec<GridBeat> {
+    let n = u32_at(t, 20).unwrap_or(0) as usize;
+    (0..n)
+        .map_while(|k| {
+            let at = 24 + k * 8;
+            Some(GridBeat { in_bar: u16_at(t, at)?, bpm: u16_at(t, at + 2)? as f32 / 100.0, ms: u32_at(t, at + 4)? })
+        })
+        .collect()
+}
+
+fn phrases(t: &[u8]) -> Option<Phrases> {
+    let version = u16_at(t, 12)?;
+    let entry = u16_at(t, 14)? as usize;
+    let count = u16_at(t, 16)?;
+    let mut t = t.to_vec();
+    // Scrambled: the mood isn't 1 to 3. Undo the pattern from byte 18 on.
+    if !(1..=3).contains(&u16_at(&t, 18)?) {
+        let start = version as usize % XOR_MASK.len();
+        for (x, b) in t[18..].iter_mut().enumerate() {
+            *b ^= XOR_MASK[(x + start) % XOR_MASK.len()].wrapping_add(count as u8);
+        }
+    }
+    let mood = match u16_at(&t, 18)? {
+        1 => Mood::High,
+        2 => Mood::Mid,
+        3 => Mood::Low,
+        _ => return None,
+    };
+    let end_beat = u16_at(&t, 26)?;
+    let entry = if entry == 0 { 24 } else { entry };
+    let list = (0..count as usize)
+        .map_while(|k| {
+            let e = 32 + k * entry;
+            let fill = *t.get(e + 21)?;
+            Some(Phrase { beat: u16_at(&t, e + 2)?, kind: PhraseKind::from(mood, u16_at(&t, e + 4)?), fill_from: (fill != 0).then(|| u16_at(&t, e + 22)).flatten() })
+        })
+        .collect();
+    Some(Phrases { mood, end_beat, list })
+}
+
+impl Phrases {
+    /// The phrase playing on `beat` (rekordbox's numbering, from 1), and the beat the next one starts.
+    pub fn at(&self, beat: u16) -> Option<(&Phrase, u16)> {
+        let i = self.list.iter().rposition(|p| p.beat <= beat)?;
+        let next = self.list.get(i + 1).map_or(self.end_beat, |p| p.beat);
+        (beat < next).then(|| (&self.list[i], next))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// Write an analysis file the way rekordbox lays it out.
+    pub fn file(grid: &[(u16, u16, u32)], mood: u16, phrases: &[(u16, u16, Option<u16>)], end: u16, masked_version: Option<u16>) -> Vec<u8> {
+        let mut tags = Vec::new();
+        // PQTZ
+        let mut q = b"PQTZ".to_vec();
+        q.extend(24u32.to_be_bytes());
+        q.extend(((24 + grid.len() * 8) as u32).to_be_bytes());
+        q.extend(0u32.to_be_bytes());
+        q.extend(0x80000u32.to_be_bytes());
+        q.extend((grid.len() as u32).to_be_bytes());
+        for &(b, bpm, ms) in grid {
+            q.extend(b.to_be_bytes());
+            q.extend(bpm.to_be_bytes());
+            q.extend(ms.to_be_bytes());
+        }
+        tags.extend(q);
+        // PSSI
+        let mut s = b"PSSI".to_vec();
+        s.extend(32u32.to_be_bytes());
+        s.extend(((32 + phrases.len() * 24) as u32).to_be_bytes());
+        s.extend(masked_version.unwrap_or(0).to_be_bytes());
+        s.extend(24u16.to_be_bytes());
+        s.extend((phrases.len() as u16).to_be_bytes());
+        s.extend(mood.to_be_bytes());
+        s.extend([0; 6]);
+        s.extend(end.to_be_bytes());
+        s.extend([0; 2]);
+        s.extend([7, 0]);
+        for (k, &(beat, kind, fill)) in phrases.iter().enumerate() {
+            let mut e = Vec::new();
+            e.extend((k as u16 + 1).to_be_bytes());
+            e.extend(beat.to_be_bytes());
+            e.extend(kind.to_be_bytes());
+            e.extend([0; 6]);
+            e.extend([0; 6]);
+            e.extend([0, 0, 0, fill.is_some() as u8]);
+            e.extend(fill.unwrap_or(0).to_be_bytes());
+            assert_eq!(e.len(), 24);
+            s.extend(e);
+        }
+        if let Some(v) = masked_version {
+            let start = v as usize % XOR_MASK.len();
+            let n = phrases.len() as u8;
+            for (x, b) in s[18..].iter_mut().enumerate() {
+                *b ^= XOR_MASK[(x + start) % XOR_MASK.len()].wrapping_add(n);
+            }
+        }
+        tags.extend(s);
+        let mut f = b"PMAI".to_vec();
+        f.extend(28u32.to_be_bytes());
+        f.extend(((28 + tags.len()) as u32).to_be_bytes());
+        f.extend([0; 16]);
+        f.extend(tags);
+        f
+    }
+
+    fn sample(masked: Option<u16>) -> Vec<u8> {
+        let grid: Vec<(u16, u16, u32)> = (0..8).map(|k| ((k % 4 + 1) as u16, 17400, 120 + k as u32 * 345)).collect();
+        file(&grid, 1, &[(1, 1, None), (33, 2, Some(57)), (65, 5, None), (129, 3, None), (161, 6, None)], 193, masked)
+    }
+
+    #[test]
+    fn reads_the_beat_grid_and_the_phrases() {
+        let a = parse(&sample(None)).unwrap();
+        assert_eq!(a.grid.len(), 8);
+        assert_eq!(a.grid[0], GridBeat { in_bar: 1, bpm: 174.0, ms: 120 });
+        assert_eq!(a.grid[5].in_bar, 2);
+        let p = a.phrases.unwrap();
+        assert_eq!(p.mood, Mood::High);
+        let kinds: Vec<PhraseKind> = p.list.iter().map(|x| x.kind).collect();
+        assert_eq!(kinds, [PhraseKind::Intro, PhraseKind::Up, PhraseKind::Chorus, PhraseKind::Down, PhraseKind::Outro]);
+        assert_eq!(p.list[1].fill_from, Some(57));
+        assert_eq!(p.end_beat, 193);
+    }
+
+    #[test]
+    fn scrambled_phrases_read_the_same() {
+        for v in [0u16, 1, 5, 40] {
+            assert_eq!(parse(&sample(Some(v))).unwrap(), parse(&sample(None)).unwrap(), "version {v}");
+        }
+    }
+
+    #[test]
+    fn finds_the_phrase_on_a_beat_and_maps_it_to_a_section() {
+        let p = parse(&sample(None)).unwrap().phrases.unwrap();
+        assert_eq!(p.at(1).map(|(x, n)| (x.kind, n)), Some((PhraseKind::Intro, 33)));
+        assert_eq!(p.at(64).map(|(x, _)| x.kind.section()), Some(Section::BuildUp));
+        assert_eq!(p.at(65).map(|(x, _)| x.kind.section()), Some(Section::Drop));
+        assert_eq!(p.at(192).map(|(x, _)| x.kind), Some(PhraseKind::Outro));
+        assert!(p.at(193).is_none() && p.at(0).is_none());
+    }
+
+    #[test]
+    fn rubbish_is_an_error_not_a_crash() {
+        assert!(parse(b"nope").is_err());
+        let mut f = sample(None);
+        f.truncate(60);
+        assert!(parse(&f).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod real_files {
+    use super::*;
+
+    /// Real rekordbox files, when a folder of them is given in KICKLINE_ANLZ_DIR.
+    #[test]
+    fn real_rekordbox_files_read_sensibly() {
+        let Ok(dir) = std::env::var("KICKLINE_ANLZ_DIR") else { return };
+        let mut seen = 0;
+        for entry in walk(std::path::Path::new(&dir)) {
+            let name = entry.file_name().unwrap().to_string_lossy().to_string();
+            if !(name.ends_with(".DAT") || name.ends_with(".EXT")) || !name.starts_with("ANLZ") {
+                continue;
+            }
+            let a = parse(&std::fs::read(&entry).unwrap()).unwrap();
+            eprintln!("{}: {} beats{}", entry.display(), a.grid.len(), a.phrases.as_ref().map_or(String::new(), |p| format!(", {:?} mood, {} phrases {:?}, end {}", p.mood, p.list.len(), p.list.iter().map(|x| (x.beat, x.kind.name())).collect::<Vec<_>>(), p.end_beat)));
+            if !a.grid.is_empty() {
+                assert!(a.grid.windows(2).all(|w| w[1].ms > w[0].ms), "times go up");
+                assert!(a.grid.iter().all(|b| (1..=4).contains(&b.in_bar) && (40.0..300.0).contains(&b.bpm)), "{:?}", &a.grid[..4.min(a.grid.len())]);
+                assert!(a.grid.windows(2).all(|w| w[1].in_bar == w[0].in_bar % 4 + 1), "beats count 1 to 4");
+            }
+            if let Some(p) = &a.phrases {
+                assert!(!p.list.is_empty() && p.list.windows(2).all(|w| w[1].beat > w[0].beat));
+                assert!(p.list.iter().all(|x| !matches!(x.kind, PhraseKind::Unknown(_))));
+                assert!(p.end_beat >= p.list.last().unwrap().beat);
+            }
+            seen += 1;
+        }
+        assert!(seen > 0);
+    }
+
+    fn walk(d: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() { out.extend(walk(&p)) } else { out.push(p) }
+        }
+        out
+    }
+}

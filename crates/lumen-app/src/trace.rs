@@ -53,6 +53,9 @@ pub struct Sample {
     pub ports: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The newest track in rekordbox's history.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub track: String,
 }
 
 /// The rolling record.

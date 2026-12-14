@@ -16,6 +16,7 @@ mod log;
 mod paths;
 mod perform;
 mod project;
+mod rekordbox;
 mod stage;
 mod theme;
 mod trace;
@@ -120,6 +121,8 @@ pub struct LumenApp {
     pub page: Page,
     /// Panel widths the user dragged.
     pub layout: layout::Layout,
+    /// What rekordbox is playing, read from its library.
+    pub rekordbox: Arc<Mutex<rekordbox::Status>>,
     pub play: clips::State,
     pub stage: stage::State,
     pub backdrop: backdrop::State,
@@ -192,6 +195,7 @@ impl LumenApp {
             guide: guide::Guide::starting(first_run),
             mode: Mode::Play,
             layout: layout::Layout::load(),
+            rekordbox: rekordbox::start(),
             page: Page::Output,
             play: Default::default(),
             stage: Default::default(),
@@ -392,6 +396,13 @@ impl View<'_> {
         }
         if let Some(note) = self.e.clock_out.note.clone() {
             ui.colored_label(t.warn, note);
+        }
+        if let Ok(rb) = self.s.rekordbox.lock() {
+            if let Some(p) = rb.now() {
+                let phrases = rb.analysis.as_ref().and_then(|(_, a)| a.phrases.as_ref()).map_or(0, |p| p.list.len());
+                ui.label(egui::RichText::new(format!("rekordbox: {}", p.label())).size(t.text_size - 1.0))
+                    .on_hover_text(if phrases > 0 { format!("{phrases} phrases from rekordbox's analysis") } else { "No phrase analysis for this track yet".to_string() });
+            }
         }
         ui.add_space(4.0);
         stage::section_card(self, ui, false);
@@ -677,6 +688,12 @@ impl eframe::App for LumenApp {
             }
         }
 
+        if let Ok(rb) = v.s.rekordbox.lock() {
+            let now = rb.now().map(|p| p.label()).unwrap_or_default();
+            if v.e.rekordbox_track != now {
+                v.e.rekordbox_track = now;
+            }
+        }
         backdrop::sync(&mut v, &ctx);
         control::tick(&mut v);
         v.route_windows();

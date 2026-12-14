@@ -1,6 +1,7 @@
 //! Kickline core: frame buffers, generators, effects, blending and the
 //! composition (layers x clips) that is rendered every tick.
 
+pub mod anlz;
 pub mod audio;
 pub mod blend;
 pub mod clock;

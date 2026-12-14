@@ -146,6 +146,8 @@ pub struct Engine {
     pub clock_out: lumen_core::ClockOut,
     /// Once a second: the clock, the music, Auto and the output (for the report).
     pub trace: crate::trace::Trace,
+    /// The track rekordbox's history says is newest (set by the screen).
+    pub rekordbox_track: String,
     /// How far back the newest kick or snare was timed when the beat tracker took it (ms).
     hit_timed_back_ms: f32,
     /// The tempo the user typed or tapped (the one the demo beat plays at).
@@ -177,6 +179,7 @@ impl Engine {
             routes: Vec::new(),
             trace: crate::trace::Trace::default(),
             hit_timed_back_ms: 0.0,
+            rekordbox_track: String::new(),
             output_enabled: false,
             status: "DMX output off".into(),
             audio: AudioSource::Off,
@@ -511,6 +514,7 @@ impl Engine {
             last_error: last_error.filter(|_| errors > 0),
             ports,
             note: c.note.clone(),
+            track: self.rekordbox_track.clone(),
         });
     }
 

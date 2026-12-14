@@ -786,6 +786,7 @@ fn perf_checks(app: &View) -> Vec<Check> {
         )),
     }
     v.extend(clock_checks(app));
+    v.push(rekordbox_check(app));
     match lumen_audio::mac_tap::supported() {
         Ok(()) => {
             let rb = lumen_audio::mac_tap::find_rekordbox(&app.audio_apps);
@@ -940,6 +941,52 @@ fn clock_checks(app: &View) -> Vec<Check> {
         ));
     }
     v
+}
+
+/// Kickline reading rekordbox's library: what's playing and its phrases.
+fn rekordbox_check(app: &View) -> Check {
+    use crate::rekordbox::State;
+    let Ok(rb) = app.rekordbox.lock() else { return check("Sync", "rekordbox library", Status::Info, "busy") };
+    match &rb.state {
+        State::Starting => check("Sync", "rekordbox library", Status::Info, "looking for it"),
+        State::NotFound => check("Sync", "rekordbox library", Status::Info, "no rekordbox library on this computer"),
+        State::Error(e) => check("Sync", "rekordbox library", Status::Warn, e.clone())
+            .hint("Kickline only reads rekordbox's library, never changes it. If rekordbox was just updated, send this report."),
+        State::Reading => {
+            let Some(p) = rb.now() else {
+                return check("Sync", "rekordbox library", Status::Pass, "reading it; nothing in the history yet");
+            };
+            let mut d = format!("now playing {} ({:.1} BPM)", p.label(), p.bpm);
+            let mut st = Status::Pass;
+            let mut hint = None;
+            match (&rb.analysis, &rb.analysis_error) {
+                (Some((_, a)), _) => {
+                    d += &format!("; beat grid {} beats", a.grid.len());
+                    match &a.phrases {
+                        Some(ph) => d += &format!(", {} phrases ({:?} mood)", ph.list.len(), ph.mood),
+                        None => {
+                            st = Status::Warn;
+                            d += ", no phrases";
+                            hint = Some("Turn on phrase analysis in rekordbox (Preferences → Analysis → Phrase) and analyse your tracks again.");
+                        }
+                    }
+                }
+                (None, Some(e)) => {
+                    st = Status::Warn;
+                    d += &format!("; analysis: {e}");
+                }
+                _ => {}
+            }
+            if let Some(c) = rb.changes.last().and_then(|c| c.after_s) {
+                d += &format!("; last track change seen {c:.0} s after rekordbox logged it");
+            }
+            let c = check("Sync", "rekordbox library", st, d);
+            match hint {
+                Some(h) => c.hint(h),
+                None => c,
+            }
+        }
+    }
 }
 
 /// What Auto is doing, and whether it is why the stage is dark.
@@ -1254,6 +1301,8 @@ struct Report<'a> {
     settings: serde_json::Value,
     /// Once a second for the last 15 minutes: clock, music, Auto and output.
     sync_trace: Vec<crate::trace::Sample>,
+    /// What rekordbox's history and analysis said.
+    rekordbox: serde_json::Value,
     /// What Auto played, most recent last.
     set_log: Vec<serde_json::Value>,
     log: Vec<log::Entry>,
@@ -1298,6 +1347,32 @@ pub fn summary_text(app: &View) -> String {
         ));
     }
     s
+}
+
+fn rekordbox_report(app: &View) -> serde_json::Value {
+    let Ok(rb) = app.rekordbox.lock() else { return serde_json::Value::Null };
+    let analysis = rb.analysis.as_ref().map(|(id, a)| {
+        serde_json::json!({
+            "content_id": id,
+            "grid_beats": a.grid.len(),
+            "grid_first": a.grid.first().map(|b| serde_json::json!({ "in_bar": b.in_bar, "bpm": b.bpm, "ms": b.ms })),
+            "phrases": a.phrases.as_ref().map(|p| serde_json::json!({
+                "mood": format!("{:?}", p.mood),
+                "end_beat": p.end_beat,
+                "list": p.list.iter().map(|x| serde_json::json!({ "beat": x.beat, "kind": x.kind.name(), "fill_from": x.fill_from })).collect::<Vec<_>>(),
+            })),
+        })
+    });
+    serde_json::json!({
+        "state": format!("{:?}", rb.state),
+        "db": rb.db.as_ref().map(|p| p.display().to_string()),
+        "polls": rb.polls,
+        "recent": rb.recent,
+        "changes": rb.changes,
+        "analysis": analysis,
+        "analysis_error": rb.analysis_error,
+        "now_unix": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()),
+    })
 }
 
 /// The settings that change how timing and output behave (they aren't in the show file).
@@ -1358,7 +1433,7 @@ pub fn export(app: &mut View) -> Result<PathBuf, String> {
         None
     };
     let report = Report {
-        lumen_report: 2,
+        lumen_report: 3,
         created: iso,
         app_version: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
@@ -1382,6 +1457,7 @@ pub fn export(app: &mut View) -> Result<PathBuf, String> {
             .collect(),
         settings: report_settings(app),
         sync_trace: app.e.trace.samples(),
+        rekordbox: rekordbox_report(app),
         set_log: app
             .e
             .set_log
