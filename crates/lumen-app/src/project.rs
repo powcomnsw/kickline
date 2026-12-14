@@ -66,6 +66,9 @@ pub struct Session {
     pub recent_card_until: Option<Instant>,
     /// True when no project existed at launch (first run): show the guide.
     pub first_run: bool,
+    /// Counts undo, redo, open and save, so autosave work taken earlier in a
+    /// frame is dropped if one of them happened before it was finished.
+    epoch: u64,
 }
 
 impl Session {
@@ -82,6 +85,7 @@ impl Session {
             last_backup: None,
             recent_card_until: (!first_run).then(|| Instant::now() + Duration::from_secs(12)),
             first_run,
+            epoch: 0,
         }
     }
 
@@ -109,6 +113,7 @@ impl Session {
         self.redo.clear();
         self.committed = Some((now.clone(), key(now)));
         self.dirty_since = None;
+        self.epoch += 1;
     }
 
     /// Record a change if the show differs from the last snapshot.
@@ -153,8 +158,23 @@ fn apply(v: &mut View, p: Project) {
     }
 }
 
-/// Every frame: keyboard shortcuts, change tracking, autosave.
-pub fn tick(v: &mut View, ctx: &egui::Context) {
+/// What the change check and autosave still have to do once the screen has
+/// let go of the engine: comparing the show with the last one (which turns
+/// the whole show into JSON) and writing the file. Doing that while holding
+/// the engine held up the light engine's next frame.
+#[must_use]
+#[derive(Default)]
+pub struct Deferred {
+    show: Option<Project>,
+    epoch: u64,
+    commit: bool,
+    save: bool,
+}
+
+/// Every frame: keyboard shortcuts, change tracking, autosave. Only the copy
+/// of the show is taken here; call `finish` with the result after letting go
+/// of the engine.
+pub fn tick(v: &mut View, ctx: &egui::Context) -> Deferred {
     let typing = ctx.egui_wants_keyboard_input();
     if !typing {
         use egui::{Key, KeyboardShortcut, Modifiers};
@@ -173,14 +193,37 @@ pub fn tick(v: &mut View, ctx: &egui::Context) {
         }
     }
     let busy = ctx.input(|i| i.pointer.any_down()) || typing;
-    let due = v.s.session.last_check.is_none_or(|t| t.elapsed() >= CHECK_EVERY);
-    if !busy && due {
+    let commit = !busy && v.s.session.last_check.is_none_or(|t| t.elapsed() >= CHECK_EVERY);
+    let save = !busy && v.s.session.dirty_since.is_some_and(|t| t.elapsed() >= AUTOSAVE_AFTER);
+    if commit {
         v.s.session.last_check = Some(Instant::now());
-        let now = snapshot(v);
-        v.s.session.commit(now);
     }
-    if v.s.session.dirty_since.is_some_and(|t| t.elapsed() >= AUTOSAVE_AFTER) && !busy {
-        save_now(v);
+    if commit || save {
+        Deferred { show: Some(snapshot(v)), epoch: v.s.session.epoch, commit, save }
+    } else {
+        Deferred::default()
+    }
+}
+
+/// The rest of `tick`, with no engine lock held.
+pub fn finish(session: &mut Session, d: Deferred) {
+    let Some(show) = d.show else { return };
+    // An undo, redo, open or save since the copy was taken: it's out of date,
+    // and the next check takes a fresh one.
+    if d.epoch != session.epoch {
+        return;
+    }
+    match (d.commit, d.save) {
+        (true, true) => {
+            let copy = show.clone();
+            session.commit(show);
+            save_project(session, &copy);
+        }
+        (true, false) => {
+            session.commit(show);
+        }
+        (false, true) => save_project(session, &show),
+        (false, false) => {}
     }
 }
 
@@ -189,6 +232,7 @@ pub fn undo_step(v: &mut View) {
     let now = snapshot(v);
     v.s.session.commit(now);
     let Some(prev) = v.s.session.undo.pop() else { return };
+    v.s.session.epoch += 1;
     if let Some((cur, _)) = v.s.session.committed.take() {
         v.s.session.redo.push(cur);
     }
@@ -200,6 +244,7 @@ pub fn undo_step(v: &mut View) {
 
 pub fn redo_step(v: &mut View) {
     let Some(next) = v.s.session.redo.pop() else { return };
+    v.s.session.epoch += 1;
     if let Some((cur, _)) = v.s.session.committed.take() {
         v.s.session.undo.push(cur);
     }
@@ -247,27 +292,33 @@ pub fn backup(path: &Path) -> std::io::Result<PathBuf> {
 /// Save to the current file now.
 pub fn save_now(v: &mut View) {
     let p = snapshot(v);
-    let path = v.s.session.path.clone();
+    save_project(&mut v.s.session, &p);
+}
+
+/// Write `p` to the session's file (keeping a backup now and then).
+fn save_project(session: &mut Session, p: &Project) {
+    session.epoch += 1;
+    let path = session.path.clone();
     // Before overwriting, keep the previous version now and then.
-    if path.exists() && v.s.session.last_backup.is_none_or(|t| t.elapsed() >= BACKUP_EVERY) {
+    if path.exists() && session.last_backup.is_none_or(|t| t.elapsed() >= BACKUP_EVERY) {
         if backup(&path).is_ok() {
-            v.s.session.last_backup = Some(Instant::now());
+            session.last_backup = Some(Instant::now());
         }
     }
-    match write(&path, &p) {
+    match write(&path, p) {
         Ok(()) => {
-            v.s.session.dirty_since = None;
-            v.s.session.last_saved = Some(Instant::now());
-            v.s.session.save_error = None;
+            session.dirty_since = None;
+            session.last_saved = Some(Instant::now());
+            session.save_error = None;
             paths::set_last_project(&path);
         }
         Err(e) => {
-            if v.s.session.save_error.as_deref() != Some(e.as_str()) {
+            if session.save_error.as_deref() != Some(e.as_str()) {
                 log::error("project", format!("save to {} failed: {e}", path.display()));
             }
-            v.s.session.save_error = Some(e);
+            session.save_error = Some(e);
             // Try again later rather than every frame.
-            v.s.session.dirty_since = Some(Instant::now());
+            session.dirty_since = Some(Instant::now());
         }
     }
 }
@@ -448,6 +499,29 @@ mod tests {
         q.composition.layers[0].name = "Z".into();
         s.commit(q);
         assert!(!s.can_redo());
+    }
+
+    #[test]
+    fn autosave_finishes_after_the_engine_is_free_but_not_with_a_stale_copy() {
+        // (No real save here: a save also records the last show in the
+        // user's own data folder.)
+        let path = std::env::temp_dir().join(format!("kickline-defer-{}", std::process::id())).join("show.json");
+        let mut s = Session::new(path.clone(), false);
+        let mut p = demo();
+        s.commit(p.clone());
+        p.composition.layers[0].name = "Edited".into();
+        // A change check, finished later with no engine at hand.
+        let d = Deferred { show: Some(p.clone()), epoch: s.epoch, commit: true, save: false };
+        finish(&mut s, d);
+        assert!(s.can_undo() && s.dirty(), "the change was recorded");
+        // A copy taken before an undo, redo, open or save is dropped, save and all.
+        let mut q = p.clone();
+        q.composition.layers[0].name = "Stale".into();
+        s.epoch += 1;
+        let d = Deferred { show: Some(q), epoch: s.epoch - 1, commit: true, save: true };
+        finish(&mut s, d);
+        assert_eq!(s.committed.as_ref().unwrap().0.composition.layers[0].name, "Edited");
+        assert!(!path.exists(), "nothing was written");
     }
 
     #[test]

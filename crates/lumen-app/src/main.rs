@@ -654,7 +654,7 @@ impl eframe::App for LumenApp {
         if v.e.comp.director.show_mode {
             v.restore_tick = v.restore_tick.wrapping_add(1);
         }
-        project::tick(&mut v, &ctx);
+        let deferred = project::tick(&mut v, &ctx);
         if let Some(at) = v.export_after {
             let up = log::uptime();
             if up > at - 3.0 && !v.export_probe_started && !v.diag.running() {
@@ -732,6 +732,8 @@ impl eframe::App for LumenApp {
         recent_card(&mut v, &ctx);
         v.route_windows();
         drop(guard);
+        // Comparing and saving the show happens with the engine free.
+        project::finish(&mut self.session, deferred);
         // The preview only needs ~30 fps; DMX timing is the engine thread's job.
         ctx.request_repaint_after(Duration::from_millis(30));
     }
