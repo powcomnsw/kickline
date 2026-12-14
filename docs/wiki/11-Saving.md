@@ -1,0 +1,69 @@
+[← Groups and song sections](10-Groups-and-sections.md) · **11. Saving, backups and undo** · [Next: Troubleshooting →](12-Troubleshooting.md)
+
+# 11. Saving, backups and undo
+
+**You never need to press save.** Kickline saves your show two seconds after any
+change, and again when you quit.
+
+## Is it saved?
+
+Look at the show name at the top right:
+
+| You see | Meaning |
+|---|---|
+| **✓** | Everything is saved |
+| **•** | Saving now |
+| **⚠** | Saving failed. Click it to see why |
+
+## The show menu
+
+Click the **show name** (top right):
+
+![The show menu](images/show-menu.png)
+
+| Option | What it does |
+|---|---|
+| **New show** | A fresh show with the demo clips and no lights, then the setup guide |
+| **Open…** | Open another show file |
+| **Open recent** | Shows you've had open lately |
+| **Save as…** | Save a copy under a new name (one per venue, say) and keep working in the copy |
+| **Save now** | Save straight away (**⌘S**) |
+| **Setup guide…** | Run the setup guide again |
+| **Show backups** | Open the backups folder |
+
+The line at the bottom shows where the show file is.
+
+## Next week
+
+Just open Kickline. It reopens the show you had last, and shows your **recent
+shows** for a few seconds so you can switch with one click.
+
+## Undo and redo
+
+- **Undo:** **⌘Z**, or the **↶** button
+- **Redo:** **⌘⇧Z**, or the **↷** button
+
+Moving a fixture or deleting a clip can be undone. Launching clips during a set
+never fills the undo list.
+
+## Backups
+
+Every few minutes Kickline keeps a copy of the previous version: **the last 10
+per show**, in `Documents/Kickline/Backups`. Click **Show backups** in the show
+menu to open the folder, then open a backup with **Open…**.
+
+A show that can't be read is never overwritten. It's renamed
+*"… (couldn't open).json"* and kept.
+
+## Where shows live
+
+Your shows are `.json` files in **Documents › Kickline**. Easy to back up, copy to
+another Mac, or send with a problem report. A show saved by an older version
+opens in a newer one.
+
+**What's in a show file:** every layer and clip, palettes, controllers, every
+light and where it sits, fixture types, groups, looks, audio routing and
+controller (MIDI/OSC) settings.
+
+---
+[← Groups and song sections](10-Groups-and-sections.md) · [Next: Troubleshooting →](12-Troubleshooting.md)

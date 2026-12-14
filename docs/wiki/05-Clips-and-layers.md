@@ -1,0 +1,84 @@
+[← Find your way around](04-Find-your-way-around.md) · **5. Clips, layers and effects** · [Next: Colours →](06-Colours.md)
+
+# 5. Clips, layers and effects
+
+The middle of the Play screen is a grid. **Each row is a layer. Each box is a
+clip** (one effect). Layers mix on top of each other, like layers in a photo app:
+a colour wash on the bottom layer, a chase on top of it, a white flash on the
+kick on top of that.
+
+![Layers and clips](images/play.png)
+
+## Play clips
+
+| To… | Do this |
+|---|---|
+| Play a clip | **Click** it. The playing clip has a coloured outline |
+| Play a whole column on every layer | Click **▶ 1**, **▶ 2**… above the column |
+| Change a clip | **Right-click** it |
+| Add a clip to an empty slot | Click **+** |
+| Mute a layer | Click **M** next to its name |
+| Fade a layer | Drag the slider under its name |
+| Add a layer | **+ Layer** under the grid |
+
+Launching clips during a set never fills up the undo list, so **⌘Z** is always
+there for real mistakes.
+
+## Add an effect
+
+Click **+** in an empty slot. The effect browser opens on the right with live
+previews, sorted by kind:
+
+![The effect browser](images/effect-browser.png)
+
+- **Movement** – shapes that travel across the lights (left ↔ right, sweeps, radar)
+- **On the beat** – flashes, bursts and pulses on the drums
+- **Along strips** – effects that run along each LED strip on its own (meteor, fill, sparkle)
+- **Washes** – colour that fills everything (palette wash, plasma, rainbow)
+
+Pick a **Colour** at the top (a palette colour or a fixed one), click an effect
+to try it, then **Use this effect**.
+
+## Change a clip
+
+**Right-click** a clip to open its settings:
+
+![Clip settings](images/clip-settings.png)
+
+- **Change…** – swap it for a different effect.
+- **Colour** – a palette colour (it follows the palette when you change it) or a fixed colour that ignores the palette.
+- **Settings** – depends on the effect: speed, tail length, bounce, **Reverse**, **From the middle**, a ripple across strips…
+- **Playback** – **Speed** (¼× to 4×), **Loop** or **One-shot** (plays once, then goes dark until triggered again), **fade in** and **fade out** in beats.
+- **Clear slot** – empties it.
+
+## Layer settings
+
+Click **⋯** next to a layer's name:
+
+![Layer settings](images/layer-settings.png)
+
+| Setting | What it does |
+|---|---|
+| **Opacity** | How strong the layer is |
+| **Mix** | How it blends with the layers under it (Add, and others) |
+| **Lights** | Which group it lights. *All fixtures*, or a group like "Centre matrix". Make groups in Set up › Stage |
+| **Deck** | **A**, **B** or **Both**: which side of the A ↔ B crossfader it's on |
+| **Reacts to** | Make the layer's opacity follow part of the music, for example the bass |
+| **Next clip on** | Step to the next clip on every **Kick**, **Snare**, **Hi-hat**, **Beat** or **Bar** |
+| **In each part of the song** | Which clip plays in Groove, Melodic, Build-up, Pause and Drop (used when Auto looks is on) |
+| **Effects** | **+ Add effect** to change the whole layer: brightness, hue shift, invert, pulse, or brightness/hue that moves with the music |
+| **Stop layer / Remove layer** | Stop it, or delete it |
+
+## Make layers react to the drums
+
+This is where Kickline shines. Some ideas:
+
+- **A white flash on every kick**: add an **Audio flash** clip on its own layer, set to the kick.
+- **The next chase on every snare**: on a layer of chases, set **Next clip on → Snare**.
+- **A layer that only shows when the hats are busy**: set **Reacts to** to the high mids.
+- **Colour that breathes with the bass**: add the **Audio brightness** effect to a wash layer.
+
+The demo show has one of each to copy.
+
+---
+[← Find your way around](04-Find-your-way-around.md) · [Next: Colours →](06-Colours.md)
