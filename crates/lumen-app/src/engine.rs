@@ -144,6 +144,10 @@ pub struct Engine {
     clock: lumen_core::Clock,
     /// What the clock decided on the last tick.
     pub clock_out: lumen_core::ClockOut,
+    /// Once a second: the clock, the music, Auto and the output (for the report).
+    pub trace: crate::trace::Trace,
+    /// How far back the newest kick or snare was timed when the beat tracker took it (ms).
+    hit_timed_back_ms: f32,
     /// The tempo the user typed or tapped (the one the demo beat plays at).
     manual_bpm: f64,
     /// The tempo the clock last wrote, to tell a user edit from our own.
@@ -171,6 +175,8 @@ impl Engine {
             sender: None,
             sender_stats: None,
             routes: Vec::new(),
+            trace: crate::trace::Trace::default(),
+            hit_timed_back_ms: 0.0,
             output_enabled: false,
             status: "DMX output off".into(),
             audio: AudioSource::Off,
@@ -344,7 +350,11 @@ impl Engine {
             // Time each hit by when it played, not when this tick noticed it:
             // a hit can be a whole frame old by now, which used to make the
             // beat grid sit late by up to a frame and wander with the frame rate.
-            let played_at = self.time_s - self.hit_age_s();
+            let back = self.hit_age_s();
+            let played_at = self.time_s - back;
+            if k > self.seen_hits[0] || s > self.seen_hits[1] {
+                self.hit_timed_back_ms = (back * 1000.0) as f32;
+            }
             if k > self.seen_hits[0] {
                 self.tracker.onset(played_at, strength, false);
             }
@@ -425,6 +435,9 @@ impl Engine {
         let sent_at = Instant::now();
         self.metrics.output_tick(dt as f32 * 1000.0);
         self.last_send = sent_at;
+        if self.trace.due(self.time_s) {
+            self.record_trace(&r, link_clock.as_ref());
+        }
 
         // Hit -> DMX latency: from the analyser detecting a hit to the packet leaving.
         let last_hit = match &self.audio {
@@ -441,6 +454,60 @@ impl Engine {
                 );
             }
         }
+    }
+
+    /// One second of the record kept for the diagnostics report.
+    fn record_trace(&mut self, r: &lumen_audio::BeatReading, link: Option<&lumen_core::LinkClock>) {
+        use crate::trace::{link_offset, Sample};
+        let (packets, errors, last_error) = match &self.sender_stats {
+            Some(s) => (s.packets, s.errors, s.last_error.clone()),
+            None => (0, 0, None),
+        };
+        let ([kicks, snares], packets, errors) = self.trace.deltas([self.bands.hits[0], self.bands.hits[1]], packets, errors);
+        let link = link.filter(|l| l.peers > 0);
+        let d = &self.comp.director;
+        let mine_playing = self.comp.layers.iter().any(|l| !l.bypass && l.active.is_some() && l.opacity > 0.0);
+        let ports = self
+            .output
+            .lumiverses
+            .iter()
+            .enumerate()
+            .map(|(i, l)| match (self.routes.get(i), &l.interface) {
+                (Some(lumen_output::RouteState::Up(n)), _) => n.name.clone(),
+                (Some(lumen_output::RouteState::Waiting(n)), _) => format!("{n} not connected"),
+                (_, Some(n)) if !self.output_enabled => format!("{n} (output off)"),
+                _ => "auto".to_string(),
+            })
+            .collect();
+        let c = &self.clock_out;
+        self.trace.push(Sample {
+            t: self.time_s,
+            clock: c.source.name(),
+            link_beat: c.link_phase,
+            steady: c.steady,
+            tempo: c.tempo,
+            audio_tempo: r.tempo,
+            audio_conf: r.tempo_conf,
+            locked: r.locked,
+            link_peers: link.map_or(0, |l| l.peers),
+            link_tempo: link.map_or(0.0, |l| l.tempo),
+            link_offset_beats: link.and_then(|l| link_offset(r.tempo, r.beat, l.tempo, l.beat)),
+            hit_age_ms: self.hit_timed_back_ms,
+            input_ms: self.metrics.input_latency_ms,
+            level: self.bands.raw[lumen_core::AudioBand::Level.index()],
+            kicks,
+            snares,
+            section: self.comp.sections.current().name(),
+            auto: d.on,
+            look: self.comp.director_rt.look_name.clone(),
+            mine_muted: d.on && d.mix == lumen_core::AutoMix::Alone && mine_playing,
+            output_on: self.output_enabled,
+            packets,
+            errors,
+            last_error: last_error.filter(|_| errors > 0),
+            ports,
+            note: c.note.clone(),
+        });
     }
 
     /// How long ago the newest hit actually played: the time since the

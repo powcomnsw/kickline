@@ -352,4 +352,26 @@ mod tests {
         assert!(e.set_log.windows(2).all(|w| (w[0].section, &w[0].look) != (w[1].section, &w[1].look)), "only changes are kept");
         assert!(e.set_log.iter().all(|l| !l.look.is_empty()));
     }
+
+    #[test]
+    fn the_report_keeps_a_second_by_second_record_of_clock_music_and_auto() {
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        e.start_demo_audio();
+        e.comp.director.on = true;
+        let t0 = Instant::now();
+        // 20 s of the demo beat.
+        for _ in 0..(44 * 20) {
+            e.step(1.0 / 44.0, false, t0);
+        }
+        let s = e.trace.samples();
+        assert!((19..=21).contains(&s.len()), "one sample a second: {}", s.len());
+        assert!(s.windows(2).all(|w| w[1].t > w[0].t));
+        let late = &s[s.len() - 5..];
+        assert!(late.iter().map(|x| x.kicks).sum::<u64>() > 0, "kicks were counted");
+        assert!(late.iter().all(|x| x.auto && x.audio_tempo > 0.0 && x.clock == "AUDIO"), "{:?}", late.last());
+        assert!(late.iter().any(|x| !x.look.is_empty()), "Auto's look was recorded");
+        assert!(late.iter().all(|x| x.hit_age_ms < 50.0), "hits are timed back by their sound's age, not the time since: {:?}", late.last());
+        assert!(late.iter().all(|x| !x.output_on && x.packets == 0));
+    }
 }

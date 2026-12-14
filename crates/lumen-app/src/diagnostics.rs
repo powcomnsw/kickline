@@ -785,6 +785,7 @@ fn perf_checks(app: &View) -> Vec<Check> {
             format!("{} peer(s), {:.2} BPM, lights fire {:.0} ms early", st.peers, st.tempo, app.e.sync.lookahead_ms),
         )),
     }
+    v.extend(clock_checks(app));
     match lumen_audio::mac_tap::supported() {
         Ok(()) => {
             let rb = lumen_audio::mac_tap::find_rekordbox(&app.audio_apps);
@@ -847,6 +848,28 @@ fn perf_checks(app: &View) -> Vec<Check> {
             }
         }
     }
+    if app.e.output_enabled {
+        let now = app.e.uptime_s();
+        let recent = app.e.trace.errors_in_last(now, 60.0);
+        v.push(if recent == 0 {
+            check("Output", "DMX errors, last minute", Status::Pass, "none")
+        } else {
+            check("Output", "DMX errors, last minute", Status::Fail, format!("{recent} in the last 60 s"))
+                .hint("Happening now, not an old blip. Check the cable, the adapter and the node's power.")
+        });
+        for (i, l) in app.e.output.lumiverses.iter().enumerate().filter(|(_, l)| l.enabled) {
+            let name = format!("\"{}\" port now", l.name);
+            match app.e.routes.get(i) {
+                Some(lumen_output::RouteState::Waiting(p)) => v.push(
+                    check("Output", name, Status::Fail, format!("{p} isn't connected; nothing is reaching the lights"))
+                        .hint("Plug the Ethernet adapter and cable back in. Kickline resumes by itself when the port is back."),
+                ),
+                Some(lumen_output::RouteState::Up(n)) => v.push(check("Output", name, Status::Pass, format!("sending through {} ({})", n.name, n.ip))),
+                _ => v.push(check("Output", name, Status::Info, "the computer picks the port")),
+            }
+        }
+    }
+    v.push(auto_check(app));
     let (w, e) = log::counts();
     v.push(check(
         "Log",
@@ -855,6 +878,101 @@ fn perf_checks(app: &View) -> Vec<Check> {
         format!("{e} error(s), {w} warning(s) this session"),
     ));
     v
+}
+
+/// Where the beat comes from, whether Link's grid is followed, and how hits are timed.
+fn clock_checks(app: &View) -> Vec<Check> {
+    let mut v = Vec::new();
+    let c = &app.e.clock_out;
+    let now = app.e.uptime_s();
+    let link = app.e.link_status.as_ref().filter(|l| l.peers > 0);
+    let mut detail = format!(
+        "beat from {}, {:.2} BPM, {}",
+        c.source.name().to_lowercase(),
+        c.tempo,
+        if c.steady { "steady" } else { "not steady yet" }
+    );
+    if c.link_phase {
+        detail += ", following rekordbox's Link grid";
+    }
+    let mut st = Status::Pass;
+    let mut hint = None;
+    if let Some(l) = link {
+        let (followed, with_link) = app.e.trace.link_share(now, 60.0);
+        if with_link > 0 {
+            detail += &format!("; Link's grid followed {followed} of the last {with_link} s");
+        }
+        let audio = app.e.trace.samples().last().map_or(0.0, |s| s.audio_tempo);
+        if !c.link_phase && audio > 0.0 && !lumen_core::clock::same_tempo(audio, l.tempo, 0.015) {
+            st = Status::Warn;
+            detail += &format!("; Link says {:.2} BPM but the music sounds like {audio:.2}", l.tempo);
+            hint = Some("Kickline only follows Link when its tempo matches what it hears. Check rekordbox's tempo, or that the playing deck is the Link master.");
+        } else if !c.link_phase && c.source == lumen_core::ClockSource::Audio {
+            st = Status::Warn;
+            detail += "; Link's beat is too far from what Kickline hears to follow";
+            hint = Some("Usually a beat grid that's off in rekordbox, or a track that's still being mixed in.");
+        }
+    }
+    if let Some(n) = &c.note {
+        detail += &format!(" ({n})");
+    }
+    let mut row = check("Sync", "Clock", st, detail);
+    if let Some(h) = hint {
+        row = row.hint(h);
+    }
+    v.push(row);
+    if let Some(s) = app.e.trace.samples().last() {
+        v.push(check(
+            "Sync",
+            "Hit timing",
+            Status::Info,
+            format!(
+                "hits timed {:.0} ms back (audio input {:.0} ms); lights fire {:.0} ms early; kick response {}",
+                s.hit_age_ms,
+                s.input_ms,
+                app.e.sync.lookahead_ms,
+                match app.e.audio_settings.kick_response {
+                    lumen_audio::KickResponse::Stable => "stable",
+                    lumen_audio::KickResponse::Balanced => "balanced",
+                    lumen_audio::KickResponse::Fast => "fast",
+                }
+            ),
+        ));
+    }
+    v
+}
+
+/// What Auto is doing, and whether it is why the stage is dark.
+fn auto_check(app: &View) -> Check {
+    let d = &app.e.comp.director;
+    if !d.on {
+        let playing = app.e.comp.layers.iter().filter(|l| !l.bypass && l.active.is_some()).count();
+        let st = if playing == 0 && app.e.output_enabled { Status::Warn } else { Status::Info };
+        let c = check("Auto", "Auto", st, format!("off; {playing} of your layers playing"));
+        return if st == Status::Warn { c.hint("Nothing is playing: start a clip or turn Auto on.") } else { c };
+    }
+    let rt = &app.e.comp.director_rt;
+    let usable = app.e.comp.palettes.list.iter().filter(|p| !d.off_palettes.contains(&p.name)).count();
+    let muted = d.mix == lumen_core::AutoMix::Alone && app.e.comp.layers.iter().any(|l| !l.bypass && l.active.is_some());
+    let mut detail = format!(
+        "on, {}; look {}; palette {}; {usable} palette(s) it may use; energy {:.0}%",
+        d.mix.name(),
+        if rt.look_name.is_empty() { "none yet" } else { &rt.look_name },
+        if rt.palette_name.is_empty() { "none" } else { &rt.palette_name },
+        d.energy * 100.0
+    );
+    if muted {
+        detail += "; your own layers are paused";
+    }
+    if rt.hold {
+        detail += "; held";
+    }
+    if rt.look_name.is_empty() || usable == 0 {
+        check("Auto", "Auto", Status::Warn, detail)
+            .hint("Auto has nothing to show yet (no look, or no palette allowed). Allow a palette under Set up → Auto, or switch to With my layers.")
+    } else {
+        check("Auto", "Auto", Status::Info, detail)
+    }
 }
 
 /// Network checks run on a background thread (discovery waits 2 s).
@@ -890,6 +1008,13 @@ fn network_checks(
             Status::Pass,
             list.join(", "),
         ));
+    }
+    let named: Vec<(String, Ipv4Addr, Ipv4Addr)> = ifaces.iter().map(|(n, ip, m, _)| (n.clone(), *ip, *m)).collect();
+    for (a, b, net) in crate::trace::shared_subnets(&named) {
+        v.push(
+            check("Network", "Shared subnet", Status::Warn, format!("{a} and {b} are both on {net}"))
+                .hint("The computer picks one of them for the lights and it may be Wi-Fi. Give the lights network its own range (for example 192.168.50.x on the node and the adapter)."),
+        );
     }
     let on_subnet = |t: Ipv4Addr| {
         ifaces.iter().any(|(_, ip, mask, _)| {
@@ -1125,6 +1250,12 @@ struct Report<'a> {
     art_net_nodes: &'a [NodeInfo],
     audio_bands_now: Vec<(String, f32)>,
     frame_ms_recent: Vec<f32>,
+    /// Timing, analysis and output settings at the time of the report.
+    settings: serde_json::Value,
+    /// Once a second for the last 15 minutes: clock, music, Auto and output.
+    sync_trace: Vec<crate::trace::Sample>,
+    /// What Auto played, most recent last.
+    set_log: Vec<serde_json::Value>,
     log: Vec<log::Entry>,
     crashes: Vec<Crash>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1169,6 +1300,51 @@ pub fn summary_text(app: &View) -> String {
     s
 }
 
+/// The settings that change how timing and output behave (they aren't in the show file).
+fn report_settings(app: &View) -> serde_json::Value {
+    let (sy, a) = (&app.e.sync, &app.e.audio_settings);
+    let c = &app.e.clock_out;
+    serde_json::json!({
+        "sync": {
+            "link_enabled": sy.link_enabled,
+            "fire_early_ms": sy.lookahead_ms,
+            "dmx_refresh_hz": sy.send_rate_hz,
+            "send_on_hit": sy.send_on_hit,
+            "beat_from_music": sy.audio_clock,
+        },
+        "audio": {
+            "source": app.e.audio.label(),
+            "gain": a.gain,
+            "band_gain": a.band_gain,
+            "sensitivity": a.sensitivity,
+            "pulse_decay": a.pulse_decay,
+            "kick_response": format!("{:?}", a.kick_response),
+        },
+        "clock_now": {
+            "source": c.source.name(),
+            "tempo": c.tempo,
+            "steady": c.steady,
+            "link_beat": c.link_phase,
+            "bar_pos": c.bar_pos,
+            "note": c.note,
+        },
+        "output": {
+            "on": app.e.output_enabled,
+            "blackout": app.e.blackout,
+            "ports": app.e.output.lumiverses.iter().enumerate().map(|(i, l)| serde_json::json!({
+                "name": l.name,
+                "interface": l.interface,
+                "target": l.target,
+                "now": match app.e.routes.get(i) {
+                    Some(lumen_output::RouteState::Up(n)) => format!("up: {} {}", n.name, n.ip),
+                    Some(lumen_output::RouteState::Waiting(n)) => format!("waiting: {n} not connected"),
+                    _ => "auto".to_string(),
+                },
+            })).collect::<Vec<_>>(),
+        },
+    })
+}
+
 pub fn export(app: &mut View) -> Result<PathBuf, String> {
     let (iso, stamp) = paths::timestamp();
     let (pass, warn, fail) = app.diag.summary_counts();
@@ -1182,7 +1358,7 @@ pub fn export(app: &mut View) -> Result<PathBuf, String> {
         None
     };
     let report = Report {
-        lumen_report: 1,
+        lumen_report: 2,
         created: iso,
         app_version: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
@@ -1203,6 +1379,17 @@ pub fn export(app: &mut View) -> Result<PathBuf, String> {
             .rev()
             .take(120)
             .copied()
+            .collect(),
+        settings: report_settings(app),
+        sync_trace: app.e.trace.samples(),
+        set_log: app
+            .e
+            .set_log
+            .iter()
+            .rev()
+            .take(300)
+            .rev()
+            .map(|e| serde_json::json!({ "t": e.t, "section": e.section.name(), "look": e.look, "palette": e.palette, "drop": e.drop }))
             .collect(),
         log: log::entries(),
         crashes: log::previous_crashes()

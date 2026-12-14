@@ -17,6 +17,7 @@ mod perform;
 mod project;
 mod stage;
 mod theme;
+mod trace;
 mod util;
 mod wave;
 
