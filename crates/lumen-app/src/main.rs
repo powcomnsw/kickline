@@ -156,6 +156,9 @@ impl LumenApp {
                 e.sync.link_enabled = true;
             }
         }
+        if let Ok(mut e) = engine.lock() {
+            audio_panel::restore_timing(&mut e);
+        }
         LumenApp {
             engine,
             engine_thread,

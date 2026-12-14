@@ -75,6 +75,68 @@ pub fn saved() -> Option<String> {
     (!s.is_empty() && s != "off").then_some(s)
 }
 
+fn timing_file() -> std::path::PathBuf {
+    crate::paths::data_dir().join("timing.txt")
+}
+
+/// The timing settings as a few `key=value` lines.
+fn timing_text(sync: &crate::engine::SyncSettings, kick: KickResponse) -> String {
+    let kick = match kick {
+        KickResponse::Stable => "stable",
+        KickResponse::Balanced => "balanced",
+        KickResponse::Fast => "fast",
+    };
+    format!(
+        "lookahead_ms={}\nsend_rate_hz={}\nsend_on_hit={}\nkick_response={kick}\n",
+        sync.lookahead_ms, sync.send_rate_hz, sync.send_on_hit
+    )
+}
+
+/// Read back what `timing_text` wrote. Anything missing or unreadable keeps
+/// its current value, so an old or hand-edited file can't break the timing.
+fn apply_timing(text: &str, sync: &mut crate::engine::SyncSettings, kick: &mut KickResponse) {
+    for line in text.lines() {
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let v = v.trim();
+        match k.trim() {
+            "lookahead_ms" => {
+                if let Some(x) = v.parse::<f32>().ok().filter(|x| x.is_finite()) {
+                    sync.lookahead_ms = x.clamp(0.0, 150.0);
+                }
+            }
+            "send_rate_hz" => {
+                if let Some(x) = v.parse::<f32>().ok().filter(|x| x.is_finite()) {
+                    sync.send_rate_hz = x.clamp(20.0, 120.0);
+                }
+            }
+            "send_on_hit" => {
+                if let Ok(b) = v.parse::<bool>() {
+                    sync.send_on_hit = b;
+                }
+            }
+            "kick_response" => match v {
+                "stable" => *kick = KickResponse::Stable,
+                "balanced" => *kick = KickResponse::Balanced,
+                "fast" => *kick = KickResponse::Fast,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
+/// Put back the fire early, DMX refresh, send-on-hit and kick response
+/// settings from last time (they used to reset at every launch).
+pub fn restore_timing(e: &mut crate::engine::Engine) {
+    if let Ok(text) = std::fs::read_to_string(timing_file()) {
+        apply_timing(&text, &mut e.sync, &mut e.audio_settings.kick_response);
+    }
+}
+
+fn save_timing(e: &crate::engine::Engine) {
+    let _ = std::fs::write(timing_file(), timing_text(&e.sync, e.audio_settings.kick_response));
+}
+
 /// Reopen the source from last time. Returns true when finished (opened, or
 /// not worth trying again); false when the app isn't running yet.
 pub fn restore(app: &mut View, what: &str) -> bool {
@@ -154,6 +216,14 @@ fn start(app: &mut View, pick: Pick) {
 }
 
 fn timing(app: &mut View, ui: &mut egui::Ui) {
+    let before = timing_text(&app.e.sync, app.e.audio_settings.kick_response);
+    timing_controls(app, ui);
+    if timing_text(&app.e.sync, app.e.audio_settings.kick_response) != before {
+        save_timing(&app.e);
+    }
+}
+
+fn timing_controls(app: &mut View, ui: &mut egui::Ui) {
     let link_ok = crate::link::LinkSync::AVAILABLE;
     ui.checkbox(&mut app.e.sync.audio_clock, "Find the beat from the music")
         .on_hover_text("Tempo, the beat and the 1 of the bar come from the kicks. Link and the typed BPM help. Turn off to follow Link or the typed BPM only.");
@@ -397,4 +467,28 @@ fn drum_tuning(app: &mut View, ui: &mut egui::Ui) {
             ui.end_row();
         }
     });
+}
+
+#[cfg(test)]
+mod timing_tests {
+    use super::*;
+    use crate::engine::SyncSettings;
+
+    #[test]
+    fn timing_settings_come_back_as_they_were_saved() {
+        let sync = SyncSettings { lookahead_ms: 45.0, send_rate_hz: 60.0, send_on_hit: false, ..Default::default() };
+        let text = timing_text(&sync, KickResponse::Fast);
+        let mut back = SyncSettings::default();
+        let mut kick = KickResponse::Balanced;
+        apply_timing(&text, &mut back, &mut kick);
+        assert_eq!((back.lookahead_ms, back.send_rate_hz, back.send_on_hit, kick), (45.0, 60.0, false, KickResponse::Fast));
+    }
+
+    #[test]
+    fn a_bad_timing_file_keeps_what_was_there() {
+        let mut sync = SyncSettings::default();
+        let mut kick = KickResponse::Balanced;
+        apply_timing("lookahead_ms=lots\nkick_response=warp\nsend_rate_hz=9999\nnonsense", &mut sync, &mut kick);
+        assert_eq!((sync.lookahead_ms, sync.send_rate_hz, kick), (20.0, 120.0, KickResponse::Balanced));
+    }
 }
