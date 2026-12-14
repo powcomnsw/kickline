@@ -363,6 +363,12 @@ impl SectionDetector {
         let snares_before: u32 = h.iter().skip(n.saturating_sub(2 * w)).take(w.min(n.saturating_sub(w))).map(|b| b.snares).sum();
         self.reading = Reading { kicks, snares, bass, level, rise, confidence: 0.0 };
 
+        // A pause called mid-beat holds through the beat end that follows it
+        // (whose average still has the loud part before the cut), and for as
+        // long as it stays near-silent, unless a kick comes back.
+        if self.current == Section::Pause && last.kicks == 0 && (self.beats_in <= 1 || self.quiet_from.is_some()) {
+            return Section::Pause;
+        }
         let prev_level = if n >= 2 { h[n - 2].level / self.ref_level.max(1e-6) } else { 0.0 };
         // A sudden drop to near-silence (a release tail can keep it above zero).
         // (A quiet start to a build after a breakdown is not a pause.)
