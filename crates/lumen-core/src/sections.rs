@@ -68,6 +68,13 @@ impl Section {
     }
 }
 
+/// Bass (against the loudest part so far) that makes a kick after a build or a pause a drop.
+const FAST_DROP_BASS: f32 = 0.55;
+/// Level (against the loudest part so far) that counts as the music cutting out.
+const FAST_PAUSE_LEVEL: f32 = 0.1;
+/// How long (in beats) that near-silence must last, with no kick, to be a pause.
+const FAST_PAUSE_BEATS: f64 = 0.25;
+
 /// What was heard during one beat.
 #[derive(Clone, Copy, Debug, Default)]
 struct BeatSample {
@@ -185,6 +192,8 @@ pub struct SectionDetector {
     /// A section the DJ is calling by hand (the hold-to-drop button): what it
     /// is and how many beats it still lasts.
     forced: Option<(Section, u32)>,
+    /// The beat at which the music went near-silent, while it stays that way.
+    quiet_from: Option<f64>,
 }
 
 impl Default for SectionDetector {
@@ -204,6 +213,7 @@ impl Default for SectionDetector {
             profile: GenreProfile::default(),
             past: VecDeque::new(),
             forced: None,
+            quiet_from: None,
         }
     }
 }
@@ -239,20 +249,29 @@ impl SectionDetector {
         self.ref_level > 1e-4 && self.history.len() >= 4
     }
 
-    /// Feed the latest analysis. Returns the new section when it changes
-    /// (only ever on a beat).
+    /// Feed the latest analysis. Returns the new section when it changes.
+    /// Most changes are judged when a beat ends; the drop and the pause are
+    /// caught the moment they happen, because a beat late is plainly late.
     pub fn update(&mut self, a: &AudioBands, beat: f64) -> Option<Section> {
         let (kicks, snares) = (a.hits[0], a.hits[1]);
+        let mut new_kick = false;
         if let Some((k, s)) = self.seen {
+            new_kick = kicks > k;
             self.acc.kicks += kicks.saturating_sub(k) as u32;
             self.acc.snares += snares.saturating_sub(s) as u32;
         }
         self.seen = Some((kicks, snares));
         let raw = |b: AudioBand| a.raw.get(b.index()).copied().unwrap_or(0.0);
-        self.acc.low += raw(AudioBand::Sub) + raw(AudioBand::Bass);
+        let low_now = raw(AudioBand::Sub) + raw(AudioBand::Bass);
+        let level_now = raw(AudioBand::Level);
+        self.acc.low += low_now;
         self.acc.high += raw(AudioBand::High) + raw(AudioBand::HighMid) * 0.5;
-        self.acc.level += raw(AudioBand::Level);
+        self.acc.level += level_now;
         self.acc_n += 1;
+
+        if let Some(s) = self.fast_change(new_kick, low_now, level_now, beat) {
+            return Some(s);
+        }
 
         let idx = beat.floor() as i64;
         let prev = self.beat_index.replace(idx);
@@ -284,6 +303,39 @@ impl SectionDetector {
         let settled = (self.beats_in as f32 / self.profile.settle_beats.max(1) as f32).clamp(0.0, 1.0);
         self.reading.confidence = ((0.25 + 0.75 * settled) * pending).clamp(0.0, 1.0);
         changed
+    }
+
+    /// The drop (the first kick with full bass after a build or a pause) and
+    /// the pause (the music cut to near-silence) between beat ends. Waiting for
+    /// the beat to end put both a whole beat behind the music.
+    fn fast_change(&mut self, new_kick: bool, low_now: f32, level_now: f32, beat: f64) -> Option<Section> {
+        if !self.listening() {
+            return None;
+        }
+        let quiet = level_now / self.ref_level.max(1e-6) < FAST_PAUSE_LEVEL;
+        self.quiet_from = match (quiet && !new_kick, self.quiet_from) {
+            (true, Some(t)) => Some(t),
+            (true, None) => Some(beat),
+            (false, _) => None,
+        };
+        let drop = new_kick && matches!(self.current, Section::BuildUp | Section::Pause) && low_now / self.ref_low.max(1e-6) > FAST_DROP_BASS;
+        let pause = matches!(self.current, Section::BuildUp | Section::Drop | Section::Groove)
+            && self.quiet_from.is_some_and(|t| beat - t >= FAST_PAUSE_BEATS);
+        let to = if drop {
+            Section::Drop
+        } else if pause {
+            Section::Pause
+        } else {
+            return None;
+        };
+        self.past.push_back((self.current, self.beats_in));
+        while self.past.len() > 24 {
+            self.past.pop_front();
+        }
+        self.current = to;
+        self.candidate = None;
+        self.beats_in = 0;
+        Some(to)
     }
 
     fn classify(&mut self) -> Section {
@@ -467,6 +519,57 @@ mod tests {
         let ch = play(&mut d, &mut a, &mut beat, 8, drop);
         assert_eq!(d.current(), Section::Drop, "{ch:?}");
         assert!(ch[0].0 - start < 1.5, "drop caught late: {ch:?}");
+    }
+
+    /// The drop and the pause must not wait for the beat to end.
+    #[test]
+    fn drop_and_pause_are_caught_within_the_beat() {
+        let mut d = SectionDetector::default();
+        let mut a = AudioBands::default();
+        let mut beat = 0.0;
+        let drop = |a: &mut AudioBands, _| beat_bands(1, 0, 1.0, 0.5, 1.0)(a);
+        play(&mut d, &mut a, &mut beat, 32, drop);
+        let build = |a: &mut AudioBands, b: u32| {
+            let k = b as f32 / 32.0;
+            beat_bands(0, 1 + b / 6, 0.1, 0.25 + 0.6 * k, 0.45 + 0.4 * k)(a)
+        };
+        play(&mut d, &mut a, &mut beat, 32, build);
+        assert_eq!(d.current(), Section::BuildUp);
+        // The music cuts out: a pause within a third of a beat, not at the beat's end.
+        let start = beat;
+        let ch = play(&mut d, &mut a, &mut beat, 2, |a, _| beat_bands(0, 0, 0.01, 0.01, 0.01)(a));
+        assert_eq!(ch.first().map(|c| c.1), Some(Section::Pause), "{ch:?}");
+        assert!(ch[0].0 - start < 0.35, "pause {:.2} beats late", ch[0].0 - start);
+        // The first kick of the drop is the drop.
+        let start = beat;
+        let ch = play(&mut d, &mut a, &mut beat, 4, drop);
+        assert_eq!(ch.first().map(|c| c.1), Some(Section::Drop), "{ch:?}");
+        assert!(ch[0].0 - start < 0.06, "drop {:.2} beats late", ch[0].0 - start);
+    }
+
+    /// A groove whose level dips between kicks is not a pause.
+    #[test]
+    fn dips_between_kicks_are_not_a_pause() {
+        let mut d = SectionDetector::default();
+        let mut a = AudioBands::default();
+        let mut beat = 0.0;
+        play(&mut d, &mut a, &mut beat, 32, |a, _| beat_bands(1, 0, 1.0, 0.5, 1.0)(a));
+        let mut changes = Vec::new();
+        for _ in 0..64 {
+            for k in 0..20 {
+                if k == 0 {
+                    beat_bands(1, 0, 0.5, 0.35, 0.65)(&mut a);
+                } else if k == 10 {
+                    // Half way to the next kick only a quiet bass tail is left.
+                    a.raw[AudioBand::Level.index()] = 0.15;
+                }
+                if let Some(s) = d.update(&a, beat) {
+                    changes.push((beat, s));
+                }
+                beat += 0.05;
+            }
+        }
+        assert!(changes.iter().all(|c| c.1 != Section::Pause), "{changes:?}");
     }
 
     #[test]
