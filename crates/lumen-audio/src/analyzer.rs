@@ -189,10 +189,14 @@ pub struct Analyzer {
     pub last_hit_at: Option<Instant>,
     /// How old the hit's sound already was at `last_hit_at`: the samples that
     /// came after it in the same buffer, plus the detector's own delay. Add
-    /// the driver's input latency to get back to when it actually played.
+    /// the driver's input latency (less `last_buf`, which it already counts)
+    /// to get back to when it actually played.
     pub last_hit_age: Duration,
-    /// Samples still to come in the buffer being processed.
+    /// Length of the buffer the latest hit arrived in.
+    pub last_buf: Duration,
+    /// Samples still to come in the buffer being processed, and its length.
     buf_left: usize,
+    buf_len: usize,
     /// Tests: keep base_ratio as set instead of taking it from kick_response.
     kick_ratio_locked: bool,
 }
@@ -229,7 +233,9 @@ impl Analyzer {
             wake: None,
             last_hit_at: None,
             last_hit_age: Duration::ZERO,
+            last_buf: Duration::ZERO,
             buf_left: 0,
+            buf_len: 0,
             kick_ratio_locked: false,
         }
     }
@@ -272,6 +278,7 @@ impl Analyzer {
     pub fn process(&mut self, samples: &[f32]) {
         let g = self.settings.gain;
         let n = samples.len();
+        self.buf_len = n;
         for (i, &s) in samples.iter().enumerate() {
             let x = s * g;
             for b in &mut self.bands {
@@ -377,6 +384,7 @@ impl Analyzer {
         if any_hit {
             self.last_hit_at = Some(Instant::now());
             self.last_hit_age = Duration::from_secs_f32(self.buf_left as f32 / self.fs + DETECT_DELAY_S);
+            self.last_buf = Duration::from_secs_f32(self.buf_len as f32 / self.fs);
             if let Some(w) = &self.wake {
                 w.notify();
             }

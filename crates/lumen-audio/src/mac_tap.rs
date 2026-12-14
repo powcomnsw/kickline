@@ -74,19 +74,21 @@ mod imp {
         kAudioAggregateDeviceNameKey, kAudioAggregateDeviceSubDeviceListKey, kAudioAggregateDeviceTapAutoStartKey,
         kAudioAggregateDeviceTapListKey, kAudioAggregateDeviceUIDKey, kAudioDevicePropertyDeviceUID,
         kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyElementMain,
-        kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject, kAudioProcessPropertyBundleID,
+        kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject, kAudioProcessPropertyBundleID,
+        kAudioProcessPropertyDevices,
         kAudioProcessPropertyIsRunningOutput, kAudioProcessPropertyPID, kAudioSubDeviceUIDKey,
         kAudioSubTapDriftCompensationKey, kAudioSubTapUIDKey, kAudioTapPropertyFormat, AudioDeviceCreateIOProcID,
         AudioDeviceDestroyIOProcID, AudioDeviceIOProcID, AudioDeviceStart, AudioDeviceStop,
         AudioHardwareCreateAggregateDevice, AudioHardwareDestroyAggregateDevice, AudioObjectGetPropertyData,
         AudioObjectGetPropertyDataSize, AudioObjectID, AudioObjectPropertyAddress, CATapDescription, CATapMuteBehavior,
     };
-    use objc2_core_audio_types::{AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp};
+    use objc2_core_audio_types::{AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp, AudioTimeStampFlags};
     use objc2_core_foundation::CFDictionary;
     use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSObject, NSString, NSUUID};
     use std::ffi::{c_void, CStr};
     use std::ptr::{self, NonNull};
-    use std::sync::Mutex;
+    use std::sync::atomic::Ordering;
+    use std::sync::{Mutex, OnceLock};
 
     type OSStatus = i32;
     type CreateTapFn = unsafe extern "C-unwind" fn(Option<&CATapDescription>, *mut AudioObjectID) -> OSStatus;
@@ -141,7 +143,11 @@ mod imp {
 
     /// Read an array property.
     unsafe fn get_vec<T: Copy>(obj: AudioObjectID, sel: u32) -> Result<Vec<T>, OSStatus> {
-        let mut a = addr(sel);
+        get_vec_at(obj, addr(sel))
+    }
+
+    /// Read an array property at a given address (scope).
+    unsafe fn get_vec_at<T: Copy>(obj: AudioObjectID, mut a: AudioObjectPropertyAddress) -> Result<Vec<T>, OSStatus> {
         let mut size = 0u32;
         let st = AudioObjectGetPropertyDataSize(obj, NonNull::from(&mut a), 0, ptr::null(), NonNull::from(&mut size));
         if st != 0 {
@@ -188,6 +194,34 @@ mod imp {
         // SAFETY: plain property reads on the system object.
         let ids: Vec<AudioObjectID> = unsafe { get_vec(SYSTEM, kAudioHardwarePropertyProcessObjectList).ok()? };
         ids.into_iter().find(|&id| unsafe { get::<i32>(id, kAudioProcessPropertyPID) }.ok() == Some(pid))
+    }
+
+    /// The device the app is playing through (rekordbox: usually the DJ
+    /// controller, not the Mac's default output), if Core Audio says.
+    unsafe fn process_output_device(process: AudioObjectID) -> Option<AudioObjectID> {
+        let a = AudioObjectPropertyAddress {
+            mSelector: kAudioProcessPropertyDevices,
+            mScope: kAudioObjectPropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain,
+        };
+        let devs: Vec<AudioObjectID> = get_vec_at(process, a).ok()?;
+        devs.into_iter().find(|&d| d != 0)
+    }
+
+    /// Nanoseconds per host-time tick, as (numer, denom).
+    #[allow(deprecated)] // libc points to the mach2 crate; not worth a dependency
+    fn timebase() -> (u64, u64) {
+        static TB: OnceLock<(u64, u64)> = OnceLock::new();
+        *TB.get_or_init(|| {
+            let mut info = libc::mach_timebase_info { numer: 0, denom: 0 };
+            // SAFETY: fills the struct we pass.
+            let ok = unsafe { libc::mach_timebase_info(&mut info) } == 0;
+            if ok && info.numer > 0 && info.denom > 0 {
+                (info.numer as u64, info.denom as u64)
+            } else {
+                (1, 1)
+            }
+        })
     }
 
     pub fn list_audio_apps() -> Vec<AppInfo> {
@@ -270,9 +304,9 @@ mod imp {
 
     unsafe extern "C-unwind" fn io_proc(
         _device: AudioObjectID,
-        _now: NonNull<AudioTimeStamp>,
+        now: NonNull<AudioTimeStamp>,
         input: NonNull<AudioBufferList>,
-        _input_time: NonNull<AudioTimeStamp>,
+        input_time: NonNull<AudioTimeStamp>,
         _output: NonNull<AudioBufferList>,
         _output_time: NonNull<AudioTimeStamp>,
         client: *mut c_void,
@@ -280,6 +314,19 @@ mod imp {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // SAFETY: client is the TapCtx we registered; buffers come from Core Audio.
             let ctx = unsafe { &*(client as *const TapCtx) };
+            // How long ago the first sample of this buffer was captured: the
+            // engine adds it when timing hits, as it does for a sound card.
+            let (now, at) = unsafe { (now.as_ref(), input_time.as_ref()) };
+            if now.mFlags.contains(AudioTimeStampFlags::HostTimeValid)
+                && at.mFlags.contains(AudioTimeStampFlags::HostTimeValid)
+                && now.mHostTime >= at.mHostTime
+            {
+                let (numer, denom) = timebase();
+                let us = (now.mHostTime - at.mHostTime).saturating_mul(numer) / denom / 1000;
+                if us < 250_000 {
+                    ctx.feed.health.input_latency_us.store(us, Ordering::Relaxed);
+                }
+            }
             let abl = unsafe { input.as_ref() };
             let n = abl.mNumberBuffers as usize;
             if n == 0 {
@@ -337,9 +384,14 @@ mod imp {
             }
             h.tap = Some(tap);
 
-            // 2. A private aggregate device around the tap, clocked by the current output.
-            let out_dev: AudioObjectID =
-                get(SYSTEM, kAudioHardwarePropertyDefaultOutputDevice).map_err(|e| format!("no output device (OSStatus {e})"))?;
+            // 2. A private aggregate device around the tap, clocked by the
+            //    device the app plays through. Clocking it by the Mac's default
+            //    output instead (when rekordbox plays through a controller)
+            //    left drift compensation buffering between two clocks.
+            let out_dev: AudioObjectID = match process_output_device(process) {
+                Some(d) => d,
+                None => get(SYSTEM, kAudioHardwarePropertyDefaultOutputDevice).map_err(|e| format!("no output device (OSStatus {e})"))?,
+            };
             let out_uid = get_string(out_dev, kAudioDevicePropertyDeviceUID).ok_or("couldn't read the output device")?;
             let agg_uid = NSUUID::new().UUIDString();
             let sub = dict(vec![(kAudioSubDeviceUIDKey, obj(NSString::from_str(&out_uid)))]);

@@ -447,19 +447,21 @@ impl Engine {
     /// analyser saw it, how old it already was then, and (for a live feed)
     /// the driver's input latency. Capped so a stale hit can't drag the grid.
     fn hit_age_s(&self) -> f64 {
-        let (at, age, input_us) = match &self.audio {
+        let (at, age, input_s) = match &self.audio {
             AudioSource::Off => return 0.0,
-            AudioSource::Demo { analyzer, .. } => (analyzer.last_hit_at, analyzer.last_hit_age, 0),
+            AudioSource::Demo { analyzer, .. } => (analyzer.last_hit_at, analyzer.last_hit_age, 0.0),
             AudioSource::Live(f) => {
+                // The driver gives the age of a buffer's first sample when it
+                // arrives; the hit's place in the buffer is counted separately.
                 let input_us = f.health.input_latency_us.load(std::sync::atomic::Ordering::Relaxed);
                 match f.analyzer.lock() {
-                    Ok(a) => (a.last_hit_at, a.last_hit_age, input_us),
+                    Ok(a) => (a.last_hit_at, a.last_hit_age, (input_us as f64 / 1e6 - a.last_buf.as_secs_f64()).max(0.0)),
                     Err(_) => return 0.0,
                 }
             }
         };
         let Some(at) = at else { return 0.0 };
-        let s = at.elapsed().as_secs_f64() + age.as_secs_f64() + input_us as f64 / 1e6;
+        let s = at.elapsed().as_secs_f64() + age.as_secs_f64() + input_s;
         s.clamp(0.0, MAX_HIT_AGE_S)
     }
 
