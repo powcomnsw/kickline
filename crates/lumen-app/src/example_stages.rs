@@ -393,4 +393,69 @@ mod tests {
             eprintln!("user rig: {:?}", crate::engine::group_shapes(&p.output).iter().map(|(g, s)| format!("{g}={}", s.name())).collect::<Vec<_>>());
         }
     }
+
+    /// The whole chain without rekordbox itself: a stand-in for rekordbox's
+    /// analysis of the demo track (its waveform as Kickline hears it, and its
+    /// exact beat grid), the real matcher, and the engine following the lock.
+    #[test]
+    fn matching_the_track_puts_the_lights_on_its_beat_grid() {
+        use crate::rekordbox::{match_heard, Loaded};
+        use lumen_core::anlz::{Analysis, GridBeat, WAVE_RATE};
+        use std::sync::Arc;
+        use std::time::Duration;
+        let p = crate::stage::example_show();
+        let step_s = 1.0 / 44.0;
+        // 1. "Analyse" the demo: what Kickline hears of it over 90 s.
+        let mut e = Engine::new(p.composition.clone(), p.output.clone());
+        e.start_demo_audio();
+        let spb = 60.0 / e.comp.bpm as f64;
+        let t0 = Instant::now();
+        let mut env: Vec<f32> = Vec::new();
+        let mut taken = 0usize;
+        for k in 1..=(44 * 90) {
+            e.step(step_s, false, t0 + Duration::from_secs_f64(k as f64 * step_s));
+            // The engine keeps 20 s; collect what's new every 10 s.
+            if k % (44 * 10) == 0 {
+                let all = e.heard_env_for_test();
+                let total = e.heard_total_for_test();
+                let new = total - taken;
+                env.extend_from_slice(&all[all.len() - new..]);
+                taken = total;
+            }
+        }
+        let peak = env.iter().cloned().fold(1e-6, f32::max);
+        // rekordbox's waveform: 150 columns a second, heights 0 to 31.
+        let wave: Vec<u8> = env.iter().flat_map(|v| std::iter::repeat_n(((v / peak) * 31.0) as u8, 3)).collect();
+        assert!(wave.len() as f32 / WAVE_RATE > 15.0);
+        let grid: Vec<GridBeat> = (0..((90.0 / spb) as u32)).map(|k| GridBeat { in_bar: (k % 4 + 1) as u16, bpm: e.comp.bpm as f32, ms: (k as f64 * spb * 1000.0) as u32 }).collect();
+        let a = Analysis { grid, phrases: None, wave };
+        let track = Loaded { content_id: "demo".into(), label: "Demo".into(), curve: Arc::new(lumen_core::tracklock::track_curve(&a.wave)), analysis: Arc::new(a) };
+        // 2. Play it again from the start: the full 20 s of hearing fills from 20 s in.
+        let mut e = Engine::new(p.composition, p.output);
+        e.start_demo_audio();
+        let t0 = Instant::now();
+        let mut lock = None;
+        let mut now = t0;
+        for k in 0..(44 * 70) {
+            now = t0 + Duration::from_secs_f64(k as f64 * step_s);
+            e.step(step_s, false, now);
+            if k % 88 == 0 && k > 44 * 20 {
+                if let Some(h) = e.heard() {
+                    let h = crate::rekordbox::Heard { at: now, ..h };
+                    if let Some((l, _)) = match_heard(lock.as_ref(), &h, std::slice::from_ref(&track)) {
+                        lock = l;
+                    }
+                }
+                e.track_lock = lock.clone();
+            }
+        }
+        let l = lock.expect("never matched");
+        assert!(l.fit.sure_of_beat(), "{:?}", l.fit);
+        // 3. The lights' beat is the demo's true beat.
+        assert_eq!(e.clock_out.source, lumen_core::ClockSource::Track);
+        let true_beat = (now - t0).as_secs_f64() / spb;
+        let err = (e.clock_out.analysis_beat - true_beat).rem_euclid(1.0);
+        let err = err.min(1.0 - err);
+        assert!(err < 0.08, "the lights are {err:.3} of a beat off the track's grid ({:?})", l.fit);
+    }
 }

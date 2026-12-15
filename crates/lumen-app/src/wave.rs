@@ -127,6 +127,7 @@ pub fn strip(v: &mut View, ui: &mut egui::Ui) {
     p.text(bpm_box.min + Vec2::new(10.0, 42.0), egui::Align2::LEFT_TOP, match src {
         lumen_core::ClockSource::Audio => "BPM · MUSIC",
         lumen_core::ClockSource::Link => "BPM · LINK",
+        lumen_core::ClockSource::Track => "BPM · TRACK",
         lumen_core::ClockSource::Manual => "BPM",
     }, small.clone(), if synced { t.ok } else { t.weak });
 

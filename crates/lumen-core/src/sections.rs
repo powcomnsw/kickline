@@ -196,6 +196,8 @@ pub struct SectionDetector {
     /// A section the DJ is calling by hand (the hold-to-drop button): what it
     /// is and how many beats it still lasts.
     forced: Option<(Section, u32)>,
+    /// The part rekordbox's phrase analysis says is playing, while the place in the track is known.
+    phrase: Option<Section>,
     /// The beat at which the music went near-silent, while it stays that way.
     quiet_from: Option<f64>,
 }
@@ -217,6 +219,7 @@ impl Default for SectionDetector {
             profile: GenreProfile::default(),
             past: VecDeque::new(),
             forced: None,
+            phrase: None,
             quiet_from: None,
         }
     }
@@ -241,6 +244,16 @@ impl SectionDetector {
     /// Call a section by hand for `beats` beats (`u32::MAX` until released).
     pub fn force(&mut self, section: Section, beats: u32) {
         self.forced = Some((section, beats));
+    }
+
+    /// The part rekordbox's phrase says is playing (None: not known, listen).
+    pub fn follow_phrase(&mut self, s: Option<Section>) {
+        self.phrase = s;
+    }
+
+    /// Following rekordbox's phrases now.
+    pub fn following_phrase(&self) -> bool {
+        self.phrase.is_some()
     }
 
     /// Hand the call back to the listening.
@@ -276,6 +289,14 @@ impl SectionDetector {
         if let Some(s) = self.fast_change(new_kick, low_now, level_now, beat) {
             return Some(s);
         }
+        // rekordbox's phrase, unless the music has really stopped.
+        if let Some(p) = self.phrase {
+            let silent = self.current == Section::Pause && self.quiet_from.is_some();
+            if p != self.current && !silent {
+                self.switch_to(p);
+                return Some(p);
+            }
+        }
 
         let idx = beat.floor() as i64;
         let prev = self.beat_index.replace(idx);
@@ -303,7 +324,7 @@ impl SectionDetector {
         self.ref_level = (self.ref_level * 0.996).max(sample.level);
         let guess = self.classify();
         let on_the_one = idx.rem_euclid(self.profile.beats_per_bar.clamp(2, 12) as i64) == 0;
-        let changed = self.decide(guess, on_the_one);
+        let changed = if self.phrase.is_some() { None } else { self.decide(guess, on_the_one) };
         let pending = if self.candidate.is_some() { 0.6 } else { 1.0 };
         let settled = (self.beats_in as f32 / self.profile.settle_beats.max(1) as f32).clamp(0.0, 1.0);
         self.reading.confidence = ((0.25 + 0.75 * settled) * pending).clamp(0.0, 1.0);
@@ -313,6 +334,16 @@ impl SectionDetector {
     /// The drop (the first kick with full bass after a build or a pause) and
     /// the pause (the music cut to near-silence) between beat ends. Waiting for
     /// the beat to end put both a whole beat behind the music.
+    fn switch_to(&mut self, to: Section) {
+        self.past.push_back((self.current, self.beats_in));
+        while self.past.len() > 24 {
+            self.past.pop_front();
+        }
+        self.current = to;
+        self.candidate = None;
+        self.beats_in = 0;
+    }
+
     /// A pause that leads to a drop: after a build-up, or a bar or more of quiet.
     /// (A beat's gap in a groove, and the kick that follows it, are neither.)
     fn pause_before_a_drop(&self) -> bool {
@@ -330,7 +361,7 @@ impl SectionDetector {
             (true, None) => Some(beat),
             (false, _) => None,
         };
-        let drop = new_kick && (self.current == Section::BuildUp || self.pause_before_a_drop()) && low_now / self.ref_low.max(1e-6) > FAST_DROP_BASS;
+        let drop = self.phrase.is_none() && new_kick && (self.current == Section::BuildUp || self.pause_before_a_drop()) && low_now / self.ref_low.max(1e-6) > FAST_DROP_BASS;
         // Two bars of the part before, so gaps in a roll can't bounce it in and out of pauses.
         let pause = matches!(self.current, Section::BuildUp | Section::Drop | Section::Groove)
             && self.beats_in >= 2 * self.profile.beats_per_bar.clamp(2, 12)
@@ -643,6 +674,34 @@ mod tests {
         });
         let at = ch.iter().find(|c| c.1 == Section::BuildUp).map(|c| c.0 - start).expect("no build-up");
         assert!(at <= 16.5, "build-up after {at:.1} beats: {ch:?}");
+    }
+
+    /// With rekordbox's phrases known, the part of the song is theirs: the
+    /// sound can't pull it elsewhere, except that real silence is still a pause.
+    #[test]
+    fn rekordboxs_phrase_decides_the_part_while_it_is_known() {
+        let mut d = SectionDetector::default();
+        let mut a = AudioBands::default();
+        let mut beat = 0.0;
+        let drop = |a: &mut AudioBands, _| beat_bands(1, 0, 1.0, 0.5, 1.0)(a);
+        play(&mut d, &mut a, &mut beat, 32, drop);
+        assert_eq!(d.current(), Section::Drop);
+        // The phrase says groove although it still sounds like a drop.
+        d.follow_phrase(Some(Section::Groove));
+        let ch = play(&mut d, &mut a, &mut beat, 1, drop);
+        assert_eq!(ch.first().map(|c| c.1), Some(Section::Groove), "{ch:?}");
+        let ch = play(&mut d, &mut a, &mut beat, 40, drop);
+        assert!(ch.is_empty(), "the sound pulled it away: {ch:?}");
+        // Silence is still a pause.
+        let ch = play(&mut d, &mut a, &mut beat, 2, |a, _| beat_bands(0, 0, 0.01, 0.01, 0.01)(a));
+        assert_eq!(ch.first().map(|c| c.1), Some(Section::Pause), "{ch:?}");
+        // Music back: the phrase again.
+        let ch = play(&mut d, &mut a, &mut beat, 2, drop);
+        assert_eq!(ch.first().map(|c| c.1), Some(Section::Groove), "{ch:?}");
+        // Phrase unknown: listening decides again (eventually a drop).
+        d.follow_phrase(None);
+        let ch = play(&mut d, &mut a, &mut beat, 40, drop);
+        assert_eq!(ch.last().map(|c| c.1), Some(Section::Drop), "{ch:?}");
     }
 
     /// The drop and the pause must not wait for the beat to end.

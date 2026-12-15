@@ -53,6 +53,10 @@ pub struct Sample {
     pub ports: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Where in the track Kickline had found the DJ: how sure (beat, bar or
+    /// place), the track, the place and the match score.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub lock: String,
     /// The tempos the beat tracker searched (the track's pitch range when guided).
     pub search_bpm: (f64, f64),
     /// The newest track in rekordbox's history.

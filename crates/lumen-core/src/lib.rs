@@ -19,6 +19,7 @@ pub mod director;
 pub mod scenes;
 pub mod set;
 pub mod shape;
+pub mod tracklock;
 pub mod sections;
 pub mod strip;
 
@@ -34,5 +35,5 @@ pub use composition::{StripPass, StripStage};
 pub use sections::{GenreProfile, LayerLook, Looks, Section, SectionDetector, SectionTuning};
 pub use roles::{RoleGains, RoleMap, StageRole};
 pub use set::{Phrase, SetMemory};
-pub use clock::{AudioClock, Clock, ClockOut, ClockSource, LinkClock};
+pub use clock::{AudioClock, Clock, ClockOut, ClockSource, LinkClock, TrackClock};
 pub use director::{AutoMix, Director, DirectorSettings, Genre};

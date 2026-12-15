@@ -23,6 +23,16 @@
 //! 4. With nothing, the clock free-runs on the last tempo and `steady` is
 //!    false, so the playbook sticks to looks that don't need the beat.
 
+/// The beat from rekordbox's grid at the matched place in the playing track.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackClock {
+    pub tempo: f64,
+    /// The grid's beat number (fractional).
+    pub beat: f64,
+    /// Where in the bar, when the "1" is known.
+    pub bar_pos: Option<f64>,
+}
+
 /// What the beat tracker says (a copy of lumen_audio's reading).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AudioClock {
@@ -51,6 +61,8 @@ pub enum ClockSource {
     Audio,
     /// Beat from Ableton Link.
     Link,
+    /// Beat from rekordbox's grid, at the place in the track Kickline matched.
+    Track,
     /// Counting on the typed or tapped BPM.
     #[default]
     Manual,
@@ -61,6 +73,7 @@ impl ClockSource {
         match self {
             ClockSource::Audio => "AUDIO",
             ClockSource::Link => "LINK",
+            ClockSource::Track => "TRACK",
             ClockSource::Manual => "MANUAL",
         }
     }
@@ -94,6 +107,9 @@ pub struct Clock {
     link_offset: Option<f64>,
     /// The last beat handed out, to carry the count across a change of source.
     last_beat: Option<f64>,
+    /// The beat from the matched track, when there is one (set each tick).
+    track: Option<TrackClock>,
+    track_offset: Option<f64>,
 }
 
 /// Is `a` the same tempo as `b`, or its half or double, within `tol`?
@@ -116,6 +132,12 @@ pub fn fold_to(t: f64, to: f64) -> f64 {
 impl Clock {
     /// Advance by `dt` seconds and decide. `lookahead_s` is how early the
     /// lights should fire; `manual_bpm` is the typed or tapped tempo.
+    /// The beat at the matched place in the playing track (None: no match).
+    /// Without Link it leads; Link still comes first.
+    pub fn set_track(&mut self, t: Option<TrackClock>) {
+        self.track = t.filter(|t| t.tempo > 20.0 && t.beat.is_finite());
+    }
+
     pub fn step(&mut self, dt: f64, audio: Option<&AudioClock>, link: Option<&LinkClock>, manual_bpm: f64, lookahead_s: f64) -> ClockOut {
         let link = link.filter(|l| l.peers > 0 && l.tempo > 0.0);
         let mut note = None;
@@ -141,6 +163,24 @@ impl Clock {
         }
 
         let tracking = audio.filter(|a| a.locked || a.tempo_conf > 0.1);
+        if link.is_none() {
+            if let Some(t) = self.track {
+                self.link_offset = None;
+                let off = *self.track_offset.get_or_insert_with(|| match self.last_beat {
+                    // Whole bars from where the count was, so the bar carries on.
+                    Some(prev) => ((prev - t.beat) / 4.0).round() * 4.0,
+                    None => 0.0,
+                });
+                out.analysis_beat = t.beat + off;
+                out.tempo = t.tempo;
+                out.source = ClockSource::Track;
+                out.bar_pos = t.bar_pos.or_else(|| tracking.filter(|a| a.bar_conf > 0.2).map(|a| a.bar_pos));
+                out.steady = true;
+                self.last_beat = Some(out.analysis_beat);
+                return self.finish(out, note, lookahead_s);
+            }
+        }
+        self.track_offset = None;
         match (link, tracking) {
             (Some(l), _) => {
                 // Carry on counting from where we were, a whole number of bars away.
@@ -178,6 +218,10 @@ impl Clock {
             }
         }
         self.last_beat = Some(out.analysis_beat);
+        self.finish(out, note, lookahead_s)
+    }
+
+    fn finish(&mut self, mut out: ClockOut, note: Option<String>, lookahead_s: f64) -> ClockOut {
         // Keep the free-running beat in step so a switch to Manual doesn't jump.
         if out.source != ClockSource::Manual {
             self.free_beat = out.analysis_beat;
@@ -197,6 +241,28 @@ mod tests {
 
     fn locked(tempo: f64, beat: f64) -> AudioClock {
         AudioClock { tempo, beat, bar_pos: 0.0, tempo_conf: 0.9, bar_conf: 0.0, locked: true, bar_len: 4.0 }
+    }
+
+    #[test]
+    fn the_matched_track_leads_without_link_and_link_still_comes_first() {
+        let mut c = Clock::default();
+        let o = c.step(0.02, Some(&locked(150.0, 20.3)), None, 120.0, 0.0);
+        assert_eq!(o.source, ClockSource::Audio);
+        c.set_track(Some(TrackClock { tempo: 156.0, beat: 401.25, bar_pos: Some(1.25) }));
+        let o = c.step(0.02, Some(&locked(150.0, 20.35)), None, 120.0, 0.0);
+        assert_eq!((o.source, o.tempo, o.bar_pos), (ClockSource::Track, 156.0, Some(1.25)));
+        assert!((o.analysis_beat.rem_euclid(1.0) - 0.25).abs() < 1e-9);
+        assert!((o.analysis_beat - 20.35).abs() <= 2.0, "no big jump: {}", o.analysis_beat);
+        assert!((o.analysis_beat.rem_euclid(4.0) - 1.25).abs() < 1e-9, "the count and the bar agree");
+        // The "1" not known: the tracker's bar if it has one, else none.
+        c.set_track(Some(TrackClock { tempo: 156.0, beat: 401.5, bar_pos: None }));
+        assert_eq!(c.step(0.02, Some(&locked(150.0, 20.6)), None, 120.0, 0.0).bar_pos, None);
+        // Link comes first.
+        let o = c.step(0.02, Some(&locked(150.0, 20.6)), Some(&LinkClock { peers: 1, tempo: 156.0, beat: 9.0 }), 120.0, 0.0);
+        assert_eq!(o.source, ClockSource::Link);
+        // Match lost: the tracker again.
+        c.set_track(None);
+        assert_eq!(c.step(0.02, Some(&locked(150.0, 20.7)), None, 120.0, 0.0).source, ClockSource::Audio);
     }
 
     #[test]

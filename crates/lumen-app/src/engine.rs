@@ -150,6 +150,14 @@ pub struct Engine {
     pub rekordbox_track: String,
     /// That track's own tempo from rekordbox's analysis: it guides the beat tracker when Link is off.
     pub track_bpm: Option<f64>,
+    /// Where in the playing track Kickline found the DJ (set by the screen from the rekordbox matcher).
+    pub track_lock: Option<crate::rekordbox::Lock>,
+    /// Loudness at `tracklock::RATE` for the last 20 s, for matching against the track.
+    heard_env: std::collections::VecDeque<f32>,
+    heard_bin: (f64, f32, u32),
+    heard_at: Option<Instant>,
+    /// Samples ever added to `heard_env`.
+    heard_total: usize,
     /// How far back the newest kick or snare was timed when the beat tracker took it (ms).
     hit_timed_back_ms: f32,
     /// The tempo the user typed or tapped (the one the demo beat plays at).
@@ -183,6 +191,11 @@ impl Engine {
             hit_timed_back_ms: 0.0,
             rekordbox_track: String::new(),
             track_bpm: None,
+            track_lock: None,
+            heard_env: std::collections::VecDeque::new(),
+            heard_bin: (0.0, 0.0, 0),
+            heard_at: None,
+            heard_total: 0,
             output_enabled: false,
             status: "DMX output off".into(),
             audio: AudioSource::Off,
@@ -338,7 +351,7 @@ impl Engine {
     }
 
     /// One tick of `dt` seconds (the real one, or a made-up one in tests).
-    pub(crate) fn step(&mut self, dt: f64, woke_by_hit: bool, _now: Instant) {
+    pub(crate) fn step(&mut self, dt: f64, woke_by_hit: bool, now: Instant) {
         self.time_s += dt;
         self.comp.time_s = self.time_s;
 
@@ -406,6 +419,12 @@ impl Engine {
             locked: r.locked,
             bar_len: self.tracker.beats_per_bar.clamp(2, 12) as f64,
         });
+        // What was heard, for matching against rekordbox's waveform.
+        self.listen_for_match(dt, now);
+        // The place in the playing track, when rekordbox's waveform matched (Link still comes first).
+        let place = if link_on { None } else { self.track_place(now) };
+        self.clock.set_track(place.map(|(t, _)| t));
+        self.comp.sections.follow_phrase(place.and_then(|(_, phrase)| phrase));
         let lookahead = (self.sync.lookahead_ms / 1000.0) as f64;
         let out = self.clock.step(dt, audio_clock.as_ref(), link_clock.as_ref(), self.manual_bpm, lookahead);
         self.comp.set_clock_out(&out);
@@ -469,6 +488,64 @@ impl Engine {
         }
     }
 
+    /// Keep the loudness at the matching rate for the last 20 s.
+    fn listen_for_match(&mut self, dt: f64, now: Instant) {
+        let level = self.bands.raw[lumen_core::AudioBand::Level.index()];
+        let step = 1.0 / lumen_core::tracklock::RATE as f64;
+        let (t, sum, n) = &mut self.heard_bin;
+        *t += dt;
+        *sum += level;
+        *n += 1;
+        while *t >= step {
+            *t -= step;
+            let v = if *n > 0 { *sum / *n as f32 } else { 0.0 };
+            self.heard_env.push_back(v);
+            self.heard_total += 1;
+            (*sum, *n) = (0.0, 0);
+        }
+        let keep = (20.0 * lumen_core::tracklock::RATE) as usize;
+        while self.heard_env.len() > keep {
+            self.heard_env.pop_front();
+        }
+        self.heard_at = Some(now);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn heard_total_for_test(&self) -> usize {
+        self.heard_total
+    }
+
+    #[cfg(test)]
+    pub(crate) fn heard_env_for_test(&self) -> Vec<f32> {
+        self.heard_env.iter().copied().collect()
+    }
+
+    /// What was heard, as the matcher wants it (None until there's enough).
+    pub fn heard(&self) -> Option<crate::rekordbox::Heard> {
+        if self.heard_env.len() < (12.0 * lumen_core::tracklock::RATE) as usize {
+            return None;
+        }
+        let env: Vec<f32> = self.heard_env.iter().copied().collect();
+        Some(crate::rekordbox::Heard { curve: lumen_core::tracklock::onsets(&env), at: self.heard_at?, tempo: self.clock_out.tempo })
+    }
+
+    /// The beat (and bar, and phrase, as far as they're known) at the matched place in the track.
+    fn track_place(&self, now: Instant) -> Option<(lumen_core::TrackClock, Option<lumen_core::Section>)> {
+        let l = self.track_lock.as_ref()?;
+        if now.saturating_duration_since(l.confirmed).as_secs_f32() > crate::rekordbox::LOCK_CARRY_S {
+            return None;
+        }
+        let pos_ms = l.pos_s(now, self.metrics.input_latency_ms / 1000.0) as f64 * 1000.0;
+        let (beat, bar, bpm) = lumen_core::tracklock::grid_at(&l.track.analysis.grid, pos_ms)?;
+        let clock = lumen_core::TrackClock { tempo: bpm as f64 * l.pitch as f64, beat, bar_pos: l.bar_known.then_some(bar) };
+        let phrase = if l.place_known {
+            l.track.analysis.phrases.as_ref().and_then(|p| p.at(beat.floor() as u16 + 1)).map(|(ph, _)| ph.kind.section())
+        } else {
+            None
+        };
+        Some((clock, phrase))
+    }
+
     /// One second of the record kept for the diagnostics report.
     fn record_trace(&mut self, r: &lumen_audio::BeatReading, link: Option<&lumen_core::LinkClock>) {
         use crate::trace::{link_offset, Sample};
@@ -522,6 +599,7 @@ impl Engine {
             note: c.note.clone(),
             track: self.rekordbox_track.clone(),
             search_bpm: self.tracker.range(),
+            lock: self.track_lock.as_ref().map(|l| format!("{} {} @{:.1}s score {:.2}", l.level(), l.track.label, l.end_s, l.fit.score)).unwrap_or_default(),
         });
     }
 

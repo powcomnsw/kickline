@@ -99,11 +99,16 @@ pub struct Phrases {
     pub list: Vec<Phrase>,
 }
 
+/// Columns of rekordbox's scrolling waveform per second.
+pub const WAVE_RATE: f32 = 150.0;
+
 /// What one analysis file held.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Analysis {
     pub grid: Vec<GridBeat>,
     pub phrases: Option<Phrases>,
+    /// The scrolling waveform's height (0 to 31), `WAVE_RATE` columns a second.
+    pub wave: Vec<u8>,
 }
 
 impl Analysis {
@@ -114,6 +119,9 @@ impl Analysis {
         }
         if self.phrases.is_none() {
             self.phrases = other.phrases;
+        }
+        if self.wave.is_empty() {
+            self.wave = other.wave;
         }
     }
 }
@@ -149,11 +157,23 @@ pub fn parse(data: &[u8]) -> Result<Analysis, String> {
         match tag {
             b"PQTZ" => out.grid = grid(t),
             b"PSSI" => out.phrases = phrases(t),
+            // The blue scrolling waveform: one byte a column, height in the low five bits.
+            b"PWV3" => out.wave = wave(t, 1, |b| b[0] & 0x1f),
+            // The colour one, when there's no blue: two bytes, height in bits 2 to 6.
+            b"PWV5" if out.wave.is_empty() => out.wave = wave(t, 2, |b| ((u16::from_be_bytes([b[0], b[1]]) >> 2) & 0x1f) as u8),
             _ => {}
         }
         i += len_tag;
     }
     Ok(out)
+}
+
+fn wave(t: &[u8], size: usize, height: impl Fn(&[u8]) -> u8) -> Vec<u8> {
+    let (Some(each), Some(n)) = (u32_at(t, 12), u32_at(t, 16)) else { return Vec::new() };
+    if each as usize != size {
+        return Vec::new();
+    }
+    t.get(24..).unwrap_or(&[]).chunks_exact(size).take(n as usize).map(height).collect()
 }
 
 fn grid(t: &[u8]) -> Vec<GridBeat> {
@@ -325,7 +345,11 @@ mod real_files {
                 continue;
             }
             let a = parse(&std::fs::read(&entry).unwrap()).unwrap();
-            eprintln!("{}: {} beats{}", entry.display(), a.grid.len(), a.phrases.as_ref().map_or(String::new(), |p| format!(", {:?} mood, {} phrases {:?}, end {}", p.mood, p.list.len(), p.list.iter().map(|x| (x.beat, x.kind.name())).collect::<Vec<_>>(), p.end_beat)));
+            if !a.wave.is_empty() {
+                assert!(a.wave.iter().all(|h| *h < 32));
+                assert!(a.wave.iter().any(|h| *h > 4), "a waveform with no sound");
+            }
+            eprintln!("{}: {} beats, wave {} s{}", entry.display(), a.grid.len(), a.wave.len() as f32 / WAVE_RATE, a.phrases.as_ref().map_or(String::new(), |p| format!(", {:?} mood, {} phrases {:?}, end {}", p.mood, p.list.len(), p.list.iter().map(|x| (x.beat, x.kind.name())).collect::<Vec<_>>(), p.end_beat)));
             if !a.grid.is_empty() {
                 assert!(a.grid.windows(2).all(|w| w[1].ms > w[0].ms), "times go up");
                 assert!(a.grid.iter().all(|b| (1..=4).contains(&b.in_bar) && (40.0..300.0).contains(&b.bpm)), "{:?}", &a.grid[..4.min(a.grid.len())]);

@@ -787,6 +787,7 @@ fn perf_checks(app: &View) -> Vec<Check> {
     }
     v.extend(clock_checks(app));
     v.push(rekordbox_check(app));
+    v.push(track_lock_check(app));
     match lumen_audio::mac_tap::supported() {
         Ok(()) => {
             let rb = lumen_audio::mac_tap::find_rekordbox(&app.audio_apps);
@@ -984,6 +985,28 @@ fn rekordbox_check(app: &View) -> Check {
                 None => c,
             }
         }
+    }
+}
+
+/// Whether Kickline found the DJ's place in the playing track (rekordbox's waveform matched).
+fn track_lock_check(app: &View) -> Check {
+    let Ok(rb) = app.rekordbox.lock() else { return check("Sync", "Track lock", Status::Info, "busy") };
+    if rb.recent.is_empty() {
+        return check("Sync", "Track lock", Status::Info, "needs rekordbox's history");
+    }
+    if rb.loaded.is_empty() {
+        return check("Sync", "Track lock", Status::Warn, "no waveform for the newest tracks").hint("Analyse your tracks in rekordbox so Kickline can match them.");
+    }
+    let tried = rb.last_fit.as_ref().map(|(t, f, p)| format!("; last match: {t}, score {:.2} (next best beat {:.2}, bar {:.2}, place {:.2}), speed {:+.1}%", f.score, f.rival_beat, f.rival_bar, f.rival_place, (p - 1.0) * 100.0));
+    match &rb.lock {
+        Some(l) => check(
+            "Sync",
+            "Track lock",
+            Status::Pass,
+            format!("{}: sure of the {}, at {:.0}:{:02.0}{}", l.track.label, l.level(), (l.end_s / 60.0).floor(), l.end_s % 60.0, tried.unwrap_or_default()),
+        ),
+        None => check("Sync", "Track lock", Status::Info, format!("not locked yet{}", tried.unwrap_or_default()))
+            .hint("It needs about 20 s of a track with a clear beat. Busy blends and breakdowns can't be matched; the beat then comes from the sound."),
     }
 }
 
@@ -1369,6 +1392,9 @@ fn rekordbox_report(app: &View) -> serde_json::Value {
         "changes": rb.changes,
         "analysis": analysis,
         "analysis_error": rb.analysis_error,
+        "loaded": rb.loaded.iter().map(|l| serde_json::json!({ "track": l.label, "bpm": l.bpm(), "wave_s": l.analysis.wave.len() as f32 / lumen_core::anlz::WAVE_RATE, "grid_beats": l.analysis.grid.len(), "phrases": l.analysis.phrases.as_ref().map_or(0, |p| p.list.len()) })).collect::<Vec<_>>(),
+        "lock": rb.lock.as_ref().map(|l| serde_json::json!({ "track": l.track.label, "level": l.level(), "end_s": l.end_s, "pitch": l.pitch, "score": l.fit.score, "rival_beat": l.fit.rival_beat, "rival_bar": l.fit.rival_bar, "rival_place": l.fit.rival_place, "confirmed_s_ago": l.confirmed.elapsed().as_secs_f32() })),
+        "last_fit": rb.last_fit.as_ref().map(|(t, f, p)| serde_json::json!({ "track": t, "score": f.score, "end_s": f.end_s, "rival_beat": f.rival_beat, "rival_bar": f.rival_bar, "rival_place": f.rival_place, "pitch": p })),
         "now_unix": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()),
     })
 }
@@ -1431,7 +1457,7 @@ pub fn export(app: &mut View) -> Result<PathBuf, String> {
         None
     };
     let report = Report {
-        lumen_report: 3,
+        lumen_report: 4,
         created: iso,
         app_version: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,

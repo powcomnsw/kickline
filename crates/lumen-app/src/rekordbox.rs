@@ -12,9 +12,10 @@
 //! uses, kept here scrambled the same way pyrekordbox keeps it.
 
 use lumen_core::anlz::{self, Analysis};
+use lumen_core::tracklock::{self, Fit};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// One track from rekordbox's history.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -66,6 +67,71 @@ pub enum State {
     Error(String),
 }
 
+/// What Kickline heard lately, handed over by the engine for matching.
+#[derive(Clone, Debug)]
+pub struct Heard {
+    /// Onsets at `tracklock::RATE`, oldest first, ending at `at`.
+    pub curve: Vec<f32>,
+    pub at: Instant,
+    /// The tempo the lights were on (the playing speed).
+    pub tempo: f64,
+}
+
+/// A track rekordbox analysed, ready to match against.
+#[derive(Clone, Debug)]
+pub struct Loaded {
+    pub content_id: String,
+    pub label: String,
+    pub analysis: Arc<Analysis>,
+    pub curve: Arc<Vec<f32>>,
+}
+
+impl Loaded {
+    /// The track's own tempo (its grid's, at the first beat).
+    pub fn bpm(&self) -> f32 {
+        self.analysis.grid.first().map_or(0.0, |b| b.bpm)
+    }
+}
+
+/// Where in a track Kickline found the DJ.
+#[derive(Clone, Debug)]
+pub struct Lock {
+    pub track: Loaded,
+    /// The place in the track (seconds at its own speed) of what was heard at `at`.
+    pub end_s: f32,
+    pub at: Instant,
+    /// Playing speed over the track's own.
+    pub pitch: f32,
+    pub fit: Fit,
+    /// The "1" of the bar is known (from a match sure of it, carried since).
+    pub bar_known: bool,
+    /// The very place is known (from a match sure of it, carried since): phrases can be followed.
+    pub place_known: bool,
+    /// When a match last confirmed the beat.
+    pub confirmed: Instant,
+}
+
+impl Lock {
+    /// The place in the track being played at `now` (allowing for the audio input's delay).
+    pub fn pos_s(&self, now: Instant, latency_s: f32) -> f32 {
+        self.end_s + (now.saturating_duration_since(self.at).as_secs_f32() + latency_s) * self.pitch
+    }
+
+    /// How sure: "place", "bar" or "beat".
+    pub fn level(&self) -> &'static str {
+        if self.place_known {
+            "place"
+        } else if self.bar_known {
+            "bar"
+        } else {
+            "beat"
+        }
+    }
+}
+
+/// How long a lock carries on without a match confirming it (a breakdown with no kick).
+pub const LOCK_CARRY_S: f32 = 30.0;
+
 /// What's known now, shared with the screen.
 #[derive(Debug, Default)]
 pub struct Status {
@@ -78,6 +144,14 @@ pub struct Status {
     pub analysis_error: Option<String>,
     pub changes: Vec<Change>,
     pub polls: u64,
+    /// What the engine heard lately (set by the screen).
+    pub heard: Option<Heard>,
+    /// The newest tracks' analyses, to match against.
+    pub loaded: Vec<Loaded>,
+    /// Where Kickline found the DJ, if it did.
+    pub lock: Option<Lock>,
+    /// The last match tried, for the report.
+    pub last_fit: Option<(String, Fit, f32)>,
 }
 
 impl Status {
@@ -164,7 +238,90 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>) -> Result<()
             }
         }
     });
+    // Keep the two newest tracks' analyses ready (both decks during a blend).
+    let have: Vec<String> = status.lock().map(|s| s.loaded.iter().map(|l| l.content_id.clone()).collect()).unwrap_or_default();
+    let mut loaded = Vec::new();
+    for p in recent.iter().take(2) {
+        if let Some(l) = status.lock().ok().and_then(|s| s.loaded.iter().find(|l| l.content_id == p.content_id).cloned()) {
+            loaded.push(l);
+        } else if !have.contains(&p.content_id) {
+            if let Some(a) = p.anlz.as_deref().and_then(|d| load_analysis(d).ok()).filter(|a| !a.grid.is_empty() && !a.wave.is_empty()) {
+                let curve = Arc::new(tracklock::track_curve(&a.wave));
+                loaded.push(Loaded { content_id: p.content_id.clone(), label: p.label(), analysis: Arc::new(a), curve });
+            }
+        }
+    }
+    let (heard, prev) = match status.lock() {
+        Ok(s) => (s.heard.clone(), s.lock.clone()),
+        Err(_) => return Ok(()),
+    };
+    let found = heard.as_ref().and_then(|h| match_heard(prev.as_ref(), h, &loaded));
+    set(&|s| {
+        s.loaded = loaded.clone();
+        if let Some((lock, tried)) = &found {
+            s.lock = lock.clone();
+            s.last_fit = tried.clone();
+        } else if s.lock.as_ref().is_some_and(|l| l.confirmed.elapsed().as_secs_f32() > LOCK_CARRY_S) {
+            s.lock = None;
+        }
+    });
     Ok(())
+}
+
+/// Find the DJ's place: near where the last lock says (once known, it holds
+/// the bar and phrase), else anywhere in either of the newest tracks.
+/// Returns the lock to use (None: lost) and the best match tried.
+#[allow(clippy::type_complexity)]
+pub(crate) fn match_heard(prev: Option<&Lock>, h: &Heard, loaded: &[Loaded]) -> Option<(Option<Lock>, Option<(String, Fit, f32)>)> {
+    if h.at.elapsed() > Duration::from_secs(4) || h.tempo <= 20.0 {
+        return None;
+    }
+    let mut best: Option<Lock> = None;
+    let mut tried: Option<(String, Fit, f32)> = None;
+    for t in loaded {
+        let bpm = t.bpm() as f64;
+        if bpm <= 20.0 {
+            continue;
+        }
+        // Playing speed: the lights' tempo over the track's, folded for half or double grids.
+        let mut pitch = (h.tempo / bpm) as f32;
+        while pitch > 1.4 {
+            pitch /= 2.0;
+        }
+        while pitch < 0.7 {
+            pitch *= 2.0;
+        }
+        if !(0.86..=1.14).contains(&pitch) {
+            continue;
+        }
+        let bar_s = 240.0 / bpm as f32;
+        let tracking = prev.filter(|p| p.track.content_id == t.content_id && p.confirmed.elapsed().as_secs_f32() < LOCK_CARRY_S);
+        let fit = match tracking {
+            Some(p) => tracklock::fit_near(&h.curve, &t.curve, pitch, bar_s, p.pos_s(h.at, 0.0), 0.4 * bar_s / 4.0),
+            None => tracklock::fit(&h.curve, &t.curve, pitch, bar_s),
+        };
+        let Some(f) = fit else { continue };
+        if tried.as_ref().is_none_or(|(_, b, _)| f.score > b.score) {
+            tried = Some((t.label.clone(), f, pitch));
+        }
+        let lock = match tracking {
+            // Following: keep what was known; a weak match (a breakdown) just carries on counting.
+            Some(p) if f.sure_of_beat() => Lock { end_s: f.end_s, at: h.at, pitch, fit: f, confirmed: h.at, place_known: p.place_known || f.sure_of_place(), bar_known: p.bar_known || f.sure_of_bar(), track: t.clone() },
+            Some(p) => Lock { end_s: p.pos_s(h.at, 0.0), at: h.at, pitch, ..p.clone() },
+            None if f.sure_of_beat() => Lock { end_s: f.end_s, at: h.at, pitch, fit: f, confirmed: h.at, place_known: f.sure_of_place(), bar_known: f.sure_of_bar() || f.sure_of_place(), track: t.clone() },
+            None => continue,
+        };
+        // A track being followed wins unless the other matches clearly better.
+        let better = match &best {
+            None => true,
+            Some(b) => lock.fit.score > b.fit.score + if tracking.is_some() { -0.05 } else { 0.05 },
+        };
+        if better {
+            best = Some(lock);
+        }
+    }
+    let keep = best.or_else(|| prev.filter(|p| p.confirmed.elapsed().as_secs_f32() < LOCK_CARRY_S).cloned());
+    Some((keep, tried))
 }
 
 fn unix_now() -> f64 {

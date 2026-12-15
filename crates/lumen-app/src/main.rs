@@ -400,7 +400,8 @@ impl View<'_> {
         if let Ok(rb) = self.s.rekordbox.lock() {
             if let Some(p) = rb.now() {
                 let phrases = rb.analysis.as_ref().and_then(|(_, a)| a.phrases.as_ref()).map_or(0, |p| p.list.len());
-                ui.label(egui::RichText::new(format!("rekordbox: {}", p.label())).size(t.text_size - 1.0))
+                let lock = rb.lock.as_ref().map_or(String::new(), |l| format!("  ·  locked to {} ({})", if l.track.content_id == p.content_id { "this track" } else { "the other deck" }, l.level()));
+                ui.label(egui::RichText::new(format!("rekordbox: {}{lock}", p.label())).size(t.text_size - 1.0))
                     .on_hover_text(if phrases > 0 { format!("{phrases} phrases from rekordbox's analysis") } else { "No phrase analysis for this track yet".to_string() });
             }
         }
@@ -688,12 +689,17 @@ impl eframe::App for LumenApp {
             }
         }
 
+        // Hand what was heard to the rekordbox matcher (20 s of a small curve: cheap).
+        if let (Some(h), Ok(mut rb)) = (v.e.heard(), v.s.rekordbox.lock()) {
+            rb.heard = Some(h);
+        }
         if let Ok(rb) = v.s.rekordbox.lock() {
             let now = rb.now().map(|p| p.label()).unwrap_or_default();
             if v.e.rekordbox_track != now {
                 v.e.rekordbox_track = now;
             }
             v.e.track_bpm = rb.now().map(|p| p.bpm as f64).filter(|b| *b > 20.0);
+            v.e.track_lock = rb.lock.clone();
         }
         backdrop::sync(&mut v, &ctx);
         control::tick(&mut v);
