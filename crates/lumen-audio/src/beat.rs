@@ -23,6 +23,9 @@ use std::collections::VecDeque;
 pub const MIN_BPM: f64 = 90.0;
 pub const MAX_BPM: f64 = 180.0;
 
+/// How far a DJ pitches a track either way (rekordbox's ±10% range, with a little room).
+pub const PITCH_RANGE: f64 = 0.12;
+
 const WINDOW_S: f64 = 12.0;
 const EVERY_S: f64 = 0.5;
 
@@ -74,6 +77,8 @@ pub struct BeatTracker {
     bar_conf: f32,
     anchored: bool,
     hint: Option<f64>,
+    /// The playing track's own tempo (from rekordbox): the search stays within the pitch range of it.
+    guide: Option<f64>,
 }
 
 impl Default for BeatTracker {
@@ -95,6 +100,7 @@ impl Default for BeatTracker {
             bar_conf: 0.0,
             anchored: false,
             hint: None,
+            guide: None,
         }
     }
 }
@@ -108,6 +114,21 @@ impl BeatTracker {
     /// tempo and its double or half, and carries the clock through a breakdown.
     pub fn hint_tempo(&mut self, bpm: Option<f64>) {
         self.hint = bpm.filter(|b| b.is_finite() && *b > 20.0);
+    }
+
+    /// The playing track's own tempo, from its analysis: the tracker then
+    /// only looks within a DJ's pitch range of it, so it can't wander off to
+    /// another tempo. A half-time grid (under 100) guides at double.
+    pub fn guide(&mut self, bpm: Option<f64>) {
+        self.guide = bpm.filter(|b| b.is_finite() && *b > 20.0).map(|b| if b < 100.0 { b * 2.0 } else { b });
+    }
+
+    /// The tempos it searches now.
+    pub fn range(&self) -> (f64, f64) {
+        match self.guide {
+            Some(g) => (g * (1.0 - PITCH_RANGE), g * (1.0 + PITCH_RANGE)),
+            None => (MIN_BPM, MAX_BPM),
+        }
     }
 
     /// A hit. `strength` is how hard it was (the bass level at the hit works well).
@@ -198,8 +219,9 @@ impl BeatTracker {
         // Coarse sweep, then refine around the best.
         let mut best = (0.0f64, 0.0f64, 0.0f64); // (conc, period, angle)
         let mut scores: Vec<(f64, f64, f64)> = Vec::new();
-        let mut bpm = MIN_BPM;
-        while bpm <= MAX_BPM {
+        let (lo, hi) = self.range();
+        let mut bpm = lo;
+        while bpm <= hi {
             let p = 60.0 / bpm;
             let (c, a) = conc(p);
             scores.push((c, p, a));
@@ -208,7 +230,10 @@ impl BeatTracker {
             }
             bpm += 0.25;
         }
-        if best.0 < 0.5 {
+        // With the track's tempo to go by, wrong tempos are already ruled
+        // out, so a looser fit can be trusted.
+        let floor = if self.guide.is_some() { 0.42 } else { 0.5 };
+        if best.0 < floor {
             return;
         }
         // Several periods that divide each other (every beat, every two beats)
@@ -221,7 +246,7 @@ impl BeatTracker {
             })
             .map(|i| &scores[i])
             .collect();
-        let pick = match self.hint {
+        let pick = match self.hint.or(self.guide) {
             Some(h) => near
                 .iter()
                 .min_by(|a, b| {
@@ -236,8 +261,8 @@ impl BeatTracker {
         };
         // The nearest local peak around that period, finely.
         let mut fine = pick;
-        let mut bpm = 60.0 / pick.1 - 0.4;
-        while bpm <= 60.0 / pick.1 + 0.4 {
+        let mut bpm = (60.0 / pick.1 - 0.4).max(lo);
+        while bpm <= (60.0 / pick.1 + 0.4).min(hi) {
             let p = 60.0 / bpm;
             let (c, a) = conc(p);
             if c > fine.0 {
@@ -248,7 +273,7 @@ impl BeatTracker {
         // Honour the hint's octave: use the hint if it is that tempo's half or double.
         let (c, period, angle) = fine;
         let enough = (self.onsets.len() as f64 / 8.0).min(1.0);
-        let conf = (((c - 0.5) / 0.45).clamp(0.0, 1.0) * enough) as f32;
+        let conf = (((c - floor) / (0.95 - floor)).clamp(0.0, 1.0) * enough) as f32;
 
         // Where the beat falls: the grid time is angle/2π of a period.
         let grid0 = angle / std::f64::consts::TAU * period;
@@ -359,6 +384,67 @@ mod tests {
             t = end;
         }
         t
+    }
+
+    /// A messy train of hits: some kicks missing, stray hits between, wobble.
+    fn messy(tr: &mut BeatTracker, bpm: f64, beats: u32) -> f64 {
+        let spb = 60.0 / bpm;
+        let mut t = 0.0;
+        for b in 0..beats {
+            let r = (b.wrapping_mul(2654435761) >> 7) % 100;
+            let wob = ((b * 7919 % 13) as f64 / 13.0 - 0.5) * 0.03;
+            if r >= 30 {
+                tr.onset(t + wob, 1.0, false);
+            }
+            if r % 3 == 0 {
+                tr.onset(t + spb * (0.3 + (r % 7) as f64 / 20.0), 0.8, false);
+            }
+            let end = t + spb;
+            let mut x = t;
+            while x < end {
+                tr.update(x);
+                x += 1.0 / 44.0;
+            }
+            t = end;
+        }
+        t
+    }
+
+    #[test]
+    fn the_tracks_tempo_keeps_the_tracker_in_the_pitch_range() {
+        // rekordbox says 145 BPM; the DJ plays it at 156.
+        let mut tr = BeatTracker::new();
+        tr.guide(Some(145.0));
+        let end = messy(&mut tr, 156.0, 160);
+        let r = tr.update(end);
+        assert!((r.tempo / 156.0 - 1.0).abs() < 0.01, "got {}", r.tempo);
+        let (lo, hi) = tr.range();
+        assert!(lo >= 145.0 * 0.87 && hi <= 145.0 * 1.13, "{lo}..{hi}");
+    }
+
+    #[test]
+    fn a_fast_track_pitched_up_is_found_above_the_usual_ceiling() {
+        // A 170 BPM track played 9% fast: 185.3 BPM, past the 180 ceiling.
+        let bpm = 170.0 * 1.09;
+        let mut plain = BeatTracker::new();
+        let end = track(&mut plain, 0.0, bpm, 96, 0.004, 0);
+        assert!((plain.update(end).tempo / bpm - 1.0).abs() > 0.01, "can't reach it unguided");
+        let mut tr = BeatTracker::new();
+        tr.guide(Some(170.0));
+        let end = track(&mut tr, 0.0, bpm, 96, 0.004, 0);
+        let r = tr.update(end);
+        assert!((r.tempo / bpm - 1.0).abs() < 0.01 && r.locked, "{r:?}");
+    }
+
+    #[test]
+    fn a_half_time_grid_guides_at_the_full_tempo() {
+        // rekordbox sometimes calls drum & bass 87 BPM.
+        let mut tr = BeatTracker::new();
+        tr.guide(Some(87.0));
+        let (lo, hi) = tr.range();
+        assert!(lo < 174.0 && hi > 174.0, "{lo}..{hi}");
+        tr.guide(None);
+        assert_eq!(tr.range(), (MIN_BPM, MAX_BPM));
     }
 
     #[test]

@@ -693,6 +693,7 @@ impl eframe::App for LumenApp {
             if v.e.rekordbox_track != now {
                 v.e.rekordbox_track = now;
             }
+            v.e.track_bpm = rb.now().map(|p| p.bpm as f64).filter(|b| *b > 20.0);
         }
         backdrop::sync(&mut v, &ctx);
         control::tick(&mut v);

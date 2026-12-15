@@ -313,6 +313,13 @@ impl SectionDetector {
     /// The drop (the first kick with full bass after a build or a pause) and
     /// the pause (the music cut to near-silence) between beat ends. Waiting for
     /// the beat to end put both a whole beat behind the music.
+    /// A pause that leads to a drop: after a build-up, or a bar or more of quiet.
+    /// (A beat's gap in a groove, and the kick that follows it, are neither.)
+    fn pause_before_a_drop(&self) -> bool {
+        self.current == Section::Pause
+            && (self.past.back().is_some_and(|p| p.0 == Section::BuildUp) || self.beats_in >= self.profile.beats_per_bar.clamp(2, 12))
+    }
+
     fn fast_change(&mut self, new_kick: bool, low_now: f32, level_now: f32, beat: f64) -> Option<Section> {
         if !self.listening() {
             return None;
@@ -323,9 +330,10 @@ impl SectionDetector {
             (true, None) => Some(beat),
             (false, _) => None,
         };
-        let drop = new_kick && matches!(self.current, Section::BuildUp | Section::Pause) && low_now / self.ref_low.max(1e-6) > FAST_DROP_BASS;
+        let drop = new_kick && (self.current == Section::BuildUp || self.pause_before_a_drop()) && low_now / self.ref_low.max(1e-6) > FAST_DROP_BASS;
+        // Two bars of the part before, so gaps in a roll can't bounce it in and out of pauses.
         let pause = matches!(self.current, Section::BuildUp | Section::Drop | Section::Groove)
-            && self.beats_in >= self.profile.beats_per_bar.clamp(2, 12)
+            && self.beats_in >= 2 * self.profile.beats_per_bar.clamp(2, 12)
             && self.quiet_from.is_some_and(|t| beat - t >= FAST_PAUSE_BEATS);
         let to = if drop {
             Section::Drop
@@ -406,6 +414,12 @@ impl SectionDetector {
     }
 
     fn decide(&mut self, guess: Section, on_the_one: bool) -> Option<Section> {
+        // Music back after a short gap that wasn't before a drop: back to the part it was.
+        let guess = if self.current == Section::Pause && guess == Section::Drop && !self.pause_before_a_drop() {
+            self.past.back().map_or(Section::Groove, |p| p.0)
+        } else {
+            guess
+        };
         if guess == self.current {
             self.candidate = None;
             return None;
@@ -413,9 +427,9 @@ impl SectionDetector {
         let bar = self.profile.beats_per_bar.clamp(2, 12);
         // The pause (after at least a bar of the part before) and the drop
         // land at once, and a pause ends as soon as the music is back.
-        let instant = (guess == Section::Pause && self.beats_in >= bar)
-            || (guess == Section::Drop && matches!(self.current, Section::BuildUp | Section::Pause))
-            || (self.current == Section::Pause && guess != Section::Pause);
+        let instant = (guess == Section::Pause && self.beats_in >= 2 * bar)
+            || (guess == Section::Drop && (self.current == Section::BuildUp || self.pause_before_a_drop()))
+            || (self.current == Section::Pause && guess != Section::Pause && guess != Section::Drop);
         let held = match self.candidate {
             Some((s, k)) if s == guess => k + 1,
             _ => 1,
@@ -424,7 +438,10 @@ impl SectionDetector {
         // has had its phrase, and the change lands on the one.
         // (The first part heard needs no phrase behind it.)
         let first = self.past.is_empty();
-        let ordinary = held >= self.profile.settle_beats.max(1) && (first || self.beats_in >= HOLD_BARS * bar && on_the_one);
+        // A build-up rising out of a groove or breakdown needn't wait out the phrase:
+        // two bars in is enough, or it shows only just before the drop.
+        let hold = if guess == Section::BuildUp && matches!(self.current, Section::Groove | Section::Melodic) { 2 * bar } else { HOLD_BARS * bar };
+        let ordinary = held >= self.profile.settle_beats.max(1) && (first || self.beats_in >= hold && on_the_one);
         if instant || ordinary {
             self.past.push_back((self.current, self.beats_in));
             while self.past.len() > 24 {
@@ -582,6 +599,50 @@ mod tests {
         let ch = play(&mut d, &mut a, &mut beat, 16, build);
         assert!(ch.is_empty(), "{ch:?}");
         assert_eq!(d.current(), Section::Drop);
+    }
+
+    /// Gaps in a snare roll aren't pauses: the report showed Pause and
+    /// Build-up swapping every second or two while a track was mixed in.
+    #[test]
+    fn gaps_in_a_build_dont_ping_pong_with_pauses() {
+        let mut d = SectionDetector::default();
+        let mut a = AudioBands::default();
+        let mut beat = 0.0;
+        play(&mut d, &mut a, &mut beat, 32, |a, _| beat_bands(1, 0, 1.0, 0.5, 1.0)(a));
+        let groove = |a: &mut AudioBands, _| beat_bands(1, 0, 0.5, 0.35, 0.65)(a);
+        play(&mut d, &mut a, &mut beat, 40, groove);
+        assert_eq!(d.current(), Section::Groove);
+        // A beat of near-silence every six beats.
+        let ch = play(&mut d, &mut a, &mut beat, 48, |a, b| if b % 6 == 5 { beat_bands(0, 0, 0.01, 0.01, 0.01)(a) } else { groove(a, b) });
+        let pauses = ch.iter().filter(|c| c.1 == Section::Pause).count();
+        assert!((1..=4).contains(&pauses), "{pauses} pauses in twelve bars: {ch:?}");
+        for w in ch.windows(2).filter(|w| w[1].1 == Section::Pause) {
+            assert!(w[1].0 - w[0].0 >= 7.9, "a pause less than two bars into the part before: {ch:?}");
+        }
+        assert!(!ch.iter().any(|c| c.1 == Section::Drop), "a beat's gap in a groove made a drop: {ch:?}");
+        play(&mut d, &mut a, &mut beat, 4, groove);
+        assert_eq!(d.current(), Section::Groove, "stuck after the gaps: {ch:?}");
+    }
+
+    /// A build-up that starts four bars into a breakdown shows within a couple
+    /// of bars, not at the next eight-bar line just before the drop.
+    #[test]
+    fn a_build_up_shows_soon_after_it_starts() {
+        let mut d = SectionDetector::default();
+        let mut a = AudioBands::default();
+        let mut beat = 0.0;
+        play(&mut d, &mut a, &mut beat, 32, |a, _| beat_bands(1, 0, 1.0, 0.5, 1.0)(a));
+        play(&mut d, &mut a, &mut beat, 40, |a, b| beat_bands(1, (b % 4 == 2) as u32, 0.5, 0.35, 0.65)(a));
+        // Only four bars of breakdown before the build starts.
+        let ch = play(&mut d, &mut a, &mut beat, 16, |a, b| beat_bands(0, (b % 4 == 2) as u32, 0.12, 0.25, 0.4)(a));
+        assert_eq!(ch.last().map(|c| c.1), Some(Section::Melodic), "{ch:?}");
+        let start = beat;
+        let ch = play(&mut d, &mut a, &mut beat, 32, |a, b| {
+            let k = b as f32 / 32.0;
+            beat_bands(0, 1 + b / 6, 0.1, 0.25 + 0.6 * k, 0.45 + 0.4 * k)(a)
+        });
+        let at = ch.iter().find(|c| c.1 == Section::BuildUp).map(|c| c.0 - start).expect("no build-up");
+        assert!(at <= 16.5, "build-up after {at:.1} beats: {ch:?}");
     }
 
     /// The drop and the pause must not wait for the beat to end.

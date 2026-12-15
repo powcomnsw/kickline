@@ -148,6 +148,8 @@ pub struct Engine {
     pub trace: crate::trace::Trace,
     /// The track rekordbox's history says is newest (set by the screen).
     pub rekordbox_track: String,
+    /// That track's own tempo from rekordbox's analysis: it guides the beat tracker when Link is off.
+    pub track_bpm: Option<f64>,
     /// How far back the newest kick or snare was timed when the beat tracker took it (ms).
     hit_timed_back_ms: f32,
     /// The tempo the user typed or tapped (the one the demo beat plays at).
@@ -180,6 +182,7 @@ impl Engine {
             trace: crate::trace::Trace::default(),
             hit_timed_back_ms: 0.0,
             rekordbox_track: String::new(),
+            track_bpm: None,
             output_enabled: false,
             status: "DMX output off".into(),
             audio: AudioSource::Off,
@@ -386,7 +389,10 @@ impl Engine {
         }
 
         // 3. Decide the clock: the audio first, Link and the typed BPM as helpers.
+        let link_on = link_clock.as_ref().is_some_and(|l| l.peers > 0);
         self.tracker.hint_tempo(link_clock.filter(|l| l.peers > 0).map(|l| l.tempo));
+        // Without Link, the playing track's own tempo keeps the tracker in its pitch range.
+        self.tracker.guide(if link_on { None } else { self.track_bpm });
         if self.ticks % 88 == 0 {
             self.tracker.resolve_bar();
         }
@@ -515,6 +521,7 @@ impl Engine {
             ports,
             note: c.note.clone(),
             track: self.rekordbox_track.clone(),
+            search_bpm: self.tracker.range(),
         });
     }
 
