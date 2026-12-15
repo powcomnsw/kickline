@@ -55,8 +55,8 @@ Key decisions:
 - [ ] Video / image / GIF clips (ffmpeg or GStreamer), loop and scrub
 - [x] Audio input (incl. Windows loopback), 5 bands + level, kick/snare/hat detection, per-layer routing
 - [x] Auto-BPM from the music (beat tracker; Link and typed BPM are helpers). Beat-quantised clip changes still to do
-- [x] Ableton Link tempo/beat sync (rekordbox Performance mode)
-- [x] rekordbox direct capture on macOS 14.2+ (process tap) — needs first test on a real Mac
+- [x] Ableton Link tempo/beat sync (rekordbox Performance mode); followed only while it agrees with the music
+- [x] rekordbox direct capture on macOS 14.2+ (process tap)
 - [ ] Pro DJ Link (CDJs / rekordbox Export mode)
 - [x] Colour palettes with automatic changes and crossfade
 - [ ] Cue list / scenes (palette + clips + master saved and recalled)
@@ -101,7 +101,7 @@ Key decisions:
 - [x] Controller-aware addressing: pick H807SA / H802RA / H803SA / generic, enter LEDs per output, Kickline addresses it the way the controller counts
 - [x] Song sections from the music (groove, melodic, build-up, pause, drop) with per-section looks switched on the beat
 - [x] Stage profiles: rig + groups + colours + looks in one file; an example DJ stage (2 panels, matrix, triangle, square)
-- [ ] Sections from rekordbox's own analysis (needs Pro DJ Link from CDJs; rekordbox doesn't share it with other apps)
+- [x] Sections from rekordbox's own phrase analysis, read from its library (v0.13.5) — phrases not yet seen on a real library; the report says why
 
 ## Auto mode (v0.12, done)
 
@@ -112,16 +112,30 @@ Key decisions:
 - [x] Section confidence ("sure 80%") next to the section name
 - [x] Tap tempo (shift-tap on the 1 starts the bar); Link is on by default and the clock runs on the BPM when nobody is in the session
 - [x] Waveform strip on Play (bass, mids, highs, beat and bar lines, song sections) with big BPM and section readouts
-- [ ] Tempo and downbeat estimated from the audio (for sets without Link)
+- [x] Tempo and downbeat estimated from the audio (for sets without Link), guided by the track's BPM from rekordbox
 - [ ] Per-effect weights and per-group rules in Auto
-- [ ] Genre suggested from tempo and kick pattern
+- [x] Style detected per track from rekordbox's genre tag, else tempo and kick pattern (v0.13.8)
 - [x] MIDI input with learn mode, so a pad can hold, release or switch Auto
 
-## Known limitations of v0.6
+## Following rekordbox (v0.13, done)
+
+- [x] Auto only / With my layers: run Auto alone, or with your own layers on top (v0.13.2)
+- [x] Watch page (just the lights), resizable panels, zoom on the stage and output (v0.13.4)
+- [x] Visual look picker; shape-aware Auto picks motion that suits lines, loops, panels and spots (v0.13.4)
+- [x] Reads the playing track from rekordbox's library: title, BPM, genre, beat grid, phrases, waveform (v0.13.5)
+- [x] Link leads only while it agrees with the music; a song part holds 8 bars before changing (v0.13.6, v0.13.8)
+- [x] Track lock: matches what it hears to rekordbox's waveform to find the beat, bar and place in the track (v0.13.7)
+- [x] Hard dance style (hardstyle, hard techno, rave) and style auto-detect (v0.13.8)
+- [x] Diagnostics report with a per-second sync trace, settings, set log and rekordbox analysis files
+- [ ] Confirm phrases are read on a real library (re-analyse tracks if the report says none)
+- [ ] Two decks playing at once (Kickline follows the last track loaded)
+- [ ] Effects plan E1–E5
+
+## Known limitations
 - Imported moving heads light up but don't move yet: pan/tilt are held centred.
-- Drum and section detection default to four-on-the-floor house; pick the genre in Auto mode (six profiles, including half-time hip-hop and drum & bass) for other styles.
-- Loopback capture is built in on Windows only; macOS needs BlackHole/Loopback.
-- Resolume's FFGL/ISF plugins, video codecs (DXV) and NDI are out of scope for v0.1.
+- Style auto-detect is tuned on the demo track; check it on real sets.
+- Loopback capture is built in on Windows; on macOS, rekordbox is captured directly (14.2+), other apps need BlackHole/Loopback.
+- Resolume's FFGL/ISF plugins, video codecs (DXV) and NDI are out of scope.
 
 ## Auto VJ
 
