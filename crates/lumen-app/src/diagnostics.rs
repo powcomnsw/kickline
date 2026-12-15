@@ -965,8 +965,18 @@ fn rekordbox_check(app: &View) -> Check {
                         Some(ph) => d += &format!(", {} phrases ({:?} mood)", ph.list.len(), ph.mood),
                         None => {
                             st = Status::Warn;
-                            d += ", no phrases";
-                            hint = Some("Turn on phrase analysis in rekordbox (Preferences → Analysis → Phrase) and analyse your tracks again.");
+                            // Say whether rekordbox wrote phrases at all, or Kickline couldn't read them.
+                            let pssi = rb.files.iter().find_map(|f| f.summary.as_ref().and_then(|s| s.phrases.clone().map(|p| (f.file.clone(), p))));
+                            match pssi {
+                                Some((file, why)) => {
+                                    d += &format!(", phrases in {file} but not read: {why}");
+                                    hint = Some("rekordbox wrote phrases Kickline couldn't read. Send this report: it holds what's needed to fix it.");
+                                }
+                                None => {
+                                    d += ", no phrases in its analysis files";
+                                    hint = Some("rekordbox hasn't phrase-analysed this track. With Phrase ticked (Preferences → Analysis), right-click the tracks and choose Analyze Track.");
+                                }
+                            }
                         }
                     }
                 }
@@ -1392,6 +1402,7 @@ fn rekordbox_report(app: &View) -> serde_json::Value {
         "changes": rb.changes,
         "analysis": analysis,
         "analysis_error": rb.analysis_error,
+        "files": rb.files,
         "loaded": rb.loaded.iter().map(|l| serde_json::json!({ "track": l.label, "bpm": l.bpm(), "wave_s": l.analysis.wave.len() as f32 / lumen_core::anlz::WAVE_RATE, "grid_beats": l.analysis.grid.len(), "phrases": l.analysis.phrases.as_ref().map_or(0, |p| p.list.len()) })).collect::<Vec<_>>(),
         "lock": rb.lock.as_ref().map(|l| serde_json::json!({ "track": l.track.label, "level": l.level(), "end_s": l.end_s, "pitch": l.pitch, "score": l.fit.score, "rival_beat": l.fit.rival_beat, "rival_bar": l.fit.rival_bar, "rival_place": l.fit.rival_place, "confirmed_s_ago": l.confirmed.elapsed().as_secs_f32() })),
         "last_fit": rb.last_fit.as_ref().map(|(t, f, p)| serde_json::json!({ "track": t, "score": f.score, "end_s": f.end_s, "rival_beat": f.rival_beat, "rival_bar": f.rival_bar, "rival_place": f.rival_place, "pitch": p })),

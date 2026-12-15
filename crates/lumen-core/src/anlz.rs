@@ -187,24 +187,31 @@ fn grid(t: &[u8]) -> Vec<GridBeat> {
 }
 
 fn phrases(t: &[u8]) -> Option<Phrases> {
-    let version = u16_at(t, 12)?;
-    let entry = u16_at(t, 14)? as usize;
-    let count = u16_at(t, 16)?;
+    read_phrases(t).ok()
+}
+
+/// The phrases, or in words why they couldn't be read.
+fn read_phrases(t: &[u8]) -> Result<Phrases, String> {
+    let short = || "the phrase section is cut short".to_string();
+    let version = u16_at(t, 12).ok_or_else(short)?;
+    let entry = u16_at(t, 14).ok_or_else(short)? as usize;
+    let count = u16_at(t, 16).ok_or_else(short)?;
+    let raw_mood = u16_at(t, 18).ok_or_else(short)?;
     let mut t = t.to_vec();
     // Scrambled: the mood isn't 1 to 3. Undo the pattern from byte 18 on.
-    if !(1..=3).contains(&u16_at(&t, 18)?) {
+    if !(1..=3).contains(&raw_mood) {
         let start = version as usize % XOR_MASK.len();
         for (x, b) in t[18..].iter_mut().enumerate() {
             *b ^= XOR_MASK[(x + start) % XOR_MASK.len()].wrapping_add(count as u8);
         }
     }
-    let mood = match u16_at(&t, 18)? {
+    let mood = match u16_at(&t, 18).ok_or_else(short)? {
         1 => Mood::High,
         2 => Mood::Mid,
         3 => Mood::Low,
-        _ => return None,
+        m => return Err(format!("unknown mood {m:#06x} (raw {raw_mood:#06x}, version {version}, {count} phrases of {entry} bytes): a scrambling Kickline doesn't know")),
     };
-    let end_beat = u16_at(&t, 26)?;
+    let end_beat = u16_at(&t, 26).ok_or_else(short)?;
     let entry = if entry == 0 { 24 } else { entry };
     let list = (0..count as usize)
         .map_while(|k| {
@@ -213,7 +220,50 @@ fn phrases(t: &[u8]) -> Option<Phrases> {
             Some(Phrase { beat: u16_at(&t, e + 2)?, kind: PhraseKind::from(mood, u16_at(&t, e + 4)?), fill_from: (fill != 0).then(|| u16_at(&t, e + 22)).flatten() })
         })
         .collect();
-    Some(Phrases { mood, end_beat, list })
+    Ok(Phrases { mood, end_beat, list })
+}
+
+/// What an analysis file holds, in words, for the diagnostics report: its
+/// sections (four-letter tags and sizes) and how the phrases read.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct FileSummary {
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phrases: Option<String>,
+    /// The start of the phrase section in hex, when it couldn't be read (so it can be worked out).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phrase_head: Option<String>,
+}
+
+pub fn summarize(data: &[u8]) -> Result<FileSummary, String> {
+    if data.get(0..4) != Some(b"PMAI") {
+        return Err(format!("not a rekordbox analysis file (starts {:02x?})", &data[..data.len().min(4)]));
+    }
+    let len_header = u32_at(data, 4).ok_or("file too short")? as usize;
+    let len_file = (u32_at(data, 8).ok_or("file too short")? as usize).min(data.len());
+    let mut out = FileSummary::default();
+    let mut i = len_header;
+    while i + 12 <= len_file {
+        let tag = String::from_utf8_lossy(&data[i..i + 4]).into_owned();
+        let len_tag = u32_at(data, i + 8).unwrap_or(0) as usize;
+        if len_tag < 12 || i + len_tag > len_file {
+            out.tags.push(format!("{tag} (bad length {len_tag})"));
+            break;
+        }
+        out.tags.push(format!("{tag} {len_tag}"));
+        if tag == "PSSI" {
+            let t = &data[i..i + len_tag];
+            match read_phrases(t) {
+                Ok(p) => out.phrases = Some(format!("{} phrases, {:?} mood, to beat {}", p.list.len(), p.mood, p.end_beat)),
+                Err(e) => {
+                    out.phrases = Some(e);
+                    out.phrase_head = Some(t.iter().take(64).map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" "));
+                }
+            }
+        }
+        i += len_tag;
+    }
+    Ok(out)
 }
 
 impl Phrases {
@@ -322,6 +372,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_report_lists_the_sections_and_how_the_phrases_read() {
+        let s = summarize(&sample(None)).unwrap();
+        assert_eq!(s.tags.len(), 2);
+        assert!(s.tags[0].starts_with("PQTZ") && s.tags[1].starts_with("PSSI"));
+        assert_eq!(s.phrases.as_deref(), Some("5 phrases, High mood, to beat 193"));
+        assert!(s.phrase_head.is_none());
+        // Scrambled some other way: said in words, with the bytes to work it out from.
+        let mut f = sample(None);
+        let at = f.windows(4).position(|w| w == b"PSSI").unwrap();
+        f[at + 18] = 0x5a;
+        f[at + 19] = 0x11;
+        let s = summarize(&f).unwrap();
+        assert!(s.phrases.as_deref().unwrap().contains("unknown mood"), "{:?}", s.phrases);
+        assert!(s.phrase_head.as_deref().unwrap().starts_with("50 53 53 49"));
+        assert!(summarize(b"nope").is_err());
+    }
+
+    #[test]
     fn rubbish_is_an_error_not_a_crash() {
         assert!(parse(b"nope").is_err());
         let mut f = sample(None);
@@ -341,7 +409,13 @@ mod real_files {
         let mut seen = 0;
         for entry in walk(std::path::Path::new(&dir)) {
             let name = entry.file_name().unwrap().to_string_lossy().to_string();
-            if !(name.ends_with(".DAT") || name.ends_with(".EXT")) || !name.starts_with("ANLZ") {
+            if !name.starts_with("ANLZ") {
+                continue;
+            }
+            let sum = summarize(&std::fs::read(&entry).unwrap()).unwrap();
+            eprintln!("{name}: {:?} {:?}", sum.tags, sum.phrases);
+            assert!(sum.phrase_head.is_none(), "real phrases didn't read: {sum:?}");
+            if !(name.ends_with(".DAT") || name.ends_with(".EXT")) {
                 continue;
             }
             let a = parse(&std::fs::read(&entry).unwrap()).unwrap();

@@ -142,6 +142,8 @@ pub struct Status {
     /// The analysis of the newest track (its content id with it).
     pub analysis: Option<(String, Analysis)>,
     pub analysis_error: Option<String>,
+    /// What each analysis file of the newest track holds (for the report).
+    pub files: Vec<FileInfo>,
     pub changes: Vec<Change>,
     pub polls: u64,
     /// What the engine heard lately (set by the screen).
@@ -204,9 +206,11 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>) -> Result<()
     let top = recent.first().map(|p| p.content_id.clone());
     let mut analysis = None;
     let mut change = None;
+    let mut files = None;
     if top.is_some() && top != *last_top {
         let p = &recent[0];
         analysis = Some(p.anlz.as_deref().map(load_analysis).unwrap_or_else(|| Err("rekordbox hasn't analysed this track".into())).map(|a| (p.content_id.clone(), a)));
+        files = Some(p.anlz.as_deref().map(inspect_files).unwrap_or_default());
         // The track already playing when Kickline started isn't a change: it
         // says nothing about how quickly rekordbox logs one.
         if last_top.is_some() {
@@ -220,6 +224,9 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>) -> Result<()
         s.db = Some(db.clone());
         s.recent = recent.clone();
         s.polls += 1;
+        if let Some(f) = &files {
+            s.files = f.clone();
+        }
         match &analysis {
             Some(Ok(a)) => {
                 s.analysis = Some(a.clone());
@@ -435,13 +442,50 @@ fn read_history(db: &Path, n: usize) -> Result<Vec<Played>, String> {
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
-/// The beat grid (.DAT) and phrases (.EXT) of a track.
+/// The analysis files rekordbox keeps for a track: the grid in .DAT, the
+/// phrases and waveform in .EXT, more in .2EX (newer versions).
+const ANLZ_FILES: [&str; 3] = ["DAT", "EXT", "2EX"];
+
+/// The beat grid, phrases and waveform of a track, from all its analysis files.
 fn load_analysis(dat: &Path) -> Result<Analysis, String> {
     let mut a = anlz::parse(&std::fs::read(dat).map_err(|e| format!("{}: {e}", dat.display()))?)?;
-    if let Ok(ext) = std::fs::read(dat.with_extension("EXT")) {
-        a.merge(anlz::parse(&ext)?);
+    for ext in &ANLZ_FILES[1..] {
+        if let Ok(data) = std::fs::read(dat.with_extension(ext)) {
+            if let Ok(more) = anlz::parse(&data) {
+                a.merge(more);
+            }
+        }
     }
     Ok(a)
+}
+
+/// One analysis file, as the report shows it.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct FileInfo {
+    pub file: String,
+    pub bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<anlz::FileSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// What each of a track's analysis files holds.
+fn inspect_files(dat: &Path) -> Vec<FileInfo> {
+    ANLZ_FILES
+        .iter()
+        .map(|ext| {
+            let p = dat.with_extension(ext);
+            let file = p.file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
+            match std::fs::read(&p) {
+                Ok(data) => match anlz::summarize(&data) {
+                    Ok(s) => FileInfo { file, bytes: Some(data.len() as u64), summary: Some(s), error: None },
+                    Err(e) => FileInfo { file, bytes: Some(data.len() as u64), summary: None, error: Some(e) },
+                },
+                Err(e) => FileInfo { file, bytes: None, summary: None, error: Some(e.kind().to_string()) },
+            }
+        })
+        .collect()
 }
 
 /// "2026-12-14 07:41:03.123 +00:00" (rekordbox's own format) as seconds since 1970.
