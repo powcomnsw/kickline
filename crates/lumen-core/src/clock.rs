@@ -103,6 +103,9 @@ pub struct Clock {
     /// Link agreed with the audio the last time both were there.
     link_agreed: bool,
     last_tempo: f64,
+    /// How long Link has agreed with the music, and whether it's being ignored for disagreeing.
+    agree_s: f64,
+    link_ignored: bool,
     /// While Link leads: added to Link's beat to keep Kickline's count (a whole number of bars).
     link_offset: Option<f64>,
     /// The last beat handed out, to carry the count across a change of source.
@@ -132,6 +135,11 @@ pub fn fold_to(t: f64, to: f64) -> f64 {
 impl Clock {
     /// Advance by `dt` seconds and decide. `lookahead_s` is how early the
     /// lights should fire; `manual_bpm` is the typed or tapped tempo.
+    /// Link is being followed (it's there and agrees with the music, or there's nothing to compare).
+    pub fn following_link(&self) -> bool {
+        !self.link_ignored
+    }
+
     /// The beat at the matched place in the playing track (None: no match).
     /// Without Link it leads; Link still comes first.
     pub fn set_track(&mut self, t: Option<TrackClock>) {
@@ -143,24 +151,38 @@ impl Clock {
         let mut note = None;
         let mut out = ClockOut::default();
 
-        // Does Link agree with the audio?
-        if let (Some(a), Some(l)) = (audio.filter(|a| a.locked), link) {
-            if same_tempo(a.tempo, l.tempo, 0.015) {
-                self.disagree_s = 0.0;
-                self.link_agreed = true;
-            } else {
+        // Does Link agree with the music? The music's tempo is the matched
+        // track's, else the tracker's while it's locked. (rekordbox can have
+        // Link on with its decks off it: Link then holds an old tempo.)
+        let music = self.track.map(|t| t.tempo).or(audio.filter(|a| a.locked).map(|a| a.tempo));
+        match (music, link) {
+            (Some(m), Some(l)) if !same_tempo(m, l.tempo, 0.015) => {
                 self.disagree_s += dt;
-                self.link_agreed = false;
+                self.agree_s = 0.0;
             }
-        } else if link.is_none() {
-            self.disagree_s = 0.0;
-        }
-        // "A few bars": 8 s is four bars at 120 BPM.
-        if self.disagree_s > 8.0 {
-            if let (Some(a), Some(l)) = (audio, link) {
-                note = Some(format!("Link says {:.0} BPM but the music is {:.0}: following the music.", l.tempo, a.tempo));
+            (Some(_), Some(_)) => {
+                self.agree_s += dt;
+                self.disagree_s = 0.0;
+            }
+            _ => {
+                self.disagree_s = 0.0;
+                self.agree_s = 0.0;
             }
         }
+        // Stop following Link after a few seconds of disagreeing; follow it
+        // again after a couple of seconds of agreeing (or when there's nothing to compare).
+        if self.disagree_s > 4.0 {
+            self.link_ignored = true;
+        } else if self.agree_s > 2.0 || music.is_none() || link.is_none() {
+            self.link_ignored = false;
+        }
+        self.link_agreed = !self.link_ignored;
+        if self.link_ignored {
+            if let (Some(m), Some(l)) = (music, link) {
+                note = Some(format!("Link says {:.1} BPM but the music is {:.1}: not following Link. In rekordbox, turn on LINK on the decks, or turn Link off here.", l.tempo, m));
+            }
+        }
+        let link = link.filter(|_| !self.link_ignored);
 
         let tracking = audio.filter(|a| a.locked || a.tempo_conf > 0.1);
         if link.is_none() {
@@ -194,11 +216,6 @@ impl Clock {
                 out.bar_pos = Some(l.beat.rem_euclid(4.0));
                 out.link_phase = true;
                 out.steady = true;
-                if note.is_some() {
-                    if let Some(a) = audio {
-                        note = Some(format!("The music sounds like {:.0} BPM but rekordbox (Link) says {:.0}: following rekordbox.", a.tempo, l.tempo));
-                    }
-                }
             }
             (None, Some(a)) => {
                 self.link_offset = None;
@@ -265,6 +282,43 @@ mod tests {
         assert_eq!(c.step(0.02, Some(&locked(150.0, 20.7)), None, 120.0, 0.0).source, ClockSource::Audio);
     }
 
+    /// From a live report: rekordbox had Link on but its decks weren't on Link,
+    /// so Link sat at 168.2 BPM while the music played at 156.6.
+    #[test]
+    fn a_link_tempo_the_music_doesnt_match_is_ignored_until_it_does() {
+        let stale = |beat: f64| LinkClock { peers: 1, tempo: 168.2, beat };
+        // The track lock knows the real tempo.
+        let mut c = Clock::default();
+        c.set_track(Some(TrackClock { tempo: 156.6, beat: 100.0, bar_pos: Some(0.0) }));
+        let first = c.step(0.02, None, Some(&stale(1.0)), 120.0, 0.0);
+        assert_eq!(first.source, ClockSource::Link, "a moment's disagreement isn't enough");
+        let mut o = first;
+        for k in 0..(5 * 50) {
+            o = c.step(0.02, None, Some(&stale(1.0 + k as f64 * 0.056)), 120.0, 0.0);
+        }
+        assert_eq!((o.source, o.tempo), (ClockSource::Track, 156.6), "{o:?}");
+        let note = o.note.clone().expect("should say why");
+        assert!(note.contains("168.2") && note.contains("156.6") && note.contains("Link"), "{note}");
+        // The guided tracker knows it too (no track lock).
+        let mut c = Clock::default();
+        let mut o = c.step(0.02, Some(&locked(156.6, 3.0)), Some(&stale(1.0)), 120.0, 0.0);
+        for _ in 0..(5 * 50) {
+            o = c.step(0.02, Some(&locked(156.6, 3.0)), Some(&stale(1.0)), 120.0, 0.0);
+        }
+        assert_eq!(o.source, ClockSource::Audio, "{o:?}");
+        // The DJ puts the decks on Link: it agrees again, and leads again.
+        for _ in 0..(3 * 50) {
+            o = c.step(0.02, Some(&locked(156.6, 3.0)), Some(&LinkClock { peers: 1, tempo: 156.6, beat: 7.0 }), 120.0, 0.0);
+        }
+        assert_eq!(o.source, ClockSource::Link, "{o:?}");
+        // Nothing to compare with (no lock, tracker unsure): Link is trusted.
+        let mut c = Clock::default();
+        for _ in 0..(10 * 50) {
+            o = c.step(0.02, None, Some(&stale(1.0)), 120.0, 0.0);
+        }
+        assert_eq!(o.source, ClockSource::Link);
+    }
+
     #[test]
     fn rekordbox_on_link_leads_the_beat_the_tempo_and_the_bar() {
         let mut c = Clock::default();
@@ -276,21 +330,6 @@ mod tests {
         assert!((o.analysis_beat.rem_euclid(1.0) - 0.7).abs() < 1e-9, "{}", o.analysis_beat);
         assert!((o.bar_pos.unwrap() - 0.7).abs() < 1e-9, "rekordbox's bar: Link's beat in its 4-beat cycle");
         assert!(o.link_phase && o.steady);
-    }
-
-    #[test]
-    fn link_leads_even_when_the_tracker_hears_another_tempo_and_says_so() {
-        let mut c = Clock::default();
-        let first = c.step(0.02, Some(&locked(123.0, 5.0)), Some(&LinkClock { peers: 1, tempo: 156.0, beat: 1.0 }), 120.0, 0.0);
-        assert!(first.note.is_none(), "not before a few bars");
-        let mut last = first;
-        for k in 0..(10 * 50) {
-            let link = LinkClock { peers: 1, tempo: 156.0, beat: 1.0 + k as f64 * 0.052 };
-            last = c.step(0.02, Some(&locked(123.0, 5.0)), Some(&link), 120.0, 0.0);
-        }
-        assert_eq!((last.source, last.tempo), (ClockSource::Link, 156.0));
-        let note = last.note.expect("should explain");
-        assert!(note.contains("156") && note.contains("123") && note.contains("rekordbox"), "{note}");
     }
 
     #[test]

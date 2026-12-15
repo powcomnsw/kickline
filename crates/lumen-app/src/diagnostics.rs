@@ -904,9 +904,9 @@ fn clock_checks(app: &View) -> Vec<Check> {
         if with_link > 0 {
             detail += &format!("; rekordbox's grid led {followed} of the last {with_link} s");
         }
-        if c.note.is_some() {
+        if !app.e.clock.following_link() {
             st = Status::Warn;
-            hint = Some("The lights follow rekordbox's grid. If they feel off, check the track's beat grid in rekordbox, or that the playing deck is the tempo master.");
+            hint = Some("rekordbox's Link tempo isn't your decks' tempo, so Kickline follows the music instead. To use Link, turn on LINK on each deck in rekordbox; to mix freely, turn Link off in Kickline.");
         }
     } else if app.e.sync.link_enabled {
         st = Status::Warn;

@@ -141,7 +141,7 @@ pub struct Engine {
     pub recorder: Option<Recorder>,
     /// Finds tempo and beat from the audio.
     pub tracker: lumen_audio::BeatTracker,
-    clock: lumen_core::Clock,
+    pub(crate) clock: lumen_core::Clock,
     /// What the clock decided on the last tick.
     pub clock_out: lumen_core::ClockOut,
     /// Once a second: the clock, the music, Auto and the output (for the report).
@@ -402,10 +402,11 @@ impl Engine {
         }
 
         // 3. Decide the clock: the audio first, Link and the typed BPM as helpers.
-        let link_on = link_clock.as_ref().is_some_and(|l| l.peers > 0);
-        self.tracker.hint_tempo(link_clock.filter(|l| l.peers > 0).map(|l| l.tempo));
-        // Without Link, the playing track's own tempo keeps the tracker in its pitch range.
-        self.tracker.guide(if link_on { None } else { self.track_bpm });
+        // Link counts only while the clock is following it (an old Link tempo is ignored).
+        self.tracker.hint_tempo(link_clock.filter(|l| l.peers > 0 && self.clock.following_link()).map(|l| l.tempo));
+        // The playing track's own tempo keeps the tracker in its pitch range, Link or not
+        // (so it can tell when Link holds an old tempo).
+        self.tracker.guide(self.track_bpm);
         if self.ticks % 88 == 0 {
             self.tracker.resolve_bar();
         }
@@ -422,7 +423,9 @@ impl Engine {
         // What was heard, for matching against rekordbox's waveform.
         self.listen_for_match(dt, now);
         // The place in the playing track, when rekordbox's waveform matched (Link still comes first).
-        let place = if link_on { None } else { self.track_place(now) };
+        // Always handed over: Link still comes first, but the matched track's tempo
+        // is how the clock tells an old Link tempo from a live one.
+        let place = self.track_place(now);
         self.clock.set_track(place.map(|(t, _)| t));
         self.comp.sections.follow_phrase(place.and_then(|(_, phrase)| phrase));
         let lookahead = (self.sync.lookahead_ms / 1000.0) as f64;
