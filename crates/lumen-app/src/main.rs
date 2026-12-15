@@ -699,6 +699,10 @@ impl eframe::App for LumenApp {
                 v.e.rekordbox_track = now;
             }
             v.e.track_bpm = rb.now().map(|p| p.bpm as f64).filter(|b| *b > 20.0);
+            let tag = rb.now().map(|p| p.genre.clone()).unwrap_or_default();
+            if v.e.track_genre != tag {
+                v.e.track_genre = tag;
+            }
             v.e.track_lock = rb.lock.clone();
         }
         backdrop::sync(&mut v, &ctx);

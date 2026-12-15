@@ -18,11 +18,33 @@ fn allow(list: &mut Vec<String>, name: &str, on: bool) {
     }
 }
 
+/// "Auto-detect (Hard dance)" or the style picked by hand.
+fn style_label(v: &View) -> String {
+    let d = &v.e.comp.director;
+    if d.auto_style { format!("Auto-detect ({})", d.genre.name()) } else { d.genre.name().to_string() }
+}
+
 fn genre_combo(v: &mut View, ui: &mut egui::Ui) {
-    let genre = &mut v.e.comp.director.genre;
-    egui::ComboBox::from_id_salt("auto_genre").selected_text(genre.name()).width(140.0).show_ui(ui, |ui| {
+    let label = style_label(v);
+    let why = v.e.style_why.clone();
+    let d = &mut v.e.comp.director;
+    egui::ComboBox::from_id_salt("auto_genre").selected_text(label).width(190.0).show_ui(ui, |ui| {
+        if ui
+            .selectable_label(d.auto_style, "Auto-detect")
+            .on_hover_text(match &why {
+                Some(w) => format!("From each track: now {} ({w})", d.genre.name()),
+                None => "From each track: rekordbox's genre tag, else the tempo and how often the kick lands".into(),
+            })
+            .clicked()
+        {
+            d.auto_style = true;
+        }
+        ui.separator();
         for g in Genre::ALL {
-            ui.selectable_value(genre, g, g.name()).on_hover_text(g.note());
+            if ui.selectable_label(!d.auto_style && d.genre == g, g.name()).on_hover_text(g.note()).clicked() {
+                d.genre = g;
+                d.auto_style = false;
+            }
         }
     });
 }
@@ -140,11 +162,23 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         section_box(ui, "Style of music", |ui| {
             ui.label(RichText::new("This tells Kickline what a groove looks like (drum & bass and hip-hop have two kicks a bar, not four) and how fast to change.").color(t.weak).size(t.text_size - 2.0));
             ui.add_space(4.0);
+            let auto = v.e.comp.director.auto_style;
+            ui.horizontal(|ui| {
+                if ui.selectable_label(auto, RichText::new("Auto-detect").font(theme::bold(t.text_size))).clicked() {
+                    v.e.comp.director.auto_style = true;
+                }
+                let now = match (&v.e.style_why, auto) {
+                    (Some(w), true) => format!("now {} ({w})", v.e.comp.director.genre.name()),
+                    _ => "for each track: rekordbox's genre tag, else the tempo and how often the kick lands".to_string(),
+                };
+                ui.label(RichText::new(now).color(t.weak).size(t.text_size - 2.0));
+            });
             for g in Genre::ALL {
-                let sel = v.e.comp.director.genre == g;
+                let sel = !auto && v.e.comp.director.genre == g;
                 ui.horizontal(|ui| {
                     if ui.selectable_label(sel, RichText::new(g.name()).font(theme::bold(t.text_size))).clicked() {
                         v.e.comp.director.genre = g;
+                        v.e.comp.director.auto_style = false;
                     }
                     ui.label(RichText::new(g.note()).color(t.weak).size(t.text_size - 2.0));
                 });

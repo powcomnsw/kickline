@@ -25,6 +25,8 @@ pub struct Played {
     pub artist: String,
     pub bpm: f32,
     pub length_s: u32,
+    /// rekordbox's genre tag, if the track has one.
+    pub genre: String,
     /// When rekordbox wrote it into its history, as it recorded it.
     pub added: String,
     /// That time as seconds since 1970, when it could be read.
@@ -417,9 +419,10 @@ fn read_history(db: &Path, n: usize) -> Result<Vec<Played>, String> {
     let mut st = conn
         .prepare(
             "SELECT c.ID, IFNULL(c.Title, ''), IFNULL(a.Name, ''), IFNULL(c.BPM, 0), IFNULL(c.Length, 0), \
-             IFNULL(c.AnalysisDataPath, ''), CAST(h.created_at AS TEXT) \
+             IFNULL(c.AnalysisDataPath, ''), CAST(h.created_at AS TEXT), IFNULL(g.Name, '') \
              FROM djmdSongHistory AS h JOIN djmdContent AS c ON h.ContentID = c.ID \
              LEFT JOIN djmdArtist AS a ON c.ArtistID = a.ID \
+             LEFT JOIN djmdGenre AS g ON c.GenreID = g.ID \
              ORDER BY h.created_at DESC LIMIT ?1",
         )
         .map_err(|e| e.to_string())?;
@@ -433,6 +436,7 @@ fn read_history(db: &Path, n: usize) -> Result<Vec<Played>, String> {
                 artist: r.get(2)?,
                 bpm: r.get::<_, i64>(3)? as f32 / 100.0,
                 length_s: r.get::<_, i64>(4)?.max(0) as u32,
+                genre: r.get(7)?,
                 added_unix: parse_time(&added),
                 added,
                 anlz: (!anlz.is_empty()).then(|| share.join(anlz.trim_start_matches(['/', '\\']))),
@@ -570,12 +574,14 @@ mod tests {
             let c = rusqlite::Connection::open(&db).unwrap();
             c.execute_batch(&format!(
                 "PRAGMA key = '{}';
-                 CREATE TABLE djmdContent (ID TEXT, Title TEXT, ArtistID TEXT, BPM INTEGER, Length INTEGER, AnalysisDataPath TEXT);
+                 CREATE TABLE djmdContent (ID TEXT, Title TEXT, ArtistID TEXT, BPM INTEGER, Length INTEGER, AnalysisDataPath TEXT, GenreID TEXT);
                  CREATE TABLE djmdArtist (ID TEXT, Name TEXT);
+                 CREATE TABLE djmdGenre (ID TEXT, Name TEXT);
+                 INSERT INTO djmdGenre VALUES ('g1', 'Hardstyle');
                  CREATE TABLE djmdSongHistory (ID TEXT, ContentID TEXT, created_at DATETIME);
                  INSERT INTO djmdArtist VALUES ('a1', 'Sub Focus');
-                 INSERT INTO djmdContent VALUES ('c1', 'Older', 'a1', 17400, 300, '');
-                 INSERT INTO djmdContent VALUES ('c2', 'Newer', 'a1', 17450, 280, '/PIONEER/USBANLZ/abc/ANLZ0000.DAT');
+                 INSERT INTO djmdContent VALUES ('c1', 'Older', 'a1', 17400, 300, '', NULL);
+                 INSERT INTO djmdContent VALUES ('c2', 'Newer', 'a1', 17450, 280, '/PIONEER/USBANLZ/abc/ANLZ0000.DAT', 'g1');
                  INSERT INTO djmdSongHistory VALUES ('h1', 'c1', '2026-12-14 07:40:00.000 +00:00');
                  INSERT INTO djmdSongHistory VALUES ('h2', 'c2', '2026-12-14 07:44:10.000 +00:00');",
                 db_key().unwrap()
@@ -586,6 +592,7 @@ mod tests {
         assert_eq!(r.len(), 2);
         assert_eq!(r[0].label(), "Sub Focus – Newer");
         assert_eq!(r[0].bpm, 174.5);
+        assert_eq!((r[0].genre.as_str(), r[1].genre.as_str()), ("Hardstyle", ""));
         assert_eq!(r[0].anlz.as_deref(), Some(dir.join("share/PIONEER/USBANLZ/abc/ANLZ0000.DAT").as_path()));
         assert!(r[0].added_unix.is_some());
         assert_eq!(r[1].anlz, None);

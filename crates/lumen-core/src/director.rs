@@ -28,10 +28,12 @@ pub enum Genre {
     Trance,
     DrumAndBass,
     HipHop,
+    /// Hardstyle, hard techno, rave: a hard kick on every beat, 140-170 BPM.
+    HardDance,
 }
 
 impl Genre {
-    pub const ALL: [Genre; 6] = [Genre::House, Genre::Techno, Genre::Edm, Genre::Trance, Genre::DrumAndBass, Genre::HipHop];
+    pub const ALL: [Genre; 7] = [Genre::House, Genre::Techno, Genre::Edm, Genre::Trance, Genre::HardDance, Genre::DrumAndBass, Genre::HipHop];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -41,6 +43,7 @@ impl Genre {
             Genre::Trance => "Trance",
             Genre::DrumAndBass => "Drum & Bass",
             Genre::HipHop => "Hip-hop / R&B",
+            Genre::HardDance => "Hard dance",
         }
     }
 
@@ -52,6 +55,7 @@ impl Genre {
             Genre::Trance => "Long builds, slow colour changes, 128-140 BPM",
             Genre::DrumAndBass => "Two kicks a bar, fast, 160-180 BPM",
             Genre::HipHop => "Sparse kicks, laid back, 70-100 BPM",
+            Genre::HardDance => "Hardstyle, hard techno, rave: a hard kick on every beat, 140-170 BPM",
         }
     }
 
@@ -66,6 +70,8 @@ impl Genre {
             Genre::Edm => GenreProfile { build_rise: 1.15, ..base },
             // Long builds and breakdowns: wait two bars before believing a change.
             Genre::Trance => GenreProfile { settle_beats: 8, ..base },
+            // A hard kick on every beat: a drop is a big jump in bass, and builds rise steeply.
+            Genre::HardDance => GenreProfile { settle_beats: 4, drop_bass: 0.75, build_rise: 1.15, ..base },
             // Two kicks a bar, snares on 2 and 4.
             Genre::DrumAndBass => GenreProfile { groove_kicks: 2, melodic_kicks: 0, ..base },
             // Felt at half the tempo: one snare a bar of eight beats, sparse kicks.
@@ -94,6 +100,7 @@ impl Genre {
             Genre::Trance => 1.5,
             Genre::DrumAndBass => 1.0,
             Genre::HipHop => 1.5,
+            Genre::HardDance => 0.75,
         }
     }
 
@@ -101,11 +108,16 @@ impl Genre {
     pub fn energy_shift(self) -> f32 {
         match self {
             Genre::Edm => 0.08,
+            Genre::HardDance => 0.08,
             Genre::Techno => 0.03,
             Genre::HipHop => -0.1,
             _ => 0.0,
         }
     }
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// How Auto shares the stage with the layers you play yourself.
@@ -144,6 +156,9 @@ pub struct DirectorSettings {
     /// Whether your own layers play while Auto is on.
     pub mix: AutoMix,
     pub genre: Genre,
+    /// Work out the style from each track (rekordbox's tag, tempo and kick); `genre` then follows it.
+    #[serde(default = "yes")]
+    pub auto_style: bool,
     /// Calm (0) to wild (1).
     pub energy: f32,
     /// Bars an effect stays before Auto looks for another (accents change faster, washes slower).
@@ -172,6 +187,7 @@ impl Default for DirectorSettings {
             on: false,
             mix: AutoMix::Alone,
             genre: Genre::House,
+            auto_style: true,
             energy: 0.5,
             change_bars: 4,
             flash_safe: true,

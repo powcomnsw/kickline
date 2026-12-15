@@ -458,4 +458,33 @@ mod tests {
         let err = err.min(1.0 - err);
         assert!(err < 0.08, "the lights are {err:.3} of a beat off the track's grid ({:?})", l.fit);
     }
+
+    #[test]
+    fn auto_detect_hears_the_style_and_a_genre_tag_decides_at_once() {
+        use lumen_core::Genre;
+        let run = |bpm: f64, tag: &str, auto: bool, seconds: u32| {
+            let p = crate::stage::example_show();
+            let mut e = Engine::new(p.composition, p.output);
+            e.comp.bpm = bpm;
+            e.comp.director.genre = Genre::House;
+            e.comp.director.auto_style = auto;
+            e.rekordbox_track = "Some track".into();
+            e.track_genre = tag.into();
+            e.start_demo_audio();
+            let t0 = Instant::now();
+            for _ in 0..(44 * seconds) {
+                e.step(1.0 / 44.0, false, t0);
+            }
+            (e.comp.director.genre, e.style_why.clone())
+        };
+        // A kick on every beat at 156: hard dance, from listening.
+        let (g, why) = run(156.0, "", true, 90);
+        assert_eq!(g, Genre::HardDance, "{why:?}");
+        assert!(why.unwrap().contains("BPM"));
+        // A genre tag decides straight away.
+        let (g, why) = run(156.0, "Drum & Bass", true, 2);
+        assert_eq!(g, Genre::DrumAndBass, "{why:?}");
+        // Auto-detect off: the style stays as chosen.
+        assert_eq!(run(156.0, "Drum & Bass", false, 30).0, Genre::House);
+    }
 }

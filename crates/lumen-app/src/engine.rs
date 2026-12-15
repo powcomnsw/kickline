@@ -150,6 +150,15 @@ pub struct Engine {
     pub rekordbox_track: String,
     /// That track's own tempo from rekordbox's analysis: it guides the beat tracker when Link is off.
     pub track_bpm: Option<f64>,
+    /// That track's genre tag in rekordbox (empty if none).
+    pub track_genre: String,
+    /// Style auto-detect: what's been heard of this track, and what was decided and why.
+    style_ev: lumen_core::style::Evidence,
+    /// The track the evidence is about, and the track the style was set for.
+    style_listening: Option<String>,
+    style_decided: Option<String>,
+    style_seen: (f64, u64),
+    pub style_why: Option<String>,
     /// Where in the playing track Kickline found the DJ (set by the screen from the rekordbox matcher).
     pub track_lock: Option<crate::rekordbox::Lock>,
     /// Loudness at `tracklock::RATE` for the last 20 s, for matching against the track.
@@ -191,6 +200,12 @@ impl Engine {
             hit_timed_back_ms: 0.0,
             rekordbox_track: String::new(),
             track_bpm: None,
+            track_genre: String::new(),
+            style_ev: Default::default(),
+            style_listening: None,
+            style_decided: None,
+            style_seen: (0.0, 0),
+            style_why: None,
             track_lock: None,
             heard_env: std::collections::VecDeque::new(),
             heard_bin: (0.0, 0.0, 0),
@@ -433,6 +448,7 @@ impl Engine {
         self.comp.set_clock_out(&out);
         self.wrote_bpm = self.comp.bpm;
         self.clock_out = out;
+        self.watch_style();
 
         // A drop always lands on a "1".
         let section = self.comp.sections.current();
@@ -487,6 +503,48 @@ impl Engine {
                     sent_at.duration_since(h).as_secs_f32() * 1000.0,
                     woke_by_hit,
                 );
+            }
+        }
+    }
+
+    /// Style auto-detect: listen to each track's grooves and drops (and read
+    /// its genre tag), and set the style once per track. With no track from
+    /// rekordbox, look again every 64 bars.
+    fn watch_style(&mut self) {
+        use lumen_core::{style, Section};
+        if !self.comp.director.auto_style {
+            self.style_why = None;
+            return;
+        }
+        let track = self.rekordbox_track.clone();
+        if self.style_listening.as_deref() != Some(track.as_str()) {
+            self.style_ev = style::Evidence { tag: (!self.track_genre.is_empty()).then(|| self.track_genre.clone()), ..Default::default() };
+            self.style_listening = Some(track.clone());
+        }
+        let (last_beat, last_kicks) = self.style_seen;
+        let (beat, kicks) = (self.clock_out.analysis_beat, self.bands.hits[0]);
+        self.style_seen = (beat, kicks);
+        let step = beat - last_beat;
+        if (0.0..1.0).contains(&step) && self.clock_out.steady && matches!(self.comp.sections.current(), Section::Groove | Section::Drop) {
+            self.style_ev.beats += step as f32;
+            self.style_ev.kicks += kicks.saturating_sub(last_kicks) as f32;
+        }
+        self.style_ev.tempo = self.clock_out.tempo;
+        // Once per track; without a track from rekordbox, every 64 bars.
+        let again = track.is_empty() && self.style_ev.beats >= 256.0;
+        if self.style_decided.as_deref() == Some(track.as_str()) && !again {
+            return;
+        }
+        if let Some((g, why)) = style::guess(&self.style_ev) {
+            if self.comp.director.genre != g {
+                log::info("auto", format!("style: {} ({why})", g.name()));
+            }
+            self.comp.director.genre = g;
+            self.style_why = Some(why);
+            self.style_decided = Some(track);
+            if again {
+                self.style_ev.beats = 0.0;
+                self.style_ev.kicks = 0.0;
             }
         }
     }

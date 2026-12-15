@@ -1032,8 +1032,13 @@ fn auto_check(app: &View) -> Check {
     let rt = &app.e.comp.director_rt;
     let usable = app.e.comp.palettes.list.iter().filter(|p| !d.off_palettes.contains(&p.name)).count();
     let muted = d.mix == lumen_core::AutoMix::Alone && app.e.comp.layers.iter().any(|l| !l.bypass && l.active.is_some());
+    let style = if d.auto_style {
+        format!("style auto-detected: {} ({})", d.genre.name(), app.e.style_why.as_deref().unwrap_or("still listening"))
+    } else {
+        format!("style {}", d.genre.name())
+    };
     let mut detail = format!(
-        "on, {}; look {}; palette {}; {usable} palette(s) it may use; energy {:.0}%",
+        "on, {}; {style}; look {}; palette {}; {usable} palette(s) it may use; energy {:.0}%",
         d.mix.name(),
         if rt.look_name.is_empty() { "none yet" } else { &rt.look_name },
         if rt.palette_name.is_empty() { "none" } else { &rt.palette_name },

@@ -19,6 +19,7 @@ pub mod director;
 pub mod scenes;
 pub mod set;
 pub mod shape;
+pub mod style;
 pub mod tracklock;
 pub mod sections;
 pub mod strip;
