@@ -19,6 +19,11 @@ pub struct Evidence {
     pub kicks: f32,
     /// rekordbox's genre tag for the track, if it has one.
     pub tag: Option<String>,
+    /// The track's title (it often says the style when the tag is empty).
+    pub title: Option<String>,
+    /// Kicks heard on a beat, and between beats (on the "and").
+    pub on_beat: f32,
+    pub off_beat: f32,
 }
 
 /// Beats of groove or drop to hear before deciding from the sound.
@@ -33,8 +38,20 @@ impl Evidence {
 /// A style from a genre tag, when the tag says.
 pub fn from_tag(tag: &str) -> Option<Genre> {
     let t = tag.to_lowercase();
-    let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
-    if has(&["hardstyle", "hard dance", "harddance", "hardcore", "hard techno", "frenchcore", "gabber", "rawstyle", "rave", "jumpstyle", "hard trance"]) {
+    from_words(|w| t.contains(w))
+}
+
+/// A style from a track's title: the same words, but whole words only
+/// ("Brave" isn't rave). Underscores and brackets count as spaces.
+pub fn from_title(title: &str) -> Option<Genre> {
+    let words: String = title.to_lowercase().chars().map(|c| if c.is_alphanumeric() || c == '&' { c } else { ' ' }).collect();
+    let padded = format!(" {} ", words.split_whitespace().collect::<Vec<_>>().join(" "));
+    from_words(|w| padded.contains(&format!(" {w} ")))
+}
+
+fn from_words(found: impl Fn(&str) -> bool) -> Option<Genre> {
+    let has = |words: &[&str]| words.iter().any(|w| found(w));
+    if has(&["hardstyle", "hard dance", "harddance", "hardcore", "hard techno", "hardtechno", "hardtek", "hard tek", "tekno", "frenchcore", "gabber", "rawstyle", "rave", "jumpstyle", "hard trance"]) {
         Some(Genre::HardDance)
     } else if has(&["drum", "dnb", "d&b", "jungle", "neurofunk", "liquid funk"]) {
         Some(Genre::DrumAndBass)
@@ -58,11 +75,25 @@ pub fn guess(e: &Evidence) -> Option<(Genre, String)> {
     if let Some(g) = e.tag.as_deref().and_then(from_tag) {
         return Some((g, format!("rekordbox's genre tag \"{}\"", e.tag.as_deref().unwrap_or(""))));
     }
+    if let Some(g) = e.title.as_deref().and_then(from_title) {
+        return Some((g, "the title".to_string()));
+    }
     if e.beats < ENOUGH_BEATS || e.tempo <= 0.0 {
         return None;
     }
     let (t, k) = (e.tempo, e.kicks_per_beat());
-    let steady = k >= 0.7;
+    // Four to the floor: a kick on most beats, or (when some kicks are
+    // missed, as on loud fast tracks) the kicks that are heard all land on
+    // a beat. Drum & bass puts kicks between the beats.
+    let placed = e.on_beat + e.off_beat;
+    let off_share = if placed >= 16.0 { e.off_beat / placed } else { f32::NAN };
+    let on_the_beat = off_share < 0.15;
+    let steady = k >= 0.7 || on_the_beat;
+    let why = if on_the_beat && k < 0.7 {
+        format!("{t:.0} BPM, kicks on the beat ({k:.1} heard a beat)")
+    } else {
+        format!("{t:.0} BPM, {k:.1} kicks a beat")
+    };
     let g = if t < 105.0 {
         Genre::HipHop
     } else if t >= 160.0 && !steady {
@@ -78,7 +109,7 @@ pub fn guess(e: &Evidence) -> Option<(Genre, String)> {
     } else {
         Genre::Edm
     };
-    Some((g, format!("{t:.0} BPM, {k:.1} kicks a beat")))
+    Some((g, why))
 }
 
 #[cfg(test)]
@@ -86,7 +117,7 @@ mod tests {
     use super::*;
 
     fn heard(tempo: f64, kicks_per_beat: f32) -> Evidence {
-        Evidence { tempo, beats: 80.0, kicks: 80.0 * kicks_per_beat, tag: None }
+        Evidence { tempo, beats: 80.0, kicks: 80.0 * kicks_per_beat, ..Default::default() }
     }
 
     #[test]
@@ -116,9 +147,37 @@ mod tests {
         assert!(guess(&heard(156.6, 0.95)).unwrap().1.contains("157 BPM"));
     }
 
+    /// From a live report: hard techno at 175 with half its kicks missed was
+    /// called drum & bass. Missed kicks still land on the beat; drum & bass
+    /// has kicks between the beats.
+    #[test]
+    fn missed_kicks_on_the_beat_are_not_drum_and_bass() {
+        let e = |on: f32, off: f32| Evidence { tempo: 175.0, beats: 80.0, kicks: on + off, on_beat: on, off_beat: off, ..Default::default() };
+        assert_eq!(guess(&e(40.0, 2.0)).unwrap().0, Genre::HardDance, "half the kicks, all on the beat");
+        assert_eq!(guess(&e(24.0, 16.0)).unwrap().0, Genre::DrumAndBass, "kicks between the beats");
+        assert!(guess(&e(40.0, 2.0)).unwrap().1.contains("on the beat"));
+    }
+
+    /// The user's titles say the style when the genre tag is empty.
+    #[test]
+    fn the_title_decides_when_there_is_no_tag() {
+        let e = |title: &str| Evidence { title: Some(title.into()), ..Default::default() };
+        assert_eq!(guess(&e("Te_Voy_A_Hacer_Bailar_Toda_La_Noche_(Hardtechno,_Hardtek)_320k")).unwrap().0, Genre::HardDance);
+        assert_eq!(guess(&e("A.S.H_-_Morgen_kommt_Nie!_(Techno)_320k")).unwrap().0, Genre::Techno);
+        assert!(guess(&e("Gybz - Something (Techno Remix)")).unwrap().1.contains("title"));
+        // Whole words only in titles: "Brave" isn't rave, "Trapped" isn't trap.
+        assert_eq!(guess(&e("Brave New World")), None);
+        assert_eq!(guess(&e("Trapped_in_the_Grave_320k")), None);
+        // A tag beats the title.
+        let both = Evidence { tag: Some("Drum & Bass".into()), title: Some("Night (Techno Mix)".into()), ..Default::default() };
+        assert_eq!(guess(&both).unwrap().0, Genre::DrumAndBass);
+        assert_eq!(from_tag("Hardtechno"), Some(Genre::HardDance));
+        assert_eq!(from_tag("Hardtek"), Some(Genre::HardDance));
+    }
+
     #[test]
     fn it_waits_for_enough_music() {
-        assert_eq!(guess(&Evidence { tempo: 156.0, beats: 20.0, kicks: 20.0, tag: None }), None);
-        assert_eq!(guess(&Evidence { tempo: 0.0, beats: 100.0, kicks: 100.0, tag: None }), None);
+        assert_eq!(guess(&Evidence { tempo: 156.0, beats: 20.0, kicks: 20.0, ..Default::default() }), None);
+        assert_eq!(guess(&Evidence { tempo: 0.0, beats: 100.0, kicks: 100.0, ..Default::default() }), None);
     }
 }

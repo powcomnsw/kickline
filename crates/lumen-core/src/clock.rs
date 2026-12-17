@@ -113,6 +113,9 @@ pub struct Clock {
     /// The beat from the matched track, when there is one (set each tick).
     track: Option<TrackClock>,
     track_offset: Option<f64>,
+    /// The tracker has had the beat in this session (so an unsure
+    /// tracker's tempo is the music's, not a guess).
+    tracked: bool,
 }
 
 /// Is `a` the same tempo as `b`, or its half or double, within `tol`?
@@ -185,6 +188,13 @@ impl Clock {
         let link = link.filter(|_| !self.link_ignored);
 
         let tracking = audio.filter(|a| a.locked || a.tempo_conf > 0.1);
+        if tracking.is_some() {
+            self.tracked = true;
+        }
+        // Unsure but it had the beat: carry on with the tracker's own tempo
+        // and beat (it keeps counting at the last tempo it found) rather than
+        // dropping to a typed tempo that may be miles off.
+        let holding = audio.filter(|a| tracking.is_none() && self.tracked && a.tempo > 20.0);
         if link.is_none() {
             if let Some(t) = self.track {
                 self.link_offset = None;
@@ -224,6 +234,15 @@ impl Clock {
                 out.source = ClockSource::Audio;
                 out.bar_pos = (a.bar_conf > 0.2).then_some(a.bar_pos);
                 out.steady = a.locked || a.tempo_conf > 0.1;
+            }
+            (None, None) if holding.is_some() => {
+                let a = holding.unwrap();
+                self.link_offset = None;
+                out.analysis_beat = a.beat;
+                out.tempo = a.tempo;
+                out.source = ClockSource::Audio;
+                out.bar_pos = (a.bar_conf > 0.2).then_some(a.bar_pos);
+                out.steady = false;
             }
             (None, None) => {
                 self.link_offset = None;
@@ -280,6 +299,31 @@ mod tests {
         // Match lost: the tracker again.
         c.set_track(None);
         assert_eq!(c.step(0.02, Some(&locked(150.0, 20.7)), None, 120.0, 0.0).source, ClockSource::Audio);
+    }
+
+    /// From a live report: whenever the tracker was unsure, the clock fell back
+    /// to a typed 165 BPM while the music (and the tracker) said 175.
+    #[test]
+    fn an_unsure_tracker_keeps_the_music_tempo_not_the_typed_one() {
+        let mut c = Clock::default();
+        let mut beat = 0.0;
+        for _ in 0..200 {
+            beat += 0.02 * 175.0 / 60.0;
+            c.step(0.02, Some(&locked(175.0, beat)), None, 165.0, 0.0);
+        }
+        let unsure = |beat: f64| AudioClock { tempo: 175.2, beat, bar_pos: 0.0, tempo_conf: 0.05, bar_conf: 0.0, locked: false, bar_len: 4.0 };
+        let mut o = c.step(0.02, Some(&unsure(beat)), None, 165.0, 0.0);
+        for _ in 0..(20 * 50) {
+            beat += 0.02 * 175.2 / 60.0;
+            o = c.step(0.02, Some(&unsure(beat)), None, 165.0, 0.0);
+        }
+        assert_eq!(o.source, ClockSource::Audio, "{o:?}");
+        assert!((o.tempo - 175.2).abs() < 0.01 && !o.steady, "{o:?}");
+        assert!((o.analysis_beat - beat).abs() < 1e-9, "follows the tracker's own beat");
+        // Audio gone (or never tracked): the typed tempo.
+        assert_eq!(c.step(0.02, None, None, 165.0, 0.0).source, ClockSource::Manual);
+        let mut fresh = Clock::default();
+        assert_eq!(fresh.step(0.02, Some(&unsure(1.0)), None, 165.0, 0.0).source, ClockSource::Manual);
     }
 
     /// From a live report: rekordbox had Link on but its decks weren't on Link,

@@ -305,11 +305,13 @@ pub(crate) fn match_heard(prev: Option<&Lock>, h: &Heard, loaded: &[Loaded]) -> 
         }
         let bar_s = 240.0 / bpm as f32;
         let tracking = prev.filter(|p| p.track.content_id == t.content_id && p.confirmed.elapsed().as_secs_f32() < LOCK_CARRY_S);
+        // The speed is only roughly known (the beat tracker's tempo): search it,
+        // starting from the last lock's while following.
         let fit = match tracking {
-            Some(p) => tracklock::fit_near(&h.curve, &t.curve, pitch, bar_s, p.pos_s(h.at, 0.0), 0.4 * bar_s / 4.0),
-            None => tracklock::fit(&h.curve, &t.curve, pitch, bar_s),
+            Some(p) => tracklock::fit_pitch(&h.curve, &t.curve, p.pitch, bar_s, Some((p.pos_s(h.at, 0.0), 0.4 * bar_s / 4.0))),
+            None => tracklock::fit_pitch(&h.curve, &t.curve, pitch, bar_s, None),
         };
-        let Some(f) = fit else { continue };
+        let Some((f, pitch)) = fit else { continue };
         if tried.as_ref().is_none_or(|(_, b, _)| f.score > b.score) {
             tried = Some((t.label.clone(), f, pitch));
         }

@@ -518,7 +518,11 @@ impl Engine {
         }
         let track = self.rekordbox_track.clone();
         if self.style_listening.as_deref() != Some(track.as_str()) {
-            self.style_ev = style::Evidence { tag: (!self.track_genre.is_empty()).then(|| self.track_genre.clone()), ..Default::default() };
+            self.style_ev = style::Evidence {
+                tag: (!self.track_genre.is_empty()).then(|| self.track_genre.clone()),
+                title: (!track.is_empty()).then(|| track.clone()),
+                ..Default::default()
+            };
             self.style_listening = Some(track.clone());
         }
         let (last_beat, last_kicks) = self.style_seen;
@@ -527,7 +531,19 @@ impl Engine {
         let step = beat - last_beat;
         if (0.0..1.0).contains(&step) && self.clock_out.steady && matches!(self.comp.sections.current(), Section::Groove | Section::Drop) {
             self.style_ev.beats += step as f32;
-            self.style_ev.kicks += kicks.saturating_sub(last_kicks) as f32;
+            let new_kicks = kicks.saturating_sub(last_kicks);
+            self.style_ev.kicks += new_kicks as f32;
+            if new_kicks > 0 {
+                // Where in the beat the kick played (it was heard a moment ago).
+                let at = beat - self.hit_age_s() * self.clock_out.tempo / 60.0;
+                let frac = at.rem_euclid(1.0);
+                let from_beat = frac.min(1.0 - frac);
+                if from_beat < 0.2 {
+                    self.style_ev.on_beat += 1.0;
+                } else if (frac - 0.5).abs() < 0.2 {
+                    self.style_ev.off_beat += 1.0;
+                }
+            }
         }
         self.style_ev.tempo = self.clock_out.tempo;
         // Once per track; without a track from rekordbox, every 64 bars.
@@ -545,6 +561,8 @@ impl Engine {
             if again {
                 self.style_ev.beats = 0.0;
                 self.style_ev.kicks = 0.0;
+                self.style_ev.on_beat = 0.0;
+                self.style_ev.off_beat = 0.0;
             }
         }
     }
@@ -559,7 +577,9 @@ impl Engine {
         *n += 1;
         while *t >= step {
             *t -= step;
-            let v = if *n > 0 { *sum / *n as f32 } else { 0.0 };
+            // No tick landed in this slot (ticks are 44 a second, slots 50):
+            // repeat the last, since a silent slot reads as a fake kick.
+            let v = if *n > 0 { *sum / *n as f32 } else { self.heard_env.back().copied().unwrap_or(level) };
             self.heard_env.push_back(v);
             self.heard_total += 1;
             (*sum, *n) = (0.0, 0);
@@ -1613,4 +1633,25 @@ pub fn group_shapes(o: &lumen_fixtures::AdvancedOutput) -> Vec<(String, lumen_co
             (g, classify(&pieces))
         })
         .collect()
+}
+#[cfg(test)]
+mod hearing_tests {
+    use super::*;
+
+    /// From a review of a live report: the engine ticks at 44 Hz but keeps
+    /// what it hears at 50 a second; the spare slots went in as silence,
+    /// which reads as six fake kicks a second and spoilt every match.
+    #[test]
+    fn what_is_heard_for_matching_has_no_silent_gaps() {
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        e.bands.raw[lumen_core::AudioBand::Level.index()] = 0.5;
+        let now = Instant::now();
+        for _ in 0..(44 * 5) {
+            e.listen_for_match(1.0 / 44.0, now);
+        }
+        assert!(e.heard_env.len() >= 245, "{}", e.heard_env.len());
+        let gaps = e.heard_env.iter().filter(|v| **v == 0.0).count();
+        assert_eq!(gaps, 0, "{gaps} silent slots in a steady sound");
+    }
 }

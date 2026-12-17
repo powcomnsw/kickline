@@ -439,6 +439,12 @@ impl SectionDetector {
             return if bass >= p.drop_bass && level >= p.drop_level { Section::Drop } else { Section::Groove };
         }
         if kicks <= p.melodic_kicks {
+            // Out of a drop or groove only when the bass goes too: on loud,
+            // fast tracks the kick detector can lose the kick while the music
+            // pounds on, and that's not a breakdown.
+            if matches!(self.current, Section::Drop | Section::Groove) && bass >= p.drop_bass {
+                return self.current;
+            }
             return Section::Melodic;
         }
         self.current
@@ -587,6 +593,32 @@ mod tests {
         let ch = play(&mut d, &mut a, &mut beat, 8, drop);
         assert_eq!(d.current(), Section::Drop, "{ch:?}");
         assert!(ch[0].0 - start < 1.5, "drop caught late: {ch:?}");
+    }
+
+    /// From a live report: on loud hard techno only about half the kicks were
+    /// heard, so some bars had just one, and the drop kept flipping to a
+    /// breakdown and back though the bass never let up.
+    #[test]
+    fn a_drop_with_missed_kicks_stays_a_drop() {
+        let mut d = SectionDetector::default();
+        let mut a = AudioBands::default();
+        let mut beat = 0.0;
+        play(&mut d, &mut a, &mut beat, 32, |a, _| beat_bands(1, 0, 1.0, 0.5, 1.0)(a));
+        assert_eq!(d.current(), Section::Drop);
+        // 48 bars: each kick heard or missed at random, about half heard.
+        let patchy = |a: &mut AudioBands, b: u32| {
+            let k = ((b.wrapping_mul(2654435761) >> 16) & 1) as u32;
+            beat_bands(k, 0, 1.0, 0.5, 1.0)(a)
+        };
+        let ch = play(&mut d, &mut a, &mut beat, 48 * 4, patchy);
+        assert!(ch.is_empty(), "changed: {ch:?}");
+        // Even 16 bars where no kick is heard at all, with the bass still
+        // pounding, is the kick detector losing the kick, not a breakdown.
+        let ch = play(&mut d, &mut a, &mut beat, 16 * 4, |a, _| beat_bands(0, 0, 1.0, 0.5, 1.0)(a));
+        assert!(ch.is_empty(), "changed with the bass still full: {ch:?}");
+        // A real breakdown (no kick, the bass gone) still shows.
+        let ch = play(&mut d, &mut a, &mut beat, 48, |a, b| beat_bands(0, (b % 4 == 2) as u32, 0.12, 0.25, 0.4)(a));
+        assert_eq!(d.current(), Section::Melodic, "{ch:?}");
     }
 
     /// Real songs move in phrases: a part lasts at least eight bars, and

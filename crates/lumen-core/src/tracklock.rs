@@ -81,6 +81,18 @@ pub fn fit_near(heard: &[f32], track: &[f32], pitch: f32, bar_s: f32, end_s: f32
     fit_in(heard, track, pitch, bar_s, Some((end_s, radius_s)))
 }
 
+/// `fit` (or `fit_near`, given where it should be and how far to look),
+/// searching the speed around `pitch` too. Returns the fit and its speed.
+/// The speed is the beat tracker's tempo over the track's, which can be 1-2%
+/// out; over 20 s heard even 0.3% drifts far enough to spoil the match.
+pub fn fit_pitch(heard: &[f32], track: &[f32], pitch: f32, bar_s: f32, near: Option<(f32, f32)>) -> Option<(Fit, f32)> {
+    let try_at = |p: f32| fit_in(heard, track, p, bar_s, near).map(|f| (f, p));
+    let best_of = |ps: &mut dyn Iterator<Item = f32>| ps.filter_map(try_at).max_by(|a, b| a.0.score.total_cmp(&b.0.score));
+    // Coarse: 2% either side in 0.5% steps; then 0.1% steps around the best.
+    let coarse = best_of(&mut (-4..=4).map(|k| pitch * (1.0 + k as f32 * 0.005)))?;
+    best_of(&mut (-4..=4).map(|k| coarse.1 * (1.0 + k as f32 * 0.001))).or(Some(coarse))
+}
+
 fn fit_in(heard: &[f32], track: &[f32], pitch: f32, bar_s: f32, near: Option<(f32, f32)>) -> Option<Fit> {
     if heard.len() < (RATE * 8.0) as usize || !(0.7..1.4).contains(&pitch) || !(bar_s > 0.5) {
         return None;
@@ -230,6 +242,28 @@ mod tests {
                 assert_eq!((beats_off.round() as i64).rem_euclid(4), 0, "sure of the bar but {beats_off} beats off: {f:?}");
             }
 
+        }
+    }
+
+    /// From a live report: the speed comes from the beat tracker, which was
+    /// often 1% out, and 20 s heard 1% slow drifts a fifth of a second: the
+    /// match fell apart. The speed has to be searched too.
+    #[test]
+    fn finds_the_place_when_the_speed_is_guessed_a_little_wrong() {
+        let wave = waveform(240.0);
+        let curve = track_curve(&wave);
+        let pitch = 175.0 / 170.0;
+        for (start, guess) in [(40.0, pitch * 1.012), (120.0, pitch * 0.99), (60.0, pitch * 1.004)] {
+            let h = heard(&wave, start, 20.0, pitch);
+            let want = start + 20.0 * pitch - pitch / RATE;
+            let (f, found) = fit_pitch(&h, &curve, guess, bar_s(), None).unwrap();
+            assert!((found / pitch - 1.0).abs() < 0.0015, "start {start}: speed {found} want {pitch}");
+            let beats_off = (f.end_s - want) / (bar_s() / 4.0);
+            assert!((beats_off - beats_off.round()).abs() * bar_s() / 4.0 < 0.06, "start {start}: found {} want {want}", f.end_s);
+            assert!(f.sure_of_beat(), "{f:?}");
+            // And once known, following it searches the speed too.
+            let (g, _) = fit_pitch(&h, &curve, guess, bar_s(), Some((want + 0.05, 0.4 * bar_s() / 4.0))).unwrap();
+            assert!((g.end_s - want).abs() < 0.06 && g.sure_of_beat(), "{g:?}");
         }
     }
 

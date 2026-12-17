@@ -206,10 +206,16 @@ impl BeatTracker {
             return;
         }
         self.fresh = 0;
-        let total_w: f64 = self.onsets.iter().map(|o| o.w).sum();
+        // With kicks enough to go by, fit the kicks alone: snares and stabs
+        // often land between beats, and counting them against the fit kept
+        // the tracker unsure on busy tracks. Sparse kicks (drum & bass,
+        // breakdowns) still get the snares' help.
+        let kicks = self.onsets.iter().filter(|o| o.w >= 1.0).count();
+        let used: Vec<Onset> = if kicks >= 12 { self.onsets.iter().filter(|o| o.w >= 1.0).copied().collect() } else { self.onsets.iter().copied().collect() };
+        let total_w: f64 = used.iter().map(|o| o.w).sum();
         let conc = |period: f64| -> (f64, f64) {
             let (mut re, mut im) = (0.0, 0.0);
-            for o in &self.onsets {
+            for o in &used {
                 let a = std::f64::consts::TAU * (o.t / period);
                 re += o.w * a.cos();
                 im += o.w * a.sin();
@@ -408,6 +414,38 @@ mod tests {
             t = end;
         }
         t
+    }
+
+    /// From a live report: hard techno at 175 with a kick on every beat and a
+    /// "snare" (an off-beat stab) between each. The off-beats used to count
+    /// against the fit, so the tracker was never sure and kept losing the beat.
+    #[test]
+    fn off_beat_snares_dont_make_the_tracker_unsure() {
+        let mut tr = BeatTracker::new();
+        tr.guide(Some(170.0));
+        let spb = 60.0 / 175.0;
+        let mut t = 0.0;
+        let mut sure = 0;
+        for b in 0..240 {
+            tr.onset(t, 1.0, false);
+            tr.onset(t + spb / 2.0, 0.5, true);
+            let end = t + spb;
+            let mut x = t;
+            while x < end {
+                let r = tr.update(x);
+                if b > 60 && r.locked {
+                    sure += 1;
+                }
+                x += 1.0 / 44.0;
+            }
+            t = end;
+        }
+        let r = tr.update(t);
+        assert!((r.tempo / 175.0 - 1.0).abs() < 0.005, "{r:?}");
+        let ticks = ((240 - 61) as f64 * spb * 44.0) as i32;
+        assert!(sure as f64 > ticks as f64 * 0.95, "locked {sure} of {ticks} ticks");
+        let off = (r.beat - r.beat.round()).abs();
+        assert!(off < 0.05, "the beat sits on the kicks, not the stabs: {off}");
     }
 
     #[test]

@@ -654,6 +654,52 @@ mod tests {
         assert!((14..=19).contains(&hat), "hats {hat}");
     }
 
+    /// Hits counted in `secs` of a made-up signal `f(t)`.
+    fn count_signal(secs: f32, mut f: impl FnMut(f32) -> f32) -> [u64; 3] {
+        let mut a = Analyzer::new(FS);
+        let mut buf = vec![0.0; 256];
+        let mut t = 0usize;
+        while t < (FS * secs) as usize {
+            for (i, x) in buf.iter_mut().enumerate() {
+                *x = f((t + i) as f32 / FS);
+            }
+            a.process(&buf);
+            t += buf.len();
+        }
+        let h = a.bands().hits;
+        [h[0], h[1], h[2]]
+    }
+
+    /// From a live report: hard techno at 175 BPM. A long, distorted kick
+    /// whose tail and rumble keep the low end full, a bit weaker every other
+    /// beat, and an off-beat stab. Only about half the kicks were counted.
+    #[test]
+    fn every_kick_in_fast_hard_techno() {
+        let bpm = 175.0f32;
+        let beat = 60.0 / bpm;
+        let mut seed = 7u32;
+        let mut rumble = 0.0f32;
+        let mut kph = 0.0f32;
+        let [k, ..] = count_signal(8.0, |t| {
+            let n = (t / beat) as u32;
+            let tb = t % beat;
+            // Kick: pitch falls 180 -> 48 Hz, long tail; every other one a bit softer.
+            let f = 48.0 + 132.0 * (-tb * 30.0).exp();
+            kph = (kph + f / FS).fract();
+            let vel = if n % 2 == 0 { 1.0 } else { 0.8 };
+            let kick = (kph * std::f32::consts::TAU).sin() * (-tb * 7.0).exp() * vel;
+            // Rumble: low noise swelling back between the kicks.
+            rumble += (noise(&mut seed) - rumble) * 0.004;
+            let rum = rumble * 6.0 * (1.0 - (-tb * 6.0).exp());
+            // Off-beat stab.
+            let off = (tb - beat / 2.0).max(0.0);
+            let stab = if tb >= beat / 2.0 { noise(&mut seed) * 0.3 * (-off * 25.0).exp() } else { 0.0 };
+            ((kick * 1.2 + rum + stab) * 2.5).tanh()
+        });
+        let beats = (8.0 / beat) as u64; // 23
+        assert!(k + 2 >= beats && k <= beats + 1, "kicks {k} of {beats}");
+    }
+
     #[test]
     fn steady_noise_does_not_retrigger() {
         let mut a = Analyzer::new(FS);

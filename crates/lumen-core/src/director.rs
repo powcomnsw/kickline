@@ -609,7 +609,12 @@ impl Director {
         let min_bars = ((s.change_bars.max(1) as f64 * 2.0 * s.genre.pace()).round() as u32).max(4);
         let line = inp.phrase.new_bar && inp.phrase.bar_in_phrase % 8 == 0;
         let long_section = !matches!(inp.section, Section::Pause | Section::Drop) || inp.beats_in >= bar_beats * 8;
-        let stale = self.look.is_some_and(|l| !self.look_ok(s, l, inp.steady));
+        // A look is stale when it's no longer allowed. Needing a beat that's
+        // unsure only counts if a beat-free look is there to change to:
+        // otherwise every pick is just as "stale" and the look would change
+        // every frame.
+        let beat_free_left = || playbook::looks_for(inp.section).any(|l| self.look_ok(s, l, false));
+        let stale = self.look.is_some_and(|l| !self.look_ok(s, l, inp.steady) && (inp.steady || !self.look_ok(s, l, true) || beat_free_left()));
         if let Some(l) = self.preview.take().and_then(playbook::find) {
             self.apply_look(s, l, inp, auto, true, beat);
         }
@@ -1023,6 +1028,25 @@ mod tests {
             r.play(Section::BuildUp, 8);
             assert!(r.auto.iter().any(|l| l.active.is_some() && l.opacity > 0.05));
         }
+    }
+
+    /// From a live report: every beat-free groove look was switched off, the
+    /// beat went unsure, and Auto changed look 261 times in 7 seconds.
+    #[test]
+    fn with_only_beat_looks_left_an_unsure_beat_doesnt_make_the_look_flicker() {
+        let mut r = Rig::new();
+        r.s.off_looks = playbook::looks_for(Section::Groove).filter(|l| !l.needs_beat()).map(|l| l.id.to_string()).collect();
+        r.play(Section::Groove, 8);
+        r.steady = false;
+        let mut names = Vec::new();
+        // 20 bars: changes on the 8-bar lines only (two or three), not every frame.
+        for _ in 0..(4 * 20) {
+            r.play(Section::Groove, 1);
+            if names.last() != Some(&r.d.look_name) {
+                names.push(r.d.look_name.clone());
+            }
+        }
+        assert!(names.len() <= 4, "look changed {} times in 20 bars: {names:?}", names.len() - 1);
     }
 
     #[test]

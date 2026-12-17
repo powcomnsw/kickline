@@ -127,6 +127,8 @@ Key decisions:
 - [x] Track lock: matches what it hears to rekordbox's waveform to find the beat, bar and place in the track (v0.13.7)
 - [x] Hard dance style (hardstyle, hard techno, rave) and style auto-detect (v0.13.8)
 - [x] Diagnostics report with a per-second sync trace, settings, set log and rekordbox analysis files
+- [x] Steadier following on fast hard techno: the beat holds the music's tempo when unsure, no look flicker, track lock searches the speed, style from titles and kick placement, drops don't flip to breakdowns while the bass pounds (v0.13.9)
+- [ ] Kick detection on loud 170+ BPM tracks (about half the kicks missed; needs a recording to tune)
 - [ ] Confirm phrases are read on a real library (re-analyse tracks if the report says none)
 - [ ] Two decks playing at once (Kickline follows the last track loaded)
 - [ ] Effects plan E1–E5
