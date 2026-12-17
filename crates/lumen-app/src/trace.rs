@@ -107,6 +107,11 @@ impl Trace {
         self.samples.push_back(s);
     }
 
+    /// The newest `n` samples, oldest first.
+    pub fn recent(&self, n: usize) -> Vec<Sample> {
+        self.samples.iter().skip(self.samples.len().saturating_sub(n)).cloned().collect()
+    }
+
     pub fn samples(&self) -> Vec<Sample> {
         self.samples.iter().cloned().collect()
     }

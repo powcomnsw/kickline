@@ -41,6 +41,7 @@ lights moving with the music.
 |---|---|---|
 | 11 | [Saving, backups and undo](11-Saving.md) | Where your show lives and how to get old versions back |
 | 12 | [Troubleshooting](12-Troubleshooting.md) | Lights not working? No music? Start here |
+| 13 | [Watching a set](13-Watching-a-set.md) | Alerts, the live status file, and remote control for Claude or a script |
 | | [Keyboard shortcuts](Keyboard-shortcuts.md) | Every key on one page |
 
 ---

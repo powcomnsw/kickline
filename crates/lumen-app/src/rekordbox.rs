@@ -74,6 +74,11 @@ pub enum State {
 pub struct Heard {
     /// Onsets at `tracklock::RATE`, oldest first, ending at `at`.
     pub curve: Vec<f32>,
+    /// The same for the bass (kick and bass line), to compare with rekordbox's low band.
+    pub bass: Vec<f32>,
+    /// The loudness and bass themselves (before taking the rises), for the report.
+    pub level_env: Vec<f32>,
+    pub bass_env: Vec<f32>,
     pub at: Instant,
     /// The tempo the lights were on (the playing speed).
     pub tempo: f64,
@@ -86,9 +91,17 @@ pub struct Loaded {
     pub label: String,
     pub analysis: Arc<Analysis>,
     pub curve: Arc<Vec<f32>>,
+    /// The low band's onsets, when rekordbox made a 3-band waveform.
+    pub bass: Option<Arc<Vec<f32>>>,
 }
 
 impl Loaded {
+    pub fn new(content_id: String, label: String, a: Analysis) -> Self {
+        let curve = Arc::new(tracklock::track_curve(&a.wave));
+        let bass = (!a.low.is_empty()).then(|| Arc::new(tracklock::track_curve(&a.low)));
+        Loaded { content_id, label, analysis: Arc::new(a), curve, bass }
+    }
+
     /// The track's own tempo (its grid's, at the first beat).
     pub fn bpm(&self) -> f32 {
         self.analysis.grid.first().map_or(0.0, |b| b.bpm)
@@ -156,6 +169,54 @@ pub struct Status {
     pub lock: Option<Lock>,
     /// The last match tried, for the report.
     pub last_fit: Option<(String, Fit, f32)>,
+    /// Both sides of the last comparison, for the report (to re-run it later).
+    pub compared: Option<Compared>,
+}
+
+/// What the matcher compared last: what was heard and against which track.
+#[derive(Clone, Debug)]
+pub struct Compared {
+    pub content_id: String,
+    pub track: String,
+    /// "bass" (the low band) or "loudness".
+    pub band: &'static str,
+    pub tempo: f64,
+    pub at_unix: f64,
+    pub level_env: Vec<f32>,
+    pub bass_env: Vec<f32>,
+}
+
+/// The comparison record for heard audio against a track.
+pub fn compared(h: &Heard, t: &Loaded) -> Compared {
+    Compared {
+        content_id: t.content_id.clone(),
+        track: t.label.clone(),
+        band: if t.bass.is_some() && h.bass.len() == h.curve.len() { "bass" } else { "loudness" },
+        tempo: h.tempo,
+        at_unix: unix_now() - h.at.elapsed().as_secs_f64(),
+        level_env: h.level_env.clone(),
+        bass_env: h.bass_env.clone(),
+    }
+}
+
+/// The report's view of it: both sides in full (the track's waveforms come
+/// from the loaded analysis), rounded to keep the file small.
+pub fn compared_json(c: &Compared, loaded: &[Loaded]) -> serde_json::Value {
+    let r = |v: &[f32]| v.iter().map(|x| (x * 10000.0).round() / 10000.0).collect::<Vec<f32>>();
+    let t = loaded.iter().find(|l| l.content_id == c.content_id);
+    serde_json::json!({
+        "track": c.track,
+        "content_id": c.content_id,
+        "band": c.band,
+        "tempo": c.tempo,
+        "at_unix": c.at_unix,
+        "rate": tracklock::RATE,
+        "wave_rate": anlz::WAVE_RATE,
+        "heard": { "level": r(&c.level_env), "bass": r(&c.bass_env) },
+        "track_wave": t.map(|t| serde_json::json!({ "height": t.analysis.wave, "low": t.analysis.low })),
+        "track_grid_ms": t.map(|t| t.analysis.grid.iter().map(|b| b.ms).collect::<Vec<_>>()),
+        "track_bpm": t.map(|t| t.bpm()),
+    })
 }
 
 impl Status {
@@ -255,8 +316,7 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>) -> Result<()
             loaded.push(l);
         } else if !have.contains(&p.content_id) {
             if let Some(a) = p.anlz.as_deref().and_then(|d| load_analysis(d).ok()).filter(|a| !a.grid.is_empty() && !a.wave.is_empty()) {
-                let curve = Arc::new(tracklock::track_curve(&a.wave));
-                loaded.push(Loaded { content_id: p.content_id.clone(), label: p.label(), analysis: Arc::new(a), curve });
+                loaded.push(Loaded::new(p.content_id.clone(), p.label(), a));
             }
         }
     }
@@ -270,6 +330,11 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>) -> Result<()
         if let Some((lock, tried)) = &found {
             s.lock = lock.clone();
             s.last_fit = tried.clone();
+            if let (Some((label, ..)), Some(h)) = (tried, heard.as_ref()) {
+                if let Some(t) = loaded.iter().find(|l| &l.label == label) {
+                    s.compared = Some(compared(h, t));
+                }
+            }
         } else if s.lock.as_ref().is_some_and(|l| l.confirmed.elapsed().as_secs_f32() > LOCK_CARRY_S) {
             s.lock = None;
         }
@@ -307,9 +372,15 @@ pub(crate) fn match_heard(prev: Option<&Lock>, h: &Heard, loaded: &[Loaded]) -> 
         let tracking = prev.filter(|p| p.track.content_id == t.content_id && p.confirmed.elapsed().as_secs_f32() < LOCK_CARRY_S);
         // The speed is only roughly known (the beat tracker's tempo): search it,
         // starting from the last lock's while following.
+        // Compare the bass with rekordbox's low band when it made one: on a
+        // loud master the overall loudness hardly moves, but the kicks do.
+        let (heard, track) = match &t.bass {
+            Some(b) if h.bass.len() == h.curve.len() => (&h.bass, b.as_ref()),
+            _ => (&h.curve, t.curve.as_ref()),
+        };
         let fit = match tracking {
-            Some(p) => tracklock::fit_pitch(&h.curve, &t.curve, p.pitch, bar_s, Some((p.pos_s(h.at, 0.0), 0.4 * bar_s / 4.0))),
-            None => tracklock::fit_pitch(&h.curve, &t.curve, pitch, bar_s, None),
+            Some(p) => tracklock::fit_pitch(heard, track, p.pitch, bar_s, Some((p.pos_s(h.at, 0.0), 0.4 * bar_s / 4.0))),
+            None => tracklock::fit_pitch(heard, track, pitch, bar_s, None),
         };
         let Some((f, pitch)) = fit else { continue };
         if tried.as_ref().is_none_or(|(_, b, _)| f.score > b.score) {
@@ -529,6 +600,73 @@ fn parse_time(s: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A loud master: overall loudness is flat, so only the bass shows where
+    /// the kicks are (the live report's tracks never matched on loudness).
+    /// Kicks alone give the beat; the place needs a change in the track (here
+    /// a two-bar break in the kick at 64 s). It finds that place, but one
+    /// break in 20 s of kicks isn't enough to be *sure* of it on onsets
+    /// alone (other places score nearly as well), so it doesn't claim it.
+    #[test]
+    fn a_loud_master_matches_on_its_bass() {
+        use lumen_core::anlz::{GridBeat, WAVE_RATE};
+        let bpm = 175.0f32;
+        let secs = 120.0f32;
+        let n = (secs * WAVE_RATE) as usize;
+        let beat_s = 60.0 / bpm;
+        let brk = 64.0f32..64.0 + 8.0 * beat_s;
+        let kick = |t: f32| if brk.contains(&t) { 0.0 } else { (-(t % beat_s) * 25.0).exp() };
+        let low: Vec<u8> = (0..n).map(|k| (90.0 * kick(k as f32 / WAVE_RATE)) as u8).collect();
+        let wave: Vec<u8> = (0..n).map(|k| 28 + (k % 3 == 0) as u8).collect();
+        let grid: Vec<GridBeat> = (0..(secs / beat_s) as u32).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm, ms: (b as f32 * beat_s * 1000.0) as u32 }).collect();
+        let track = Loaded::new("t1".into(), "Loud".into(), Analysis { grid, phrases: None, wave, low });
+        assert!(track.bass.is_some());
+        let rate = tracklock::RATE;
+        let hear = |start: f32| {
+            let level: Vec<f32> = (0..(20.0 * rate) as usize).map(|k| 0.9 + 0.01 * ((k * 7) % 5) as f32).collect();
+            let bass: Vec<f32> = (0..(20.0 * rate) as usize).map(|k| 0.05 + kick(start + k as f32 / rate)).collect();
+            Heard { curve: tracklock::onsets(&level), bass: tracklock::onsets(&bass), level_env: level, bass_env: bass, at: Instant::now(), tempo: bpm as f64 }
+        };
+        // Steady kicks: the beat, but it doesn't claim to know the place.
+        let start = 20.0;
+        let (lock, tried) = match_heard(None, &hear(start), std::slice::from_ref(&track)).unwrap();
+        let lock = lock.unwrap_or_else(|| panic!("no lock: {tried:?}"));
+        let beats_off = (lock.end_s - (start + 20.0 - 1.0 / rate)) / beat_s;
+        assert!((beats_off - beats_off.round()).abs() * beat_s < 0.03, "on the beat: {beats_off} beats off");
+        assert!(!lock.place_known, "claims a place it can't know: {:?}", lock.fit);
+        // The break in the heard stretch: the very place is the best fit.
+        let start = 55.0;
+        let (lock, tried) = match_heard(None, &hear(start), std::slice::from_ref(&track)).unwrap();
+        let lock = lock.unwrap_or_else(|| panic!("no lock: {tried:?}"));
+        let want = start + 20.0 - 1.0 / rate;
+        assert!((lock.end_s - want).abs() < 0.06, "{} vs {want}: pitch {} {:?}", lock.end_s, lock.pitch, lock.fit);
+        assert!(!lock.place_known || lock.fit.sure_of_place(), "{:?}", lock.fit);
+    }
+
+    /// The report carries both sides of the last comparison (what was heard,
+    /// and the track's waveforms), so a match can be re-run away from the gig.
+    #[test]
+    fn the_report_holds_what_the_matcher_compared() {
+        use lumen_core::anlz::GridBeat;
+        let grid: Vec<GridBeat> = (0..400).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 175.0, ms: (b as f32 * 342.86) as u32 }).collect();
+        let wave: Vec<u8> = (0..150 * 120).map(|k| ((k * 13) % 31) as u8).collect();
+        let low: Vec<u8> = (0..150 * 120).map(|k| ((k * 7) % 90) as u8).collect();
+        let track = Loaded::new("t9".into(), "Hard one".into(), Analysis { grid, phrases: None, wave, low });
+        let level: Vec<f32> = (0..1000).map(|k| (k % 17) as f32 / 17.0).collect();
+        let bass: Vec<f32> = (0..1000).map(|k| (k % 9) as f32 / 9.0).collect();
+        let h = Heard { curve: tracklock::onsets(&level), bass: tracklock::onsets(&bass), level_env: level.clone(), bass_env: bass.clone(), at: Instant::now(), tempo: 175.0 };
+        let (_, _) = match_heard(None, &h, std::slice::from_ref(&track)).unwrap();
+        let c = compared(&h, &track);
+        let j = compared_json(&c, std::slice::from_ref(&track));
+        assert_eq!(j["track"], "Hard one");
+        assert_eq!(j["band"], "bass");
+        assert_eq!(j["heard"]["bass"].as_array().unwrap().len(), 1000);
+        assert_eq!(j["heard"]["level"].as_array().unwrap().len(), 1000);
+        assert_eq!(j["track_wave"]["low"].as_array().unwrap().len(), 150 * 120);
+        assert_eq!(j["track_wave"]["height"].as_array().unwrap().len(), 150 * 120);
+        assert_eq!(j["track_grid_ms"].as_array().unwrap().len(), 400);
+        assert!(j["rate"].as_f64().unwrap() > 0.0 && j["tempo"].as_f64().unwrap() == 175.0);
+    }
 
     #[test]
     fn the_library_key_unscrambles() {

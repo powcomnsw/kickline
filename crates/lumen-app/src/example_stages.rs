@@ -401,7 +401,6 @@ mod tests {
     fn matching_the_track_puts_the_lights_on_its_beat_grid() {
         use crate::rekordbox::{match_heard, Loaded};
         use lumen_core::anlz::{Analysis, GridBeat, WAVE_RATE};
-        use std::sync::Arc;
         use std::time::Duration;
         let p = crate::stage::example_show();
         let step_s = 1.0 / 44.0;
@@ -428,8 +427,8 @@ mod tests {
         let wave: Vec<u8> = env.iter().flat_map(|v| std::iter::repeat_n(((v / peak) * 31.0) as u8, 3)).collect();
         assert!(wave.len() as f32 / WAVE_RATE > 15.0);
         let grid: Vec<GridBeat> = (0..((90.0 / spb) as u32)).map(|k| GridBeat { in_bar: (k % 4 + 1) as u16, bpm: e.comp.bpm as f32, ms: (k as f64 * spb * 1000.0) as u32 }).collect();
-        let a = Analysis { grid, phrases: None, wave };
-        let track = Loaded { content_id: "demo".into(), label: "Demo".into(), curve: Arc::new(lumen_core::tracklock::track_curve(&a.wave)), analysis: Arc::new(a) };
+        let a = Analysis { grid, phrases: None, wave, low: Vec::new() };
+        let track = Loaded::new("demo".into(), "Demo".into(), a);
         // 2. Play it again from the start: the full 20 s of hearing fills from 20 s in.
         let mut e = Engine::new(p.composition, p.output);
         e.start_demo_audio();

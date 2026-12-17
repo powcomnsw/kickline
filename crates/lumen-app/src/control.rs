@@ -181,7 +181,27 @@ pub fn state_of(e: &Engine) -> Vec<(String, f32)> {
         (Target::Crossfade.osc_address(), e.comp.crossfade),
         (Target::Blackout.osc_address(), e.blackout as u8 as f32),
         (Target::Auto.osc_address(), e.comp.director.on as u8 as f32),
+        (Target::Hold.osc_address(), e.comp.director_rt.hold as u8 as f32),
+        (Target::Link.osc_address(), e.sync.link_enabled as u8 as f32),
     ]
+}
+
+/// How to drive Kickline from outside (for the live status file): the OSC
+/// port it listens on (None: off, turn it on under Set up → Controllers)
+/// and the addresses that work with no setup.
+pub fn describe(osc_in: Option<u16>) -> serde_json::Value {
+    let addresses: Vec<_> = Target::all(8)
+        .into_iter()
+        .map(|t| {
+            let how = if t == Target::Link { "1 on, 0 off" } else if t.is_continuous() { "a value 0 to 1" } else { "any value (a press)" };
+            serde_json::json!({ "address": t.osc_address(), "does": t.name(), "send": how })
+        })
+        .collect();
+    serde_json::json!({
+        "osc_in_port": osc_in,
+        "how": "Send OSC (UDP) to this computer on osc_in_port. Presses toggle (Blackout, Auto, Hold).",
+        "addresses": addresses,
+    })
 }
 
 /// Do what a control asked. Returns true when it was the tap button (the
@@ -196,6 +216,7 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
                 Target::Centre => e.comp.gains.centre = x,
                 Target::Right => e.comp.gains.right = x,
                 Target::Crossfade => e.comp.crossfade = x,
+                Target::Link => e.sync.link_enabled = x > 0.5,
                 _ => {}
             }
         }
@@ -208,6 +229,14 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
             Target::Drop => e.comp.sections.force(Section::BuildUp, 64),
             Target::Column(c) => e.comp.trigger_column(c as usize),
             Target::Tap => return true,
+            Target::Hold => e.comp.director_rt.hold = !e.comp.director_rt.hold && e.comp.director.on,
+            Target::Style(0) => e.comp.director.auto_style = true,
+            Target::Style(i) => {
+                if let Some(g) = lumen_core::Genre::ALL.get(i as usize - 1) {
+                    e.comp.director.genre = *g;
+                    e.comp.director.auto_style = false;
+                }
+            }
             _ => {}
         },
         Event::Release(Target::Drop) => e.comp.sections.force(Section::Drop, 16),
@@ -425,5 +454,37 @@ mod tests {
         let mut seen = Vec::new();
         flatten(p, &mut seen);
         assert!(matches!(&seen[0], Message::Osc { address, .. } if address.starts_with("/kickline/")));
+    }
+
+    /// A helper watching the set (Claude, a script) can switch Link, hold Auto
+    /// and set the style, and the status file says how.
+    #[test]
+    fn hold_link_and_style_do_what_they_say() {
+        use lumen_core::Genre;
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        e.sync.link_enabled = true;
+        apply(&mut e, Event::Set(Target::Link, 0.0));
+        assert!(!e.sync.link_enabled);
+        apply(&mut e, Event::Set(Target::Link, 1.0));
+        assert!(e.sync.link_enabled);
+        let hard = Genre::ALL.iter().position(|g| *g == Genre::HardDance).unwrap() as u8 + 1;
+        e.comp.director.auto_style = true;
+        apply(&mut e, Event::Press(Target::Style(hard)));
+        assert_eq!((e.comp.director.genre, e.comp.director.auto_style), (Genre::HardDance, false));
+        apply(&mut e, Event::Press(Target::Style(0)));
+        assert!(e.comp.director.auto_style);
+        e.comp.director.on = true;
+        apply(&mut e, Event::Press(Target::Hold));
+        assert!(e.comp.director_rt.hold);
+        apply(&mut e, Event::Press(Target::Hold));
+        assert!(!e.comp.director_rt.hold);
+        let d = describe(Some(9000));
+        assert_eq!(d["osc_in_port"], 9000);
+        let list = d["addresses"].as_array().unwrap();
+        for a in ["/kickline/link", "/kickline/hold", "/kickline/style/auto", "/kickline/style/hard-dance", "/kickline/blackout"] {
+            assert!(list.iter().any(|x| x["address"] == a), "{a} missing");
+        }
+        assert!(describe(None)["osc_in_port"].is_null());
     }
 }

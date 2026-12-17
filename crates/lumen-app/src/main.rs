@@ -19,6 +19,7 @@ mod project;
 mod rekordbox;
 mod stage;
 mod theme;
+mod monitor;
 mod trace;
 mod util;
 mod wave;
@@ -166,6 +167,10 @@ impl LumenApp {
             }
         }
         if let Ok(mut e) = engine.lock() {
+            // Watch itself: alerts with their evidence saved, and a live status
+            // file anything on this computer can read.
+            e.status_path = Some(monitor::status_path());
+            e.alerts_dir = Some(monitor::alerts_dir());
             audio_panel::restore_timing(&mut e);
         }
         LumenApp {
@@ -396,6 +401,10 @@ impl View<'_> {
         }
         if let Some(note) = self.e.clock_out.note.clone() {
             ui.colored_label(t.warn, note);
+        }
+        for a in self.e.monitor.active.clone() {
+            let colour = if a.level == "error" { t.err } else { t.warn };
+            ui.colored_label(colour, format!("⚠ {}", a.message)).on_hover_text(a.hint);
         }
         if let Ok(rb) = self.s.rekordbox.lock() {
             if let Some(p) = rb.now() {

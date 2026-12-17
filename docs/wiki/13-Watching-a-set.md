@@ -1,0 +1,78 @@
+# Watching a set: alerts, the live status file and remote control
+
+Kickline keeps an eye on itself while you play. When something goes wrong it
+shows an alert on the Play screen (under the tempo), writes it in the log, and
+saves what it saw at that moment so the problem can be looked at afterwards.
+It also writes a small **live status file** every second, so another program
+on the same computer can follow along. That can be Claude, if you ask it to
+watch your set, or your own script.
+
+## The alerts
+
+| Alert | What it means | What to do |
+|---|---|---|
+| Lights network port … not connected | The network adapter for the lights is unplugged or not up | Check the adapter and its cable. Kickline starts sending again as soon as it's back |
+| Lights output failing | Packets to the lights aren't getting through | Check the cable and the controller's IP. On a Mac, allow Kickline under Local Network |
+| Beat unsure for 10 s | The beat tracker can't hear a clear beat. Kickline keeps the last tempo | Busy or quiet parts do this. With rekordbox, LINK on the decks gives the beat directly |
+| Lights on the typed tempo | Music is playing but the beat hasn't been found yet | Tap tempo, or wait for a clear kick |
+| No sound coming in for 10 s | Kickline hears nothing | Check the audio source in Music settings |
+| Not following Link | Link is on a different tempo from the music | Turn on LINK on the rekordbox decks, or turn Link off in Kickline |
+| No place found in the track | A track has played for 90 s and Kickline still hasn't matched it to rekordbox's waveform | Nothing to do now. The next diagnostics report holds what was compared |
+| Auto changed look many times in 10 s | Auto is jumping between looks | Switch on a few more looks for this part of the song, or hold Auto (H) |
+
+When an alert starts, its evidence (the last minute of the per-second record,
+the recent looks and the status) is saved in the **alerts** folder next to the
+status file. Kickline keeps the newest 30.
+
+Diagnostics shows the alerts too, under **Monitor**, and every diagnostics
+report lists all the alerts from the session.
+
+## The live status file
+
+It's called `status.json` and lives in Kickline's data folder:
+
+- **Mac:** `~/Library/Application Support/Kickline/status.json`
+- **Windows:** `%APPDATA%\Kickline\status.json`
+- **Linux:** `~/.local/share/kickline/status.json`
+
+Kickline rewrites it once a second, whole, so it's never half-written. It holds:
+
+| Field | |
+|---|---|
+| `tempo`, `clock`, `steady`, `clock_note` | The tempo the lights are on, where the beat comes from (AUDIO, LINK, TRACK or MANUAL), and whether it can be trusted |
+| `section`, `look`, `palette` | The part of the song and what Auto is showing |
+| `style` | The style of music, whether it was auto-detected, and why |
+| `auto` | Auto on, Auto only or with your layers, held, energy |
+| `link` | Link on, how many apps share it, and whether Kickline is following it |
+| `track`, `lock` | The track rekordbox is playing, and where Kickline found you in it |
+| `output` | Output on, blackout, errors in the last second, the network ports |
+| `level` | How loud the music is now |
+| `alerts` | What's wrong right now (empty when all is well) |
+| `control` | How to change things from outside (below) |
+
+## Changing things from outside (OSC)
+
+Turn on **OSC in** under Set up → Controllers and pick a port. Kickline then
+answers these addresses with no other setup. The status file lists them too:
+
+| Address | Send | Does |
+|---|---|---|
+| `/kickline/link` | 1 or 0 | Link on or off |
+| `/kickline/hold` | anything | Hold Auto's look, or let it go |
+| `/kickline/auto` | anything | Auto on or off |
+| `/kickline/style/auto` | anything | Style: Auto-detect |
+| `/kickline/style/hard-dance` (and `house`, `techno`, `edm`, `trance`, `drum-and-bass`, `hip-hop`) | anything | Pick that style |
+| `/kickline/blackout` | anything | Blackout on or off |
+| `/kickline/master` | 0 to 1 | Master level |
+
+## Asking Claude to watch your set
+
+If you use Claude on the same computer with access to the Kickline data
+folder, you can ask something like:
+
+> Every minute, read Kickline's status.json. Tell me if there's an alert or
+> the tempo looks wrong for the track. Don't change anything without asking me.
+
+Claude can't keep time for the lights. Kickline does that itself, many times a
+second. What Claude can do is notice problems, explain them, and (if you say
+yes) switch Link off, hold Auto or change the style over OSC.

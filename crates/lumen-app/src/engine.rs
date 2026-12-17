@@ -159,11 +159,20 @@ pub struct Engine {
     style_decided: Option<String>,
     style_seen: (f64, u64),
     pub style_why: Option<String>,
+    /// Kickline watching itself: alerts, and the live status file (None: not written).
+    pub monitor: crate::monitor::Monitor,
+    pub status_path: Option<std::path::PathBuf>,
+    pub alerts_dir: Option<std::path::PathBuf>,
+    #[cfg(test)]
+    pub(crate) force_port_down_for_test: bool,
     /// Where in the playing track Kickline found the DJ (set by the screen from the rekordbox matcher).
     pub track_lock: Option<crate::rekordbox::Lock>,
     /// Loudness at `tracklock::RATE` for the last 20 s, for matching against the track.
     heard_env: std::collections::VecDeque<f32>,
     heard_bin: (f64, f32, u32),
+    /// The bass alongside (sub + bass bands), slot for slot with `heard_env`.
+    heard_bass: std::collections::VecDeque<f32>,
+    heard_bass_sum: f32,
     heard_at: Option<Instant>,
     /// Samples ever added to `heard_env`.
     heard_total: usize,
@@ -206,9 +215,16 @@ impl Engine {
             style_decided: None,
             style_seen: (0.0, 0),
             style_why: None,
+            monitor: Default::default(),
+            status_path: None,
+            alerts_dir: None,
+            #[cfg(test)]
+            force_port_down_for_test: false,
             track_lock: None,
             heard_env: std::collections::VecDeque::new(),
             heard_bin: (0.0, 0.0, 0),
+            heard_bass: std::collections::VecDeque::new(),
+            heard_bass_sum: 0.0,
             heard_at: None,
             heard_total: 0,
             output_enabled: false,
@@ -569,24 +585,36 @@ impl Engine {
 
     /// Keep the loudness at the matching rate for the last 20 s.
     fn listen_for_match(&mut self, dt: f64, now: Instant) {
-        let level = self.bands.raw[lumen_core::AudioBand::Level.index()];
+        use lumen_core::AudioBand;
+        let level = self.bands.raw[AudioBand::Level.index()];
+        let bass = self.bands.raw[AudioBand::Sub.index()] + self.bands.raw[AudioBand::Bass.index()];
         let step = 1.0 / lumen_core::tracklock::RATE as f64;
         let (t, sum, n) = &mut self.heard_bin;
         *t += dt;
         *sum += level;
+        self.heard_bass_sum += bass;
         *n += 1;
         while *t >= step {
             *t -= step;
             // No tick landed in this slot (ticks are 44 a second, slots 50):
             // repeat the last, since a silent slot reads as a fake kick.
-            let v = if *n > 0 { *sum / *n as f32 } else { self.heard_env.back().copied().unwrap_or(level) };
+            let (v, b) = if *n > 0 {
+                (*sum / *n as f32, self.heard_bass_sum / *n as f32)
+            } else {
+                (self.heard_env.back().copied().unwrap_or(level), self.heard_bass.back().copied().unwrap_or(bass))
+            };
             self.heard_env.push_back(v);
+            self.heard_bass.push_back(b);
             self.heard_total += 1;
             (*sum, *n) = (0.0, 0);
+            self.heard_bass_sum = 0.0;
         }
         let keep = (20.0 * lumen_core::tracklock::RATE) as usize;
         while self.heard_env.len() > keep {
             self.heard_env.pop_front();
+        }
+        while self.heard_bass.len() > keep {
+            self.heard_bass.pop_front();
         }
         self.heard_at = Some(now);
     }
@@ -607,7 +635,15 @@ impl Engine {
             return None;
         }
         let env: Vec<f32> = self.heard_env.iter().copied().collect();
-        Some(crate::rekordbox::Heard { curve: lumen_core::tracklock::onsets(&env), at: self.heard_at?, tempo: self.clock_out.tempo })
+        let bass: Vec<f32> = self.heard_bass.iter().copied().collect();
+        Some(crate::rekordbox::Heard {
+            curve: lumen_core::tracklock::onsets(&env),
+            bass: lumen_core::tracklock::onsets(&bass),
+            level_env: env,
+            bass_env: bass,
+            at: self.heard_at?,
+            tempo: self.clock_out.tempo,
+        })
     }
 
     /// The beat (and bar, and phrase, as far as they're known) at the matched place in the track.
@@ -650,6 +686,8 @@ impl Engine {
                 _ => "auto".to_string(),
             })
             .collect();
+        #[cfg(test)]
+        let ports = if self.force_port_down_for_test { vec!["en9 not connected".to_string()] } else { ports };
         let c = &self.clock_out;
         self.trace.push(Sample {
             t: self.time_s,
@@ -682,6 +720,66 @@ impl Engine {
             search_bpm: self.tracker.range(),
             lock: self.track_lock.as_ref().map(|l| format!("{} {} @{:.1}s score {:.2}", l.level(), l.track.label, l.end_s, l.fit.score)).unwrap_or_default(),
         });
+        self.watch_self();
+    }
+
+    /// Once a second: raise or clear alerts (saving the evidence when one
+    /// starts) and write the live status file.
+    fn watch_self(&mut self) {
+        let recent = self.trace.recent(150);
+        let flicker = self.set_log.iter().rev().take_while(|e| e.t > self.time_s - 10.0).count();
+        for a in self.monitor.update(&recent, flicker) {
+            let line = format!("{} — {}", a.message, a.hint);
+            if a.level == "error" {
+                log::error("monitor", line);
+            } else {
+                log::warn("monitor", line);
+            }
+            if let Some(dir) = &self.alerts_dir {
+                let tail: Vec<_> = recent.iter().rev().take(60).rev().collect();
+                let looks: Vec<_> = self.set_log.iter().rev().take(30).rev().map(|e| serde_json::json!({ "t": e.t, "section": e.section.name(), "look": e.look })).collect();
+                let evidence = serde_json::json!({ "status": self.status_json(), "trace": tail, "looks": looks });
+                if let Err(e) = crate::monitor::save_evidence(dir, &a, &evidence, 30) {
+                    log::warn("monitor", format!("couldn't save the alert's evidence: {e}"));
+                }
+            }
+        }
+        if let Some(p) = &self.status_path {
+            let _ = crate::monitor::write_atomic(p, &self.status_json());
+        }
+    }
+
+    /// What Kickline is doing right now, for the live status file.
+    pub fn status_json(&self) -> serde_json::Value {
+        let c = &self.clock_out;
+        let d = &self.comp.director;
+        let last = self.trace.recent(1).pop();
+        serde_json::json!({
+            "kickline": env!("CARGO_PKG_VERSION"),
+            "updated_unix": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()),
+            "uptime_s": self.time_s,
+            "tempo": (c.tempo * 100.0).round() / 100.0,
+            "clock": c.source.name(),
+            "steady": c.steady,
+            "clock_note": c.note,
+            "section": self.comp.sections.current().name(),
+            "look": self.comp.director_rt.look_name,
+            "palette": self.comp.director_rt.palette_name,
+            "style": { "now": d.genre.name(), "auto_detect": d.auto_style, "why": self.style_why },
+            "auto": { "on": d.on, "mix": d.mix.name(), "hold": self.comp.director_rt.hold, "energy": d.energy },
+            "link": { "enabled": self.sync.link_enabled, "peers": self.link_status.as_ref().map_or(0, |l| l.peers), "following": self.clock.following_link() },
+            "track": self.rekordbox_track,
+            "lock": self.track_lock.as_ref().map(|l| serde_json::json!({ "level": l.level(), "track": l.track.label, "score": l.fit.score, "pitch": l.pitch })),
+            "output": {
+                "on": self.output_enabled,
+                "blackout": self.blackout,
+                "errors_last_s": last.as_ref().map_or(0, |s| s.errors),
+                "ports": last.as_ref().map(|s| s.ports.clone()).unwrap_or_default(),
+            },
+            "level": self.bands.raw[lumen_core::AudioBand::Level.index()],
+            "alerts": self.monitor.active,
+            "control": crate::control::describe(self.comp.controls.osc_in),
+        })
     }
 
     /// How long ago the newest hit actually played: the time since the
@@ -1637,6 +1735,44 @@ pub fn group_shapes(o: &lumen_fixtures::AdvancedOutput) -> Vec<(String, lumen_co
 #[cfg(test)]
 mod hearing_tests {
     use super::*;
+
+    /// The live status file, for anything else on the computer to read.
+    #[test]
+    fn writes_a_live_status_file_with_any_alerts() {
+        let dir = std::env::temp_dir().join(format!("kickline-status-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        e.status_path = Some(dir.join("status.json"));
+        e.alerts_dir = Some(dir.join("alerts"));
+        e.rekordbox_track = "Some track".into();
+        e.start_demo_audio();
+        let t0 = Instant::now();
+        for _ in 0..(44 * 3) {
+            e.step(1.0 / 44.0, false, t0);
+        }
+        let read = || -> serde_json::Value { serde_json::from_slice(&std::fs::read(dir.join("status.json")).unwrap()).unwrap() };
+        let st = read();
+        assert_eq!(st["kickline"], env!("CARGO_PKG_VERSION"));
+        assert!(st["tempo"].as_f64().unwrap() > 0.0);
+        for key in ["clock", "steady", "section", "look", "style", "auto", "link", "track", "lock", "output", "level", "alerts", "control"] {
+            assert!(st.get(key).is_some(), "status lacks {key}: {st}");
+        }
+        assert_eq!(st["track"], "Some track");
+        // Unplug the lights adapter (as the report's first minutes): an alert, its evidence saved.
+        e.output_enabled = true;
+        e.force_port_down_for_test = true;
+        for _ in 0..(44 * 3) {
+            e.step(1.0 / 44.0, false, t0);
+        }
+        let st = read();
+        let alerts = st["alerts"].as_array().unwrap();
+        assert!(alerts.iter().any(|a| a["id"] == "output_port"), "{st}");
+        let saved: Vec<_> = std::fs::read_dir(dir.join("alerts")).unwrap().collect();
+        assert_eq!(saved.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// From a review of a live report: the engine ticks at 44 Hz but keeps
     /// what it hears at 50 a second; the spare slots went in as silence,

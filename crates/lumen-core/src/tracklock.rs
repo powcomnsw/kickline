@@ -21,14 +21,20 @@ pub fn track_curve(wave: &[u8]) -> Vec<f32> {
 }
 
 /// A loudness curve (any units, at `RATE`) as an onset curve: how much it rose.
+/// Spread a little (40 ms either side), so a kick that lands a slot early
+/// or late in one curve still lines up with the other: at 175 BPM a beat is
+/// 17.1 slots, so rounding alone puts the two a slot apart.
 pub fn onsets(env: &[f32]) -> Vec<f32> {
-    let mut out = Vec::with_capacity(env.len());
+    let mut rise = Vec::with_capacity(env.len());
     let mut prev = env.first().copied().unwrap_or(0.0);
     for &e in env {
-        out.push((e - prev).max(0.0));
+        rise.push((e - prev).max(0.0));
         prev = e;
     }
-    out
+    const W: [f32; 5] = [1.0, 2.0, 3.0, 2.0, 1.0];
+    (0..rise.len())
+        .map(|i| W.iter().enumerate().filter_map(|(k, w)| (i + k).checked_sub(2).and_then(|j| rise.get(j)).map(|r| r * w)).sum::<f32>() / 9.0)
+        .collect()
 }
 
 /// Where the heard stretch fits in a track.

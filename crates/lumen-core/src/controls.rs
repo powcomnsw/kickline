@@ -18,19 +18,41 @@ pub enum Target {
     Auto,
     /// Play a column (0-based).
     Column(u8),
+    /// Freeze Auto's look (press again to let go).
+    Hold,
+    /// Ableton Link on (1) or off (0).
+    Link,
+    /// The style of music: 0 is Auto-detect, then `Genre::ALL` from 1.
+    Style(u8),
+}
+
+/// A style's name in an address: "Hard dance" is "hard-dance", "Drum & Bass" "drum-and-bass".
+/// Only the first part of a name with a slash ("EDM / Festival" is "edm").
+fn slug(name: &str) -> String {
+    let first = name.split(" / ").next().unwrap_or(name).to_lowercase().replace(" & ", " and ");
+    let mut out = String::new();
+    for c in first.chars() {
+        if c.is_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_matches('-').to_string()
 }
 
 impl Target {
     /// Everything that can be bound, in the order the list shows it.
     pub fn all(columns: usize) -> Vec<Target> {
-        let mut v = vec![Target::Master, Target::Left, Target::Centre, Target::Right, Target::Crossfade, Target::Blackout, Target::Drop, Target::Tap, Target::Auto];
+        let mut v = vec![Target::Master, Target::Left, Target::Centre, Target::Right, Target::Crossfade, Target::Blackout, Target::Drop, Target::Tap, Target::Auto, Target::Hold, Target::Link];
         v.extend((0..columns.min(16)).map(|c| Target::Column(c as u8)));
+        v.extend((0..=crate::director::Genre::ALL.len() as u8).map(Target::Style));
         v
     }
 
     /// A fader or knob (a value) rather than a button.
     pub fn is_continuous(self) -> bool {
-        matches!(self, Target::Master | Target::Left | Target::Centre | Target::Right | Target::Crossfade)
+        matches!(self, Target::Master | Target::Left | Target::Centre | Target::Right | Target::Crossfade | Target::Link)
     }
 
     pub fn name(self) -> String {
@@ -45,6 +67,10 @@ impl Target {
             Target::Tap => "Tap tempo".into(),
             Target::Auto => "Auto on/off".into(),
             Target::Column(c) => format!("Play column {}", c + 1),
+            Target::Hold => "Hold Auto's look".into(),
+            Target::Link => "Link on/off".into(),
+            Target::Style(0) => "Style: Auto-detect".into(),
+            Target::Style(i) => format!("Style: {}", crate::director::Genre::ALL.get(i as usize - 1).map_or("?", |g| g.name())),
         }
     }
 
@@ -61,6 +87,10 @@ impl Target {
             Target::Tap => "/kickline/tap".into(),
             Target::Auto => "/kickline/auto".into(),
             Target::Column(c) => format!("/kickline/column/{}", c + 1),
+            Target::Hold => "/kickline/hold".into(),
+            Target::Link => "/kickline/link".into(),
+            Target::Style(0) => "/kickline/style/auto".into(),
+            Target::Style(i) => format!("/kickline/style/{}", crate::director::Genre::ALL.get(i as usize - 1).map_or("unknown".to_string(), |g| slug(g.name()))),
         }
     }
 }
@@ -296,5 +326,27 @@ mod tests {
         assert_eq!(back.midi_port.as_deref(), Some("APC mini"));
         let old: ControlMap = serde_json::from_str("{\"bindings\":[]}").unwrap();
         assert_eq!(old, ControlMap::default());
+    }
+
+    /// What a helper on the same computer (Claude watching a set, a script)
+    /// can change by OSC with no setup: hold Auto, Link on or off, the style.
+    #[test]
+    fn hold_link_and_style_answer_their_own_addresses() {
+        let mut m = ControlMap::default();
+        let osc = |a: &str, v: f32| Message::Osc { address: a.into(), value: v };
+        assert_eq!(m.handle(&osc("/kickline/hold", 1.0)), vec![Event::Press(Target::Hold)]);
+        assert_eq!(m.handle(&osc("/kickline/link", 0.0)), vec![Event::Set(Target::Link, 0.0)]);
+        assert_eq!(m.handle(&osc("/kickline/link", 1.0)), vec![Event::Set(Target::Link, 1.0)]);
+        assert_eq!(m.handle(&osc("/kickline/style/auto", 1.0)), vec![Event::Press(Target::Style(0))]);
+        let hard = crate::director::Genre::ALL.iter().position(|g| *g == crate::director::Genre::HardDance).unwrap() as u8 + 1;
+        assert_eq!(m.handle(&osc("/kickline/style/hard-dance", 1.0)), vec![Event::Press(Target::Style(hard))]);
+        assert_eq!(Target::Style(hard).name(), "Style: Hard dance");
+        let dnb = crate::director::Genre::ALL.iter().position(|g| *g == crate::director::Genre::DrumAndBass).unwrap() as u8 + 1;
+        assert_eq!(Target::Style(dnb).osc_address(), "/kickline/style/drum-and-bass");
+        assert!(Target::all(4).contains(&Target::Style(0)) && Target::all(4).contains(&Target::Link));
+        let all: Vec<String> = (1..=crate::director::Genre::ALL.len() as u8).map(|i| Target::Style(i).osc_address()).collect();
+        for want in ["house", "techno", "edm", "trance", "drum-and-bass", "hip-hop", "hard-dance"] {
+            assert!(all.contains(&format!("/kickline/style/{want}")), "{want} not in {all:?}");
+        }
     }
 }

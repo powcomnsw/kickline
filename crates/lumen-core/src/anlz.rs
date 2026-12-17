@@ -109,6 +109,8 @@ pub struct Analysis {
     pub phrases: Option<Phrases>,
     /// The scrolling waveform's height (0 to 31), `WAVE_RATE` columns a second.
     pub wave: Vec<u8>,
+    /// The 3-band waveform's low band (kick and bass), `WAVE_RATE` columns a second.
+    pub low: Vec<u8>,
 }
 
 impl Analysis {
@@ -119,6 +121,9 @@ impl Analysis {
         }
         if self.phrases.is_none() {
             self.phrases = other.phrases;
+        }
+        if self.low.is_empty() {
+            self.low = other.low;
         }
         if self.wave.is_empty() {
             self.wave = other.wave;
@@ -161,6 +166,8 @@ pub fn parse(data: &[u8]) -> Result<Analysis, String> {
             b"PWV3" => out.wave = wave(t, 1, |b| b[0] & 0x1f),
             // The colour one, when there's no blue: two bytes, height in bits 2 to 6.
             b"PWV5" if out.wave.is_empty() => out.wave = wave(t, 2, |b| ((u16::from_be_bytes([b[0], b[1]]) >> 2) & 0x1f) as u8),
+            // The 3-band one (.2EX): low, mid, high a column; the low band.
+            b"PWV7" => out.low = wave(t, 3, |b| b[0]),
             _ => {}
         }
         i += len_tag;
@@ -387,6 +394,34 @@ pub(crate) mod tests {
         assert!(s.phrases.as_deref().unwrap().contains("unknown mood"), "{:?}", s.phrases);
         assert!(s.phrase_head.as_deref().unwrap().starts_with("50 53 53 49"));
         assert!(summarize(b"nope").is_err());
+    }
+
+    /// rekordbox's 3-band waveform (PWV7, in the .2EX file): three bytes a
+    /// column, low then mid then high (checked on a frequency sweep). The low
+    /// band is the kick and bass, which is what the track lock compares.
+    #[test]
+    fn reads_the_low_band_of_the_three_band_waveform() {
+        let cols: Vec<[u8; 3]> = vec![[80, 2, 0], [0, 19, 68], [54, 76, 0]];
+        let mut t = b"PWV7".to_vec();
+        t.extend(24u32.to_be_bytes());
+        t.extend(((24 + cols.len() * 3) as u32).to_be_bytes());
+        t.extend(3u32.to_be_bytes());
+        t.extend((cols.len() as u32).to_be_bytes());
+        t.extend(0x0096_0000u32.to_be_bytes());
+        for c in &cols {
+            t.extend(c);
+        }
+        let mut f = b"PMAI".to_vec();
+        f.extend(28u32.to_be_bytes());
+        f.extend(((28 + t.len()) as u32).to_be_bytes());
+        f.extend([0; 16]);
+        f.extend(t);
+        let a = parse(&f).unwrap();
+        assert_eq!(a.low, vec![80, 0, 54]);
+        // Merged from the .2EX into what the .DAT and .EXT gave.
+        let mut dat = parse(&sample(None)).unwrap();
+        dat.merge(a);
+        assert_eq!(dat.low.len(), 3);
     }
 
     #[test]

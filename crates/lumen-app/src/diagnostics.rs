@@ -872,6 +872,7 @@ fn perf_checks(app: &View) -> Vec<Check> {
         }
     }
     v.push(auto_check(app));
+    v.push(alerts_check(app));
     let (w, e) = log::counts();
     v.push(check(
         "Log",
@@ -1021,6 +1022,24 @@ fn track_lock_check(app: &View) -> Check {
 }
 
 /// What Auto is doing, and whether it is why the stage is dark.
+/// Kickline's own alerts: what's wrong now, and how many came up this session.
+fn alerts_check(app: &View) -> Check {
+    let m = &app.e.monitor;
+    let mut c = match m.active.first() {
+        Some(a) => {
+            let mut c = check("Monitor", "Alerts", if a.level == "error" { Status::Fail } else { Status::Warn }, m.active.iter().map(|a| a.message.clone()).collect::<Vec<_>>().join("; "));
+            c.hint = Some(a.hint.to_string());
+            c
+        }
+        None if m.history.is_empty() => check("Monitor", "Alerts", Status::Pass, "none this session"),
+        None => check("Monitor", "Alerts", Status::Info, format!("none now; {} earlier this session (see alerts in the report)", m.history.len())),
+    };
+    if let Some(p) = &app.e.status_path {
+        c.detail.push_str(&format!(". Live status: {}", p.display()));
+    }
+    c
+}
+
 fn auto_check(app: &View) -> Check {
     let d = &app.e.comp.director;
     if !d.on {
@@ -1341,6 +1360,8 @@ struct Report<'a> {
     rekordbox: serde_json::Value,
     /// What Auto played, most recent last.
     set_log: Vec<serde_json::Value>,
+    /// Kickline's own alerts this session, oldest first.
+    alerts: Vec<crate::monitor::Alert>,
     log: Vec<log::Entry>,
     crashes: Vec<Crash>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1411,6 +1432,7 @@ fn rekordbox_report(app: &View) -> serde_json::Value {
         "loaded": rb.loaded.iter().map(|l| serde_json::json!({ "track": l.label, "bpm": l.bpm(), "wave_s": l.analysis.wave.len() as f32 / lumen_core::anlz::WAVE_RATE, "grid_beats": l.analysis.grid.len(), "phrases": l.analysis.phrases.as_ref().map_or(0, |p| p.list.len()) })).collect::<Vec<_>>(),
         "lock": rb.lock.as_ref().map(|l| serde_json::json!({ "track": l.track.label, "level": l.level(), "end_s": l.end_s, "pitch": l.pitch, "score": l.fit.score, "rival_beat": l.fit.rival_beat, "rival_bar": l.fit.rival_bar, "rival_place": l.fit.rival_place, "confirmed_s_ago": l.confirmed.elapsed().as_secs_f32() })),
         "last_fit": rb.last_fit.as_ref().map(|(t, f, p)| serde_json::json!({ "track": t, "score": f.score, "end_s": f.end_s, "rival_beat": f.rival_beat, "rival_bar": f.rival_bar, "rival_place": f.rival_place, "pitch": p })),
+        "compared": rb.compared.as_ref().map(|c| crate::rekordbox::compared_json(c, &rb.loaded)),
         "now_unix": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()),
     })
 }
@@ -1507,6 +1529,7 @@ pub fn export(app: &mut View) -> Result<PathBuf, String> {
             .rev()
             .map(|e| serde_json::json!({ "t": e.t, "section": e.section.name(), "look": e.look, "palette": e.palette, "drop": e.drop }))
             .collect(),
+        alerts: app.e.monitor.history.clone(),
         log: log::entries(),
         crashes: log::previous_crashes()
             .into_iter()
