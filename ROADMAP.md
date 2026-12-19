@@ -130,6 +130,7 @@ Key decisions:
 - [x] Steadier following on fast hard techno: the beat holds the music's tempo when unsure, no look flicker, track lock searches the speed, style from titles and kick placement, drops don't flip to breakdowns while the bass pounds (v0.13.9)
 - [x] Track lock compares the bass with rekordbox's 3-band low band; the report records each comparison (v0.13.10)
 - [x] Kickline watches itself: alerts with saved evidence, a live status file, OSC for Link, hold and style (v0.13.10)
+- [x] Only good matches start or keep a track lock; rekordbox and controllers followed with Kickline in the background (v0.13.11)
 - [ ] Track lock: find the place by bar-by-bar energy along the beat grid (kicks alone give the beat, not the place)
 - [ ] Capture only rekordbox's main outputs, not the headphone cue (check whether the cue leaks in first)
 - [ ] Kick detection on loud 170+ BPM tracks (about half the kicks missed; needs a recording to tune)
