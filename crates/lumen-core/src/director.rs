@@ -71,7 +71,10 @@ impl Genre {
             // Long builds and breakdowns: wait two bars before believing a change.
             Genre::Trance => GenreProfile { settle_beats: 8, ..base },
             // A hard kick on every beat: a drop is a big jump in bass, and builds rise steeply.
-            Genre::HardDance => GenreProfile { settle_beats: 4, drop_bass: 0.75, build_rise: 1.15, ..base },
+            // Judged on fullness (bass and highs), tuned on a recorded set the DJ
+            // marked: 66% agreement against 49% on kick counts, about as many
+            // part changes as the DJ marked.
+            Genre::HardDance => GenreProfile { settle_beats: 4, drop_bass: 0.75, build_rise: 1.15, drop_high: 0.45, melodic_bass: 0.55, hold_bars: 4, ..base },
             // Two kicks a bar, snares on 2 and 4.
             Genre::DrumAndBass => GenreProfile { groove_kicks: 2, melodic_kicks: 0, ..base },
             // Felt at half the tempo: one snare a bar of eight beats, sparse kicks.

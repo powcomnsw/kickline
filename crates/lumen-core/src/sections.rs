@@ -77,7 +77,6 @@ const FAST_PAUSE_BEATS: f64 = 0.25;
 /// Bars a part of the song lasts at least before an ordinary change (a drop
 /// or a cut to silence can still land at once). Dance music moves in phrases
 /// of eight bars or more.
-const HOLD_BARS: u32 = 8;
 
 /// What was heard during one beat.
 #[derive(Clone, Copy, Debug, Default)]
@@ -87,6 +86,9 @@ struct BeatSample {
     low: f32,
     high: f32,
     level: f32,
+    /// The analyser's own levelled bass (sub + bass) and highs, 0..1.
+    vlow: f32,
+    vhigh: f32,
 }
 
 /// The numbers behind the decision, for the UI.
@@ -134,6 +136,22 @@ pub struct GenreProfile {
     pub drop_level: f32,
     /// Rise of the highs over a felt bar that marks a build-up (1 = no change).
     pub build_rise: f32,
+    /// Fullness: a drop is the bass and the highs both full (against the
+    /// loudest recent), whatever the kick count. For loud, fast styles whose
+    /// kicks run through every part and are often half missed. 0: not used
+    /// (the kick count decides, as before).
+    #[serde(default)]
+    pub drop_high: f32,
+    /// With fullness: bass below this (against the loudest recent) is a breakdown.
+    #[serde(default)]
+    pub melodic_bass: f32,
+    /// Bars an ordinary part plays before it can change.
+    #[serde(default = "eight")]
+    pub hold_bars: u32,
+}
+
+fn eight() -> u32 {
+    8
 }
 
 /// The old name, from before profiles carried more than kick counts.
@@ -152,6 +170,9 @@ impl Default for GenreProfile {
             drop_bass: 0.72,
             drop_level: 0.6,
             build_rise: 1.2,
+            drop_high: 0.0,
+            melodic_bass: 0.0,
+            hold_bars: 8,
         }
     }
 }
@@ -186,6 +207,9 @@ pub struct SectionDetector {
     beat_index: Option<i64>,
     seen: Option<(u64, u64)>,
     ref_low: f32,
+    ref_high: f32,
+    /// Beats since the lights actually changed part (not since it was first heard).
+    shown_beats: u32,
     ref_level: f32,
     /// Beats since the section started.
     pub beats_in: u32,
@@ -213,6 +237,8 @@ impl Default for SectionDetector {
             beat_index: None,
             seen: None,
             ref_low: 0.0,
+            ref_high: 0.0,
+            shown_beats: 0,
             ref_level: 0.0,
             beats_in: 0,
             reading: Reading::default(),
@@ -228,6 +254,13 @@ impl Default for SectionDetector {
 impl SectionDetector {
     /// Judge music the way this genre profile says (deterministic: the same
     /// audio always gives the same sections).
+    /// rekordbox's phrase, when it decides the part: not for styles judged
+    /// on fullness, where its phrases matched a DJ's own marks less often
+    /// than the sound did.
+    fn phrase_rules(&self) -> Option<Section> {
+        self.phrase.filter(|_| self.profile.drop_high <= 0.0)
+    }
+
     pub fn set_profile(&mut self, profile: GenreProfile) {
         self.profile = profile.sanitized();
     }
@@ -253,7 +286,7 @@ impl SectionDetector {
 
     /// Following rekordbox's phrases now.
     pub fn following_phrase(&self) -> bool {
-        self.phrase.is_some()
+        self.phrase_rules().is_some()
     }
 
     /// Hand the call back to the listening.
@@ -284,13 +317,19 @@ impl SectionDetector {
         self.acc.low += low_now;
         self.acc.high += raw(AudioBand::High) + raw(AudioBand::HighMid) * 0.5;
         self.acc.level += level_now;
+        let v = |b: AudioBand| a.values.get(b.index()).copied().unwrap_or(0.0);
+        self.acc.vlow += (v(AudioBand::Sub) + v(AudioBand::Bass)) / 2.0;
+        self.acc.vhigh += v(AudioBand::High);
         self.acc_n += 1;
 
-        if let Some(s) = self.fast_change(new_kick, low_now, level_now, beat) {
+        let vlow_now = (v(AudioBand::Sub) + v(AudioBand::Bass)) / 2.0;
+        if let Some(s) = self.fast_change(new_kick, low_now, vlow_now, level_now, beat) {
             return Some(s);
         }
-        // rekordbox's phrase, unless the music has really stopped.
-        if let Some(p) = self.phrase {
+        // rekordbox's phrase, unless the music has really stopped. (Not for
+        // styles judged on fullness: there rekordbox's phrases matched a DJ's
+        // own marks less often than the sound did.)
+        if let Some(p) = self.phrase_rules() {
             let silent = self.current == Section::Pause && self.quiet_from.is_some();
             if p != self.current && !silent {
                 self.switch_to(p);
@@ -310,7 +349,7 @@ impl SectionDetector {
             }
         }
         let n = self.acc_n.max(1) as f32;
-        let sample = BeatSample { kicks: self.acc.kicks, snares: self.acc.snares, low: self.acc.low / n, high: self.acc.high / n, level: self.acc.level / n };
+        let sample = BeatSample { kicks: self.acc.kicks, snares: self.acc.snares, low: self.acc.low / n, high: self.acc.high / n, level: self.acc.level / n, vlow: self.acc.vlow / n, vhigh: self.acc.vhigh / n };
         self.acc = BeatSample::default();
         self.acc_n = 0;
         self.history.push_back(sample);
@@ -319,12 +358,14 @@ impl SectionDetector {
             self.history.pop_front();
         }
         self.beats_in += 1;
+        self.shown_beats += 1;
         // The loudest recent part is the yardstick (forgotten over ~64 bars).
         self.ref_low = (self.ref_low * 0.996).max(sample.low);
+        self.ref_high = (self.ref_high * 0.996).max(sample.high);
         self.ref_level = (self.ref_level * 0.996).max(sample.level);
         let guess = self.classify();
         let on_the_one = idx.rem_euclid(self.profile.beats_per_bar.clamp(2, 12) as i64) == 0;
-        let changed = if self.phrase.is_some() { None } else { self.decide(guess, on_the_one) };
+        let changed = if self.phrase_rules().is_some() { None } else { self.decide(guess, on_the_one) };
         let pending = if self.candidate.is_some() { 0.6 } else { 1.0 };
         let settled = (self.beats_in as f32 / self.profile.settle_beats.max(1) as f32).clamp(0.0, 1.0);
         self.reading.confidence = ((0.25 + 0.75 * settled) * pending).clamp(0.0, 1.0);
@@ -342,6 +383,7 @@ impl SectionDetector {
         self.current = to;
         self.candidate = None;
         self.beats_in = 0;
+        self.shown_beats = 0;
     }
 
     /// A pause that leads to a drop: after a build-up, or a bar or more of quiet.
@@ -351,7 +393,7 @@ impl SectionDetector {
             && (self.past.back().is_some_and(|p| p.0 == Section::BuildUp) || self.beats_in >= self.profile.beats_per_bar.clamp(2, 12))
     }
 
-    fn fast_change(&mut self, new_kick: bool, low_now: f32, level_now: f32, beat: f64) -> Option<Section> {
+    fn fast_change(&mut self, new_kick: bool, low_now: f32, vlow_now: f32, level_now: f32, beat: f64) -> Option<Section> {
         if !self.listening() {
             return None;
         }
@@ -361,7 +403,10 @@ impl SectionDetector {
             (true, None) => Some(beat),
             (false, _) => None,
         };
-        let drop = self.phrase.is_none() && new_kick && (self.current == Section::BuildUp || self.pause_before_a_drop()) && low_now / self.ref_low.max(1e-6) > FAST_DROP_BASS;
+        // (Styles judged on fullness: only after a build that lasted a bar, or a
+        // blip of build-up flips straight back to the drop it came from.)
+        let built = self.profile.drop_high <= 0.0 || self.shown_beats >= self.profile.bar_beats();
+        let drop = self.phrase_rules().is_none() && new_kick && (self.current == Section::BuildUp && built || self.pause_before_a_drop()) && if self.profile.drop_high > 0.0 { vlow_now >= self.profile.drop_bass } else { low_now / self.ref_low.max(1e-6) > FAST_DROP_BASS };
         // Two bars of the part before, so gaps in a roll can't bounce it in and out of pauses.
         let pause = matches!(self.current, Section::BuildUp | Section::Drop | Section::Groove)
             && self.beats_in >= 2 * self.profile.beats_per_bar.clamp(2, 12)
@@ -424,6 +469,12 @@ impl SectionDetector {
         if level < 0.06 || (self.current == Section::Pause && level < 0.15) {
             return Section::Pause;
         }
+        // Styles judged on fullness have their own build-up test.
+        if p.drop_high > 0.0 {
+            let vbass = avg(|b| b.vlow, n.saturating_sub(w), n);
+            let vhigh = avg(|b| b.vhigh, n.saturating_sub(w), n);
+            return self.by_fullness(&p, vbass, vhigh, kicks, snares, w);
+        }
         let kick_last = last.kicks > 0;
         let bass_now = last.low / self.ref_low.max(1e-6);
         if matches!(self.current, Section::BuildUp | Section::Pause) && kick_last && bass_now > 0.55 {
@@ -450,6 +501,29 @@ impl SectionDetector {
         self.current
     }
 
+    /// The part from how full the sound is (styles with `drop_high`): from a
+    /// recorded set the DJ marked, in loud hard dance the kicks run on through
+    /// breakdowns and builds at the same rate as in drops; what sets a drop
+    /// apart is the bass and the highs (hats, cymbals) both coming in.
+    fn by_fullness(&self, p: &GenreProfile, bass: f32, highs: f32, kicks: u32, snares: u32, bar: usize) -> Section {
+        // Once in a drop it takes a clear fall to leave it (a bar where the
+        // bass sags a little is still the drop).
+        let slack = if self.current == Section::Drop { 0.85 } else { 1.0 };
+        // (No kick needed: on very fast tracks the kicks can go unheard.)
+        let _ = kicks;
+        if bass >= p.drop_bass * slack && highs >= p.drop_high * slack {
+            return Section::Drop;
+        }
+        // Highs coming up with a snare roll while the bass is held back.
+        if highs >= p.drop_high * 0.7 && bass < p.drop_bass && snares as usize >= bar / 2 {
+            return Section::BuildUp;
+        }
+        if bass < p.melodic_bass {
+            return Section::Melodic;
+        }
+        Section::Groove
+    }
+
     fn decide(&mut self, guess: Section, on_the_one: bool) -> Option<Section> {
         // Music back after a short gap that wasn't before a drop: back to the part it was.
         let guess = if self.current == Section::Pause && guess == Section::Drop && !self.pause_before_a_drop() {
@@ -465,7 +539,7 @@ impl SectionDetector {
         // The pause (after at least a bar of the part before) and the drop
         // land at once, and a pause ends as soon as the music is back.
         let instant = (guess == Section::Pause && self.beats_in >= 2 * bar)
-            || (guess == Section::Drop && (self.current == Section::BuildUp || self.pause_before_a_drop()))
+            || (guess == Section::Drop && ((self.current == Section::BuildUp && (self.profile.drop_high <= 0.0 || self.shown_beats >= bar)) || self.pause_before_a_drop()))
             || (self.current == Section::Pause && guess != Section::Pause && guess != Section::Drop);
         let held = match self.candidate {
             Some((s, k)) if s == guess => k + 1,
@@ -477,7 +551,7 @@ impl SectionDetector {
         let first = self.past.is_empty();
         // A build-up rising out of a groove or breakdown needn't wait out the phrase:
         // two bars in is enough, or it shows only just before the drop.
-        let hold = if guess == Section::BuildUp && matches!(self.current, Section::Groove | Section::Melodic) { 2 * bar } else { HOLD_BARS * bar };
+        let hold = if guess == Section::BuildUp && matches!(self.current, Section::Groove | Section::Melodic) { 2 * bar } else { self.profile.hold_bars.clamp(1, 32) * bar };
         let ordinary = held >= self.profile.settle_beats.max(1) && (first || self.beats_in >= hold && on_the_one);
         if instant || ordinary {
             self.past.push_back((self.current, self.beats_in));
@@ -486,6 +560,7 @@ impl SectionDetector {
             }
             self.current = guess;
             self.candidate = None;
+            self.shown_beats = 0;
             // A part that had to prove itself began when it was first heard.
             self.beats_in = if instant { 0 } else { held - 1 };
             Some(guess)
@@ -619,6 +694,46 @@ mod tests {
         // A real breakdown (no kick, the bass gone) still shows.
         let ch = play(&mut d, &mut a, &mut beat, 48, |a, b| beat_bands(0, (b % 4 == 2) as u32, 0.12, 0.25, 0.4)(a));
         assert_eq!(d.current(), Section::Melodic, "{ch:?}");
+    }
+
+    /// From a recorded set a DJ marked: in loud hard dance the kicks run at
+    /// the same rate through breakdowns, builds and drops (and many go
+    /// unheard). A drop is the bass and highs both full; a breakdown is the
+    /// bass gone; a build is highs and a snare roll over held-back bass. And
+    /// no part flickers in and out within a bar.
+    #[test]
+    fn hard_dance_parts_come_from_how_full_the_sound_is() {
+        let mut d = SectionDetector::default();
+        d.set_profile(crate::director::Genre::HardDance.profile());
+        let mut a = AudioBands::default();
+        let mut beat = 0.0;
+        // Kicks on half the beats throughout (as heard on a loud master).
+        let part = |bass: f32, high: f32, snares: u32| {
+            move |a: &mut AudioBands, b: u32| {
+                beat_bands((b % 2 == 0) as u32, snares, 0.8, 0.5, 0.9)(a);
+                a.values[AudioBand::Sub.index()] = bass;
+                a.values[AudioBand::Bass.index()] = bass;
+                a.values[AudioBand::High.index()] = high;
+            }
+        };
+        let mut changes = Vec::new();
+        changes.extend(play(&mut d, &mut a, &mut beat, 32, part(0.85, 0.65, 0)));
+        assert_eq!(d.current(), Section::Drop, "bass and highs full: {changes:?}");
+        changes.extend(play(&mut d, &mut a, &mut beat, 32, part(0.45, 0.3, 0)));
+        assert_eq!(d.current(), Section::Melodic, "the bass gone, kicks still going: {changes:?}");
+        changes.extend(play(&mut d, &mut a, &mut beat, 16, part(0.6, 0.45, 1)));
+        assert_eq!(d.current(), Section::BuildUp, "highs and a roll over held-back bass: {changes:?}");
+        changes.extend(play(&mut d, &mut a, &mut beat, 32, part(0.85, 0.65, 0)));
+        assert_eq!(d.current(), Section::Drop, "{changes:?}");
+        // A bar where the drop's bass sags a little is still the drop.
+        let ch = play(&mut d, &mut a, &mut beat, 4, part(0.68, 0.6, 0));
+        assert!(ch.is_empty(), "{ch:?}");
+        // Nothing shown for less than a bar.
+        let mut all = changes.clone();
+        all.sort_by(|x, y| x.0.total_cmp(&y.0));
+        for w in all.windows(2) {
+            assert!(w[1].0 - w[0].0 >= 4.0, "{:?} lasted under a bar: {all:?}", w[0]);
+        }
     }
 
     /// Real songs move in phrases: a part lasts at least eight bars, and

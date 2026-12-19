@@ -268,6 +268,17 @@ impl View<'_> {
     /// Tap tempo: the tempo from the last few taps, and the beat lined up with this one.
     /// Record set: a button on the Play page, and while recording the time
     /// and the part you've marked (keys 1-5).
+    /// Start or stop recording the set (to the Desktop).
+    pub(crate) fn toggle_set_recording(&mut self) {
+        if self.e.set_rec.is_some() {
+            self.s.last_set = self.e.stop_set_recording();
+        } else {
+            let (_, stamp) = paths::timestamp();
+            let path = paths::reports_dir().join(format!("kickline-set-{stamp}.json.gz"));
+            self.s.last_set = self.e.start_set_recording(path).err().map(Err);
+        }
+    }
+
     pub(crate) fn set_recording_ui(&mut self, ui: &mut egui::Ui) {
         let t = theme::current();
         ui.horizontal(|ui| {
@@ -275,7 +286,7 @@ impl View<'_> {
                 let (secs, mark) = (r.seconds(), r.mark);
                 let name = lumen_core::recording::section_for_mark(mark).map_or("none", |s| s.name());
                 if ui.button("⏹ Stop recording").clicked() {
-                    self.s.last_set = self.e.stop_set_recording();
+                    self.toggle_set_recording();
                 }
                 ui.colored_label(t.err, format!("● REC {:.0}:{:02.0}", (secs / 60.0).floor(), secs % 60.0));
                 ui.label(egui::RichText::new(format!("part you marked: {name} (keys 1 Groove · 2 Melodic · 3 Build-up · 4 Pause · 5 Drop · 0 none)")).color(t.weak).size(t.text_size - 2.0));
@@ -283,9 +294,7 @@ impl View<'_> {
             } else {
                 let start = ui.button("⏺ Record set").on_hover_text("Records what Kickline hears and decides (not the music itself) and rekordbox's tracks, about 7 MB an hour, so the set can be replayed and the lights tuned. Saved on the Desktop when you stop.");
                 if start.clicked() {
-                    let (_, stamp) = paths::timestamp();
-                    let path = paths::reports_dir().join(format!("kickline-set-{stamp}.json.gz"));
-                    self.s.last_set = self.e.start_set_recording(path).err().map(Err);
+                    self.toggle_set_recording();
                 }
                 match &self.s.last_set {
                     Some(Ok(p)) => {
@@ -344,6 +353,22 @@ impl View<'_> {
             let b = egui::Button::new(if on { label.color(t.on_accent) } else { label.color(t.weak) }).fill(if dead { t.err } else if on { t.accent } else { t.raised });
             if ui.add(b).on_hover_text("Send to your lights").clicked() {
                 self.e.output_enabled = !on;
+            }
+            // Record set, always in reach.
+            ui.add_space(4.0);
+            let rec = self.e.set_rec.as_ref().map(|r| r.seconds());
+            let label = match rec {
+                Some(secs) => format!("● REC {:.0}:{:02.0}", (secs / 60.0).floor(), secs % 60.0),
+                None => "⏺ Record set".to_string(),
+            };
+            let text = egui::RichText::new(label).font(theme::bold(t.text_size - 1.0));
+            let b = egui::Button::new(if rec.is_some() { text.color(t.on_accent) } else { text.color(t.weak) }).fill(if rec.is_some() { t.err } else { t.raised });
+            let tip = if rec.is_some() { "Stop recording (saved on the Desktop). While recording, keys 1-5 mark the part: 1 Groove, 2 Melodic, 3 Build-up, 4 Pause, 5 Drop, 0 none." } else { "Record the set: what Kickline hears and decides (not the music), to replay and tune the lights. About 7 MB an hour." };
+            if ui.add(b).on_hover_text(tip).clicked() {
+                self.toggle_set_recording();
+            }
+            if rec.is_some() {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.show_menu(ui);

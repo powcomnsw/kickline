@@ -79,8 +79,8 @@ yes) switch Link off, hold Auto or change the style over OSC.
 
 ## Recording a set
 
-Press **⏺ Record set** on the Play page (or under Diagnostics) before you
-play, and **⏹ Stop recording** at the end. Kickline saves a file called
+Press **⏺ Record set** in the top bar (next to DMX) before you play; it
+turns red and counts the time. Press it again at the end. Kickline saves a file called
 `kickline-set-<date>.json.gz` on your Desktop.
 
 It holds what Kickline heard and decided, many times a second: the kicks
