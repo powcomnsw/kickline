@@ -74,6 +74,8 @@ const FAST_DROP_BASS: f32 = 0.55;
 const FAST_PAUSE_LEVEL: f32 = 0.1;
 /// How long (in beats) that near-silence must last, with no kick, to be a pause.
 const FAST_PAUSE_BEATS: f64 = 0.25;
+/// Styles judged on fullness: a beat of quiet while mixing (an EQ cut) isn't a pause.
+const FULL_PAUSE_BEATS: f64 = 1.25;
 /// Bars a part of the song lasts at least before an ordinary change (a drop
 /// or a cut to silence can still land at once). Dance music moves in phrases
 /// of eight bars or more.
@@ -410,7 +412,7 @@ impl SectionDetector {
         // Two bars of the part before, so gaps in a roll can't bounce it in and out of pauses.
         let pause = matches!(self.current, Section::BuildUp | Section::Drop | Section::Groove)
             && self.beats_in >= 2 * self.profile.beats_per_bar.clamp(2, 12)
-            && self.quiet_from.is_some_and(|t| beat - t >= FAST_PAUSE_BEATS);
+            && self.quiet_from.is_some_and(|t| beat - t >= if self.profile.drop_high > 0.0 { FULL_PAUSE_BEATS } else { FAST_PAUSE_BEATS });
         let to = if drop {
             Section::Drop
         } else if pause {
@@ -463,10 +465,12 @@ impl SectionDetector {
         // A sudden drop to near-silence (a release tail can keep it above zero).
         // (A quiet start to a build after a breakdown is not a pause.)
         let loud_before = matches!(self.current, Section::BuildUp | Section::Drop | Section::Groove);
-        if level < 0.25 && prev_level > 0.6 && loud_before {
+        // Styles judged on fullness: two quiet beats, not one.
+        let quiet_before = p.drop_high <= 0.0 || self.current == Section::Pause || (n >= 2 && h[n - 2].level / self.ref_level.max(1e-6) < 0.25);
+        if level < 0.25 && prev_level > 0.6 && loud_before && p.drop_high <= 0.0 {
             return Section::Pause;
         }
-        if level < 0.06 || (self.current == Section::Pause && level < 0.15) {
+        if (level < 0.06 && quiet_before) || (self.current == Section::Pause && level < 0.15) {
             return Section::Pause;
         }
         // Styles judged on fullness have their own build-up test.
@@ -552,7 +556,10 @@ impl SectionDetector {
         // A build-up rising out of a groove or breakdown needn't wait out the phrase:
         // two bars in is enough, or it shows only just before the drop.
         let hold = if guess == Section::BuildUp && matches!(self.current, Section::Groove | Section::Melodic) { 2 * bar } else { self.profile.hold_bars.clamp(1, 32) * bar };
-        let ordinary = held >= self.profile.settle_beats.max(1) && (first || self.beats_in >= hold && on_the_one);
+        // Styles judged on fullness: leaving a drop takes two bars of the new
+        // part (a bar's drum fill or one odd bar isn't a new part).
+        let settle = if self.profile.drop_high > 0.0 && self.current == Section::Drop { (2 * bar).max(self.profile.settle_beats) } else { self.profile.settle_beats.max(1) };
+        let ordinary = held >= settle && (first || self.beats_in >= hold && on_the_one);
         if instant || ordinary {
             self.past.push_back((self.current, self.beats_in));
             while self.past.len() > 24 {
@@ -734,6 +741,55 @@ mod tests {
         for w in all.windows(2) {
             assert!(w[1].0 - w[0].0 >= 4.0, "{:?} lasted under a bar: {all:?}", w[0]);
         }
+    }
+
+    /// From a second recorded set: in hard dance a drop's one-bar drum fill
+    /// showed as a build-up for a bar and flicked back, and a beat of near
+    /// silence while mixing flashed a pause. Neither shows now; a real build
+    /// (two bars or more) and a real pause (a beat or more) still do.
+    #[test]
+    fn hard_dance_fills_and_one_beat_gaps_dont_flicker() {
+        let mut d = SectionDetector::default();
+        d.set_profile(crate::director::Genre::HardDance.profile());
+        let mut a = AudioBands::default();
+        let mut beat = 0.0;
+        let part = |bass: f32, high: f32, snares: u32, level: f32| {
+            move |a: &mut AudioBands, b: u32| {
+                beat_bands((b % 2 == 0) as u32, snares, 0.8, 0.5, level)(a);
+                a.values[AudioBand::Sub.index()] = bass;
+                a.values[AudioBand::Bass.index()] = bass;
+                a.values[AudioBand::High.index()] = high;
+            }
+        };
+        play(&mut d, &mut a, &mut beat, 48, part(0.85, 0.65, 0, 0.9));
+        assert_eq!(d.current(), Section::Drop);
+        // A fill of a bar and a half (as heard): bass held back, highs and a roll.
+        let ch = play(&mut d, &mut a, &mut beat, 6, part(0.6, 0.45, 1, 0.9));
+        let back = play(&mut d, &mut a, &mut beat, 16, part(0.85, 0.65, 0, 0.9));
+        assert!(ch.is_empty() && back.is_empty(), "a fill showed: {ch:?} {back:?}");
+        // One beat where the bass dips hard, with a snare on every beat (from
+        // the second recording: that pulled the bar's average under the drop).
+        let dip = |a: &mut AudioBands, b: u32| {
+            let bass = if b == 1 { 0.2 } else { 0.76 };
+            beat_bands(1, 1, 0.8, 0.5, 0.9)(a);
+            a.values[AudioBand::Sub.index()] = bass;
+            a.values[AudioBand::Bass.index()] = bass;
+            a.values[AudioBand::High.index()] = 0.55;
+        };
+        let ch = play(&mut d, &mut a, &mut beat, 8, dip);
+        let back = play(&mut d, &mut a, &mut beat, 16, part(0.85, 0.65, 0, 0.9));
+        assert!(ch.is_empty() && back.is_empty(), "one dipped beat changed the part: {ch:?} {back:?}");
+        // A single quiet beat (an EQ cut while mixing).
+        let ch = play(&mut d, &mut a, &mut beat, 1, |a, _| beat_bands(0, 0, 0.0, 0.0, 0.0)(a));
+        let back = play(&mut d, &mut a, &mut beat, 16, part(0.85, 0.65, 0, 0.9));
+        assert!(!ch.iter().chain(&back).any(|c| c.1 == Section::Pause), "a one-beat gap flashed a pause: {ch:?} {back:?}");
+        // A real build of four bars still shows.
+        let ch = play(&mut d, &mut a, &mut beat, 16, part(0.6, 0.45, 1, 0.9));
+        assert!(ch.iter().any(|c| c.1 == Section::BuildUp), "{ch:?}");
+        // And a real pause (two beats and more of silence) still shows.
+        play(&mut d, &mut a, &mut beat, 16, part(0.85, 0.65, 0, 0.9));
+        let ch = play(&mut d, &mut a, &mut beat, 4, |a, _| beat_bands(0, 0, 0.0, 0.0, 0.0)(a));
+        assert!(ch.iter().any(|c| c.1 == Section::Pause), "{ch:?}");
     }
 
     /// Real songs move in phrases: a part lasts at least eight bars, and

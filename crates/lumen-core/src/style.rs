@@ -76,6 +76,10 @@ pub fn guess(e: &Evidence) -> Option<(Genre, String)> {
         return Some((g, format!("rekordbox's genre tag \"{}\"", e.tag.as_deref().unwrap_or(""))));
     }
     if let Some(g) = e.title.as_deref().and_then(from_title) {
+        // "Techno" in a title at hard dance speeds is hard techno.
+        if g == Genre::Techno && e.tempo >= 145.0 {
+            return Some((Genre::HardDance, format!("the title, at {:.0} BPM", e.tempo)));
+        }
         return Some((g, "the title".to_string()));
     }
     if e.beats < ENOUGH_BEATS || e.tempo <= 0.0 {
@@ -101,7 +105,7 @@ pub fn guess(e: &Evidence) -> Option<(Genre, String)> {
         Genre::HipHop
     } else if t >= 160.0 && !steady && drum_and_bass_shown {
         Genre::DrumAndBass
-    } else if t >= 140.0 && (steady || t >= 160.0) {
+    } else if t >= 145.0 || (t >= 140.0 && steady) {
         Genre::HardDance
     } else if t >= 132.0 && steady {
         Genre::Trance
@@ -177,6 +181,21 @@ mod tests {
         let title = Evidence { title: Some("this_is_the_life_(Hypertechno)_320k".into()), ..Default::default() };
         assert_eq!(guess(&title).unwrap().0, Genre::HardDance);
         assert_eq!(from_title("Hyper Techno Anthem"), Some(Genre::HardDance));
+    }
+
+    /// From a second recorded set: at 157-158 BPM with half the kicks heard
+    /// it chose EDM / Festival, and "Techno Remix" titles mean hard techno at
+    /// those speeds. From 145 BPM it's hard dance unless drum & bass is shown.
+    #[test]
+    fn from_145_bpm_its_hard_dance_unless_drum_and_bass_is_shown() {
+        let e = |t: f64, k: f32| Evidence { tempo: t, beats: 80.0, kicks: 80.0 * k, ..Default::default() };
+        assert_eq!(guess(&e(157.0, 0.5)).unwrap().0, Genre::HardDance);
+        assert_eq!(guess(&e(146.0, 0.55)).unwrap().0, Genre::HardDance);
+        assert_eq!(guess(&e(138.0, 0.9)).unwrap().0, Genre::Trance, "below 145 as before");
+        let remix = Evidence { title: Some("Sara_perche_ti_amo_(Techno_Remix)_320k".into()), tempo: 157.0, ..Default::default() };
+        assert_eq!(guess(&remix).unwrap().0, Genre::HardDance);
+        let slow = Evidence { title: Some("Night (Techno Mix)".into()), tempo: 128.0, ..Default::default() };
+        assert_eq!(guess(&slow).unwrap().0, Genre::Techno);
     }
 
     /// The user's titles say the style when the genre tag is empty.
