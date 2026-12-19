@@ -77,6 +77,12 @@ fn flatten(p: rosc::OscPacket, out: &mut Vec<Message>) {
 }
 
 impl Io {
+    /// Queue a message as if it had arrived (for tests).
+    #[cfg(test)]
+    pub fn inject(&self, m: Message) {
+        let _ = self.tx.send(m);
+    }
+
     /// Keep the ports in line with the settings and return what arrived.
     pub fn poll(&mut self, map: &ControlMap) -> Vec<Message> {
         let now = Instant::now();
@@ -246,22 +252,6 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
 }
 
 /// Run once a frame: read the ports, act, and answer a remote.
-pub fn tick(v: &mut View) {
-    let map = v.e.comp.controls.clone();
-    let msgs = v.s.control.poll(&map);
-    let mut tap = false;
-    for m in msgs {
-        let events = v.e.comp.controls.handle(&m);
-        for ev in events {
-            tap |= apply(v.e, ev);
-        }
-    }
-    if tap {
-        v.tap(false);
-    }
-    v.s.control.send_state(v.e);
-}
-
 /// Set up → Controllers.
 pub fn page(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
@@ -272,7 +262,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         ui.add_space(10.0);
         // MIDI input.
         ui.label(RichText::new("MIDI").font(theme::bold(t.text_size)));
-        let ports = v.s.control.ports.clone();
+        let ports = v.s.control.lock().map(|c| c.ports.clone()).unwrap_or_default();
         let current = v.e.comp.controls.midi_port.clone();
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("midi_port")
@@ -288,7 +278,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                         }
                     }
                 });
-            let live = v.s.control.midi.is_some();
+            let live = v.s.control.lock().is_ok_and(|c| c.midi.is_some());
             match (&current, live) {
                 (Some(_), true) => ui.colored_label(t.ok, "connected"),
                 (Some(_), false) => ui.colored_label(t.warn, "not found: plug it in and it will connect"),
@@ -320,10 +310,10 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
             }
         });
         ui.label(RichText::new("Addresses that work with no setup: /kickline/master, /left, /centre, /right, /crossfade, /blackout, /drop, /tap, /auto, /column/1…").color(t.weak).size(t.text_size - 1.0));
-        if let Some(e) = &v.s.control.error {
+        if let Some(e) = v.s.control.lock().ok().and_then(|c| c.error.clone()) {
             ui.colored_label(t.err, e);
         }
-        if let Some((m, at)) = &v.s.control.last {
+        if let Some((m, at)) = v.s.control.lock().ok().and_then(|c| c.last.clone()) {
             if at.elapsed() < Duration::from_secs(4) {
                 ui.label(RichText::new(format!("Heard: {m}")).color(t.weak).size(t.text_size - 1.0));
             }

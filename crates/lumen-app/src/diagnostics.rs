@@ -883,6 +883,14 @@ fn perf_checks(app: &View) -> Vec<Check> {
     v
 }
 
+/// What to say when Link is on but nothing shares it, and whether it's a warning.
+fn link_silent_note(source: lumen_core::ClockSource) -> (&'static str, bool) {
+    match source {
+        lumen_core::ClockSource::Track => ("; Link is on but nothing shares it, so the beat comes from rekordbox's track (its matched waveform)", false),
+        _ => ("; Link is on but rekordbox isn't sharing, so the beat is guessed from the sound", true),
+    }
+}
+
 /// Where the beat comes from, whether Link's grid is followed, and how hits are timed.
 fn clock_checks(app: &View) -> Vec<Check> {
     let mut v = Vec::new();
@@ -910,9 +918,12 @@ fn clock_checks(app: &View) -> Vec<Check> {
             hint = Some("rekordbox's Link tempo isn't your decks' tempo, so Kickline follows the music instead. To use Link, turn on LINK on each deck in rekordbox; to mix freely, turn Link off in Kickline.");
         }
     } else if app.e.sync.link_enabled {
-        st = Status::Warn;
-        detail += "; Link is on but rekordbox isn't sharing, so the beat is guessed from the sound";
-        hint = Some("In rekordbox (Performance mode) press LINK. The beat is much steadier from rekordbox than from the sound.");
+        let (text, warn) = link_silent_note(c.source);
+        detail += text;
+        if warn {
+            st = Status::Warn;
+            hint = Some("In rekordbox (Performance mode) press LINK. The beat is much steadier from rekordbox than from the sound.");
+        }
     }
     if let Some(n) = &c.note {
         detail += &format!(" ({n})");
@@ -1751,6 +1762,18 @@ mod ready_tests {
 
     fn c(status: Status, name: &str) -> Check {
         check("Network", name, status, "detail")
+    }
+
+    /// From a live report: "beat from track … the beat is guessed from the
+    /// sound" in one line. With Link silent, say where the beat really comes from.
+    #[test]
+    fn with_link_silent_it_says_where_the_beat_comes_from() {
+        use lumen_core::ClockSource;
+        let (text, warn) = link_silent_note(ClockSource::Track);
+        assert!(text.contains("rekordbox's track") && !text.contains("guessed"), "{text}");
+        assert!(!warn);
+        let (text, warn) = link_silent_note(ClockSource::Audio);
+        assert!(text.contains("from the sound") && warn, "{text}");
     }
 
     #[test]

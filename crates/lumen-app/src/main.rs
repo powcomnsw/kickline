@@ -127,9 +127,7 @@ pub struct LumenApp {
     pub play: clips::State,
     pub stage: stage::State,
     pub backdrop: backdrop::State,
-    pub control: control::Io,
-    /// Recent taps of the TAP button.
-    taps: Vec<std::time::Instant>,
+    pub control: Arc<Mutex<control::Io>>,
     /// The last minute of music, for the strip on Play.
     pub wave: wave::History,
 }
@@ -159,6 +157,8 @@ impl LumenApp {
         let (path, show, first_run) = project::startup();
         let engine = Arc::new(Mutex::new(Engine::new(show.composition, show.output)));
         let engine_thread = Some(engine::spawn(engine.clone()));
+        let rekordbox_status = rekordbox::start();
+        let control_io: Arc<Mutex<control::Io>> = Default::default();
         // Follow rekordbox's tempo and beat by default; with nobody to follow
         // the clock simply runs on the BPM.
         if link::LinkSync::AVAILABLE {
@@ -170,6 +170,8 @@ impl LumenApp {
             // Watch itself: alerts with their evidence saved, and a live status
             // file anything on this computer can read.
             e.status_path = Some(monitor::status_path());
+            e.rekordbox = Some(rekordbox_status.clone());
+            e.controls_io = Some(control_io.clone());
             e.alerts_dir = Some(monitor::alerts_dir());
             audio_panel::restore_timing(&mut e);
         }
@@ -200,13 +202,12 @@ impl LumenApp {
             guide: guide::Guide::starting(first_run),
             mode: Mode::Play,
             layout: layout::Layout::load(),
-            rekordbox: rekordbox::start(),
+            rekordbox: rekordbox_status,
             page: Page::Output,
             play: Default::default(),
             stage: Default::default(),
             backdrop: Default::default(),
-            control: Default::default(),
-            taps: Vec::new(),
+            control: control_io,
             wave: Default::default(),
         }
     }
@@ -262,26 +263,9 @@ impl View<'_> {
 
     /// Tap tempo: the tempo from the last few taps, and the beat lined up with this one.
     pub(crate) fn tap(&mut self, shift: bool) {
-        let now = std::time::Instant::now();
-        let taps = &mut self.s.taps;
-        if taps.last().is_some_and(|l| now.duration_since(*l).as_secs_f64() > 2.0) {
-            taps.clear();
-        }
-        taps.push(now);
-        if taps.len() > 8 {
-            taps.remove(0);
-        }
-        if taps.len() >= 2 {
-            let n = taps.len() - 1;
-            let span = taps[n].duration_since(taps[0]).as_secs_f64();
-            let bpm = 60.0 * n as f64 / span.max(1e-3);
-            if (20.0..=300.0).contains(&bpm) {
-                self.e.comp.bpm = (bpm * 10.0).round() / 10.0;
-            }
-        }
-        let b = self.e.comp.beat;
-        self.e.comp.beat = if shift { (b / 4.0).round() * 4.0 } else { b.round() };
+        self.e.tap(shift);
     }
+
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         let t = theme::current();
@@ -698,24 +682,9 @@ impl eframe::App for LumenApp {
             }
         }
 
-        // Hand what was heard to the rekordbox matcher (20 s of a small curve: cheap).
-        if let (Some(h), Ok(mut rb)) = (v.e.heard(), v.s.rekordbox.lock()) {
-            rb.heard = Some(h);
-        }
-        if let Ok(rb) = v.s.rekordbox.lock() {
-            let now = rb.now().map(|p| p.label()).unwrap_or_default();
-            if v.e.rekordbox_track != now {
-                v.e.rekordbox_track = now;
-            }
-            v.e.track_bpm = rb.now().map(|p| p.bpm as f64).filter(|b| *b > 20.0);
-            let tag = rb.now().map(|p| p.genre.clone()).unwrap_or_default();
-            if v.e.track_genre != tag {
-                v.e.track_genre = tag;
-            }
-            v.e.track_lock = rb.lock.clone();
-        }
+        // rekordbox and the controllers are read by the engine itself (they keep
+        // working when this window isn't being drawn).
         backdrop::sync(&mut v, &ctx);
-        control::tick(&mut v);
         v.route_windows();
         // Poll for nodes while output is on or the patch is open.
         let patching = v.mode == Mode::Setup && matches!(v.page, Page::Output | Page::Diagnostics);

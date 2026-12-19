@@ -162,6 +162,15 @@ pub struct Engine {
     /// Kickline watching itself: alerts, and the live status file (None: not written).
     pub monitor: crate::monitor::Monitor,
     pub status_path: Option<std::path::PathBuf>,
+    /// rekordbox's watcher and the controller ports: the engine reads both
+    /// itself, so they keep working when the window isn't being drawn.
+    pub rekordbox: Option<std::sync::Arc<std::sync::Mutex<crate::rekordbox::Status>>>,
+    rekordbox_synced: f64,
+    pub controls_io: Option<std::sync::Arc<std::sync::Mutex<crate::control::Io>>>,
+    /// Recent taps of the TAP button.
+    taps: Vec<Instant>,
+    /// The beat tracker's last tempo, and whether it hears a clear beat.
+    tracker_seen: (f64, bool),
     pub alerts_dir: Option<std::path::PathBuf>,
     #[cfg(test)]
     pub(crate) force_port_down_for_test: bool,
@@ -217,6 +226,11 @@ impl Engine {
             style_why: None,
             monitor: Default::default(),
             status_path: None,
+            rekordbox: None,
+            rekordbox_synced: f64::NEG_INFINITY,
+            controls_io: None,
+            taps: Vec::new(),
+            tracker_seen: (0.0, false),
             alerts_dir: None,
             #[cfg(test)]
             force_port_down_for_test: false,
@@ -442,6 +456,7 @@ impl Engine {
             self.tracker.resolve_bar();
         }
         let r = self.tracker.update(self.time_s);
+        self.tracker_seen = (r.tempo, r.locked && r.tempo_conf > 0.5);
         let audio_clock = (audio_on && self.sync.audio_clock).then_some(lumen_core::AudioClock {
             tempo: r.tempo,
             beat: r.beat,
@@ -453,6 +468,7 @@ impl Engine {
         });
         // What was heard, for matching against rekordbox's waveform.
         self.listen_for_match(dt, now);
+        self.sync_rekordbox();
         // The place in the playing track, when rekordbox's waveform matched (Link still comes first).
         // Always handed over: Link still comes first, but the matched track's tempo
         // is how the clock tells an old Link tempo from a live one.
@@ -643,7 +659,83 @@ impl Engine {
             bass_env: bass,
             at: self.heard_at?,
             tempo: self.clock_out.tempo,
+            tracker_tempo: self.tracker_seen.0,
+            beat_clear: self.tracker_seen.1,
         })
+    }
+
+    /// Four times a second: hand what was heard to rekordbox's matcher and
+    /// take back the playing track and the lock.
+    fn sync_rekordbox(&mut self) {
+        if self.time_s - self.rekordbox_synced < 0.25 {
+            return;
+        }
+        self.rekordbox_synced = self.time_s;
+        let Some(rb) = self.rekordbox.clone() else { return };
+        let heard = self.heard();
+        let Ok(mut rb) = rb.lock() else { return };
+        if let Some(h) = heard {
+            rb.heard = Some(h);
+        }
+        let now = rb.now().map(|p| p.label()).unwrap_or_default();
+        if self.rekordbox_track != now {
+            self.rekordbox_track = now;
+        }
+        self.track_bpm = rb.now().map(|p| p.bpm as f64).filter(|b| *b > 20.0);
+        let tag = rb.now().map(|p| p.genre.clone()).unwrap_or_default();
+        if self.track_genre != tag {
+            self.track_genre = tag;
+        }
+        self.track_lock = rb.lock.clone();
+    }
+
+    /// Read the controllers and OSC and act on them (here, not in the window).
+    pub fn read_controls(&mut self) {
+        let Some(io) = self.controls_io.clone() else { return };
+        let map = self.comp.controls.clone();
+        let msgs = io.lock().map(|mut io| io.poll(&map)).unwrap_or_default();
+        self.apply_controls(msgs);
+        if let Ok(mut g) = io.lock() {
+            g.send_state(self);
+        };
+    }
+
+    fn apply_controls(&mut self, msgs: Vec<lumen_core::controls::Message>) {
+        let mut tap = false;
+        for m in msgs {
+            for ev in self.comp.controls.handle(&m) {
+                tap |= crate::control::apply(self, ev);
+            }
+        }
+        if tap {
+            self.tap(false);
+        }
+    }
+
+    /// Tap tempo: the tempo from the last few taps, and the beat lined up with this one.
+    pub fn tap(&mut self, shift: bool) {
+        self.tap_at(shift, Instant::now());
+    }
+
+    pub(crate) fn tap_at(&mut self, shift: bool, now: Instant) {
+        let taps = &mut self.taps;
+        if taps.last().is_some_and(|l| now.saturating_duration_since(*l).as_secs_f64() > 2.0) {
+            taps.clear();
+        }
+        taps.push(now);
+        if taps.len() > 8 {
+            taps.remove(0);
+        }
+        if taps.len() >= 2 {
+            let n = taps.len() - 1;
+            let span = taps[n].saturating_duration_since(taps[0]).as_secs_f64();
+            let bpm = 60.0 * n as f64 / span.max(1e-3);
+            if (20.0..=300.0).contains(&bpm) {
+                self.comp.bpm = (bpm * 10.0).round() / 10.0;
+            }
+        }
+        let b = self.comp.beat;
+        self.comp.beat = if shift { (b / 4.0).round() * 4.0 } else { b.round() };
     }
 
     /// The beat (and bar, and phrase, as far as they're known) at the matched place in the track.
@@ -1313,7 +1405,20 @@ fn run(engine: Arc<Mutex<Engine>>) {
             };
             std::thread::sleep(left);
         }
+        // Controllers and OSC: poll the ports without holding the engine (a
+        // MIDI rescan can take a moment), then act on what came in.
+        let (io, map) = match engine.lock() {
+            Ok(e) => (e.controls_io.clone(), e.comp.controls.clone()),
+            Err(_) => return,
+        };
+        let msgs = io.as_ref().and_then(|io| io.lock().ok().map(|mut io| io.poll(&map))).unwrap_or_default();
         let Ok(mut e) = engine.lock() else { return };
+        e.apply_controls(msgs);
+        if let Some(io) = &io {
+            if let Ok(mut g) = io.lock() {
+                g.send_state(&e);
+            };
+        }
         if woke {
             let since = e.last_send.elapsed();
             if since < MIN_GAP {
@@ -1735,6 +1840,47 @@ pub fn group_shapes(o: &lumen_fixtures::AdvancedOutput) -> Vec<(String, lumen_co
 #[cfg(test)]
 mod hearing_tests {
     use super::*;
+
+    /// From a live report: with rekordbox in front, macOS stopped drawing
+    /// Kickline's window, and rekordbox's news only reached the lights when it
+    /// did (a track change 200 s late, one never). The engine fetches it itself.
+    #[test]
+    fn rekordbox_news_reaches_the_lights_without_the_window() {
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
+        rb.lock().unwrap().recent.push(crate::rekordbox::Played { content_id: "9".into(), title: "Atlantis_320k".into(), bpm: 165.0, genre: "Hard Techno".into(), ..Default::default() });
+        e.rekordbox = Some(rb.clone());
+        e.start_demo_audio();
+        let t0 = Instant::now();
+        for _ in 0..(44 * 14) {
+            e.step(1.0 / 44.0, false, t0);
+        }
+        assert_eq!(e.rekordbox_track, "Atlantis_320k");
+        assert_eq!(e.track_bpm, Some(165.0));
+        assert_eq!(e.track_genre, "Hard Techno");
+        assert!(rb.lock().unwrap().heard.is_some(), "what was heard went to the matcher");
+    }
+
+    /// Controllers and OSC too: they used to be read only while the window was drawn.
+    #[test]
+    fn controller_input_is_read_by_the_engine() {
+        use lumen_core::controls::Message;
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        let io = std::sync::Arc::new(std::sync::Mutex::new(crate::control::Io::default()));
+        e.controls_io = Some(io.clone());
+        e.sync.link_enabled = true;
+        io.lock().unwrap().inject(Message::Osc { address: "/kickline/link".into(), value: 0.0 });
+        e.read_controls();
+        assert!(!e.sync.link_enabled);
+        // Tap tempo lives in the engine now.
+        let t = Instant::now();
+        for k in 0..4 {
+            e.tap_at(false, t + std::time::Duration::from_millis(400 * k));
+        }
+        assert!((e.comp.bpm - 150.0).abs() < 0.2, "{}", e.comp.bpm);
+    }
 
     /// The live status file, for anything else on the computer to read.
     #[test]

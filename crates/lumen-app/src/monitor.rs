@@ -46,7 +46,8 @@ pub fn evaluate(samples: &[Sample], look_changes_10s: usize) -> Vec<(&'static st
     if full(5) && tail(5).iter().all(|s| playing(s) && s.clock == "MANUAL") {
         out.push(("typed_tempo", "warn", format!("Lights on the typed tempo ({:.1} BPM) while music plays", last.tempo), "The beat tracker hasn't found the beat yet; tap tempo or wait for a clear kick."));
     }
-    if last.output_on && full(10) && tail(10).iter().all(|s| s.level < 0.002) {
+    let heard_music = samples.iter().any(playing);
+    if last.output_on && heard_music && full(10) && tail(10).iter().all(|s| s.level < 0.002) {
         out.push(("no_sound", "warn", "No sound coming in for 10 s".to_string(), "Check the audio source in Music settings (rekordbox direct capture needs rekordbox running)."));
     }
     if let Some(n) = &last.note {
@@ -218,8 +219,21 @@ mod tests {
         // Link stuck on another tempo.
         let s = run(3, |_, s| s.note = Some("Link says 168.2 BPM but the music is 156.6: not following Link.".into()));
         assert_eq!(ids(&s, 0), vec!["link_ignored"]);
-        // No sound at all.
-        assert_eq!(ids(&run(12, |_, s| s.level = 0.0), 0), vec!["no_sound"]);
+        // The sound stopping after music played.
+        assert_eq!(ids(&run(14, |k, s| if k >= 2 { s.level = 0.0 }), 0), vec!["no_sound"]);
+    }
+
+    /// From a live report: a minute of silence before the first track raised
+    /// "no sound". It's only news when the sound stops after music played.
+    #[test]
+    fn silence_before_any_music_is_not_an_alert() {
+        assert!(!ids(&run(60, |_, s| s.level = 0.0), 0).contains(&"no_sound"));
+        let s = run(60, |k, s| {
+            if k >= 30 {
+                s.level = 0.0;
+            }
+        });
+        assert!(ids(&s, 0).contains(&"no_sound"));
     }
 
     #[test]

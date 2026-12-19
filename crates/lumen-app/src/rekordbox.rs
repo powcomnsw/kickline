@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// One track from rekordbox's history.
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct Played {
     pub content_id: String,
     pub title: String,
@@ -80,6 +80,10 @@ pub struct Heard {
     pub level_env: Vec<f32>,
     pub bass_env: Vec<f32>,
     pub at: Instant,
+    /// The beat tracker's own tempo, and whether it hears a clear beat (not
+    /// a breakdown): a lock whose track plays another tempo has lost the music.
+    pub tracker_tempo: f64,
+    pub beat_clear: bool,
     /// The tempo the lights were on (the playing speed).
     pub tempo: f64,
 }
@@ -146,6 +150,14 @@ impl Lock {
 
 /// How long a lock carries on without a match confirming it (a breakdown with no kick).
 pub const LOCK_CARRY_S: f32 = 30.0;
+/// The score a match needs to start a lock. From a live report: real locks
+/// scored 0.65-0.94, the wrong tracks (before rekordbox logged the new one)
+/// 0.33-0.58.
+pub const MIN_NEW_SCORE: f32 = 0.6;
+/// The score that keeps confirming a lock already being followed.
+pub const MIN_FOLLOW_SCORE: f32 = 0.4;
+/// A lock not confirmed for this long while a clear beat plays has lost the music.
+pub const WEAK_DROP_S: f32 = 8.0;
 
 /// What's known now, shared with the screen.
 #[derive(Debug, Default)]
@@ -342,6 +354,58 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>) -> Result<()
     Ok(())
 }
 
+/// The tempo to start a fresh search from: the beat tracker's own when it
+/// hears a clear beat, not the lights' (which a wrong lock could have set).
+pub(crate) fn search_tempo(h: &Heard) -> f64 {
+    if h.beat_clear && h.tracker_tempo > 20.0 {
+        h.tracker_tempo
+    } else {
+        h.tempo
+    }
+}
+
+/// Whether a lock still holds: confirmed recently, or (in a breakdown, with
+/// no clear beat) still within the carry time; and not on another tempo than
+/// the beat tracker hears (a new track).
+pub(crate) fn still_held(p: &Lock, h: &Heard) -> bool {
+    let quiet_for = p.confirmed.elapsed().as_secs_f32();
+    if quiet_for > LOCK_CARRY_S {
+        return false;
+    }
+    if !h.beat_clear {
+        return true;
+    }
+    if quiet_for > WEAK_DROP_S {
+        return false;
+    }
+    let lock_tempo = p.track.bpm() as f64 * p.pitch as f64;
+    if lock_tempo > 20.0 && h.tracker_tempo > 20.0 {
+        let mut r = h.tracker_tempo / lock_tempo;
+        while r > 1.4 {
+            r /= 2.0;
+        }
+        while r < 0.7 {
+            r *= 2.0;
+        }
+        if (r - 1.0).abs() > 0.04 {
+            return false;
+        }
+    }
+    true
+}
+
+/// What a match makes of the lock on track `t` (None: no lock from it).
+pub(crate) fn next_lock(tracking: Option<&Lock>, t: &Loaded, f: Fit, pitch: f32, h: &Heard) -> Option<Lock> {
+    match tracking {
+        // Following: a good match confirms (and can teach the bar and place).
+        Some(p) if f.sure_of_beat() && f.score >= MIN_FOLLOW_SCORE => Some(Lock { end_s: f.end_s, at: h.at, pitch, fit: f, confirmed: h.at, place_known: p.place_known || f.sure_of_place(), bar_known: p.bar_known || f.sure_of_bar(), track: t.clone() }),
+        // A weak one (a breakdown) just carries on counting, unconfirmed.
+        Some(p) => Some(Lock { end_s: p.pos_s(h.at, 0.0), at: h.at, ..p.clone() }),
+        None if f.sure_of_beat() && f.score >= MIN_NEW_SCORE => Some(Lock { end_s: f.end_s, at: h.at, pitch, fit: f, confirmed: h.at, place_known: f.sure_of_place(), bar_known: f.sure_of_bar() || f.sure_of_place(), track: t.clone() }),
+        None => None,
+    }
+}
+
 /// Find the DJ's place: near where the last lock says (once known, it holds
 /// the bar and phrase), else anywhere in either of the newest tracks.
 /// Returns the lock to use (None: lost) and the best match tried.
@@ -350,6 +414,7 @@ pub(crate) fn match_heard(prev: Option<&Lock>, h: &Heard, loaded: &[Loaded]) -> 
     if h.at.elapsed() > Duration::from_secs(4) || h.tempo <= 20.0 {
         return None;
     }
+    let prev = prev.filter(|p| still_held(p, h));
     let mut best: Option<Lock> = None;
     let mut tried: Option<(String, Fit, f32)> = None;
     for t in loaded {
@@ -357,27 +422,26 @@ pub(crate) fn match_heard(prev: Option<&Lock>, h: &Heard, loaded: &[Loaded]) -> 
         if bpm <= 20.0 {
             continue;
         }
-        // Playing speed: the lights' tempo over the track's, folded for half or double grids.
-        let mut pitch = (h.tempo / bpm) as f32;
+        let tracking = prev.filter(|p| p.track.content_id == t.content_id);
+        // Playing speed: the tempo heard over the track's, folded for half or double grids.
+        let mut pitch = (search_tempo(h) / bpm) as f32;
         while pitch > 1.4 {
             pitch /= 2.0;
         }
         while pitch < 0.7 {
             pitch *= 2.0;
         }
-        if !(0.86..=1.14).contains(&pitch) {
+        if tracking.is_none() && !(0.86..=1.14).contains(&pitch) {
             continue;
         }
         let bar_s = 240.0 / bpm as f32;
-        let tracking = prev.filter(|p| p.track.content_id == t.content_id && p.confirmed.elapsed().as_secs_f32() < LOCK_CARRY_S);
-        // The speed is only roughly known (the beat tracker's tempo): search it,
-        // starting from the last lock's while following.
         // Compare the bass with rekordbox's low band when it made one: on a
         // loud master the overall loudness hardly moves, but the kicks do.
         let (heard, track) = match &t.bass {
             Some(b) if h.bass.len() == h.curve.len() => (&h.bass, b.as_ref()),
             _ => (&h.curve, t.curve.as_ref()),
         };
+        // The speed is only roughly known: search it, from the last lock's while following.
         let fit = match tracking {
             Some(p) => tracklock::fit_pitch(heard, track, p.pitch, bar_s, Some((p.pos_s(h.at, 0.0), 0.4 * bar_s / 4.0))),
             None => tracklock::fit_pitch(heard, track, pitch, bar_s, None),
@@ -386,13 +450,7 @@ pub(crate) fn match_heard(prev: Option<&Lock>, h: &Heard, loaded: &[Loaded]) -> 
         if tried.as_ref().is_none_or(|(_, b, _)| f.score > b.score) {
             tried = Some((t.label.clone(), f, pitch));
         }
-        let lock = match tracking {
-            // Following: keep what was known; a weak match (a breakdown) just carries on counting.
-            Some(p) if f.sure_of_beat() => Lock { end_s: f.end_s, at: h.at, pitch, fit: f, confirmed: h.at, place_known: p.place_known || f.sure_of_place(), bar_known: p.bar_known || f.sure_of_bar(), track: t.clone() },
-            Some(p) => Lock { end_s: p.pos_s(h.at, 0.0), at: h.at, pitch, ..p.clone() },
-            None if f.sure_of_beat() => Lock { end_s: f.end_s, at: h.at, pitch, fit: f, confirmed: h.at, place_known: f.sure_of_place(), bar_known: f.sure_of_bar() || f.sure_of_place(), track: t.clone() },
-            None => continue,
-        };
+        let Some(lock) = next_lock(tracking, t, f, pitch, h) else { continue };
         // A track being followed wins unless the other matches clearly better.
         let better = match &best {
             None => true,
@@ -402,7 +460,7 @@ pub(crate) fn match_heard(prev: Option<&Lock>, h: &Heard, loaded: &[Loaded]) -> 
             best = Some(lock);
         }
     }
-    let keep = best.or_else(|| prev.filter(|p| p.confirmed.elapsed().as_secs_f32() < LOCK_CARRY_S).cloned());
+    let keep = best.or_else(|| prev.cloned());
     Some((keep, tried))
 }
 
@@ -625,7 +683,7 @@ mod tests {
         let hear = |start: f32| {
             let level: Vec<f32> = (0..(20.0 * rate) as usize).map(|k| 0.9 + 0.01 * ((k * 7) % 5) as f32).collect();
             let bass: Vec<f32> = (0..(20.0 * rate) as usize).map(|k| 0.05 + kick(start + k as f32 / rate)).collect();
-            Heard { curve: tracklock::onsets(&level), bass: tracklock::onsets(&bass), level_env: level, bass_env: bass, at: Instant::now(), tempo: bpm as f64 }
+            Heard { curve: tracklock::onsets(&level), bass: tracklock::onsets(&bass), level_env: level, bass_env: bass, at: Instant::now(), tempo: bpm as f64, tracker_tempo: bpm as f64, beat_clear: true }
         };
         // Steady kicks: the beat, but it doesn't claim to know the place.
         let start = 20.0;
@@ -654,7 +712,7 @@ mod tests {
         let track = Loaded::new("t9".into(), "Hard one".into(), Analysis { grid, phrases: None, wave, low });
         let level: Vec<f32> = (0..1000).map(|k| (k % 17) as f32 / 17.0).collect();
         let bass: Vec<f32> = (0..1000).map(|k| (k % 9) as f32 / 9.0).collect();
-        let h = Heard { curve: tracklock::onsets(&level), bass: tracklock::onsets(&bass), level_env: level.clone(), bass_env: bass.clone(), at: Instant::now(), tempo: 175.0 };
+        let h = Heard { curve: tracklock::onsets(&level), bass: tracklock::onsets(&bass), level_env: level.clone(), bass_env: bass.clone(), at: Instant::now(), tempo: 175.0, tracker_tempo: 175.0, beat_clear: true };
         let (_, _) = match_heard(None, &h, std::slice::from_ref(&track)).unwrap();
         let c = compared(&h, &track);
         let j = compared_json(&c, std::slice::from_ref(&track));
@@ -666,6 +724,70 @@ mod tests {
         assert_eq!(j["track_wave"]["height"].as_array().unwrap().len(), 150 * 120);
         assert_eq!(j["track_grid_ms"].as_array().unwrap().len(), 400);
         assert!(j["rate"].as_f64().unwrap() > 0.0 && j["tempo"].as_f64().unwrap() == 175.0);
+    }
+
+    /// A plain 165 BPM track for the lock rules below.
+    fn track_165() -> Loaded {
+        use lumen_core::anlz::GridBeat;
+        let grid: Vec<GridBeat> = (0..800).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 165.0, ms: (b as f32 * 363.64) as u32 }).collect();
+        Loaded::new("a".into(), "Atlantis_320k".into(), Analysis { grid, phrases: None, wave: vec![10; 150 * 300], low: Vec::new() })
+    }
+
+    fn heard_now(tracker_tempo: f64, beat_clear: bool) -> Heard {
+        Heard { curve: vec![0.0; 1000], bass: vec![0.0; 1000], level_env: Vec::new(), bass_env: Vec::new(), at: Instant::now(), tempo: 165.0, tracker_tempo, beat_clear }
+    }
+
+    fn fit(score: f32, rival: f32) -> Fit {
+        Fit { end_s: 60.0, score, rival_beat: rival, rival_bar: rival, rival_place: rival }
+    }
+
+    /// From a live report: in the minute before rekordbox logged the new
+    /// track, Kickline "locked" onto the old ones with scores of 0.33-0.58.
+    /// Real locks scored 0.65-0.94. A weak match never starts a lock.
+    #[test]
+    fn a_weak_match_never_starts_a_lock() {
+        let t = track_165();
+        let h = heard_now(165.0, true);
+        for weak in [0.33, 0.38, 0.47, 0.58] {
+            assert!(next_lock(None, &t, fit(weak, 0.1), 1.0, &h).is_none(), "locked on {weak}");
+        }
+        assert!(next_lock(None, &t, fit(0.72, 0.2), 1.0, &h).is_some());
+    }
+
+    /// A lock that stops matching while a clear beat plays has lost the music
+    /// (a new track): drop it so Kickline's own listening takes over. In a
+    /// breakdown (no clear beat) it keeps counting, as before.
+    #[test]
+    fn a_followed_lock_lets_go_when_the_music_moves_on() {
+        let t = track_165();
+        let lock = |ago: f32| {
+            let at = Instant::now() - Duration::from_secs_f32(ago);
+            Lock { track: t.clone(), end_s: 60.0, at, pitch: 1.0, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: at }
+        };
+        assert!(still_held(&lock(3.0), &heard_now(165.0, true)), "recently confirmed");
+        assert!(!still_held(&lock(10.0), &heard_now(165.0, true)), "10 s of clear beat without a match");
+        assert!(still_held(&lock(10.0), &heard_now(165.0, false)), "a breakdown keeps counting");
+        assert!(!still_held(&lock(40.0), &heard_now(165.0, false)), "but not for ever");
+        // The beat tracker hears another tempo: a new track, let go at once.
+        assert!(!still_held(&lock(1.0), &heard_now(180.0, true)));
+        assert!(still_held(&lock(1.0), &heard_now(166.0, true)), "within the pitch wobble");
+        assert!(still_held(&lock(1.0), &heard_now(82.5, true)), "half time is the same beat");
+        // Following: a weak match carries on counting but doesn't confirm.
+        let l = next_lock(Some(&lock(3.0)), &t, fit(0.3, 0.05), 1.0, &heard_now(165.0, true)).unwrap();
+        assert!(l.confirmed.elapsed().as_secs_f32() > 2.5, "confirmed by a weak match");
+        let l = next_lock(Some(&lock(3.0)), &t, fit(0.7, 0.2), 1.0, &heard_now(165.0, true)).unwrap();
+        assert!(l.confirmed.elapsed().as_secs_f32() < 0.5);
+    }
+
+    /// The speed to start searching from: the beat tracker's own tempo when
+    /// it hears a clear beat, not the lights' (which a wrong lock could set).
+    #[test]
+    fn a_fresh_search_starts_from_the_tempo_heard() {
+        let mut h = heard_now(180.0, true);
+        h.tempo = 165.0;
+        assert_eq!(search_tempo(&h), 180.0);
+        h.beat_clear = false;
+        assert_eq!(search_tempo(&h), 165.0);
     }
 
     #[test]
