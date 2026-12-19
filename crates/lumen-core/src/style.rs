@@ -51,7 +51,7 @@ pub fn from_title(title: &str) -> Option<Genre> {
 
 fn from_words(found: impl Fn(&str) -> bool) -> Option<Genre> {
     let has = |words: &[&str]| words.iter().any(|w| found(w));
-    if has(&["hardstyle", "hard dance", "harddance", "hardcore", "hard techno", "hardtechno", "hardtek", "hard tek", "tekno", "frenchcore", "gabber", "rawstyle", "rave", "jumpstyle", "hard trance"]) {
+    if has(&["hardstyle", "hard dance", "harddance", "hardcore", "hard techno", "hardtechno", "hypertechno", "hyper techno", "hardtek", "hard tek", "tekno", "frenchcore", "gabber", "rawstyle", "rave", "jumpstyle", "hard trance"]) {
         Some(Genre::HardDance)
     } else if has(&["drum", "dnb", "d&b", "jungle", "neurofunk", "liquid funk"]) {
         Some(Genre::DrumAndBass)
@@ -89,6 +89,9 @@ pub fn guess(e: &Evidence) -> Option<(Genre, String)> {
     let off_share = if placed >= 16.0 { e.off_beat / placed } else { f32::NAN };
     let on_the_beat = off_share < 0.15;
     let steady = k >= 0.7 || on_the_beat;
+    // Drum & bass needs clear proof, since fast hard techno loses kicks too:
+    // kicks plainly between the beats, or very few kicks at all.
+    let drum_and_bass_shown = off_share >= 0.3 || (off_share.is_nan() && k < 0.45) || k < 0.3;
     let why = if on_the_beat && k < 0.7 {
         format!("{t:.0} BPM, kicks on the beat ({k:.1} heard a beat)")
     } else {
@@ -96,9 +99,9 @@ pub fn guess(e: &Evidence) -> Option<(Genre, String)> {
     };
     let g = if t < 105.0 {
         Genre::HipHop
-    } else if t >= 160.0 && !steady {
+    } else if t >= 160.0 && !steady && drum_and_bass_shown {
         Genre::DrumAndBass
-    } else if t >= 140.0 && steady {
+    } else if t >= 140.0 && (steady || t >= 160.0) {
         Genre::HardDance
     } else if t >= 132.0 && steady {
         Genre::Trance
@@ -137,7 +140,10 @@ mod tests {
     fn tempo_and_kicks_decide_otherwise() {
         // The user's sets: hardstyle and rave played at 150 to 160, a kick on every beat.
         assert_eq!(guess(&heard(156.6, 0.95)).unwrap().0, Genre::HardDance);
-        assert_eq!(guess(&heard(174.0, 0.5)).unwrap().0, Genre::DrumAndBass);
+        // Sparse kicks at 174 are drum & bass; 0.5-0.6 heard a beat is also what
+        // loud hard techno measures at that speed (live reports), so not proof.
+        assert_eq!(guess(&heard(174.0, 0.4)).unwrap().0, Genre::DrumAndBass);
+        assert_eq!(guess(&heard(174.0, 0.55)).unwrap().0, Genre::HardDance);
         // Fast but four to the floor is hard dance, not drum & bass.
         assert_eq!(guess(&heard(170.0, 0.9)).unwrap().0, Genre::HardDance);
         assert_eq!(guess(&heard(138.0, 0.9)).unwrap().0, Genre::Trance);
@@ -156,6 +162,21 @@ mod tests {
         assert_eq!(guess(&e(40.0, 2.0)).unwrap().0, Genre::HardDance, "half the kicks, all on the beat");
         assert_eq!(guess(&e(24.0, 16.0)).unwrap().0, Genre::DrumAndBass, "kicks between the beats");
         assert!(guess(&e(40.0, 2.0)).unwrap().1.contains("on the beat"));
+    }
+
+    /// From a live report: hard techno at 177 with 0.6 kicks a beat heard was
+    /// called drum & bass. Above 160 BPM, drum & bass needs clear proof:
+    /// kicks plainly between the beats, or very few kicks.
+    #[test]
+    fn fast_hard_techno_with_some_kicks_off_is_not_drum_and_bass() {
+        let e = |k: f32, on: f32, off: f32| Evidence { tempo: 177.0, beats: 80.0, kicks: 80.0 * k, on_beat: on, off_beat: off, ..Default::default() };
+        assert_eq!(guess(&e(0.6, 30.0, 8.0)).unwrap().0, Genre::HardDance, "a few kicks timed late");
+        assert_eq!(guess(&e(0.6, 0.0, 0.0)).unwrap().0, Genre::HardDance, "placement unknown");
+        assert_eq!(guess(&e(0.5, 24.0, 16.0)).unwrap().0, Genre::DrumAndBass, "plainly between the beats");
+        assert_eq!(guess(&e(0.35, 0.0, 0.0)).unwrap().0, Genre::DrumAndBass, "very few kicks");
+        let title = Evidence { title: Some("this_is_the_life_(Hypertechno)_320k".into()), ..Default::default() };
+        assert_eq!(guess(&title).unwrap().0, Genre::HardDance);
+        assert_eq!(from_title("Hyper Techno Anthem"), Some(Genre::HardDance));
     }
 
     /// The user's titles say the style when the genre tag is empty.
