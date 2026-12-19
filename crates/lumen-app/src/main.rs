@@ -20,6 +20,7 @@ mod rekordbox;
 mod stage;
 mod theme;
 mod monitor;
+mod set_recording;
 mod trace;
 mod util;
 mod wave;
@@ -128,6 +129,8 @@ pub struct LumenApp {
     pub stage: stage::State,
     pub backdrop: backdrop::State,
     pub control: Arc<Mutex<control::Io>>,
+    /// Where the last set recording was saved (or why it wasn't).
+    pub last_set: Option<Result<std::path::PathBuf, String>>,
     /// The last minute of music, for the strip on Play.
     pub wave: wave::History,
 }
@@ -208,6 +211,7 @@ impl LumenApp {
             stage: Default::default(),
             backdrop: Default::default(),
             control: control_io,
+            last_set: None,
             wave: Default::default(),
         }
     }
@@ -262,6 +266,40 @@ impl View<'_> {
     }
 
     /// Tap tempo: the tempo from the last few taps, and the beat lined up with this one.
+    /// Record set: a button on the Play page, and while recording the time
+    /// and the part you've marked (keys 1-5).
+    pub(crate) fn set_recording_ui(&mut self, ui: &mut egui::Ui) {
+        let t = theme::current();
+        ui.horizontal(|ui| {
+            if let Some(r) = &self.e.set_rec {
+                let (secs, mark) = (r.seconds(), r.mark);
+                let name = lumen_core::recording::section_for_mark(mark).map_or("none", |s| s.name());
+                if ui.button("⏹ Stop recording").clicked() {
+                    self.s.last_set = self.e.stop_set_recording();
+                }
+                ui.colored_label(t.err, format!("● REC {:.0}:{:02.0}", (secs / 60.0).floor(), secs % 60.0));
+                ui.label(egui::RichText::new(format!("part you marked: {name} (keys 1 Groove · 2 Melodic · 3 Build-up · 4 Pause · 5 Drop · 0 none)")).color(t.weak).size(t.text_size - 2.0));
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+            } else {
+                let start = ui.button("⏺ Record set").on_hover_text("Records what Kickline hears and decides (not the music itself) and rekordbox's tracks, about 7 MB an hour, so the set can be replayed and the lights tuned. Saved on the Desktop when you stop.");
+                if start.clicked() {
+                    let (_, stamp) = paths::timestamp();
+                    let path = paths::reports_dir().join(format!("kickline-set-{stamp}.json.gz"));
+                    self.s.last_set = self.e.start_set_recording(path).err().map(Err);
+                }
+                match &self.s.last_set {
+                    Some(Ok(p)) => {
+                        ui.colored_label(t.ok, format!("Saved {}", p.display()));
+                    }
+                    Some(Err(e)) => {
+                        ui.colored_label(t.err, e);
+                    }
+                    None => {}
+                }
+            }
+        });
+    }
+
     pub(crate) fn tap(&mut self, shift: bool) {
         self.e.tap(shift);
     }
@@ -390,6 +428,7 @@ impl View<'_> {
             let colour = if a.level == "error" { t.err } else { t.warn };
             ui.colored_label(colour, format!("⚠ {}", a.message)).on_hover_text(a.hint);
         }
+        self.set_recording_ui(ui);
         if let Ok(rb) = self.s.rekordbox.lock() {
             if let Some(p) = rb.now() {
                 let phrases = rb.analysis.as_ref().and_then(|(_, a)| a.phrases.as_ref()).map_or(0, |p| p.list.len());
@@ -708,8 +747,8 @@ impl eframe::App for LumenApp {
             if ctx.input(|i| i.key_pressed(egui::Key::H) && !i.modifiers.command) {
                 v.e.comp.director_rt.hold = !v.e.comp.director_rt.hold;
             }
-            // While recording a session, 1 to 5 mark which part of the song is playing.
-            if v.e.recorder.is_some() {
+            // While recording, 1 to 5 mark which part of the song is playing.
+            if v.e.recorder.is_some() || v.e.set_rec.is_some() {
                 use egui::Key::*;
                 for (i, k) in [Num0, Num1, Num2, Num3, Num4, Num5].into_iter().enumerate() {
                     if ctx.input(|inp| inp.key_pressed(k)) {
@@ -768,6 +807,10 @@ impl eframe::App for LumenApp {
 
     fn on_exit(&mut self) {
         let engine = self.engine.clone();
+        // A set being recorded is saved properly on the way out.
+        if let Ok(mut e) = engine.lock() {
+            let _ = e.stop_set_recording();
+        }
         if let Ok(mut e) = engine.lock() {
             let mut v = View { e: &mut e, s: self };
             project::save_now(&mut v);

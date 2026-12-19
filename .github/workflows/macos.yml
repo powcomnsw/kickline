@@ -54,7 +54,22 @@ jobs:
       - name: Read version
         id: ver
         run: echo "version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      # main and version tags publish a release; a run started by hand on any
+      # other branch publishes a test build instead (a pre-release, so the
+      # latest release stays the last proper one).
+      - name: Publish test build
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: test-${{ github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: "Test build: ${{ github.ref_name }} (${{ steps.ver.outputs.version }}+)"
+          body: "A test build from the ${{ github.ref_name }} branch, not a release. Try it, and only what works becomes the next version."
+          prerelease: true
+          files: dist/Kickline-*.dmg
+          overwrite_files: true
       - name: Publish release
+        if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.version }}

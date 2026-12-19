@@ -76,3 +76,25 @@ folder, you can ask something like:
 Claude can't keep time for the lights. Kickline does that itself, many times a
 second. What Claude can do is notice problems, explain them, and (if you say
 yes) switch Link off, hold Auto or change the style over OSC.
+
+## Recording a set
+
+Press **⏺ Record set** on the Play page (or under Diagnostics) before you
+play, and **⏹ Stop recording** at the end. Kickline saves a file called
+`kickline-set-<date>.json.gz` on your Desktop.
+
+It holds what Kickline heard and decided, many times a second: the kicks
+and levels, the tempo and beat, the song part and look it chose, and where
+it found you in each track. It also holds the tracks rekordbox played (their
+beat grids, phrases and waveforms) and a copy of your stage. **The music
+itself is not recorded.** It takes about 7 MB an hour, and a recording stops
+by itself after 4 hours. If Kickline quits or crashes, what was recorded up
+to then is kept.
+
+While it records, you can press **1** Groove, **2** Melodic, **3** Build-up,
+**4** Pause or **5** Drop when the part of the song changes (**0** for
+none). Those marks show what the lights *should* have done. They help, but
+you don't need them.
+
+Send the file along with a description of what looked wrong, and the set can
+be replayed and the lights tuned against it, with no need to play it again.

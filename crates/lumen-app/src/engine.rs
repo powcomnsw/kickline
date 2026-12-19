@@ -139,6 +139,8 @@ pub struct Engine {
     ticks: u32,
     /// Session recording in progress.
     pub recorder: Option<Recorder>,
+    /// A whole set being recorded (see set_recording).
+    pub set_rec: Option<crate::set_recording::SetRecorder>,
     /// Finds tempo and beat from the audio.
     pub tracker: lumen_audio::BeatTracker,
     pub(crate) clock: lumen_core::Clock,
@@ -226,6 +228,7 @@ impl Engine {
             style_why: None,
             monitor: Default::default(),
             status_path: None,
+            set_rec: None,
             rekordbox: None,
             rekordbox_synced: f64::NEG_INFINITY,
             controls_io: None,
@@ -335,6 +338,100 @@ impl Engine {
         if let Some(r) = &mut self.recorder {
             r.mark = mark;
         }
+        if let Some(r) = &mut self.set_rec {
+            r.mark = mark;
+        }
+    }
+
+    /// Mark which part of the song is playing (0 none, 1-5 as `Section::ALL`).
+    pub fn set_mark(&mut self, mark: u8) {
+        self.mark_section(mark);
+    }
+
+    /// Start recording the whole set to `path`.
+    pub fn start_set_recording(&mut self, path: std::path::PathBuf) -> Result<(), String> {
+        let header = serde_json::json!({
+            "app_version": env!("CARGO_PKG_VERSION"),
+            "created": crate::paths::timestamp().0,
+            "source": self.audio.label(),
+            "genre": self.comp.director.genre.name(),
+            "rate": 1.0 / self.period().as_secs_f64().max(1e-3),
+            "project": { "composition": self.comp, "output": self.output },
+            "settings": {
+                "director": self.comp.director,
+                "link_enabled": self.sync.link_enabled,
+                "fire_early_ms": self.sync.lookahead_ms,
+                "audio": { "gain": self.audio_settings.gain, "sensitivity": self.audio_settings.sensitivity, "kick_response": format!("{:?}", self.audio_settings.kick_response) },
+            },
+        });
+        let r = crate::set_recording::SetRecorder::start(path, header)?;
+        log::info("recording", format!("set recording started: {}", r.path.display()));
+        self.set_rec = Some(r);
+        Ok(())
+    }
+
+    /// Stop recording the set; where it was saved (None: wasn't recording).
+    pub fn stop_set_recording(&mut self) -> Option<Result<std::path::PathBuf, String>> {
+        let r = self.set_rec.take()?;
+        let (secs, frames) = (r.seconds(), r.frames);
+        let out = r.finish();
+        match &out {
+            Ok(p) => log::info("recording", format!("set recording saved after {:.0} s ({frames} frames): {}", secs, p.display())),
+            Err(e) => log::error("recording", format!("set recording failed: {e}")),
+        }
+        Some(out)
+    }
+
+    /// This tick in the set recording: a frame, and anything that changed.
+    fn record_set_tick(&mut self, now: Instant) {
+        let Some(r) = &self.set_rec else { return };
+        if r.full() {
+            let _ = self.stop_set_recording();
+            log::warn("recording", "set recording stopped at its 4 hour limit");
+            return;
+        }
+        let c = &self.clock_out;
+        let clock = match c.source {
+            lumen_core::ClockSource::Manual => 0.0,
+            lumen_core::ClockSource::Audio => 1.0,
+            lumen_core::ClockSource::Link => 2.0,
+            lumen_core::ClockSource::Track => 3.0,
+        };
+        let section = lumen_core::Section::ALL.iter().position(|s| *s == self.comp.sections.current()).map_or(-1.0, |i| i as f64 + 1.0);
+        let lock = self.track_lock.as_ref();
+        let lock_pos = lock.map_or(-1.0, |l| l.pos_s(now, self.metrics.input_latency_ms / 1000.0) as f64);
+        let lock_level = lock.map_or(0.0, |l| match l.level() {
+            "place" => 3.0,
+            "bar" => 2.0,
+            _ => 1.0,
+        });
+        let a = &self.comp.audio;
+        let r = self.set_rec.as_mut().unwrap();
+        let mut f = vec![
+            r.seconds(),
+            self.comp.beat,
+            self.comp.bpm,
+            clock,
+            c.steady as u8 as f64,
+            c.bar_pos.unwrap_or(-1.0),
+            self.link_status.as_ref().map_or(0.0, |l| l.peers as f64),
+            section,
+            r.mark as f64,
+            lock_pos,
+            lock.map_or(0.0, |l| l.pitch as f64),
+            lock_level,
+        ];
+        f.extend(a.values.iter().map(|v| *v as f64));
+        f.extend(a.raw.iter().map(|v| *v as f64));
+        f.extend(a.hits.iter().map(|v| *v as f64));
+        r.frame(&f);
+        let rt = &self.comp.director_rt;
+        r.event("look", &format!("{}|{}", rt.look_name, rt.palette_name), serde_json::json!({ "section": self.comp.sections.current().name(), "look": rt.look_name, "palette": rt.palette_name }));
+        r.event("track", &self.rekordbox_track, serde_json::json!({ "title": self.rekordbox_track, "bpm": self.track_bpm, "genre": self.track_genre }));
+        let lock_key = lock.map(|l| format!("{} {}", l.level(), l.track.content_id)).unwrap_or_default();
+        r.event("lock", &lock_key, serde_json::json!({ "level": lock.map(|l| l.level()), "track": lock.map(|l| l.track.label.clone()), "content_id": lock.map(|l| l.track.content_id.clone()), "score": lock.map(|l| l.fit.score), "pitch": lock.map(|l| l.pitch) }));
+        let d = &self.comp.director;
+        r.event("style", &format!("{}|{}", d.genre.name(), d.auto_style), serde_json::json!({ "style": d.genre.name(), "auto_detect": d.auto_style, "why": self.style_why }));
     }
 
     pub fn start_demo_audio(&mut self) {
@@ -687,6 +784,11 @@ impl Engine {
             self.track_genre = tag;
         }
         self.track_lock = rb.lock.clone();
+        if let Some(r) = &mut self.set_rec {
+            for l in &rb.loaded {
+                r.track(&l.content_id, &l.label, &l.analysis);
+            }
+        }
     }
 
     /// Read the controllers and OSC and act on them (here, not in the window).
@@ -821,6 +923,9 @@ impl Engine {
         let recent = self.trace.recent(150);
         let flicker = self.set_log.iter().rev().take_while(|e| e.t > self.time_s - 10.0).count();
         for a in self.monitor.update(&recent, flicker) {
+            if let Some(r) = &mut self.set_rec {
+                r.event("alert", "", serde_json::json!({ "id": a.id, "message": a.message }));
+            }
             let line = format!("{} — {}", a.message, a.hint);
             if a.level == "error" {
                 log::error("monitor", line);
@@ -870,6 +975,7 @@ impl Engine {
             },
             "level": self.bands.raw[lumen_core::AudioBand::Level.index()],
             "alerts": self.monitor.active,
+            "recording": self.set_rec.as_ref().map(|r| serde_json::json!({ "seconds": r.seconds().round(), "file": r.path.display().to_string(), "mark": r.mark })),
             "control": crate::control::describe(self.comp.controls.osc_in),
         })
     }
@@ -935,6 +1041,7 @@ impl Engine {
         self.comp.idle = self.quiet_s > IDLE_AFTER_S;
         self.comp.set_audio(self.bands);
         self.bands = self.comp.audio; // includes Beat/Bar from the clock
+        self.record_set_tick(Instant::now());
         if let Some(r) = &mut self.recorder {
             r.rec.push(lumen_core::recording::Frame {
                 t: r.started.elapsed().as_secs_f64(),
