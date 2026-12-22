@@ -9,9 +9,11 @@ pub mod demo;
 pub mod filter;
 pub mod input;
 pub mod mac_tap;
+pub mod spectrum;
 
 pub use beat::{BeatTracker, Reading as BeatReading};
 pub use analyzer::{Analyzer, KickResponse, Settings, Wake};
 pub use demo::DemoBeat;
+pub use spectrum::{spectrum_edges, SPECTRUM_BANDS, SPECTRUM_DB_STEP, SPECTRUM_FLOOR_DB, SPECTRUM_HZ, SPECTRUM_WINDOW};
 pub use input::{default_input_name, host_name, list_devices, AudioFeed, AudioInput, DeviceInfo, FeedKind, StreamHealth};
 pub use mac_tap::AppInfo;

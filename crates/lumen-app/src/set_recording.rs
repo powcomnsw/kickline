@@ -14,7 +14,9 @@
 //!   the project and settings);
 //! - `{"f":[...]}` a frame, in the header's field order;
 //! - `{"e":"track"|"look"|"lock"|"style"|"alert", "t":…, …}` an event;
-//! - `{"track":{…}}` a track's analysis, the first time it's loaded.
+//! - `{"track":{…}}` a track's analysis, the first time it's loaded;
+//! - `{"s":"…","t":…}` a picture of the whole spectrum at that time, every
+//!   other frame: two hex digits a band (the header's "spectrum" says how to read them).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -128,6 +130,12 @@ impl SetRecorder {
         self.frames += 1;
     }
 
+    /// A picture of the spectrum (a value per band) at the time of the frame just written.
+    pub fn spectrum(&mut self, bands: &[u8]) {
+        let hex: String = bands.iter().map(|b| format!("{b:02x}")).collect();
+        self.send(serde_json::json!({ "s": hex, "t": round(self.seconds()) }));
+    }
+
     /// An event, if it changed since the last one of its kind (`key` decides "changed").
     pub fn event(&mut self, kind: &str, key: &str, mut data: serde_json::Value) {
         let t = self.seconds();
@@ -217,6 +225,8 @@ pub struct SetFile {
     pub frames: Vec<Vec<f64>>,
     pub events: Vec<serde_json::Value>,
     pub tracks: Vec<serde_json::Value>,
+    /// The spectrum pictures: when, and a value per band.
+    pub spectra: Vec<(f64, Vec<u8>)>,
 }
 
 #[allow(dead_code)]
@@ -238,6 +248,9 @@ impl SetFile {
                 out.header = v;
             } else if let Some(f) = v.get("f").and_then(|f| f.as_array()) {
                 out.frames.push(f.iter().map(|x| x.as_f64().unwrap_or(-1.0)).collect());
+            } else if let Some(h) = v.get("s").and_then(|h| h.as_str()) {
+                let bands = (0..h.len() / 2).filter_map(|i| u8::from_str_radix(h.get(2 * i..2 * i + 2)?, 16).ok()).collect();
+                out.spectra.push((v["t"].as_f64().unwrap_or(-1.0), bands));
             } else if v.get("e").is_some() {
                 // (Before tracks: a lock event names its track under "track" too.)
                 out.events.push(v);
@@ -465,6 +478,36 @@ mod tests {
         let at = |t: f64| r.frames[(t * 44.0) as usize].mark;
         assert_eq!((at(2.0), at(8.0)), (5, 3), "marks that were held stay");
         assert!((41..=58).all(|k| at(k as f64 / 10.0) == 0), "the flicker isn't a mark");
+    }
+
+    /// Six loudness bands couldn't tell the DJ's grooves from their drops, so
+    /// a recording also keeps a picture of the whole spectrum, about 22 times
+    /// a second, with what is needed to read it.
+    #[test]
+    fn a_recorded_set_keeps_a_picture_of_the_sound() {
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        e.start_demo_audio();
+        let path = temp("spectrum");
+        e.start_set_recording(path.clone()).unwrap();
+        let t0 = Instant::now();
+        for _ in 0..(44 * 4) {
+            e.step(1.0 / 44.0, false, t0);
+        }
+        e.stop_set_recording().unwrap().unwrap();
+        let s = SetFile::read(&path).unwrap();
+        let sp = &s.header["spectrum"];
+        assert_eq!(sp["bands"], lumen_audio::SPECTRUM_BANDS);
+        assert_eq!(sp["edges_hz"].as_array().unwrap().len(), lumen_audio::SPECTRUM_BANDS + 1);
+        assert!(sp["db_step"].as_f64().unwrap() > 0.0 && sp["floor_db"].as_f64().unwrap() < 0.0);
+        assert!((80..=92).contains(&s.spectra.len()), "every other frame: {} for {} frames", s.spectra.len(), s.frames.len());
+        assert!(s.spectra.iter().all(|(_, v)| v.len() == lumen_audio::SPECTRUM_BANDS));
+        assert!(s.spectra.windows(2).all(|w| w[1].0 > w[0].0), "each with its time");
+        let last_frame_t = s.get(s.frames.len() - 1, "t").unwrap();
+        assert!(s.spectra.last().unwrap().0 <= last_frame_t + 0.05);
+        // The demo's kick drum shows in the bass bands.
+        let bass = s.spectra.iter().map(|(_, v)| *v[4..16].iter().max().unwrap()).max().unwrap();
+        assert!(bass > 120, "bass was heard: {bass}");
     }
 
     /// A crash mid-set still leaves what was written up to the last flush.

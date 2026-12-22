@@ -356,6 +356,14 @@ impl Engine {
             "source": self.audio.label(),
             "genre": self.comp.director.genre.name(),
             "rate": 1.0 / self.period().as_secs_f64().max(1e-3),
+            "spectrum": {
+                "bands": lumen_audio::SPECTRUM_BANDS,
+                "edges_hz": lumen_audio::spectrum_edges(),
+                "floor_db": lumen_audio::SPECTRUM_FLOOR_DB,
+                "db_step": lumen_audio::SPECTRUM_DB_STEP,
+                "window_samples": lumen_audio::SPECTRUM_WINDOW,
+                "note": "each band: floor_db + value * db_step, dB below full scale, after the input gain, not levelled",
+            },
             "project": { "composition": self.comp, "output": self.output },
             "settings": {
                 "director": self.comp.director,
@@ -425,6 +433,18 @@ impl Engine {
         f.extend(a.raw.iter().map(|v| *v as f64));
         f.extend(a.hits.iter().map(|v| *v as f64));
         r.frame(&f);
+        // A picture of the whole spectrum with every other frame.
+        if r.frames % 2 == 1 {
+            let picture = match &self.audio {
+                AudioSource::Demo { analyzer, .. } => Some(analyzer.spectrum()),
+                AudioSource::Live(feed) => feed.analyzer.lock().ok().map(|a| a.spectrum()),
+                AudioSource::Off => None,
+            };
+            if let (Some(p), Some(r)) = (picture, self.set_rec.as_mut()) {
+                r.spectrum(&p);
+            }
+        }
+        let r = self.set_rec.as_mut().unwrap();
         let rt = &self.comp.director_rt;
         r.event("look", &format!("{}|{}", rt.look_name, rt.palette_name), serde_json::json!({ "section": self.comp.sections.current().name(), "look": rt.look_name, "palette": rt.palette_name }));
         r.event("track", &self.rekordbox_track, serde_json::json!({ "title": self.rekordbox_track, "bpm": self.track_bpm, "genre": self.track_genre }));

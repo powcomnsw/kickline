@@ -1,4 +1,5 @@
 use crate::filter::Chain;
+use crate::spectrum::{SPECTRUM_BANDS, SPECTRUM_WINDOW};
 use lumen_core::{AudioBand, AudioBands};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -199,6 +200,9 @@ pub struct Analyzer {
     buf_len: usize,
     /// Tests: keep base_ratio as set instead of taking it from kick_response.
     kick_ratio_locked: bool,
+    /// The newest samples (after gain), for the spectrum picture in set recordings.
+    ring: Vec<f32>,
+    ring_at: usize,
 }
 
 impl Analyzer {
@@ -237,7 +241,18 @@ impl Analyzer {
             buf_left: 0,
             buf_len: 0,
             kick_ratio_locked: false,
+            ring: vec![0.0; SPECTRUM_WINDOW],
+            ring_at: 0,
         }
+    }
+
+    /// A picture of the whole spectrum of the newest sound (see `spectrum`).
+    /// Worked out when called, so it costs nothing unless a set is being recorded.
+    pub fn spectrum(&self) -> [u8; SPECTRUM_BANDS] {
+        let mut newest = Vec::with_capacity(SPECTRUM_WINDOW);
+        newest.extend_from_slice(&self.ring[self.ring_at..]);
+        newest.extend_from_slice(&self.ring[..self.ring_at]);
+        crate::spectrum::spectrum_of(&newest, self.fs)
     }
 
     /// Adjust a detector (0 kick, 1 snare, 2 hi-hat): smoothing time constant and trigger ratio.
@@ -281,6 +296,8 @@ impl Analyzer {
         self.buf_len = n;
         for (i, &s) in samples.iter().enumerate() {
             let x = s * g;
+            self.ring[self.ring_at] = x;
+            self.ring_at = (self.ring_at + 1) % SPECTRUM_WINDOW;
             for b in &mut self.bands {
                 let y = match &mut b.filter {
                     Some(f) => f.process(x),
@@ -395,7 +412,53 @@ impl Analyzer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sine(a: &mut Analyzer, hz: f32, amp: f32, secs: f32) {
+        let fs = a.sample_rate();
+        let buf: Vec<f32> = (0..(fs * secs) as usize).map(|i| amp * (2.0 * std::f32::consts::PI * hz * i as f32 / fs).sin()).collect();
+        for chunk in buf.chunks(512) {
+            a.process(chunk);
+        }
+    }
+
+    fn loudest(sp: &[u8; SPECTRUM_BANDS]) -> usize {
+        (0..SPECTRUM_BANDS).max_by_key(|&i| sp[i]).unwrap()
+    }
+
+    /// Six loudness bands couldn't tell a DJ's grooves from their drops. Set
+    /// recordings also keep a 64-band picture of the sound, un-levelled, to
+    /// find out what can.
+    #[test]
+    fn the_spectrum_shows_where_the_sound_is() {
+        let edges = spectrum_edges();
+        assert_eq!(edges.len(), SPECTRUM_BANDS + 1);
+        assert!((edges[0] - 30.0).abs() < 0.5 && (edges[SPECTRUM_BANDS] - 16_000.0).abs() < 10.0, "30 Hz to 16 kHz");
+        let band_of = |hz: f32| edges.windows(2).position(|w| w[0] <= hz && hz < w[1]).unwrap();
+        let mut a = Analyzer::new(48_000.0);
+        assert_eq!(a.spectrum(), [0; SPECTRUM_BANDS], "silence");
+        for hz in [50.0, 110.0, 1000.0, 9000.0] {
+            let mut a = Analyzer::new(48_000.0);
+            sine(&mut a, hz, 0.5, 0.3);
+            let sp = a.spectrum();
+            assert!((loudest(&sp) as i32 - band_of(hz) as i32).abs() <= 1, "{hz} Hz shows in band {} (expected {})", loudest(&sp), band_of(hz));
+            let far = band_of(if hz < 500.0 { 6000.0 } else { 60.0 });
+            assert!(sp[loudest(&sp)] as i32 - sp[far] as i32 > 80, "and not at the other end: {} vs {}", sp[loudest(&sp)], sp[far]);
+        }
+        // Halving the sound is 6 dB less: the same step whatever the loudness (nothing is levelled).
+        let peak = |amp: f32| {
+            let mut a = Analyzer::new(48_000.0);
+            sine(&mut a, 1000.0, amp, 0.3);
+            let sp = a.spectrum();
+            sp[loudest(&sp)] as f32 * SPECTRUM_DB_STEP
+        };
+        assert!((peak(0.5) - peak(0.25) - 6.0).abs() < 1.0 && (peak(0.25) - peak(0.125) - 6.0).abs() < 1.0);
+        // The newest sound, not what was heard a while ago.
+        sine(&mut a, 60.0, 0.5, 0.3);
+        sine(&mut a, 4000.0, 0.5, 0.3);
+        assert!((loudest(&a.spectrum()) as i32 - band_of(4000.0) as i32).abs() <= 1);
+    }
     use crate::demo::{noise, DemoBeat};
+    use crate::spectrum::{spectrum_edges, SPECTRUM_DB_STEP};
     use std::f32::consts::PI;
 
     const FS: f32 = 48000.0;

@@ -86,8 +86,10 @@ turns red and counts the time. Press it again at the end. Kickline saves a file 
 It holds what Kickline heard and decided, many times a second: the kicks
 and levels, the tempo and beat, the song part and look it chose, and where
 it found you in each track. It also holds the tracks rekordbox played (their
-beat grids, phrases and waveforms) and a copy of your stage. **The music
-itself is not recorded.** It takes about 7 MB an hour, and a recording stops
+beat grids, phrases and waveforms) and a copy of your stage. It also keeps a
+picture of the sound's spectrum about 22 times a second: how loud each of 64
+pitch bands is, which is enough to study the music's shape and not enough to
+play it back. **The music itself is not recorded.** It takes about 12 MB an hour, and a recording stops
 by itself after 4 hours. If Kickline quits or crashes, what was recorded up
 to then is kept.
 
