@@ -370,67 +370,60 @@ mod tests {
     #[test]
     #[ignore]
     fn score_a_recorded_set() {
-        let Ok(path) = std::env::var("KICKLINE_SET") else { return };
-        let s = SetFile::read(Path::new(&path)).unwrap();
-        let r = s.to_recording();
+        let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
+        let sets: Vec<lumen_core::recording::Recording> = paths.split(',').map(|p| SetFile::read(Path::new(p.trim())).unwrap().to_recording()).collect();
         let profile = lumen_core::Genre::HardDance.profile();
-        // KICKLINE_SWEEP=1: try fullness settings and print the best few.
+        let score = |p: lumen_core::GenreProfile| -> (Vec<f64>, f64) {
+            let mut each = Vec::new();
+            let mut changes = 0.0;
+            for r in &sets {
+                let parts = r.replay(p);
+                let (ok, n) = r.score(&parts, 10.0, 3.0);
+                each.push(ok as f64 / n.max(1) as f64);
+                let mins = r.frames.last().map_or(1.0, |f| f.t / 60.0);
+                changes += parts.windows(2).filter(|w| w[0] != w[1]).count() as f64 / mins / sets.len() as f64;
+            }
+            (each, changes)
+        };
+        let show = |label: &str, p: lumen_core::GenreProfile| {
+            let (each, ch) = score(p);
+            let mean = each.iter().sum::<f64>() / each.len() as f64;
+            println!("{label}: mean {:.0}%  each {:?}  {ch:.1} changes a minute", mean * 100.0, each.iter().map(|a| (a * 100.0).round()).collect::<Vec<_>>());
+            mean
+        };
+        show("now", profile);
+        // KICKLINE_SWEEP=1: try sub settings, print the best few by mean.
         if std::env::var("KICKLINE_SWEEP").is_ok() {
             let mut tried = Vec::new();
-            for db in [0.6, 0.65, 0.7, 0.75] {
-                for dh in [0.3, 0.35, 0.4, 0.45, 0.5] {
-                    for mb in [0.4, 0.55] {
-                        for hold in [2, 4, 8] {
-                            let p = lumen_core::GenreProfile { drop_bass: db, drop_high: dh, melodic_bass: mb, hold_bars: hold, ..profile };
-                            let parts = r.replay(p);
-                            let (ok, n) = r.score(&parts, 10.0, 3.0);
-                            let changes = parts.windows(2).filter(|w| w[0] != w[1]).count();
-                            tried.push((ok as f64 / n.max(1) as f64, db, dh, mb, hold, changes));
-                        }
+            for sub in [0.35, 0.4, 0.45, 0.5, 0.55] {
+                for high in [0.45, 0.55, 0.65] {
+                    for hold in [2, 4] {
+                        let p = lumen_core::GenreProfile { drop_sub: sub, drop_high: high, hold_bars: hold, ..profile };
+                        let (each, ch) = score(p);
+                        tried.push((each.iter().sum::<f64>() / each.len() as f64, each, sub, high, hold, ch));
                     }
                 }
             }
             tried.sort_by(|a, b| b.0.total_cmp(&a.0));
-            let mins = r.frames.last().map_or(1.0, |f| f.t / 60.0);
-            for (a, db, dh, mb, hold, ch) in tried.iter().take(10) {
-                println!("{:.0}%  drop_bass {db} drop_high {dh} melodic_bass {mb} hold {hold}  ({:.1} changes a minute)", a * 100.0, *ch as f64 / mins);
+            for (m, each, sub, high, hold, ch) in tried.iter().take(8) {
+                println!("{:.0}%  each {:?}  drop_sub {sub} drop_high {high} hold {hold}  ({ch:.1} changes a minute)", m * 100.0, each.iter().map(|a| (a * 100.0).round()).collect::<Vec<_>>());
             }
         }
-        // KICKLINE_TRY="drop_bass,drop_high,melodic_bass,hold": score those and list every change.
+        // KICKLINE_TRY="drop_sub,drop_high,hold": score those and list every change of the first set.
         if let Ok(v) = std::env::var("KICKLINE_TRY") {
             let x: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
-            let p = lumen_core::GenreProfile { drop_bass: x[0], drop_high: x[1], melodic_bass: x[2], hold_bars: x[3] as u32, ..profile };
-            let parts = r.replay(p);
-            let (ok, n) = r.score(&parts, 10.0, 3.0);
-            println!("try: {:.0}%", 100.0 * ok as f64 / n.max(1) as f64);
-            for (i, w) in parts.windows(2).enumerate() {
-                if w[0] != w[1] {
-                    let f = &r.frames[i + 1];
-                    println!("  {:6.1}s {:9} -> {:9} (you: {})", f.t, w[0].name(), w[1].name(), lumen_core::recording::section_for_mark(f.mark).map_or("-", |s| s.name()));
+            let p = lumen_core::GenreProfile { drop_sub: x[0], drop_high: x[1], hold_bars: x[2] as u32, ..profile };
+            show("try", p);
+            if std::env::var("KICKLINE_LIST").is_ok() {
+                let r = &sets[0];
+                let parts = r.replay(p);
+                for (i, w) in parts.windows(2).enumerate() {
+                    if w[0] != w[1] {
+                        let f = &r.frames[i + 1];
+                        println!("  {:6.1}s {:9} -> {:9} (you: {})", f.t, w[0].name(), w[1].name(), lumen_core::recording::section_for_mark(f.mark).map_or("-", |s| s.name()));
+                    }
                 }
             }
-        }
-        // KICKLINE_DUMP=path: write t, mark, the old detector's part and the new one's, per frame.
-        if let Ok(out) = std::env::var("KICKLINE_DUMP") {
-            let old = lumen_core::GenreProfile { drop_high: 0.0, melodic_bass: 0.0, hold_bars: 8, ..profile };
-            let (a, b) = (r.replay(old), r.replay(profile));
-            let mut csv = String::from("t,mark,old,new\n");
-            for ((f, x), y) in r.frames.iter().zip(&a).zip(&b) {
-                csv += &format!("{:.3},{},{},{}\n", f.t, lumen_core::recording::section_for_mark(f.mark).map_or("", |s| s.name()), x.name(), y.name());
-            }
-            std::fs::write(out, csv).unwrap();
-        }
-        let parts = r.replay(profile);
-        let (ok, n) = r.score(&parts, 10.0, 3.0);
-        println!("agrees with the marks {:.0}% ({ok} of {n} frames)", 100.0 * ok as f64 / n.max(1) as f64);
-        let mut confusion = std::collections::BTreeMap::new();
-        for (f, p) in r.frames.iter().zip(&parts) {
-            if let Some(want) = lumen_core::recording::section_for_mark(f.mark) {
-                *confusion.entry((want.name(), p.name())).or_insert(0usize) += 1;
-            }
-        }
-        for ((want, got), n) in confusion {
-            println!("  marked {want:9} lit as {got:9} {:.0} s", n as f64 / 44.0);
         }
     }
 

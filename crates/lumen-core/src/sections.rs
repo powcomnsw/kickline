@@ -91,6 +91,7 @@ struct BeatSample {
     /// The analyser's own levelled bass (sub + bass) and highs, 0..1.
     vlow: f32,
     vhigh: f32,
+    vsub: f32,
 }
 
 /// The numbers behind the decision, for the UI.
@@ -147,6 +148,12 @@ pub struct GenreProfile {
     /// With fullness: bass below this (against the loudest recent) is a breakdown.
     #[serde(default)]
     pub melodic_bass: f32,
+    /// With fullness: the sub (the very lowest bass, levelled) a drop needs.
+    /// From three recorded sets the DJ marked: hardstyle builds filter the
+    /// sub out while the highs stay full, so the sub, not bass-and-highs,
+    /// tells a build from a drop. 0: judge on bass and highs instead.
+    #[serde(default)]
+    pub drop_sub: f32,
     /// Bars an ordinary part plays before it can change.
     #[serde(default = "eight")]
     pub hold_bars: u32,
@@ -174,6 +181,7 @@ impl Default for GenreProfile {
             build_rise: 1.2,
             drop_high: 0.0,
             melodic_bass: 0.0,
+            drop_sub: 0.0,
             hold_bars: 8,
         }
     }
@@ -322,6 +330,7 @@ impl SectionDetector {
         let v = |b: AudioBand| a.values.get(b.index()).copied().unwrap_or(0.0);
         self.acc.vlow += (v(AudioBand::Sub) + v(AudioBand::Bass)) / 2.0;
         self.acc.vhigh += v(AudioBand::High);
+        self.acc.vsub += v(AudioBand::Sub);
         self.acc_n += 1;
 
         let vlow_now = (v(AudioBand::Sub) + v(AudioBand::Bass)) / 2.0;
@@ -351,7 +360,7 @@ impl SectionDetector {
             }
         }
         let n = self.acc_n.max(1) as f32;
-        let sample = BeatSample { kicks: self.acc.kicks, snares: self.acc.snares, low: self.acc.low / n, high: self.acc.high / n, level: self.acc.level / n, vlow: self.acc.vlow / n, vhigh: self.acc.vhigh / n };
+        let sample = BeatSample { kicks: self.acc.kicks, snares: self.acc.snares, low: self.acc.low / n, high: self.acc.high / n, level: self.acc.level / n, vlow: self.acc.vlow / n, vhigh: self.acc.vhigh / n, vsub: self.acc.vsub / n };
         self.acc = BeatSample::default();
         self.acc_n = 0;
         self.history.push_back(sample);
@@ -477,6 +486,9 @@ impl SectionDetector {
         if p.drop_high > 0.0 {
             let vbass = avg(|b| b.vlow, n.saturating_sub(w), n);
             let vhigh = avg(|b| b.vhigh, n.saturating_sub(w), n);
+            if p.drop_sub > 0.0 {
+                return self.by_sub(&p, avg(|b| b.vsub, n.saturating_sub(w), n), vhigh);
+            }
             return self.by_fullness(&p, vbass, vhigh, kicks, snares, w);
         }
         let kick_last = last.kicks > 0;
@@ -526,6 +538,19 @@ impl SectionDetector {
             return Section::Melodic;
         }
         Section::Groove
+    }
+
+    /// The part from the sub: a drop has it; without it, full highs are a
+    /// build (a riser, a filtered kick roll) and the rest a breakdown.
+    fn by_sub(&self, p: &GenreProfile, sub: f32, highs: f32) -> Section {
+        let slack = if self.current == Section::Drop { 0.85 } else { 1.0 };
+        if sub >= p.drop_sub * slack {
+            Section::Drop
+        } else if highs >= p.drop_high {
+            Section::BuildUp
+        } else {
+            Section::Melodic
+        }
     }
 
     fn decide(&mut self, guess: Section, on_the_one: bool) -> Option<Section> {
@@ -703,11 +728,10 @@ mod tests {
         assert_eq!(d.current(), Section::Melodic, "{ch:?}");
     }
 
-    /// From a recorded set a DJ marked: in loud hard dance the kicks run at
-    /// the same rate through breakdowns, builds and drops (and many go
-    /// unheard). A drop is the bass and highs both full; a breakdown is the
-    /// bass gone; a build is highs and a snare roll over held-back bass. And
-    /// no part flickers in and out within a bar.
+    /// From three recorded sets a DJ marked: in loud hard dance the kicks run
+    /// at the same rate through breakdowns, builds and drops (and many go
+    /// unheard). A drop has the sub; a build filters the sub out with the
+    /// highs full; a breakdown has neither. And no part flickers within a bar.
     #[test]
     fn hard_dance_parts_come_from_how_full_the_sound_is() {
         let mut d = SectionDetector::default();
@@ -715,25 +739,25 @@ mod tests {
         let mut a = AudioBands::default();
         let mut beat = 0.0;
         // Kicks on half the beats throughout (as heard on a loud master).
-        let part = |bass: f32, high: f32, snares: u32| {
+        let part = |sub: f32, high: f32, snares: u32| {
             move |a: &mut AudioBands, b: u32| {
                 beat_bands((b % 2 == 0) as u32, snares, 0.8, 0.5, 0.9)(a);
-                a.values[AudioBand::Sub.index()] = bass;
-                a.values[AudioBand::Bass.index()] = bass;
+                a.values[AudioBand::Sub.index()] = sub;
+                a.values[AudioBand::Bass.index()] = 0.65;
                 a.values[AudioBand::High.index()] = high;
             }
         };
         let mut changes = Vec::new();
-        changes.extend(play(&mut d, &mut a, &mut beat, 32, part(0.85, 0.65, 0)));
-        assert_eq!(d.current(), Section::Drop, "bass and highs full: {changes:?}");
-        changes.extend(play(&mut d, &mut a, &mut beat, 32, part(0.45, 0.3, 0)));
-        assert_eq!(d.current(), Section::Melodic, "the bass gone, kicks still going: {changes:?}");
-        changes.extend(play(&mut d, &mut a, &mut beat, 16, part(0.6, 0.45, 1)));
-        assert_eq!(d.current(), Section::BuildUp, "highs and a roll over held-back bass: {changes:?}");
-        changes.extend(play(&mut d, &mut a, &mut beat, 32, part(0.85, 0.65, 0)));
+        changes.extend(play(&mut d, &mut a, &mut beat, 32, part(0.75, 0.6, 0)));
+        assert_eq!(d.current(), Section::Drop, "the sub in: {changes:?}");
+        changes.extend(play(&mut d, &mut a, &mut beat, 32, part(0.25, 0.35, 0)));
+        assert_eq!(d.current(), Section::Melodic, "the sub and highs gone, kicks still going: {changes:?}");
+        changes.extend(play(&mut d, &mut a, &mut beat, 16, part(0.3, 0.75, 1)));
+        assert_eq!(d.current(), Section::BuildUp, "highs full, the sub filtered out: {changes:?}");
+        changes.extend(play(&mut d, &mut a, &mut beat, 32, part(0.75, 0.6, 0)));
         assert_eq!(d.current(), Section::Drop, "{changes:?}");
-        // A bar where the drop's bass sags a little is still the drop.
-        let ch = play(&mut d, &mut a, &mut beat, 4, part(0.68, 0.6, 0));
+        // A bar where the drop's sub sags a little is still the drop.
+        let ch = play(&mut d, &mut a, &mut beat, 4, part(0.42, 0.6, 0));
         assert!(ch.is_empty(), "{ch:?}");
         // Nothing shown for less than a bar.
         let mut all = changes.clone();
@@ -764,7 +788,7 @@ mod tests {
         play(&mut d, &mut a, &mut beat, 48, part(0.85, 0.65, 0, 0.9));
         assert_eq!(d.current(), Section::Drop);
         // A fill of a bar and a half (as heard): bass held back, highs and a roll.
-        let ch = play(&mut d, &mut a, &mut beat, 6, part(0.6, 0.45, 1, 0.9));
+        let ch = play(&mut d, &mut a, &mut beat, 6, part(0.3, 0.75, 1, 0.9));
         let back = play(&mut d, &mut a, &mut beat, 16, part(0.85, 0.65, 0, 0.9));
         assert!(ch.is_empty() && back.is_empty(), "a fill showed: {ch:?} {back:?}");
         // One beat where the bass dips hard, with a snare on every beat (from
@@ -784,7 +808,7 @@ mod tests {
         let back = play(&mut d, &mut a, &mut beat, 16, part(0.85, 0.65, 0, 0.9));
         assert!(!ch.iter().chain(&back).any(|c| c.1 == Section::Pause), "a one-beat gap flashed a pause: {ch:?} {back:?}");
         // A real build of four bars still shows.
-        let ch = play(&mut d, &mut a, &mut beat, 16, part(0.6, 0.45, 1, 0.9));
+        let ch = play(&mut d, &mut a, &mut beat, 16, part(0.3, 0.75, 1, 0.9));
         assert!(ch.iter().any(|c| c.1 == Section::BuildUp), "{ch:?}");
         // And a real pause (two beats and more of silence) still shows.
         play(&mut d, &mut a, &mut beat, 16, part(0.85, 0.65, 0, 0.9));

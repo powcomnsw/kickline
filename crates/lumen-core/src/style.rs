@@ -95,7 +95,9 @@ pub fn guess(e: &Evidence) -> Option<(Genre, String)> {
     let steady = k >= 0.7 || on_the_beat;
     // Drum & bass needs clear proof, since fast hard techno loses kicks too:
     // kicks plainly between the beats, or very few kicks at all.
-    let drum_and_bass_shown = off_share >= 0.3 || (off_share.is_nan() && k < 0.45) || k < 0.3;
+    // (Few kicks alone isn't proof: at 180 BPM a hard dance track was heard
+    // at 0.2 kicks a beat.)
+    let drum_and_bass_shown = off_share >= 0.3 || (off_share.is_nan() && k < 0.45 && t < 170.0);
     let why = if on_the_beat && k < 0.7 {
         format!("{t:.0} BPM, kicks on the beat ({k:.1} heard a beat)")
     } else {
@@ -144,10 +146,12 @@ mod tests {
     fn tempo_and_kicks_decide_otherwise() {
         // The user's sets: hardstyle and rave played at 150 to 160, a kick on every beat.
         assert_eq!(guess(&heard(156.6, 0.95)).unwrap().0, Genre::HardDance);
-        // Sparse kicks at 174 are drum & bass; 0.5-0.6 heard a beat is also what
-        // loud hard techno measures at that speed (live reports), so not proof.
-        assert_eq!(guess(&heard(174.0, 0.4)).unwrap().0, Genre::DrumAndBass);
+        // At 170 and up, few kicks heard isn't proof of drum & bass: loud hard
+        // dance measured 0.2-0.6 a beat there in the recorded sets. Kicks
+        // between the beats are (see the test below).
+        assert_eq!(guess(&heard(174.0, 0.4)).unwrap().0, Genre::HardDance);
         assert_eq!(guess(&heard(174.0, 0.55)).unwrap().0, Genre::HardDance);
+        assert_eq!(guess(&heard(165.0, 0.4)).unwrap().0, Genre::DrumAndBass, "sparse kicks below 170 still count");
         // Fast but four to the floor is hard dance, not drum & bass.
         assert_eq!(guess(&heard(170.0, 0.9)).unwrap().0, Genre::HardDance);
         assert_eq!(guess(&heard(138.0, 0.9)).unwrap().0, Genre::Trance);
@@ -177,7 +181,9 @@ mod tests {
         assert_eq!(guess(&e(0.6, 30.0, 8.0)).unwrap().0, Genre::HardDance, "a few kicks timed late");
         assert_eq!(guess(&e(0.6, 0.0, 0.0)).unwrap().0, Genre::HardDance, "placement unknown");
         assert_eq!(guess(&e(0.5, 24.0, 16.0)).unwrap().0, Genre::DrumAndBass, "plainly between the beats");
-        assert_eq!(guess(&e(0.35, 0.0, 0.0)).unwrap().0, Genre::DrumAndBass, "very few kicks");
+        // From a third recording: at 180 BPM only 0.2 kicks a beat were heard
+        // in a hard dance track. Few kicks alone isn't proof any more.
+        assert_eq!(guess(&e(0.2, 0.0, 0.0)).unwrap().0, Genre::HardDance, "very few kicks heard");
         let title = Evidence { title: Some("this_is_the_life_(Hypertechno)_320k".into()), ..Default::default() };
         assert_eq!(guess(&title).unwrap().0, Genre::HardDance);
         assert_eq!(from_title("Hyper Techno Anthem"), Some(Genre::HardDance));
