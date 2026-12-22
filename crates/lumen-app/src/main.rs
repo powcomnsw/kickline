@@ -776,7 +776,8 @@ impl eframe::App for LumenApp {
             if v.e.recorder.is_some() || v.e.set_rec.is_some() {
                 use egui::Key::*;
                 for (i, k) in [Num0, Num1, Num2, Num3, Num4, Num5].into_iter().enumerate() {
-                    if ctx.input(|inp| inp.key_pressed(k)) {
+                    // (A fresh press only: a held key repeating must not fight another key.)
+                    if ctx.input(|inp| fresh_press(&inp.events, k)) {
                         v.e.mark_section(i as u8);
                     }
                 }
@@ -1076,4 +1077,29 @@ fn watch_page(v: &mut View, ui: &mut egui::Ui) {
             ui.label(egui::RichText::new("W or Esc to go back").color(t.weak).size(t.text_size - 2.0));
         });
     });
+}
+
+/// Whether `key` was put down just now (not the keyboard repeating a held key).
+fn fresh_press(events: &[egui::Event], key: egui::Key) -> bool {
+    events.iter().any(|e| matches!(e, egui::Event::Key { key: k, pressed: true, repeat: false, .. } if *k == key))
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::fresh_press;
+    use super::egui::{Event, Key, Modifiers};
+
+    fn key(key: Key, pressed: bool, repeat: bool) -> Event {
+        Event::Key { key, physical_key: None, pressed, repeat, modifiers: Modifiers::NONE }
+    }
+
+    /// From a recorded set: with two marking keys down the mark flipped ten
+    /// times a second. Only putting a key down marks; holding it doesn't.
+    #[test]
+    fn a_held_key_repeating_is_not_a_fresh_press() {
+        assert!(fresh_press(&[key(Key::Num3, true, false)], Key::Num3));
+        assert!(!fresh_press(&[key(Key::Num3, true, true)], Key::Num3), "the keyboard repeating a held key");
+        assert!(!fresh_press(&[key(Key::Num3, false, false)], Key::Num3), "letting go");
+        assert!(!fresh_press(&[key(Key::Num2, true, false)], Key::Num3), "another key");
+    }
 }

@@ -570,8 +570,9 @@ impl Engine {
         // Always handed over: Link still comes first, but the matched track's tempo
         // is how the clock tells an old Link tempo from a live one.
         let place = self.track_place(now);
-        self.clock.set_track(place.map(|(t, _)| t));
-        self.comp.sections.follow_phrase(place.and_then(|(_, phrase)| phrase));
+        self.clock.set_track(place.map(|(t, _, _)| t));
+        self.comp.sections.follow_phrase(place.and_then(|(_, phrase, _)| phrase));
+        self.comp.sections.follow_track(place.and_then(|(_, _, bar)| bar));
         let lookahead = (self.sync.lookahead_ms / 1000.0) as f64;
         let out = self.clock.step(dt, audio_clock.as_ref(), link_clock.as_ref(), self.manual_bpm, lookahead);
         self.comp.set_clock_out(&out);
@@ -841,7 +842,7 @@ impl Engine {
     }
 
     /// The beat (and bar, and phrase, as far as they're known) at the matched place in the track.
-    fn track_place(&self, now: Instant) -> Option<(lumen_core::TrackClock, Option<lumen_core::Section>)> {
+    fn track_place(&self, now: Instant) -> Option<(lumen_core::TrackClock, Option<lumen_core::Section>, Option<lumen_core::TrackBar>)> {
         let l = self.track_lock.as_ref()?;
         if now.saturating_duration_since(l.confirmed).as_secs_f32() > crate::rekordbox::LOCK_CARRY_S {
             return None;
@@ -854,7 +855,9 @@ impl Engine {
         } else {
             None
         };
-        Some((clock, phrase))
+        // The bar of the track and what its waveform shows there (only with the very place known).
+        let bar = if l.place_known { l.track.bars.as_ref().and_then(|b| b.at(pos_ms)) } else { None };
+        Some((clock, phrase, bar))
     }
 
     /// One second of the record kept for the diagnostics report.
@@ -1050,6 +1053,7 @@ impl Engine {
                 peers: self.link_status.as_ref().map_or(0, |l| l.peers as u32),
                 bands: self.comp.audio,
                 mark: r.mark,
+                track: None,
             });
         }
     }

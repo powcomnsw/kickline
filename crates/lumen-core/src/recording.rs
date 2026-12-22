@@ -26,6 +26,9 @@ pub struct Frame {
     pub bands: AudioBands,
     /// The section the DJ marked as playing: 0 none, 1 to 5 as `Section::ALL`.
     pub mark: u8,
+    /// The bar of the track that was playing, while the place in it was known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<crate::sections::TrackBar>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -91,6 +94,7 @@ impl Recording {
         d.set_profile(profile);
         let mut out = Vec::with_capacity(self.frames.len());
         for f in &self.frames {
+            d.follow_track(f.track);
             d.update(&f.bands, clock(f));
             out.push(d.current());
         }
@@ -155,7 +159,7 @@ mod tests {
                     bands.raw[AudioBand::Bass.index()] = low * 0.6;
                     bands.raw[AudioBand::High.index()] = high;
                     bands.raw[AudioBand::Level.index()] = level;
-                    r.push(Frame { t, beat, tempo: 120.0, peers: 1, bands, mark });
+                    r.push(Frame { t, beat, tempo: 120.0, peers: 1, bands, mark, track: None });
                     t += 1.0 / 44.0;
                     beat += 0.5 / 22.0;
                 }

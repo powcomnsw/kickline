@@ -207,6 +207,9 @@ fn round(v: f64) -> serde_json::Value {
 
 /// A recorded set read back (by the tests here, and when tuning from a set).
 #[allow(dead_code)]
+/// The shortest mark that counts as the DJ naming a part.
+const MIN_MARK_S: f64 = 1.5;
+
 #[derive(Debug, Default)]
 pub struct SetFile {
     pub header: serde_json::Value,
@@ -235,10 +238,11 @@ impl SetFile {
                 out.header = v;
             } else if let Some(f) = v.get("f").and_then(|f| f.as_array()) {
                 out.frames.push(f.iter().map(|x| x.as_f64().unwrap_or(-1.0)).collect());
+            } else if v.get("e").is_some() {
+                // (Before tracks: a lock event names its track under "track" too.)
+                out.events.push(v);
             } else if let Some(t) = v.get("track") {
                 out.tracks.push(t.clone());
-            } else if v.get("e").is_some() {
-                out.events.push(v);
             }
         }
         Ok(out)
@@ -263,7 +267,30 @@ impl SetFile {
         let (Some(t), Some(beat), Some(tempo), Some(mark), Some(v0), Some(r0), Some(h0)) = (col("t"), col("beat"), col("tempo"), col("mark"), col("v_level"), col("raw_level"), col("hits_kick")) else {
             return r;
         };
+        // Each track's bars, and which track was locked when, to give the
+        // replay the track's bar as the engine had it live.
+        let nums = |v: &serde_json::Value| -> Vec<u8> { v.as_array().map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0) as u8).collect()).unwrap_or_default() };
+        let bars: Vec<(String, lumen_core::tracklock::BarLevels)> = self
+            .tracks
+            .iter()
+            .filter_map(|t| {
+                let grid: Vec<lumen_core::anlz::GridBeat> = t["grid"].as_array()?.iter().filter_map(|b| Some(lumen_core::anlz::GridBeat { ms: b[0].as_u64()? as u32, in_bar: b[1].as_u64()? as u16, bpm: b[2].as_f64()? as f32 })).collect();
+                let id = t["content_id"].as_str().map(str::to_string).or_else(|| t["content_id"].as_u64().map(|n| n.to_string()))?;
+                Some((id, lumen_core::tracklock::BarLevels::new(&grid, &nums(&t["wave"]), &nums(&t["low"]))?))
+            })
+            .collect();
+        let mut locks: Vec<(f64, String)> = self.events.iter().filter(|e| e["e"] == "lock").filter_map(|e| Some((e["t"].as_f64()?, e["content_id"].as_str()?.to_string()))).collect();
+        locks.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (lock_pos, lock_level) = (col("lock_pos_s"), col("lock_level"));
         for f in &self.frames {
+            let track = match (lock_pos, lock_level) {
+                (Some(p), Some(l)) if f[l] >= 3.0 => {
+                    // (An event is stamped a moment after the frame of its own tick.)
+                    let i = locks.partition_point(|(lt, _)| *lt <= f[t] + 0.05);
+                    i.checked_sub(1).and_then(|i| bars.iter().find(|(id, _)| *id == locks[i].1)).and_then(|(_, b)| b.at(f[p] * 1000.0))
+                }
+                _ => None,
+            };
             let mut bands = lumen_core::AudioBands::default();
             for k in 0..11 {
                 bands.values[k] = f[v0 + k] as f32;
@@ -274,7 +301,17 @@ impl SetFile {
             for k in 0..5 {
                 bands.hits[k] = f[h0 + k].max(0.0) as u64;
             }
-            r.frames.push(lumen_core::recording::Frame { t: f[t], beat: f[beat], tempo: f[tempo], peers: 0, bands, mark: f[mark] as u8 });
+            r.frames.push(lumen_core::recording::Frame { t: f[t], beat: f[beat], tempo: f[tempo], peers: 0, bands, mark: f[mark] as u8, track });
+        }
+        // A mark that stood for under a second and a half is a slip or two
+        // keys at once, not a part of the song: not judged.
+        let mut i = 0;
+        while i < r.frames.len() {
+            let j = (i..r.frames.len()).find(|&j| r.frames[j].mark != r.frames[i].mark).unwrap_or(r.frames.len());
+            if r.frames[i].mark != 0 && j < r.frames.len() && r.frames[j].t - r.frames[i].t < MIN_MARK_S {
+                r.frames[i..j].iter_mut().for_each(|f| f.mark = 0);
+            }
+            i = j;
         }
         r
     }
@@ -284,6 +321,7 @@ impl SetFile {
 mod tests {
     use super::*;
     use crate::engine::Engine;
+
 
     fn temp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("kickline-set-{}-{name}", std::process::id()));
@@ -348,6 +386,85 @@ mod tests {
         assert_eq!(r.frames.len(), s.frames.len());
         let parts = r.replay(lumen_core::Genre::HardDance.profile());
         assert_eq!(parts.len(), r.frames.len());
+    }
+
+    /// With the place in a track known, the engine tells the song-part
+    /// detector which bar of the track is playing and what its waveform shows
+    /// there, and a recording replays with the same.
+    #[test]
+    fn the_tracks_bar_reaches_the_detector_live_and_on_replay() {
+        use lumen_core::anlz::{Analysis, GridBeat};
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        let beat_ms = 60_000.0 / 165.0;
+        let grid: Vec<GridBeat> = (0..800).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 165.0, ms: (b as f64 * beat_ms) as u32 }).collect();
+        // Quiet low band up to bar 16, full from there.
+        let full_from = (16.0 * 4.0 * beat_ms / 1000.0 * 150.0) as usize;
+        let low: Vec<u8> = (0..150 * 280).map(|c| if c >= full_from { 20 } else { 4 }).collect();
+        let a = Analysis { grid, phrases: None, wave: vec![12; 150 * 280], low };
+        let track = crate::rekordbox::Loaded::new("77".into(), "Atlantis_320k".into(), a);
+        let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
+        rb.lock().unwrap().loaded.push(track.clone());
+        e.rekordbox = Some(rb.clone());
+        // (The engine takes the lock from rekordbox's status every quarter second; set both.)
+        let set_place = |e: &mut Engine, known: bool| {
+            if let Some(l) = &mut rb.lock().unwrap().lock {
+                l.place_known = known;
+            }
+            e.track_lock.as_mut().unwrap().place_known = known;
+        };
+        let path = temp("bars");
+        e.start_set_recording(path.clone()).unwrap();
+        let t0 = Instant::now();
+        // The DJ is found a little into bar 16 (each bar is 1.4545 s).
+        let end_s = (16.0 * 4.0 * beat_ms / 1000.0) as f32 + 0.2;
+        let fit = lumen_core::tracklock::Fit { end_s, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
+        let lock = crate::rekordbox::Lock { track, end_s, at: t0, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: t0 };
+        rb.lock().unwrap().lock = Some(lock.clone());
+        e.track_lock = Some(lock);
+        e.step(1.0 / 44.0, false, t0);
+        let bar = e.comp.sections.track().expect("the detector knows the bar");
+        assert_eq!(bar.bar, 16);
+        let ahead = bar.ahead.expect("two bars each side");
+        assert!(ahead.before < 0.3 && ahead.after > 0.9, "the bass comes in at this bar: {ahead:?}");
+        // Without the very place (only the beat or the bar), no bar is handed over.
+        set_place(&mut e, false);
+        e.step(1.0 / 44.0, false, t0);
+        assert_eq!(e.comp.sections.track(), None);
+        set_place(&mut e, true);
+        e.step(1.0 / 44.0, false, t0);
+        e.stop_set_recording().unwrap().unwrap();
+        let r = SetFile::read(&path).unwrap().to_recording();
+        assert_eq!(r.frames.len(), 3);
+        assert_eq!(r.frames[0].track.map(|t| t.bar), Some(16), "the replay sees the same bar");
+        assert_eq!(r.frames[0].track.and_then(|t| t.ahead), Some(ahead));
+        assert_eq!(r.frames[1].track, None);
+        assert_eq!(r.frames[2].track.map(|t| t.bar), Some(16));
+    }
+
+    /// From a recorded set: for four seconds the mark flipped between two
+    /// parts ten times a second (two keys at once). Marks that brief say
+    /// nothing about the music, so they aren't judged.
+    #[test]
+    fn marks_that_flicker_are_not_judged() {
+        let mut s = SetFile { fields: FIELDS.iter().map(|f| f.to_string()).collect(), ..Default::default() };
+        let mark_col = FIELDS.iter().position(|f| *f == "mark").unwrap();
+        let push = |s: &mut SetFile, t: f64, mark: u8| {
+            let mut f = vec![0.0; FIELDS.len()];
+            f[0] = t;
+            f[mark_col] = mark as f64;
+            s.frames.push(f);
+        };
+        // 4 s of drop, 2 s flipping between build-up and melodic every 0.1 s, 4 s of build-up.
+        for k in 0..440 {
+            let t = k as f64 / 44.0;
+            let mark = if t < 4.0 { 5 } else if t < 6.0 { if ((t - 4.0) * 10.0) as u32 % 2 == 0 { 3 } else { 2 } } else { 3 };
+            push(&mut s, t, mark);
+        }
+        let r = s.to_recording();
+        let at = |t: f64| r.frames[(t * 44.0) as usize].mark;
+        assert_eq!((at(2.0), at(8.0)), (5, 3), "marks that were held stay");
+        assert!((41..=58).all(|k| at(k as f64 / 10.0) == 0), "the flicker isn't a mark");
     }
 
     /// A crash mid-set still leaves what was written up to the last flush.

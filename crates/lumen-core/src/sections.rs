@@ -207,6 +207,33 @@ impl GenreProfile {
     }
 }
 
+/// What the playing track's own waveform shows around the start of a bar:
+/// its low band over the two bars before and the two bars from it, and its
+/// overall height over the two bars from it, each against the track's fullest bars.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ahead {
+    pub before: f32,
+    pub after: f32,
+    pub wave_after: f32,
+}
+
+/// The bar of the track that is playing, counted from its first downbeat,
+/// while the place in the track is known.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TrackBar {
+    pub bar: i64,
+    pub ahead: Option<Ahead>,
+}
+
+/// The track's phrases run in 4-bar lines.
+const LINE_BARS: i64 = 4;
+/// How far the track's low band has to move across a line to call the change before it is heard.
+const AHEAD_STEP: f32 = 0.35;
+/// The low band from which the track is in a drop.
+const AHEAD_FULL: f32 = 0.6;
+/// The overall height from which a part without bass is a build-up.
+const AHEAD_BUILD: f32 = 0.5;
+
 #[derive(Clone, Debug)]
 pub struct SectionDetector {
     current: Section,
@@ -234,6 +261,14 @@ pub struct SectionDetector {
     phrase: Option<Section>,
     /// The beat at which the music went near-silent, while it stays that way.
     quiet_from: Option<f64>,
+    /// The bar of the track that is playing, while the place is known.
+    track: Option<TrackBar>,
+    /// The track's bar last acted on.
+    track_bar_seen: Option<i64>,
+    /// The beat at which the track last crossed a 4-bar line.
+    line_beat: Option<f64>,
+    /// Beats for which a change the waveform announced still stands unchallenged.
+    ahead_left: u32,
 }
 
 impl Default for SectionDetector {
@@ -257,6 +292,10 @@ impl Default for SectionDetector {
             forced: None,
             phrase: None,
             quiet_from: None,
+            track: None,
+            track_bar_seen: None,
+            line_beat: None,
+            ahead_left: 0,
         }
     }
 }
@@ -295,6 +334,16 @@ impl SectionDetector {
     }
 
     /// Following rekordbox's phrases now.
+    /// The bar of the track that is playing (None when the place isn't known).
+    pub fn follow_track(&mut self, bar: Option<TrackBar>) {
+        self.track = bar;
+    }
+
+    /// The bar of the track being followed, if any.
+    pub fn track(&self) -> Option<TrackBar> {
+        self.track
+    }
+
     pub fn following_phrase(&self) -> bool {
         self.phrase_rules().is_some()
     }
@@ -333,6 +382,9 @@ impl SectionDetector {
         self.acc.vsub += v(AudioBand::Sub);
         self.acc_n += 1;
 
+        if let Some(s) = self.track_line(beat) {
+            return Some(s);
+        }
         let vlow_now = (v(AudioBand::Sub) + v(AudioBand::Bass)) / 2.0;
         if let Some(s) = self.fast_change(new_kick, low_now, vlow_now, level_now, beat) {
             return Some(s);
@@ -375,8 +427,19 @@ impl SectionDetector {
         self.ref_high = (self.ref_high * 0.996).max(sample.high);
         self.ref_level = (self.ref_level * 0.996).max(sample.level);
         let guess = self.classify();
-        let on_the_one = idx.rem_euclid(self.profile.beats_per_bar.clamp(2, 12) as i64) == 0;
-        let changed = if self.phrase_rules().is_some() { None } else { self.decide(guess, on_the_one) };
+        // With the place in the track known, "the one" is the track's 4-bar line.
+        let on_the_one = if self.lined() { self.line_beat.is_some_and(|b| (beat - b).abs() < 1.0) } else { idx.rem_euclid(self.profile.beats_per_bar.clamp(2, 12) as i64) == 0 };
+        let announced = self.ahead_left > 0;
+        self.ahead_left = self.ahead_left.saturating_sub(1);
+        let changed = if self.phrase_rules().is_some() {
+            None
+        } else if announced {
+            // The waveform called this part; the sound heard gets two bars to catch up.
+            self.candidate = None;
+            None
+        } else {
+            self.decide(guess, on_the_one)
+        };
         let pending = if self.candidate.is_some() { 0.6 } else { 1.0 };
         let settled = (self.beats_in as f32 / self.profile.settle_beats.max(1) as f32).clamp(0.0, 1.0);
         self.reading.confidence = ((0.25 + 0.75 * settled) * pending).clamp(0.0, 1.0);
@@ -386,6 +449,52 @@ impl SectionDetector {
     /// The drop (the first kick with full bass after a build or a pause) and
     /// the pause (the music cut to near-silence) between beat ends. Waiting for
     /// the beat to end put both a whole beat behind the music.
+    /// Whether changes follow the playing track's 4-bar lines (styles judged
+    /// on the sub, while the place in the track is known).
+    fn lined(&self) -> bool {
+        self.profile.drop_sub > 0.0 && self.track.is_some()
+    }
+
+    /// The track crossing a 4-bar line: remembered for changes that wait for
+    /// it, and when the track's waveform shows the bass coming in or going out
+    /// right there, the change is made on the line, before it is heard.
+    fn track_line(&mut self, beat: f64) -> Option<Section> {
+        let t = match self.track {
+            Some(t) if self.profile.drop_sub > 0.0 => t,
+            _ => {
+                self.track_bar_seen = None;
+                self.line_beat = None;
+                return None;
+            }
+        };
+        let before = self.track_bar_seen.replace(t.bar);
+        if before.is_none() || before == Some(t.bar) || t.bar.rem_euclid(LINE_BARS) != 0 {
+            return None;
+        }
+        self.line_beat = Some(beat);
+        if !self.listening() {
+            return None;
+        }
+        let a = t.ahead?;
+        let to = if a.after - a.before >= AHEAD_STEP && a.after >= AHEAD_FULL {
+            Section::Drop
+        } else if a.before - a.after >= AHEAD_STEP && a.after < AHEAD_FULL {
+            if a.wave_after >= AHEAD_BUILD {
+                Section::BuildUp
+            } else {
+                Section::Melodic
+            }
+        } else {
+            return None;
+        };
+        if to == self.current {
+            return None;
+        }
+        self.switch_to(to);
+        self.ahead_left = 2 * self.profile.bar_beats();
+        Some(to)
+    }
+
     fn switch_to(&mut self, to: Section) {
         self.past.push_back((self.current, self.beats_in));
         while self.past.len() > 24 {
@@ -417,7 +526,7 @@ impl SectionDetector {
         // (Styles judged on fullness: only after a build that lasted a bar, or a
         // blip of build-up flips straight back to the drop it came from.)
         let built = self.profile.drop_high <= 0.0 || self.shown_beats >= self.profile.bar_beats();
-        let drop = self.phrase_rules().is_none() && new_kick && (self.current == Section::BuildUp && built || self.pause_before_a_drop()) && if self.profile.drop_high > 0.0 { vlow_now >= self.profile.drop_bass } else { low_now / self.ref_low.max(1e-6) > FAST_DROP_BASS };
+        let drop = self.phrase_rules().is_none() && self.ahead_left == 0 && new_kick && (self.current == Section::BuildUp && built || self.pause_before_a_drop()) && if self.profile.drop_high > 0.0 { vlow_now >= self.profile.drop_bass } else { low_now / self.ref_low.max(1e-6) > FAST_DROP_BASS };
         // Two bars of the part before, so gaps in a roll can't bounce it in and out of pauses.
         let pause = matches!(self.current, Section::BuildUp | Section::Drop | Section::Groove)
             && self.beats_in >= 2 * self.profile.beats_per_bar.clamp(2, 12)
@@ -771,6 +880,86 @@ mod tests {
     /// showed as a build-up for a bar and flicked back, and a beat of near
     /// silence while mixing flashed a pause. Neither shows now; a real build
     /// (two bars or more) and a real pause (a beat or more) still do.
+    /// Hard dance audio for the track-line tests: kicks on half the beats, the
+    /// sub and highs as given.
+    fn hd_part(sub: f32, high: f32) -> impl Fn(&mut AudioBands, u32) {
+        move |a: &mut AudioBands, b: u32| {
+            beat_bands((b % 2 == 0) as u32, 0, 0.8, 0.5, 0.9)(a);
+            a.values[AudioBand::Sub.index()] = sub;
+            a.values[AudioBand::Bass.index()] = 0.65;
+            a.values[AudioBand::High.index()] = high;
+        }
+    }
+
+    /// Like `play`, with the place in the track known: the bar number counts
+    /// up from `*beat / 4`, and `ahead(bar)` is what the track's waveform
+    /// says around that bar's first beat.
+    fn play_in_track(d: &mut SectionDetector, a: &mut AudioBands, beat: &mut f64, beats: u32, part: impl Fn(&mut AudioBands, u32), ahead: impl Fn(i64) -> Option<Ahead>) -> Vec<(f64, Section)> {
+        let mut out = Vec::new();
+        for b in 0..beats {
+            for k in 0..20 {
+                if k == 0 {
+                    part(a, b);
+                }
+                let bar = ((*beat + 1e-6) / 4.0).floor() as i64;
+                d.follow_track(Some(TrackBar { bar, ahead: ahead(bar) }));
+                if let Some(s) = d.update(a, *beat) {
+                    out.push((*beat, s));
+                }
+                *beat += 0.05;
+            }
+        }
+        out
+    }
+
+    /// From three recorded sets: with the place in the track known, the
+    /// track's own waveform shows the bass coming in on a 4-bar line before it
+    /// is heard, so the drop lands on that line and not a bar or two late.
+    #[test]
+    fn hard_dance_sees_the_drop_coming_on_the_tracks_line() {
+        let mut d = SectionDetector::default();
+        d.set_profile(crate::director::Genre::HardDance.profile());
+        let (mut a, mut beat) = (AudioBands::default(), 0.0);
+        let flat = |_| Some(Ahead { before: 0.3, after: 0.3, wave_after: 0.7 });
+        play_in_track(&mut d, &mut a, &mut beat, 32, hd_part(0.3, 0.75), flat);
+        assert_eq!(d.current(), Section::BuildUp);
+        // Bar 8: the track's bass comes in. The sound heard is still the build
+        // (the analyser is a moment behind), and the lights are already on the drop.
+        let ch = play_in_track(&mut d, &mut a, &mut beat, 1, hd_part(0.3, 0.75), |bar| Some(if bar == 8 { Ahead { before: 0.3, after: 0.9, wave_after: 0.9 } } else { Ahead { before: 0.9, after: 0.9, wave_after: 0.9 } }));
+        assert!(matches!(ch[..], [(b, Section::Drop)] if (b - 32.0).abs() < 0.01), "the drop lands on the line: {ch:?}");
+        // And it stays while the heard sound catches up over the next bar.
+        let ch = play_in_track(&mut d, &mut a, &mut beat, 3, hd_part(0.3, 0.75), |_| Some(Ahead { before: 0.9, after: 0.9, wave_after: 0.9 }));
+        assert_eq!(ch, vec![], "no flipping back before the sound has caught up");
+        let ch = play_in_track(&mut d, &mut a, &mut beat, 28, hd_part(0.75, 0.6), |_| Some(Ahead { before: 0.9, after: 0.9, wave_after: 0.9 }));
+        assert_eq!(ch, vec![]);
+        // The bass going out on a line is seen the same way.
+        let ch = play_in_track(&mut d, &mut a, &mut beat, 1, hd_part(0.75, 0.6), |bar| Some(if bar == 16 { Ahead { before: 0.9, after: 0.2, wave_after: 0.3 } } else { Ahead { before: 0.2, after: 0.2, wave_after: 0.3 } }));
+        assert!(matches!(ch[..], [(b, Section::Melodic)] if (b - 64.0).abs() < 0.01), "{ch:?}");
+    }
+
+    /// With the place in the track known, a change the waveform didn't
+    /// announce waits for the track's next 4-bar line (it looked messy landing
+    /// on any bar); without the place it lands as before.
+    #[test]
+    fn hard_dance_changes_wait_for_the_tracks_four_bar_line() {
+        let run = |in_track: bool| {
+            let mut d = SectionDetector::default();
+            d.set_profile(crate::director::Genre::HardDance.profile());
+            let (mut a, mut beat) = (AudioBands::default(), 0.0);
+            let flat = |_| Some(Ahead { before: 0.8, after: 0.8, wave_after: 0.8 });
+            let mut ch = Vec::new();
+            // 3 bars of drop, then the sub goes out mid-phrase for good.
+            for (beats, sub, high) in [(12, 0.75, 0.6), (52, 0.25, 0.35)] {
+                ch.extend(if in_track { play_in_track(&mut d, &mut a, &mut beat, beats, hd_part(sub, high), flat) } else { play(&mut d, &mut a, &mut beat, beats, hd_part(sub, high)) });
+            }
+            ch.into_iter().find(|c| c.1 == Section::Melodic).map(|c| c.0)
+        };
+        let free = run(false).expect("changes without the track");
+        assert!(free < 32.0, "without the place it changes within a few bars: {free}");
+        let lined = run(true).expect("changes with the track");
+        assert!((32.0..33.01).contains(&lined), "with the place it lands at bar 8's line: {lined}");
+    }
+
     #[test]
     fn hard_dance_fills_and_one_beat_gaps_dont_flicker() {
         let mut d = SectionDetector::default();

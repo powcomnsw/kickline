@@ -33,7 +33,7 @@ pub use generator::Generator;
 pub use palette::{Paint, Palette, Palettes};
 pub use strip::{StripClip, StripEffect, StripPixel};
 pub use composition::{StripPass, StripStage};
-pub use sections::{GenreProfile, LayerLook, Looks, Section, SectionDetector, SectionTuning};
+pub use sections::{Ahead, GenreProfile, LayerLook, Looks, Section, SectionDetector, SectionTuning, TrackBar};
 pub use roles::{RoleGains, RoleMap, StageRole};
 pub use set::{Phrase, SetMemory};
 pub use clock::{AudioClock, Clock, ClockOut, ClockSource, LinkClock, TrackClock};

@@ -179,9 +179,89 @@ pub fn grid_at(grid: &[GridBeat], pos_ms: f64) -> Option<(f64, f64, f32)> {
     Some((i as f64 + frac, (a.in_bar.max(1) - 1) as f64 + frac, a.bpm))
 }
 
+/// Each bar of a track as rekordbox's waveform shows it: how full its low
+/// band and its overall height are against the track's fullest bars. With the
+/// place in the track known, this is how a drop is seen before it is heard.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BarLevels {
+    /// When each bar starts (its downbeat), from the track's first downbeat on.
+    starts_ms: Vec<f64>,
+    low: Vec<f32>,
+    wave: Vec<f32>,
+}
+
+impl BarLevels {
+    /// None without a grid or without the 3-band waveform's low band.
+    pub fn new(grid: &[GridBeat], wave: &[u8], low: &[u8]) -> Option<Self> {
+        if low.is_empty() || wave.is_empty() {
+            return None;
+        }
+        let starts_ms: Vec<f64> = grid.iter().filter(|b| b.in_bar == 1).map(|b| b.ms as f64).collect();
+        let mean = |v: &[u8], a: f64, b: f64| {
+            let (i, j) = ((a / 1000.0 * WAVE_RATE as f64) as usize, ((b / 1000.0 * WAVE_RATE as f64) as usize).min(v.len()));
+            (j > i).then(|| v[i..j].iter().map(|&x| x as f32).sum::<f32>() / (j - i) as f32)
+        };
+        let (mut lows, mut waves) = (Vec::new(), Vec::new());
+        for w in starts_ms.windows(2) {
+            let (Some(l), Some(h)) = (mean(low, w[0], w[1]), mean(wave, w[0], w[1])) else { break };
+            lows.push(l);
+            waves.push(h);
+        }
+        if lows.len() < 4 {
+            return None;
+        }
+        // Against the track's fullest bars (its 90th percentile, so one odd bar doesn't set the scale).
+        let scale = |v: &mut Vec<f32>| {
+            let mut sorted = v.clone();
+            sorted.sort_by(f32::total_cmp);
+            let top = sorted[(sorted.len() * 9 / 10).min(sorted.len() - 1)].max(1e-3);
+            v.iter_mut().for_each(|x| *x /= top);
+        };
+        scale(&mut lows);
+        scale(&mut waves);
+        Some(BarLevels { starts_ms, low: lows, wave: waves })
+    }
+
+    /// The bar playing at this place in the track, and what the waveform
+    /// shows around its first beat (when there are two bars each side of it).
+    pub fn at(&self, pos_ms: f64) -> Option<crate::sections::TrackBar> {
+        let b = self.starts_ms.partition_point(|&s| s <= pos_ms).checked_sub(1)?;
+        if b >= self.low.len() {
+            return None;
+        }
+        let two = |v: &[f32], i: usize| (v[i] + v[i + 1]) / 2.0;
+        let ahead = (b >= 2 && b + 2 <= self.low.len()).then(|| crate::sections::Ahead { before: two(&self.low, b - 2), after: two(&self.low, b), wave_after: two(&self.wave, b) });
+        Some(crate::sections::TrackBar { bar: b as i64, ahead })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A track's bars as its waveform shows them: 8 quiet bars, then 8 full
+    /// ones. At bar 8 the levels before and after the line are both known.
+    #[test]
+    fn bar_levels_show_what_comes_after_a_line() {
+        let beat_ms = 60_000.0 / 150.0;
+        // The first beat is the 4 of a bar; the first downbeat is the second beat.
+        let grid: Vec<GridBeat> = (0..66).map(|i| GridBeat { in_bar: ((i + 3) % 4) as u16 + 1, bpm: 150.0, ms: (100.0 + i as f64 * beat_ms) as u32 }).collect();
+        let first_one = 100.0 + beat_ms;
+        let cols = ((first_one + 16.0 * 4.0 * beat_ms) / 1000.0 * crate::anlz::WAVE_RATE as f64) as usize + 10;
+        let full_from = ((first_one + 8.0 * 4.0 * beat_ms) / 1000.0 * crate::anlz::WAVE_RATE as f64) as usize;
+        let low: Vec<u8> = (0..cols).map(|c| if c >= full_from { 20 } else { 4 }).collect();
+        let wave: Vec<u8> = (0..cols).map(|c| if c >= full_from { 30 } else { 15 }).collect();
+        let bars = BarLevels::new(&grid, &wave, &low).expect("a grid and a low band");
+        let at = |bar: f64| bars.at(first_one + bar * 4.0 * beat_ms + 5.0);
+        let b8 = at(8.0).expect("in the track");
+        assert_eq!(b8.bar, 8);
+        let a = b8.ahead.expect("two bars each side");
+        assert!((a.before - 0.2).abs() < 0.03 && (a.after - 1.0).abs() < 0.03 && (a.wave_after - 1.0).abs() < 0.03, "{a:?}");
+        assert_eq!(at(5.5).map(|b| b.bar), Some(5), "mid-bar is still that bar");
+        assert_eq!(at(1.0).map(|b| (b.bar, b.ahead)), Some((1, None)), "not two bars behind it yet");
+        assert_eq!(bars.at(50.0), None, "before the first downbeat");
+        assert!(BarLevels::new(&grid, &wave, &[]).is_none(), "no low band, nothing to see ahead with");
+    }
 
     const BPM: f32 = 145.0;
     fn bar_s() -> f32 {

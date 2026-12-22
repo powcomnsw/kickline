@@ -97,13 +97,16 @@ pub struct Loaded {
     pub curve: Arc<Vec<f32>>,
     /// The low band's onsets, when rekordbox made a 3-band waveform.
     pub bass: Option<Arc<Vec<f32>>>,
+    /// Each bar's fullness, when rekordbox made a 3-band waveform: how a drop is seen coming.
+    pub bars: Option<Arc<lumen_core::tracklock::BarLevels>>,
 }
 
 impl Loaded {
     pub fn new(content_id: String, label: String, a: Analysis) -> Self {
         let curve = Arc::new(tracklock::track_curve(&a.wave));
         let bass = (!a.low.is_empty()).then(|| Arc::new(tracklock::track_curve(&a.low)));
-        Loaded { content_id, label, analysis: Arc::new(a), curve, bass }
+        let bars = lumen_core::tracklock::BarLevels::new(&a.grid, &a.wave, &a.low).map(Arc::new);
+        Loaded { content_id, label, analysis: Arc::new(a), curve, bass, bars }
     }
 
     /// The track's own tempo (its grid's, at the first beat).
