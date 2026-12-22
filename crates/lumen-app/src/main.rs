@@ -34,7 +34,7 @@ use std::time::Duration;
 
 
 /// Play: performing. Set up: outputs, fixtures, groups, music, diagnostics.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Mode {
     /// Just the lights, full size.
     Watch,
@@ -42,7 +42,7 @@ pub enum Mode {
     Setup,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Page {
     Output,
     Stage,
@@ -692,6 +692,12 @@ fn card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 impl eframe::App for LumenApp {
+    /// Called by eframe every 30 seconds and on quitting, along with its own
+    /// saving of the window and what egui remembers.
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        layout::remember(storage, self.mode, self.page);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let dt = ctx.input(|i| i.unstable_dt).clamp(0.001, 0.25);
@@ -922,6 +928,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
             .with_title("Kickline"),
+        // The window's size and place, panel widths, open sections: all back next launch.
+        persistence_path: Some(layout::saved_file()),
         ..Default::default()
     };
     eframe::run_native(
@@ -947,6 +955,9 @@ fn main() -> eframe::Result {
                 theme::set(&cc.egui_ctx, theme::saved().unwrap_or(0));
             }
             let mut app = LumenApp::new(gpu);
+            if let Some(s) = cc.storage {
+                (app.mode, app.page) = layout::recall(s);
+            }
             apply_args(&mut app, &args);
             Ok(Box::new(app))
         }),

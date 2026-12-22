@@ -1,4 +1,6 @@
-//! Panel widths the user dragged, remembered between launches.
+//! Panel widths the user dragged, remembered between launches, and the page
+//! that was open. (The window's size and place, open sections and the rest of
+//! what egui itself keeps are saved by eframe, in `saved_file()`.)
 
 use eframe::egui;
 use std::collections::BTreeMap;
@@ -42,6 +44,25 @@ impl Layout {
     }
 }
 
+/// Where eframe keeps the window and everything egui remembers.
+pub fn saved_file() -> std::path::PathBuf {
+    crate::paths::data_dir().join("window.ron")
+}
+
+const WHERE_KEY: &str = "where";
+
+/// Remember the page that is open, for the next launch.
+pub fn remember(storage: &mut dyn eframe::Storage, mode: crate::Mode, page: crate::Page) {
+    eframe::set_value(storage, WHERE_KEY, &(mode, page));
+}
+
+/// The page to open on: last time's, or the usual start. (Never straight
+/// into the full-screen lights, which hide every control.)
+pub fn recall(storage: &dyn eframe::Storage) -> (crate::Mode, crate::Page) {
+    let (mode, page) = eframe::get_value(storage, WHERE_KEY).unwrap_or((crate::Mode::Play, crate::Page::Output));
+    (if mode == crate::Mode::Watch { crate::Mode::Play } else { mode }, page)
+}
+
 fn parse(text: &str) -> BTreeMap<String, f32> {
     text.lines()
         .filter_map(|l| l.split_once('='))
@@ -78,5 +99,43 @@ mod tests {
         l.dirty = false;
         l.seen("nav", 200.3);
         assert!(!l.dirty);
+    }
+}
+
+#[cfg(test)]
+mod where_tests {
+    use super::*;
+    use crate::{Mode, Page};
+    use eframe::Storage;
+
+    #[derive(Default)]
+    struct Mem(std::collections::HashMap<String, String>);
+    impl eframe::Storage for Mem {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.to_string(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+
+    /// Reported: adjust things, quit, and next launch it's all back to the
+    /// start. The page you were on comes back with the rest.
+    #[test]
+    fn the_page_you_were_on_comes_back() {
+        let mut s = Mem::default();
+        assert_eq!(recall(&s), (Mode::Play, Page::Output), "a first launch starts where it always did");
+        remember(&mut s, Mode::Setup, Page::Stage);
+        assert_eq!(recall(&s), (Mode::Setup, Page::Stage));
+        // Quitting from the full-screen lights doesn't start there next time.
+        remember(&mut s, Mode::Watch, Page::Music);
+        assert_eq!(recall(&s), (Mode::Play, Page::Music));
+        // A file from another version, or a damaged one, is just a first launch.
+        s.set_string(WHERE_KEY, "(mode: Nowhere, page: 7)".into());
+        assert_eq!(recall(&s), (Mode::Play, Page::Output));
     }
 }

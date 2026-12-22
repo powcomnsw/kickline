@@ -11,7 +11,8 @@ lumen-output = { path = "../lumen-output" }
 lumen-audio = { path = "../lumen-audio" }
 serde.workspace = true
 serde_json.workspace = true
-eframe = "0.37"
+# persistence: the window, panels, open sections and scroll places come back next launch.
+eframe = { version = "0.37", features = ["persistence"] }
 rusty_link = { version = "0.4", optional = true }
 if-addrs = "0.15"
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
