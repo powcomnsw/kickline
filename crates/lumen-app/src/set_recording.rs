@@ -525,6 +525,57 @@ mod tests {
         assert_eq!(s.frames.len(), 100);
     }
 
+    // Same time weighting for long and short frame intervals. No transition
+    // grace here: a late call matters even if the section is brief.
+    fn report_marked_time(r: &lumen_core::recording::Recording) {
+        let parts = r.replay(lumen_core::Genre::HardDance.profile());
+        let mut matrix = [[0.0_f64; 5]; 5];
+        for (pair, part) in r.frames.windows(2).zip(&parts) {
+            if let Some(mark) = lumen_core::recording::section_for_mark(pair[0].mark) {
+                matrix[mark.index()][part.index()] += (pair[1].t - pair[0].t).max(0.0);
+            }
+        }
+        // Count actual entries, not a Drop that was already on for the whole build.
+        // Use seconds because the deck clock may jump at a mix or seek.
+        let drop = lumen_core::Section::Drop;
+        let mut targets = Vec::new();
+        let mut triggers = Vec::new();
+        let mut false_calls = 0;
+        for i in 1..parts.len() {
+            let f = &r.frames[i];
+            let mark = lumen_core::recording::section_for_mark(f.mark);
+            if mark == Some(drop) && f.tempo > 0.0 && f.mark != r.frames[i - 1].mark {
+                targets.push((f.t, 60.0 / f.tempo));
+            }
+            if parts[i] == drop && parts[i - 1] != drop {
+                triggers.push(f.t);
+                if mark.is_some() && mark != Some(drop) {
+                    false_calls += 1;
+                }
+            }
+        }
+        let mut timely = 0;
+        let mut missed = 0;
+        for (t, beat) in &targets {
+            if triggers.iter().any(|at| (at - t).abs() <= *beat) {
+                timely += 1;
+            } else if !triggers.iter().any(|at| (at - t).abs() <= 4.0 * beat) {
+                missed += 1;
+            }
+        }
+        println!("Drop entries within ±1 beat: {timely}/{}; none within ±4 beats: {missed}; entries during other marks: {false_calls}", targets.len());
+        let total: f64 = matrix.iter().flatten().sum();
+        let correct: f64 = (0..5).map(|i| matrix[i][i]).sum();
+        if total > 0.0 {
+            println!("{}: {:.2}% over {:.1}s marked, rows marked / columns heard in seconds", r.created, 100.0 * correct / total, total);
+            for section in lumen_core::Section::ALL {
+                println!("{:10} {:.2?}", section.name(), matrix[section.index()]);
+            }
+        } else {
+            println!("{}: no marks to score", r.created);
+        }
+    }
+
     /// Score the song-part detector against a recorded set's marks. Point
     /// KICKLINE_SET at a recording (it's skipped otherwise).
     #[test]
@@ -533,6 +584,7 @@ mod tests {
         let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
         let sets: Vec<lumen_core::recording::Recording> = paths.split(',').map(|p| SetFile::read(Path::new(p.trim())).unwrap().to_recording()).collect();
         let profile = lumen_core::Genre::HardDance.profile();
+        for set in &sets { report_marked_time(set); }
         let score = |p: lumen_core::GenreProfile| -> (Vec<f64>, f64) {
             let mut each = Vec::new();
             let mut changes = 0.0;
