@@ -87,8 +87,8 @@ fn timing_text(sync: &crate::engine::SyncSettings, kick: KickResponse) -> String
         KickResponse::Fast => "fast",
     };
     format!(
-        "lookahead_ms={}\nsend_rate_hz={}\nsend_on_hit={}\nkick_response={kick}\n",
-        sync.lookahead_ms, sync.send_rate_hz, sync.send_on_hit
+        "lookahead_ms={}\nsend_rate_hz={}\nsend_on_hit={}\nkick_response={kick}\nrecognise_library={}\n",
+        sync.lookahead_ms, sync.send_rate_hz, sync.send_on_hit, sync.recognise_library
     )
 }
 
@@ -112,6 +112,11 @@ fn apply_timing(text: &str, sync: &mut crate::engine::SyncSettings, kick: &mut K
             "send_on_hit" => {
                 if let Ok(b) = v.parse::<bool>() {
                     sync.send_on_hit = b;
+                }
+            }
+            "recognise_library" => {
+                if let Ok(b) = v.parse::<bool>() {
+                    sync.recognise_library = b;
                 }
             }
             "kick_response" => match v {
@@ -223,8 +228,24 @@ fn timing(app: &mut View, ui: &mut egui::Ui) {
     }
 }
 
+/// The switch for recognising tracks from the whole rekordbox library, and
+/// how far reading the library has got. Kept with the timing settings.
+fn library_switch(app: &mut View, ui: &mut egui::Ui) {
+    let before = app.e.sync.recognise_library;
+    ui.checkbox(&mut app.e.sync.recognise_library, "Recognise tracks from my rekordbox library")
+        .on_hover_text("Kickline reads each music file in your rekordbox library once, in the background, and keeps a print of its sound. It then recognises a track about 16 seconds in, before rekordbox logs it, and follows the track's own parts from there. Off: a track is recognised once rekordbox has logged it, about half a minute in.");
+    if app.e.sync.recognise_library != before {
+        save_timing(&app.e);
+    }
+    if app.e.sync.recognise_library {
+        let status = app.rekordbox.lock().ok().and_then(|rb| rb.library.lock().ok().map(|l| l.status()));
+        ui.weak(format!("Library: {}", status.as_deref().unwrap_or("busy")));
+    }
+}
+
 fn timing_controls(app: &mut View, ui: &mut egui::Ui) {
     let link_ok = crate::link::LinkSync::AVAILABLE;
+
     ui.checkbox(&mut app.e.sync.audio_clock, "Find the beat from the music")
         .on_hover_text("Tempo, the beat and the 1 of the bar come from the kicks. Link and the typed BPM help. Turn off to follow Link or the typed BPM only.");
     {
@@ -383,6 +404,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
             start(app, p);
         }
         ui.weak(&app.audio_status);
+        library_switch(app, ui);
         ui.collapsing("Getting rekordbox audio in", |ui| {
             ui.label("Kickline listens to what rekordbox plays and splits it into bands itself.");
             ui.label("• macOS 14.2+: \"Use rekordbox (direct)\". The first time, allow Kickline under Privacy & Security › Screen & System Audio Recording.");
@@ -482,6 +504,22 @@ mod timing_tests {
         let mut kick = KickResponse::Balanced;
         apply_timing(&text, &mut back, &mut kick);
         assert_eq!((back.lookahead_ms, back.send_rate_hz, back.send_on_hit, kick), (45.0, 60.0, false, KickResponse::Fast));
+    }
+
+    /// Recognising tracks from the whole library is on unless the DJ
+    /// switched it off, and stays as it was left.
+    #[test]
+    fn the_library_switch_is_kept() {
+        let mut sync = SyncSettings::default();
+        assert!(sync.recognise_library, "on to begin with");
+        let mut kick = KickResponse::Balanced;
+        apply_timing("lookahead_ms=20\n", &mut sync, &mut kick);
+        assert!(sync.recognise_library, "a file from before the switch leaves it on");
+        sync.recognise_library = false;
+        let text = timing_text(&sync, kick);
+        let mut back = SyncSettings::default();
+        apply_timing(&text, &mut back, &mut kick);
+        assert!(!back.recognise_library);
     }
 
     #[test]

@@ -9,9 +9,11 @@
 set -euo pipefail
 out="$1"; shift
 app="$(cd "$(dirname "$0")/.." && pwd)/target/release/lumen-app"
-export HOME="$(mktemp -d)" LIBGL_ALWAYS_SOFTWARE=1 APP="$app" OUT="$out" WAIT="${WAIT:-25}"
+# KICKLINE_HOME: a folder to use as HOME (say one holding a stand-in rekordbox library), kept afterwards.
+keep="${KICKLINE_HOME:-}"
+export HOME="${KICKLINE_HOME:-$(mktemp -d)}" LIBGL_ALWAYS_SOFTWARE=1 APP="$app" OUT="$out" WAIT="${WAIT:-25}"
 export XDG_DATA_HOME="$HOME/data"
-trap 'rm -rf "$HOME"' EXIT
+[ -n "$keep" ] || trap 'rm -rf "$HOME"' EXIT
 xvfb-run -a -s "-screen 0 1280x800x24" bash -c '
   # A first launch opens the setup guide: launch once before the one that counts.
   "$APP" --example-face >/dev/null 2>&1 & p=$!; sleep 8; kill $p; wait $p 2>/dev/null

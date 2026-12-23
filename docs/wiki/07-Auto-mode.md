@@ -47,14 +47,25 @@ The rest is groove or breakdown. Once Kickline has found your place in the
 track, and what it hears is as full as the track is at that place, the lights
 follow those parts: the build-up starts on its bar and the drop lands on its bar.
 
-Kickline finds your place **by the track's sound**. From the music file it
-makes a sound print of the track, and it compares the last ten seconds it
-heard with that print. It needs 14 seconds of the track, and rekordbox to
-have logged it, which rekordbox does about half a minute after the track
-starts. The **rekordbox** line then says **locked to this track (place, by
-its sound)**. While two tracks are blended, and until rekordbox logs the new
-one, listening decides. A track whose music file couldn't be read is found
-by its beat alone, which is slower and less sure.
+Kickline finds your place **by the track's sound**. From each music file it
+makes a sound print, and it compares the last ten seconds it heard with the
+prints.
+
+- **Tracks in your rekordbox library** are read once, in the background (a
+  second or two a track; the Play screen's Music card shows how far it has
+  got). A track is then recognised about 16 seconds in, before rekordbox has
+  logged it. The **rekordbox** line says **locked to** the track's name,
+  **which rekordbox hasn't logged yet (place, by its sound)**. Read the
+  library before your set: the first time takes ten minutes or so for a few
+  hundred tracks. Switch it off under **Set up › Music › Recognise tracks from
+  my rekordbox library** if you'd rather.
+- **With the switch off**, or for a track not read yet, Kickline recognises a
+  track once rekordbox has logged it, about half a minute in.
+
+While two tracks are blended, and for the first quarter minute of a track,
+listening decides. A track whose music file couldn't be read is found by its
+beat alone, which is slower and less sure. A different version of a song
+(another edit or master) is not the same recording and isn't recognised.
 
 The Auto card says which is deciding, under the part of the song (the
 **rekordbox** line in the Music card says it too):

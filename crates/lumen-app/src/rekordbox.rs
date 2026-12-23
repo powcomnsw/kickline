@@ -12,7 +12,7 @@
 //! uses, kept here scrambled the same way pyrekordbox keeps it.
 
 use lumen_core::anlz::{self, Analysis};
-use lumen_audio::soundprint::{Listening, Print, Recognised, Recogniser};
+use lumen_audio::soundprint::{Listening, Print, Recognised};
 use lumen_core::tracklock::{self, Fit};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -181,7 +181,10 @@ impl Loaded {
                 }
             }
             let _ = map.set(made.map(Arc::new));
-            // And its sound print, for recognising it when it plays.
+            // And its sound print, for recognising it when it plays (unless the library had it ready).
+            if print.get().is_some() {
+                return;
+            }
             if let Ok(s) = lumen_audio::trackfile::decode_mono(&file, lumen_audio::soundprint::FILE_RATE) {
                 let p = Print::from_samples(&s, lumen_audio::soundprint::FILE_RATE as f32);
                 if p.len() > lumen_audio::soundprint::window_rows() {
@@ -283,6 +286,18 @@ impl Lock {
     }
 }
 
+impl Lock {
+    /// Which track the lock is on, for the window: `recent` is rekordbox's history, newest first.
+    pub fn on_which(&self, recent: &[Played]) -> String {
+        let which = match recent.iter().position(|p| p.content_id == self.track.content_id) {
+            Some(0) => "this track".to_string(),
+            Some(_) => "the other deck".to_string(),
+            None => format!("{}, which rekordbox hasn't logged yet", self.track.label),
+        };
+        format!("locked to {which} ({})", self.words())
+    }
+}
+
 /// How long a lock carries on without a match confirming it (a breakdown with no kick).
 pub const LOCK_CARRY_S: f32 = 30.0;
 /// The score a match needs to start a lock. From a live report: real locks
@@ -316,6 +331,10 @@ pub struct Status {
     pub lock: Option<Lock>,
     /// The track the sound says is playing, and where (`soundprint::Recogniser`).
     pub sound: Option<Recognised>,
+    /// Every track in rekordbox's library and how far reading them has got.
+    pub library: Arc<Mutex<crate::library::Library>>,
+    /// How long the last look for the playing track took (ms).
+    pub sound_look_ms: f32,
     /// The last match tried, for the report.
     pub last_fit: Option<(String, Fit, f32)>,
     /// Both sides of the last comparison, for the report (to re-run it later).
@@ -379,12 +398,15 @@ pub fn start() -> Arc<Mutex<Status>> {
     let status = Arc::new(Mutex::new(Status::default()));
     let s = status.clone();
     let _ = std::thread::Builder::new().name("rekordbox".into()).spawn(move || run(s));
+    if let Ok(s) = status.lock() {
+        crate::library::start_scanning(s.library.clone());
+    }
     status
 }
 
 fn run(status: Arc<Mutex<Status>>) {
     let mut last_top: Option<String> = None;
-    let mut by_sound = Recogniser::default();
+    let mut by_sound = crate::library::Finder::default();
     loop {
         let wait = match poll(&status, &mut last_top, &mut by_sound) {
             Ok(()) => 2,
@@ -396,7 +418,7 @@ fn run(status: Arc<Mutex<Status>>) {
 }
 
 /// One look. `Err(None)`: no library here; `Err(Some(e))`: couldn't read it.
-fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &mut Recogniser) -> Result<(), Option<String>> {
+fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &mut crate::library::Finder) -> Result<(), Option<String>> {
     let set = |f: &dyn Fn(&mut Status)| {
         if let Ok(mut s) = status.lock() {
             f(&mut s);
@@ -459,32 +481,39 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &m
         }
     });
     // Keep the two newest tracks' analyses ready (both decks during a blend).
+    let library = match status.lock() {
+        Ok(s) => s.library.clone(),
+        Err(_) => return Ok(()),
+    };
     let have: Vec<String> = status.lock().map(|s| s.loaded.iter().map(|l| l.content_id.clone()).collect()).unwrap_or_default();
     let mut loaded = Vec::new();
     for p in recent.iter().take(2) {
         if let Some(l) = status.lock().ok().and_then(|s| s.loaded.iter().find(|l| l.content_id == p.content_id).cloned()) {
             loaded.push(l);
         } else if !have.contains(&p.content_id) {
-            if let Some(a) = p.anlz.as_deref().and_then(|d| load_analysis(d).ok()).filter(|a| !a.grid.is_empty() && !a.wave.is_empty()) {
-                let named = p.anlz.as_deref().and_then(|d| std::fs::read(d).ok()).and_then(|b| anlz::audio_path(&b));
-                let file = music_file(&p.path, named);
-                loaded.push(Loaded::new(p.content_id.clone(), p.label(), a).measuring(file));
-            }
+            // (Its sound print from the library, when that has read the track already.)
+            loaded.extend(load_track(p, by_sound.print(&p.content_id, &library)));
         }
     }
     let (heard, prev) = match status.lock() {
         Ok(s) => (s.heard.clone(), s.lock.clone()),
         Err(_) => return Ok(()),
     };
-    // Which of them the sound says is playing, and where.
-    let sound = heard.as_ref().and_then(|h| {
-        let prints: Vec<(&str, &Print)> = loaded.iter().filter_map(|l| Some((l.content_id.as_str(), l.print.get()?.as_ref()))).collect();
-        by_sound.step(&h.sound, &prints).cloned()
-    });
+    // Which track the sound says is playing, and where: one of those two, or any in the library.
+    let sound = heard.as_ref().and_then(|h| by_sound.step(h, &loaded, &library));
+    // A track recognised before rekordbox logged it is loaded like a logged
+    // one (its analysis, its file measured), and kept while it is followed.
+    if let Some(r) = sound.as_ref().filter(|r| !loaded.iter().any(|l| l.content_id == r.id)) {
+        let kept = status.lock().ok().and_then(|s| s.loaded.iter().find(|l| l.content_id == r.id).cloned());
+        let track = library.lock().ok().and_then(|l| l.tracks.get(&r.id).cloned());
+        loaded.extend(kept.or_else(|| load_track(&track?, by_sound.print(&r.id, &library))));
+    }
+    let look_ms = by_sound.look_ms;
     let found = heard.as_ref().and_then(|h| match_heard(prev.as_ref(), h, &loaded, sound.as_ref()));
     set(&|s| {
         s.loaded = loaded.clone();
         s.sound = sound.clone();
+        s.sound_look_ms = look_ms;
         if let Some((lock, tried)) = &found {
             s.lock = lock.clone();
             s.last_fit = tried.clone();
@@ -498,6 +527,21 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &m
         }
     });
     Ok(())
+}
+
+/// A track of the library made ready to lock onto: its analysis loaded and
+/// its music file being measured in the background. `print`: its sound
+/// print, when the library already has it. None when rekordbox hasn't
+/// analysed the track.
+fn load_track(p: &Played, print: Option<Arc<Print>>) -> Option<Loaded> {
+    let dat = p.anlz.as_deref()?;
+    let a = load_analysis(dat).ok().filter(|a| !a.grid.is_empty() && !a.wave.is_empty())?;
+    let named = std::fs::read(dat).ok().and_then(|b| anlz::audio_path(&b));
+    let track = Loaded::new(p.content_id.clone(), p.label(), a);
+    if let Some(print) = print {
+        let _ = track.print.set(print);
+    }
+    Some(track.measuring(music_file(&p.path, named)))
 }
 
 /// The tempo to start a fresh search from: the beat tracker's own when it
@@ -694,7 +738,7 @@ fn db_path_from_options(text: &str) -> Option<PathBuf> {
 const BLOB: &[u8] = b"PN_Pq^*N>(JYe*u^8;Yg76HuZ<mR13S?=>)b9;DpoTXV(6ItkU`}8*m6tx_I{Solh_N#dfe{v=";
 const BLOB_KEY: &[u8] = b"657f48f84c437cc1";
 
-fn db_key() -> Option<String> {
+pub(crate) fn db_key() -> Option<String> {
     let data = b85decode(BLOB)?;
     let xored: Vec<u8> = data.iter().enumerate().map(|(i, b)| b ^ BLOB_KEY[i % BLOB_KEY.len()]).collect();
     let mut out = String::new();
@@ -723,7 +767,8 @@ fn b85decode(s: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The newest `n` tracks in rekordbox's history, read-only.
-fn read_history(db: &Path, n: usize) -> Result<Vec<Played>, String> {
+/// Open rekordbox's library to read from it (never to write).
+fn open_library(db: &Path) -> Result<rusqlite::Connection, String> {
     use rusqlite::{Connection, OpenFlags};
     let key = db_key().ok_or("couldn't unscramble the library key")?;
     let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| format!("couldn't open {}: {e}", db.display()))?;
@@ -731,6 +776,11 @@ fn read_history(db: &Path, n: usize) -> Result<Vec<Played>, String> {
     conn.execute_batch(&format!("PRAGMA key = '{key}'; PRAGMA query_only = 1;")).map_err(|e| e.to_string())?;
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
         .map_err(|e| format!("couldn't unlock the library (a rekordbox update may have changed it): {e}"))?;
+    Ok(conn)
+}
+
+fn read_history(db: &Path, n: usize) -> Result<Vec<Played>, String> {
+    let conn = open_library(db)?;
     let share = db.parent().unwrap_or(Path::new("")).join("share");
     let mut st = conn
         .prepare(
@@ -761,6 +811,42 @@ fn read_history(db: &Path, n: usize) -> Result<Vec<Played>, String> {
         })
         .map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+/// Every track in the library, the one added last first, `most` at most;
+/// and how many there are in all.
+pub(crate) fn read_library(db: &Path, most: usize) -> Result<(Vec<Played>, usize), String> {
+    let conn = open_library(db)?;
+    let share = db.parent().unwrap_or(Path::new("")).join("share");
+    let total = conn.query_row("SELECT count(*) FROM djmdContent", [], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())?.max(0) as usize;
+    let mut st = conn
+        .prepare(
+            "SELECT c.ID, IFNULL(c.Title, ''), IFNULL(a.Name, ''), IFNULL(c.BPM, 0), IFNULL(c.Length, 0), \
+             IFNULL(c.AnalysisDataPath, ''), IFNULL(g.Name, ''), IFNULL(c.FolderPath, '') \
+             FROM djmdContent AS c \
+             LEFT JOIN djmdArtist AS a ON c.ArtistID = a.ID \
+             LEFT JOIN djmdGenre AS g ON c.GenreID = g.ID \
+             ORDER BY c.rowid DESC LIMIT ?1",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = st
+        .query_map([most as i64], |r| {
+            let anlz: String = r.get(5)?;
+            Ok(Played {
+                content_id: r.get::<_, String>(0)?,
+                title: r.get(1)?,
+                artist: r.get(2)?,
+                bpm: r.get::<_, i64>(3)? as f32 / 100.0,
+                length_s: r.get::<_, i64>(4)?.max(0) as u32,
+                genre: r.get(6)?,
+                path: r.get(7)?,
+                added_unix: None,
+                added: String::new(),
+                anlz: (!anlz.is_empty()).then(|| share.join(anlz.trim_start_matches(['/', '\\']))),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    Ok((rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?, total))
 }
 
 /// The analysis files rekordbox keeps for a track: the grid in .DAT, the
@@ -812,7 +898,7 @@ fn inspect_files(dat: &Path) -> Vec<FileInfo> {
 /// The track's music file: where the library says it is. The analysis file
 /// is no help on its own: on a computer's library it says only "?/Title.mp3"
 /// (`named`), which completes a library entry that gives just the folder.
-fn music_file(library: &str, named: Option<String>) -> Result<PathBuf, String> {
+pub(crate) fn music_file(library: &str, named: Option<String>) -> Result<PathBuf, String> {
     let named = named.map(PathBuf::from);
     let p = PathBuf::from(library.strip_prefix("file://localhost").unwrap_or(library));
     if p.is_absolute() {
@@ -1043,6 +1129,24 @@ mod tests {
         assert_eq!(l.words(), "place, by its sound");
     }
 
+    /// The window says which track the lock is on: the one rekordbox shows,
+    /// the one before it, or one rekordbox hasn't logged yet.
+    #[test]
+    fn the_window_names_the_track_the_lock_is_on() {
+        let played = |id: &str, title: &str| Played { content_id: id.into(), title: title.into(), ..Default::default() };
+        let recent = [played("n", "Newest"), played("o", "The one before")];
+        let lock = |id: &str, label: &str, by_sound: bool| {
+            let mut t = track_165();
+            t.content_id = id.into();
+            t.label = label.into();
+            let now = Instant::now();
+            Lock { track: t, end_s: 60.0, at: now, pitch: 1.0, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: now, by_sound }
+        };
+        assert_eq!(lock("n", "Newest", true).on_which(&recent), "locked to this track (place, by its sound)");
+        assert_eq!(lock("o", "The one before", false).on_which(&recent), "locked to the other deck (place)");
+        assert_eq!(lock("x", "Coming in", true).on_which(&recent), "locked to Coming in, which rekordbox hasn't logged yet (place, by its sound)");
+    }
+
     /// With a clear beat, the beat matcher sets the place to the beat: the
     /// sound says where to within a picture, the kicks to within a hundredth.
     #[test]
@@ -1196,6 +1300,14 @@ mod tests {
         assert!(r[0].added_unix.is_some());
         assert_eq!((r[0].path.as_str(), r[1].path.as_str()), ("/Users/dj/Music/Hard/Newer.mp3", ""));
         assert_eq!(r[1].anlz, None);
+        // The whole library, the track added last first, and how many there are in all.
+        let (all, total) = read_library(&db, 10).unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(all.iter().map(|t| t.content_id.as_str()).collect::<Vec<_>>(), ["c2", "c1"]);
+        assert_eq!((all[0].label(), all[0].bpm, all[0].path.as_str()), ("Sub Focus – Newer".to_string(), 174.5, "/Users/dj/Music/Hard/Newer.mp3"));
+        assert_eq!(all[0].anlz.as_deref(), Some(dir.join("share/PIONEER/USBANLZ/abc/ANLZ0000.DAT").as_path()));
+        let (some, total) = read_library(&db, 1).unwrap();
+        assert_eq!((some.len(), some[0].content_id.as_str(), total), (1, "c2", 2));
         // Without the key it can't be read at all.
         let plain = rusqlite::Connection::open(&db).unwrap();
         assert!(plain.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)).is_err());

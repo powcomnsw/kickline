@@ -1027,7 +1027,7 @@ fn track_lock_check(app: &View) -> Check {
             format!("{}: sure of the {}, at {:.0}:{:02.0}{}", l.track.label, l.words(), (l.end_s / 60.0).floor(), l.end_s % 60.0, tried.unwrap_or_default()),
         ),
         None => check("Sync", "Track lock", Status::Info, format!("not locked yet{}", tried.unwrap_or_default())).hint(
-            "A track whose music file Kickline has read is recognised by its sound: it needs 14 s of the track, and rekordbox to have logged it (about half a minute after it starts). Until then, and while two tracks are blended, the parts come from listening.",
+            "A track whose music file Kickline has read is recognised by its sound: about 16 s in when it is in your rekordbox library (Set up › Music says how many tracks are ready), else once rekordbox has logged it, about half a minute in. Until then, and while two tracks are blended, the parts come from listening.",
         ),
     }
 }
@@ -1442,7 +1442,8 @@ fn rekordbox_report(app: &View) -> serde_json::Value {
         "files": rb.files,
         "loaded": rb.loaded.iter().map(|l| serde_json::json!({ "track": l.label, "bpm": l.bpm(), "wave_s": l.analysis.wave.len() as f32 / lumen_core::anlz::WAVE_RATE, "grid_beats": l.analysis.grid.len(), "phrases": l.analysis.phrases.as_ref().map_or(0, |p| p.list.len()), "file": l.file, "own_measure": l.map_status(), "sound_print": l.print.get().is_some(), "parts": l.parts_summary() })).collect::<Vec<_>>(),
         "lock": rb.lock.as_ref().map(|l| serde_json::json!({ "track": l.track.label, "level": l.level(), "end_s": l.end_s, "pitch": l.pitch, "score": l.fit.score, "rival_beat": l.fit.rival_beat, "rival_bar": l.fit.rival_bar, "rival_place": l.fit.rival_place, "confirmed_s_ago": l.confirmed.elapsed().as_secs_f32(), "by_sound": l.by_sound })),
-        "sound": rb.sound.as_ref().map(|r| serde_json::json!({ "track": rb.loaded.iter().find(|l| l.content_id == r.id).map(|l| l.label.clone()), "end_s": r.found.end_s, "speed": r.found.speed, "score": r.found.score, "rival": r.found.rival })),
+        "sound": rb.sound.as_ref().map(|r| serde_json::json!({ "track": rb.loaded.iter().find(|l| l.content_id == r.id).map(|l| l.label.clone()), "end_s": r.found.end_s, "speed": r.found.speed, "score": r.found.score, "rival": r.found.rival, "logged": rb.recent.iter().any(|p| p.content_id == r.id) })),
+        "library": rb.library.lock().ok().map(|l| serde_json::json!({ "on": l.on, "status": l.status(), "tracks": l.tracks.len(), "ready": l.ready(), "unread": l.unread, "in_rekordbox": l.in_rekordbox, "last_look_ms": rb.sound_look_ms })),
         "last_fit": rb.last_fit.as_ref().map(|(t, f, p)| serde_json::json!({ "track": t, "score": f.score, "end_s": f.end_s, "rival_beat": f.rival_beat, "rival_bar": f.rival_bar, "rival_place": f.rival_place, "pitch": p })),
         "compared": rb.compared.as_ref().map(|c| crate::rekordbox::compared_json(c, &rb.loaded)),
         "now_unix": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()),

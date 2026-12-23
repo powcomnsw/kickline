@@ -42,6 +42,11 @@ On the Music page you'll see:
 
 The waveform at the top of the Play screen fills in too.
 
+**Recognise tracks from my rekordbox library** (on to begin with) lets
+Kickline read every music file in your rekordbox library once, so it knows a
+track by its sound a quarter minute in. The line under it says how many
+tracks are ready. More in [Auto mode](07-Auto-mode.md).
+
 **Bars barely move?** Raise **Input gain**.
 
 **Drum hits missed or firing on the wrong things?** Under **Drum hits** there's

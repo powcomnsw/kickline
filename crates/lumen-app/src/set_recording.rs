@@ -58,6 +58,8 @@ pub struct SetRecorder {
     last_track: String,
     last_lock: String,
     last_style: String,
+    last_sound: String,
+    last_library: String,
     tracks_written: Vec<String>,
     maps_written: Vec<String>,
     measured_written: Vec<String>,
@@ -114,6 +116,8 @@ impl SetRecorder {
             last_track: String::new(),
             last_lock: String::new(),
             last_style: String::new(),
+            last_sound: String::new(),
+            last_library: String::new(),
             tracks_written: Vec::new(),
             maps_written: Vec::new(),
             measured_written: Vec::new(),
@@ -155,6 +159,8 @@ impl SetRecorder {
             "track" => &mut self.last_track,
             "lock" => &mut self.last_lock,
             "style" => &mut self.last_style,
+            "sound" => &mut self.last_sound,
+            "library" => &mut self.last_library,
             _ => {
                 data["e"] = kind.into();
                 data["t"] = round(t);
@@ -389,7 +395,7 @@ impl SetFile {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::engine::Engine;
 
@@ -511,6 +517,39 @@ mod tests {
         assert_eq!(r.frames[0].track.and_then(|t| t.ahead), Some(ahead));
         assert_eq!(r.frames[1].track, None);
         assert_eq!(r.frames[2].track.map(|t| t.bar), Some(16));
+    }
+
+    /// A recording says which track the sound named, and how far reading
+    /// the library had got, once each time they change: afterwards the
+    /// first can be checked against what rekordbox logged.
+    #[test]
+    fn a_recorded_set_says_what_the_sound_recognised() {
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
+        e.rekordbox = Some(rb.clone());
+        let path = temp("sound");
+        e.start_set_recording(path.clone()).unwrap();
+        let run = |e: &mut Engine| {
+            for _ in 0..44 {
+                e.step(1.0 / 44.0, false, Instant::now());
+            }
+        };
+        run(&mut e);
+        let found = lumen_audio::soundprint::Found { end_s: 61.5, speed: 1.0, score: 0.84, rival: 0.3 };
+        rb.lock().unwrap().sound = Some(lumen_audio::soundprint::Recognised { id: "c9".into(), found, mark: 500 });
+        rb.lock().unwrap().library.lock().unwrap().tracks.insert("c9".into(), crate::rekordbox::Played { content_id: "c9".into(), title: "Coming in".into(), ..Default::default() });
+        run(&mut e);
+        e.stop_set_recording().unwrap().unwrap();
+        let s = SetFile::read(&path).unwrap();
+        let sound: Vec<_> = s.events.iter().filter(|e| e["e"] == "sound").collect();
+        assert_eq!(sound.len(), 2, "nothing, then the track: {sound:?}");
+        assert!(sound[0]["content_id"].is_null());
+        assert_eq!((sound[1]["content_id"].as_str(), sound[1]["track"].as_str(), sound[1]["logged"].as_bool()), (Some("c9"), Some("Coming in"), Some(false)));
+        assert!((sound[1]["score"].as_f64().unwrap() - 0.84).abs() < 0.01);
+        let library: Vec<_> = s.events.iter().filter(|e| e["e"] == "library").collect();
+        assert_eq!(library.len(), 2, "{library:?}");
+        assert_eq!((library[0]["status"].as_str(), library[1]["status"].as_str()), (Some("no tracks yet"), Some("0 of 1 tracks ready")));
     }
 
     /// A set recorded while the lights followed a track's own parts says, tick
@@ -644,7 +683,7 @@ mod tests {
 
     /// A WAV file of 40 beats at 120 BPM: a kick on every beat, and a bassline
     /// between the kicks from beat 20 on.
-    fn write_song(path: &Path) {
+    pub(crate) fn write_song(path: &Path) {
         let rate = 22_050u32;
         let n = rate * 21;
         let mut f = Vec::new();
@@ -1207,6 +1246,160 @@ mod tests {
             lines += &format!("{t:.1}\t{now}\t{was}\t{}\t{:.3}\t{}\n", s.get(fi, "lock_level").unwrap_or(0.0), s.get(fi, "lock_pos_s").unwrap_or(0.0), s.get(fi, "place_ok").unwrap_or(0.0));
         }
         std::fs::write(out, lines).unwrap();
+    }
+
+    /// A stand-in for rekordbox's library, for trying the whole app here
+    /// (screenshots, `--audio=file:`): an encrypted master.db listing every
+    /// music file, analysis files for the ones a recording has the analysis
+    /// of, and a history with the track named by KICKLINE_LOGGED played last.
+    /// KICKLINE_SET: recordings; KICKLINE_FILES: music files; KICKLINE_OUT: a
+    /// folder to use as HOME (on a Mac or Linux).
+    #[test]
+    #[ignore]
+    fn make_a_stand_in_library() {
+        let (Ok(sets), Ok(files), Ok(home)) = (std::env::var("KICKLINE_SET"), std::env::var("KICKLINE_FILES"), std::env::var("KICKLINE_OUT")) else { return };
+        let logged = std::env::var("KICKLINE_LOGGED").unwrap_or_default();
+        let plain = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).take(8).collect::<String>();
+        let sets: Vec<SetFile> = sets.split(',').map(|p| SetFile::read(Path::new(p.trim())).unwrap()).collect();
+        let root = Path::new(&home).join("Library/Pioneer/rekordbox");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let c = rusqlite::Connection::open(root.join("master.db")).unwrap();
+        c.execute_batch(&format!(
+            "PRAGMA key = '{}';
+             CREATE TABLE djmdContent (ID TEXT, Title TEXT, ArtistID TEXT, BPM INTEGER, Length INTEGER, AnalysisDataPath TEXT, GenreID TEXT, FolderPath TEXT);
+             CREATE TABLE djmdArtist (ID TEXT, Name TEXT);
+             CREATE TABLE djmdGenre (ID TEXT, Name TEXT);
+             CREATE TABLE djmdSongHistory (ID TEXT, ContentID TEXT, created_at DATETIME);",
+            crate::rekordbox::db_key().unwrap()
+        ))
+        .unwrap();
+        let tag = |name: &[u8; 4], each: u32, cols: &[u8]| {
+            let mut t = name.to_vec();
+            t.extend(24u32.to_be_bytes());
+            t.extend(((24 + cols.len()) as u32).to_be_bytes());
+            t.extend(each.to_be_bytes());
+            t.extend(((cols.len() as u32) / each).to_be_bytes());
+            t.extend(0x0096_0000u32.to_be_bytes());
+            t.extend(cols);
+            t
+        };
+        for (k, f) in files.split(',').enumerate() {
+            let path = Path::new(f.trim());
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            let title: String = name.get(9..).unwrap_or(&name).trim_end_matches(".mp3").replace('_', " ");
+            let recorded = sets.iter().flat_map(|s| &s.tracks).find(|t| t["title"].as_str().is_some_and(|t| plain(t) == plain(&title)));
+            let (mut anlz, mut bpm) = (String::new(), 15000i64);
+            if let Some(t) = recorded {
+                let grid = t["grid"].as_array().unwrap();
+                bpm = (grid[0][2].as_f64().unwrap_or(150.0) * 100.0) as i64;
+                let mut q = b"PQTZ".to_vec();
+                q.extend(24u32.to_be_bytes());
+                q.extend(((24 + grid.len() * 8) as u32).to_be_bytes());
+                q.extend(0u32.to_be_bytes());
+                q.extend(0x80000u32.to_be_bytes());
+                q.extend((grid.len() as u32).to_be_bytes());
+                for b in grid {
+                    q.extend((b[1].as_u64().unwrap_or(1) as u16).to_be_bytes());
+                    q.extend(((b[2].as_f64().unwrap_or(150.0) * 100.0) as u16).to_be_bytes());
+                    q.extend((b[0].as_u64().unwrap_or(0) as u32).to_be_bytes());
+                }
+                let wave: Vec<u8> = serde_json::from_value(t["wave"].clone()).unwrap_or_default();
+                let low: Vec<u8> = serde_json::from_value(t["low"].clone()).unwrap_or_default();
+                let mut tags = q;
+                tags.extend(tag(b"PWV3", 1, &wave));
+                tags.extend(tag(b"PWV7", 3, &low.iter().flat_map(|l| [*l, 0, 0]).collect::<Vec<u8>>()));
+                let mut file = b"PMAI".to_vec();
+                file.extend(28u32.to_be_bytes());
+                file.extend(((28 + tags.len()) as u32).to_be_bytes());
+                file.extend([0; 16]);
+                file.extend(tags);
+                anlz = format!("/PIONEER/USBANLZ/t{k}/ANLZ0000.DAT");
+                let at = root.join("share").join(anlz.trim_start_matches('/'));
+                std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                std::fs::write(at, file).unwrap();
+            }
+            c.execute("INSERT INTO djmdContent VALUES (?1, ?2, NULL, ?3, 300, ?4, NULL, ?5)", rusqlite::params![format!("{}", 1000 + k), title, bpm, anlz, path.to_string_lossy()]).unwrap();
+            if !logged.is_empty() && plain(&title) == plain(&logged) {
+                c.execute("INSERT INTO djmdSongHistory VALUES ('h1', ?1, '2026-12-23 08:00:00.000 +00:00')", [format!("{}", 1000 + k)]).unwrap();
+            }
+            println!("{title}: {}", if anlz.is_empty() { "in the library" } else { "in the library, with rekordbox's analysis" });
+        }
+    }
+
+    /// A recorded set through the app's library search: every music file
+    /// read into a library as the app reads rekordbox's, the tracks rekordbox
+    /// logged offered as logged ones, and the finder asked every two seconds
+    /// with the tempo the recording was on. A line is time, the file
+    /// recognised ("-": none), its place, speed and score, whether rekordbox
+    /// had logged it, and how long the look took (ms).
+    /// KICKLINE_SET, KICKLINE_FILES and KICKLINE_OUT as above.
+    #[test]
+    #[ignore]
+    fn recognise_from_library() {
+        use crate::library::{print_of, Finder, Library};
+        use crate::rekordbox::{Heard, Loaded, Played};
+        use lumen_audio::soundprint::{Listening, RATE};
+        let (Ok(set), Ok(files), Ok(out)) = (std::env::var("KICKLINE_SET"), std::env::var("KICKLINE_FILES"), std::env::var("KICKLINE_OUT")) else { return };
+        let s = SetFile::read(Path::new(set.trim())).unwrap();
+        let plain = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).take(8).collect::<String>();
+        let kept = std::env::temp_dir().join(format!("kickline-study-prints-{}", std::process::id()));
+        let lib = std::sync::Mutex::new(Library::default());
+        lib.lock().unwrap().on = true;
+        // (name as the recording would have it, the track made ready as a logged one)
+        let mut ready: Vec<(String, Loaded)> = Vec::new();
+        let made = std::time::Instant::now();
+        for (k, f) in files.split(',').enumerate() {
+            let path = Path::new(f.trim());
+            let name: String = path.file_name().unwrap().to_string_lossy().get(9..).unwrap_or("").chars().take(36).collect();
+            let (print, at) = print_of(path, &format!("f{k}"), &kept).unwrap();
+            // Its tempo from the recording, when the recording has the track (else unknown: every speed is tried).
+            let recorded = s.tracks.iter().find(|t| t["title"].as_str().is_some_and(|title| plain(title) == plain(&name)));
+            let bpm = recorded.and_then(|t| t["grid"][0][2].as_f64()).unwrap_or(0.0) as f32;
+            let mut l = lib.lock().unwrap();
+            l.tracks.insert(format!("f{k}"), Played { content_id: format!("f{k}"), title: name.clone(), bpm, ..Default::default() });
+            l.add(&format!("f{k}"), print.rough().to_bytes(), at);
+            if let Some(t) = recorded {
+                let grid: Vec<lumen_core::anlz::GridBeat> = t["grid"].as_array().unwrap().iter().filter_map(|b| Some(lumen_core::anlz::GridBeat { ms: b[0].as_u64()? as u32, in_bar: b[1].as_u64()? as u16, bpm: b[2].as_f64()? as f32 })).collect();
+                let a = lumen_core::anlz::Analysis { grid, phrases: None, wave: serde_json::from_value(t["wave"].clone()).unwrap_or_default(), low: serde_json::from_value(t["low"].clone()).unwrap_or_default() };
+                let loaded = Loaded::new(format!("f{k}"), name.clone(), a);
+                let _ = loaded.print.set(std::sync::Arc::new(print));
+                ready.push((plain(&name), loaded));
+            }
+        }
+        println!("{}; prints in {:?}", lib.lock().unwrap().status(), made.elapsed());
+        let logged: Vec<(f64, String)> = s.events.iter().filter(|e| e["e"] == "track").filter_map(|e| Some((e["t"].as_f64()?, plain(e["title"].as_str()?)))).collect();
+        let r = s.to_recording();
+        let (mut heard, mut finder) = (Listening::default(), Finder::default());
+        let end = s.spectra.last().map_or(0.0, |x| x.0);
+        let (mut j, mut fi, mut n) = (0usize, 0usize, 0u64);
+        let mut lines = String::new();
+        while (n as f64) / (RATE as f64) < end {
+            let t = n as f64 / RATE as f64;
+            while j + 1 < s.spectra.len() && s.spectra[j + 1].0 <= t {
+                j += 1;
+            }
+            let mut p = [0u8; lumen_audio::SPECTRUM_BANDS];
+            p.copy_from_slice(&s.spectra[j].1);
+            heard.push(&p);
+            n += 1;
+            if n % 50 != 0 {
+                continue;
+            }
+            while fi + 1 < r.frames.len() && r.frames[fi + 1].t <= t {
+                fi += 1;
+            }
+            let newest: Vec<&String> = logged.iter().filter(|l| l.0 <= t).map(|l| &l.1).rev().take(2).collect();
+            let offered: Vec<Loaded> = ready.iter().filter(|(name, _)| newest.contains(&name)).map(|(_, l)| l.clone()).collect();
+            let tempo = r.frames[fi].tempo;
+            let h = Heard { curve: Vec::new(), bass: Vec::new(), level_env: Vec::new(), bass_env: Vec::new(), at: Instant::now(), tracker_tempo: tempo, beat_clear: tempo > 20.0, tempo, sound: heard.clone(), sound_age_s: 0.0 };
+            let got = finder.step(&h, &offered, &lib);
+            let name = |id: &str| lib.lock().unwrap().tracks.get(id).map(|t| t.title.clone()).unwrap_or_default();
+            let g = got.map(|g| format!("{}\t{:.2}\t{:.2}\t{:.2}\t{}", name(&g.id), g.found.end_s as f64 + (n - g.mark) as f64 / RATE as f64 * g.found.speed as f64, g.found.speed, g.found.score, offered.iter().any(|l| l.content_id == g.id) as u8)).unwrap_or_else(|| "-\t\t\t\t".into());
+            lines += &format!("{t:.1}\t{g}\t{:.0}\t{tempo:.1}\n", finder.look_ms);
+        }
+        std::fs::write(out, lines).unwrap();
+        let _ = std::fs::remove_dir_all(&kept);
     }
 
     /// Could a quick rough search pick the likely tracks out of a whole

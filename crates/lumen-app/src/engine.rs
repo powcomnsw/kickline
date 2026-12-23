@@ -54,6 +54,9 @@ pub struct SyncSettings {
     pub send_on_hit: bool,
     /// Find the beat from the music itself (Link and the typed BPM help).
     pub audio_clock: bool,
+    /// Recognise tracks from the whole rekordbox library by their sound,
+    /// before rekordbox logs them (`library`).
+    pub recognise_library: bool,
 }
 
 impl Default for SyncSettings {
@@ -64,6 +67,7 @@ impl Default for SyncSettings {
             send_rate_hz: 44.0,
             send_on_hit: true,
             audio_clock: true,
+            recognise_library: true,
         }
     }
 }
@@ -860,6 +864,9 @@ impl Engine {
         if let Some(h) = heard {
             rb.heard = Some(h);
         }
+        if let Ok(mut l) = rb.library.lock() {
+            l.on = self.sync.recognise_library;
+        }
         let now = rb.now().map(|p| p.label()).unwrap_or_default();
         if self.rekordbox_track != now {
             self.rekordbox_track = now;
@@ -871,6 +878,13 @@ impl Engine {
         }
         self.track_lock = rb.lock.clone();
         if let Some(r) = &mut self.set_rec {
+            // What the sound says is playing (to check later against what rekordbox logged), and the library.
+            let title = |id: &str| rb.loaded.iter().find(|l| l.content_id == id).map(|l| l.label.clone()).or_else(|| rb.library.lock().ok()?.tracks.get(id).map(|t| t.label()));
+            let sound = rb.sound.as_ref().map(|s| (s.id.clone(), title(&s.id), rb.recent.iter().any(|p| p.content_id == s.id)));
+            r.event("sound", sound.as_ref().map_or("-", |s| s.0.as_str()), serde_json::json!({ "content_id": sound.as_ref().map(|s| &s.0), "track": sound.as_ref().and_then(|s| s.1.clone()), "logged": sound.as_ref().map(|s| s.2), "score": rb.sound.as_ref().map(|s| s.found.score), "end_s": rb.sound.as_ref().map(|s| s.found.end_s) }));
+            if let Ok(l) = rb.library.lock() {
+                r.event("library", &l.status(), serde_json::json!({ "on": l.on, "status": l.status(), "look_ms": rb.sound_look_ms }));
+            }
             for l in &rb.loaded {
                 r.track(&l.content_id, &l.label, &l.analysis);
                 if l.map.get().is_some() {
@@ -964,7 +978,7 @@ impl Engine {
         let latency = self.metrics.input_latency_ms / 1000.0;
         let claimed = self.track_lock.as_ref().filter(|l| l.place_known && now.saturating_duration_since(l.confirmed).as_secs_f32() <= crate::rekordbox::LOCK_CARRY_S).and_then(|l| {
             let (pos_s, pitch) = (l.pos_s(now, latency) as f64, l.pitch as f64);
-            let claim = lumen_core::trackparts::Claim { track: track_number(&l.track.content_id), pos_s, full: l.track.full_before(pos_s, pitch)?, newest: l.track.label == self.rekordbox_track };
+            let claim = lumen_core::trackparts::Claim { track: track_number(&l.track.content_id), pos_s, full: l.track.full_before(pos_s, pitch)?, newest: l.by_sound || l.track.label == self.rekordbox_track };
             // The lights fire early to make up for the output's delay: the part is the one due by then.
             let fire_early_s = (self.sync.lookahead_ms.max(0.0) / 1000.0) as f64 * pitch;
             Some((claim, l.track.parts.get().and_then(|p| p.at(pos_s + fire_early_s))))
@@ -2423,6 +2437,43 @@ mod hearing_tests {
         };
         assert_eq!(opening(None), Section::Drop);
         assert_ne!(opening(Some(0.8 * 0.2)), Section::Drop);
+    }
+
+    /// A place in the track rekordbox shows is believed after two seconds
+    /// of agreeing with the sound, and in any other track after ten: the
+    /// beat matcher used to claim places in the track before. A track
+    /// recognised by its sound is as good as the newest, logged or not.
+    #[test]
+    fn a_place_found_by_sound_is_believed_as_soon_as_the_newest_tracks() {
+        use lumen_core::anlz::{Analysis, GridBeat};
+        use lumen_core::AudioBand as B;
+        let believed_after = |by_sound: bool, seconds: f64| {
+            let grid: Vec<GridBeat> = (0..400).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 165.0, ms: (b as f64 * 363.64) as u32 }).collect();
+            let track = crate::rekordbox::Loaded::new("77".into(), "Coming in".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 140], low: vec![20; 150 * 140] });
+            let p = crate::stage::example_show();
+            let mut e = Engine::new(p.composition, p.output);
+            let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
+            rb.lock().unwrap().recent.push(crate::rekordbox::Played { content_id: "1".into(), title: "The one rekordbox shows".into(), ..Default::default() });
+            e.rekordbox = Some(rb.clone());
+            let dt = 1.0 / 44.0;
+            for k in 0..(seconds / dt) as usize {
+                let pos = 20.0 + k as f64 * dt;
+                let now = Instant::now();
+                let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
+                let lock = crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound };
+                rb.lock().unwrap().lock = Some(lock.clone());
+                e.track_lock = Some(lock);
+                let mut a = lumen_core::AudioBands::default();
+                a.raw[B::Sub.index()] = 0.1;
+                a.raw[B::Bass.index()] = 0.1;
+                a.raw[B::Level.index()] = 0.15;
+                e.bands_for_test = Some(a);
+                e.step(dt, false, now);
+            }
+            e.place_ok
+        };
+        assert!(!believed_after(false, 5.0), "the beat matcher's place in a track rekordbox doesn't show: not in five seconds");
+        assert!(believed_after(true, 5.0), "the sound's place");
     }
 
     /// The matcher is handed the sound as well as the beat: a sound-print

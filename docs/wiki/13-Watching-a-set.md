@@ -44,7 +44,7 @@ Kickline rewrites it once a second, whole, so it's never half-written. It holds:
 | `style` | The style of music, whether it was auto-detected, and why |
 | `auto` | Auto on, Auto only or with your layers, held, energy |
 | `link` | Link on, how many apps share it, and whether Kickline is following it |
-| `track`, `lock` | The track rekordbox is playing, and where Kickline found you in it |
+| `track`, `lock` | The track rekordbox is playing, and where Kickline found you in it (`by_sound`: recognised by its sound) |
 | `output` | Output on, blackout, errors in the last second, the network ports |
 | `level` | How loud the music is now |
 | `alerts` | What's wrong right now (empty when all is well) |
@@ -94,6 +94,10 @@ play it back. For each track rekordbox plays, Kickline also reads the music file
 analysis says where it is; macOS may ask you to allow it the first time) and
 measures it beat by beat: the kick, the bass between the kicks, the mids, the
 highs and the level. A recording keeps those numbers, and not where the file is.
+It also notes which track Kickline recognised by its sound and whether
+rekordbox had logged it yet, so the two can be compared afterwards, and how
+far reading your library had got. The sound prints themselves stay on your
+computer (in Kickline's own folder, under `prints`).
 **The music itself is not recorded.** It takes about 12 MB an hour, and a recording stops
 by itself after 4 hours. If Kickline quits or crashes, what was recorded up
 to then is kept.

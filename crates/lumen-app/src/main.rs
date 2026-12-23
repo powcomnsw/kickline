@@ -12,6 +12,7 @@ mod fixture_editor;
 mod guide;
 mod link;
 mod layout;
+mod library;
 mod log;
 mod paths;
 mod perform;
@@ -228,6 +229,41 @@ impl View<'_> {
         self.s.audio_input = None;
         self.e.start_demo_audio();
         self.s.audio_status = "Demo beat at the composition BPM".into();
+    }
+
+    /// For trying Kickline without a DJ (`--audio=file:<music file>`, or
+    /// `…@90` to start 90 s in): the file is played into Kickline's ears, in
+    /// time and without a sound, as if rekordbox were playing it.
+    pub fn start_file_audio(&mut self, what: &str) {
+        let (path, from_s) = match what.rsplit_once('@') {
+            Some((p, s)) if s.parse::<f32>().is_ok() => (p.to_string(), s.parse::<f32>().unwrap_or(0.0)),
+            _ => (what.to_string(), 0.0),
+        };
+        let rate = 48_000u32;
+        let sound = match lumen_audio::trackfile::decode_mono(std::path::Path::new(&path), rate) {
+            Ok(s) => s,
+            Err(e) => {
+                self.s.audio_status = e;
+                return;
+            }
+        };
+        let feed = lumen_audio::AudioFeed::manual("music file", rate, Some(self.e.wake.clone()));
+        self.s.audio_input = None;
+        self.e.set_audio(AudioSource::Live(feed.clone()));
+        self.s.audio_status = format!("Playing {path} to Kickline only");
+        let play = move || {
+            let started = std::time::Instant::now();
+            let (chunk, mut at) = (rate as usize / 100, (from_s.max(0.0) * rate as f32) as usize);
+            for k in 0u64.. {
+                if at + chunk > sound.len() {
+                    at = 0;
+                }
+                feed.push(&sound[at..at + chunk]);
+                at += chunk;
+                std::thread::sleep((started + Duration::from_millis(10 * (k + 1))).saturating_duration_since(std::time::Instant::now()));
+            }
+        };
+        let _ = std::thread::Builder::new().name("music-file".into()).spawn(play);
     }
 
     /// Hand a running capture to the engine and keep its stream alive here.
@@ -457,14 +493,19 @@ impl View<'_> {
         if let Ok(rb) = self.s.rekordbox.lock() {
             if let Some(p) = rb.now() {
                 let phrases = rb.analysis.as_ref().and_then(|(_, a)| a.phrases.as_ref()).map_or(0, |p| p.list.len());
-                let lock = rb.lock.as_ref().map_or(String::new(), |l| format!("  ·  locked to {} ({})", if l.track.content_id == p.content_id { "this track" } else { "the other deck" }, l.words()));
+                let lock = rb.lock.as_ref().map_or(String::new(), |l| format!("  ·  {}", l.on_which(&rb.recent)));
                 // Where the song's parts come from, while the place in the track is known.
                 let parts = self.e.parts_note().map_or(String::new(), |n| format!("  ·  {n}"));
-                let about_parts = "\nA track whose music file Kickline has read is recognised by its sound, a few seconds after rekordbox logs it. With the place in the track known, Kickline checks it against the sound; once confirmed, hard dance follows the parts worked out from the track's music file (build-up, drop, groove, breakdown), bar by bar. Otherwise the parts come from listening.";
+                let about_parts = "\nA track whose music file Kickline has read is recognised by its sound: about 16 seconds in when it is in your rekordbox library, else once rekordbox logs it. With the place in the track known, Kickline checks it against the sound; once confirmed, hard dance follows the parts worked out from the track's music file (build-up, drop, groove, breakdown), bar by bar. Otherwise the parts come from listening.";
                 // The file of the track the lock is on: measured, or why not.
                 let file = rb.lock.as_ref().map_or(String::new(), |l| format!("\nIts music file: {}.", l.track.map_status()));
                 ui.label(egui::RichText::new(format!("rekordbox: {}{lock}{parts}", p.label())).size(t.text_size - 1.0))
                     .on_hover_text(format!("{}{about_parts}{file}", if phrases > 0 { format!("{phrases} phrases from rekordbox's analysis") } else { "No phrase analysis for this track yet".to_string() }));
+            }
+            // How far reading the library has got, while it isn't all ready.
+            if let Some(note) = rb.library.lock().ok().and_then(|l| crate::library::reading_note(&l)) {
+                ui.label(egui::RichText::new(note).size(t.text_size - 1.0).weak())
+                    .on_hover_text("Kickline reads each music file in your rekordbox library once, in the background, so it can recognise a track by its sound about 16 seconds in, before rekordbox logs it. Switch it off in Set up › Music.");
             }
         }
         ui.add_space(4.0);
@@ -975,7 +1016,7 @@ fn main() -> eframe::Result {
     )
 }
 
-/// Handy for testing: --open=advanced,fixtures,dmx,audio,diagnostics  --audio=demo  --dmx-out
+/// Handy for testing: --open=advanced,fixtures,dmx,audio,diagnostics  --audio=demo  --audio=file:song.mp3@60  --dmx-out
 /// --target=IP  --select=N  --link  --export-report-after=SECS  --test-crash
 fn apply_args(app: &mut LumenApp, args: &[String]) {
     let engine = app.engine.clone();
@@ -1013,6 +1054,8 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
             }
         } else if arg == "--audio=demo" {
             v.start_demo_audio();
+        } else if let Some(file) = arg.strip_prefix("--audio=file:") {
+            v.start_file_audio(file);
         } else if let Some(i) = arg.strip_prefix("--select=") {
             v.s.ao.selected = i.parse().ok();
             if let Some(f) = v.s.ao.selected.and_then(|i| v.e.output.fixtures.get(i)) {

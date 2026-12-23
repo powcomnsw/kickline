@@ -131,6 +131,8 @@ Key decisions:
 - [x] Track lock compares the bass with rekordbox's 3-band low band; the report records each comparison (v0.13.10)
 - [x] Kickline watches itself: alerts with saved evidence, a live status file, OSC for Link, hold and style (v0.13.10)
 - [x] Only good matches start or keep a track lock; rekordbox and controllers followed with Kickline in the background (v0.13.11)
+- [x] Set recorder, song parts worked out from each track's music file and followed bar by bar, a new by-ear rule for hard dance, looks that don't flicker (v0.14.0)
+- [x] Tracks recognised by their sound, from the whole rekordbox library, before rekordbox logs them (v0.14.0)
 - [ ] Track lock: find the place by bar-by-bar energy along the beat grid (kicks alone give the beat, not the place)
 - [ ] Capture only rekordbox's main outputs, not the headphone cue (check whether the cue leaks in first)
 - [ ] Kick detection on loud 170+ BPM tracks (about half the kicks missed; needs a recording to tune)

@@ -90,7 +90,12 @@ pub struct Print {
     energy: Vec<f64>,
     /// The place in the track the first row's picture ends at.
     first_s: f32,
+    /// Rows a second: `RATE`, or a third of it for a rough print.
+    rate: f32,
 }
+
+/// What a saved print starts with.
+const SAVED: &[u8; 4] = b"KPR1";
 
 impl Print {
     /// From spectrum pictures `RATE` a second, the first one ending `first_s` into the track.
@@ -122,6 +127,10 @@ impl Print {
     /// A print from rows already worked out (`BANDS` values each), the
     /// first one ending `first_s` into the track.
     pub fn from_rows(rows: Vec<f32>, first_s: f32) -> Print {
+        Print::at_rate(rows, first_s, RATE)
+    }
+
+    fn at_rate(rows: Vec<f32>, first_s: f32, rate: f32) -> Print {
         let mut energy = Vec::with_capacity(rows.len() / BANDS + 1);
         let mut sum = 0.0f64;
         energy.push(0.0);
@@ -129,12 +138,47 @@ impl Print {
             sum += r.iter().map(|v| (*v as f64) * (*v as f64)).sum::<f64>();
             energy.push(sum);
         }
-        Print { rows, energy, first_s }
+        Print { rows, energy, first_s, rate }
     }
 
     /// The print's rows, `BANDS` values each.
     pub fn rows(&self) -> &[f32] {
         &self.rows
+    }
+
+    /// The print as bytes, for keeping on disk: a byte a value.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let most = self.rows.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        let scale = if most > 0.0 { most / 127.0 } else { 1.0 };
+        let mut out = Vec::with_capacity(20 + self.rows.len());
+        out.extend_from_slice(SAVED);
+        out.extend_from_slice(&self.first_s.to_le_bytes());
+        out.extend_from_slice(&self.rate.to_le_bytes());
+        out.extend_from_slice(&scale.to_le_bytes());
+        out.extend_from_slice(&(self.len() as u32).to_le_bytes());
+        out.extend(self.rows.iter().map(|v| (v / scale).round().clamp(-127.0, 127.0) as i8 as u8));
+        out
+    }
+
+    /// A print read back from `to_bytes` (None: not one).
+    pub fn from_bytes(bytes: &[u8]) -> Option<Print> {
+        let num = |at: usize| Some(f32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+        if bytes.get(..4)? != SAVED {
+            return None;
+        }
+        let (first_s, rate, scale) = (num(4)?, num(8)?, num(12)?);
+        let n = u32::from_le_bytes(bytes.get(16..20)?.try_into().ok()?) as usize;
+        let values = bytes.get(20..)?;
+        if values.len() != n * BANDS || !(rate > 0.0 && scale > 0.0 && first_s.is_finite()) {
+            return None;
+        }
+        Some(Print::at_rate(values.iter().map(|b| (*b as i8) as f32 * scale).collect(), first_s, rate))
+    }
+
+    /// The print with its rows averaged in `ROUGH`s: a third the size, for a
+    /// quick first search of many tracks (`rough_window`).
+    pub fn rough(&self) -> Print {
+        Print::at_rate(averaged(&self.rows), self.first_s + (ROUGH - 1) as f32 / self.rate.max(1e-6), self.rate / ROUGH as f32)
     }
 
     /// Rows in the print.
@@ -148,7 +192,7 @@ impl Print {
 
     /// The place in the track row `k`'s picture ends at.
     pub fn end_s(&self, k: usize) -> f32 {
-        self.first_s + k as f32 / RATE
+        self.first_s + k as f32 / self.rate.max(1e-6)
     }
 }
 
@@ -187,6 +231,31 @@ impl Listening {
         let from = (mark - n - oldest) as usize;
         Some(self.rows.iter().skip(from).take(n as usize).flatten().copied().collect())
     }
+}
+
+/// Rows of a print that make one row of its rough print.
+pub const ROUGH: usize = 3;
+
+/// A window of what was heard (`Listening::window`), for searching rough prints.
+/// (Whole threes counted back from the newest row, so the window ends where it did.)
+pub fn rough_window(window: &[f32]) -> Vec<f32> {
+    let rows = window.len() / BANDS;
+    averaged(&window[(rows % ROUGH) * BANDS..])
+}
+
+/// Rows averaged in `ROUGH`s from the first on (rows left over at the end are dropped).
+fn averaged(rows: &[f32]) -> Vec<f32> {
+    let mut out = Vec::with_capacity(rows.len() / ROUGH);
+    for block in rows.chunks_exact(ROUGH * BANDS) {
+        let mut row = [0.0f32; BANDS];
+        for r in block.chunks_exact(BANDS) {
+            for b in 0..BANDS {
+                row[b] += r[b] / ROUGH as f32;
+            }
+        }
+        out.extend_from_slice(&row);
+    }
+    out
 }
 
 /// Where a window of what was heard is found in a track.
@@ -247,7 +316,7 @@ pub fn find(heard: &[f32], track: &Print, speeds: &[f32], near: Option<(f32, f32
         let (from, to) = match near {
             None => (0, last),
             Some((at, within)) => {
-                let row = |s: f32| ((s - track.first_s) * RATE).round() - (m - 1) as f32;
+                let row = |s: f32| ((s - track.first_s) * track.rate).round() - (m - 1) as f32;
                 let (lo, hi) = (row(at - within), row(at + within));
                 if hi < 0.0 || lo > last as f32 {
                     continue;
@@ -268,7 +337,7 @@ pub fn find(heard: &[f32], track: &Print, speeds: &[f32], near: Option<(f32, f32
         }
     }
     let mut best = best?;
-    let (at, apart) = (((best.end_s - track.first_s) * RATE).round() as usize, (RIVAL_S * RATE) as usize);
+    let (at, apart) = (((best.end_s - track.first_s) * track.rate).round() as usize, (RIVAL_S * track.rate) as usize);
     best.rival = by_row.iter().enumerate().filter(|(k, _)| k.abs_diff(at) >= apart).map(|(_, v)| *v).fold(0.0, f32::max);
     Some(best)
 }
@@ -316,6 +385,16 @@ pub struct Recognised {
     pub mark: u64,
 }
 
+/// A track the recogniser may find: its print, the playing speeds to try,
+/// and how many windows in a row it must be found in.
+#[derive(Clone, Copy, Debug)]
+pub struct Offered<'a> {
+    pub id: &'a str,
+    pub print: &'a Print,
+    pub speeds: &'a [f32],
+    pub in_a_row: usize,
+}
+
 /// Tells which track is playing, and where, from what is heard: see `IN_A_ROW`.
 #[derive(Clone, Debug, Default)]
 pub struct Recogniser {
@@ -332,17 +411,25 @@ impl Recogniser {
         self.held.as_ref()
     }
 
-    /// Look again, with what has been heard since. `tracks`: each one's name and print.
+    /// Look again, with what has been heard since. `tracks`: each one's name
+    /// and print, found at any speed, `IN_A_ROW` windows running.
     pub fn step(&mut self, heard: &Listening, tracks: &[(&str, &Print)]) -> Option<&Recognised> {
+        let all = speeds();
+        let offered: Vec<Offered> = tracks.iter().map(|(id, print)| Offered { id, print, speeds: &all, in_a_row: IN_A_ROW }).collect();
+        self.step_offered(heard, &offered)
+    }
+
+    /// Look again, with what has been heard since, each track by its own rule.
+    pub fn step_offered(&mut self, heard: &Listening, tracks: &[Offered]) -> Option<&Recognised> {
         let step = (STEP_S * RATE) as u64;
         let newest = heard.total() / step * step;
-        self.seen.retain(|id, _| tracks.iter().any(|(t, _)| t == id));
-        if self.held.as_ref().is_some_and(|h| !tracks.iter().any(|(t, _)| *t == h.id)) {
+        self.seen.retain(|id, _| tracks.iter().any(|t| t.id == id));
+        if self.held.as_ref().is_some_and(|h| !tracks.iter().any(|t| t.id == h.id)) {
             self.held = None;
         }
         // Following: is each new window where the track leads?
         if let Some(h) = self.held.clone() {
-            let print = tracks.iter().find(|(t, _)| *t == h.id).map(|(_, p)| *p)?;
+            let print = tracks.iter().find(|t| t.id == h.id).map(|t| t.print)?;
             let mut at = h;
             let mut mark = at.mark + step;
             while mark <= newest && self.held.is_some() {
@@ -372,28 +459,32 @@ impl Recogniser {
         }
         // Searching: each track's newest windows, wherever in it they are.
         self.missed = 0;
-        let marks: Vec<u64> = (0..IN_A_ROW as u64).rev().filter_map(|k| newest.checked_sub(k * step)).collect();
-        let all = speeds();
+        let most = tracks.iter().map(|t| t.in_a_row).max().unwrap_or(0) as u64;
+        let marks: Vec<u64> = (0..most).rev().filter_map(|k| newest.checked_sub(k * step)).collect();
         let mut best: Option<Recognised> = None;
-        for (id, print) in tracks {
-            let seen = self.seen.entry(id.to_string()).or_default();
+        for t in tracks {
+            if t.in_a_row == 0 || marks.len() < t.in_a_row {
+                continue;
+            }
+            let own = &marks[marks.len() - t.in_a_row..];
+            let seen = self.seen.entry(t.id.to_string()).or_default();
             seen.retain(|(m, _)| marks.contains(m));
-            for &m in &marks {
+            for &m in own {
                 if !seen.iter().any(|(sm, _)| *sm == m) {
                     if let Some(w) = heard.window(m) {
-                        seen.push_back((m, find(&w, print, &all, None)));
+                        seen.push_back((m, find(&w, t.print, t.speeds, None)));
                     }
                 }
             }
             seen.make_contiguous().sort_by_key(|(m, _)| *m);
-            let found: Vec<Found> = seen.iter().filter_map(|(_, f)| f.filter(|f| f.score >= MIN_SCORE)).collect();
-            if found.len() < IN_A_ROW || marks.len() < IN_A_ROW {
+            let found: Vec<Found> = seen.iter().filter(|(m, _)| own.contains(m)).filter_map(|(_, f)| f.filter(|f| f.score >= MIN_SCORE)).collect();
+            if found.len() < t.in_a_row {
                 continue;
             }
             let in_step = found.windows(2).all(|w| ((w[1].end_s - w[0].end_s) - STEP_S * w[1].speed).abs() <= IN_STEP_S);
             let last = found[found.len() - 1];
             if in_step && best.as_ref().is_none_or(|b| last.score > b.found.score) {
-                best = Some(Recognised { id: id.to_string(), found: last, mark: newest });
+                best = Some(Recognised { id: t.id.to_string(), found: last, mark: newest });
             }
         }
         self.held = best;
@@ -599,6 +690,15 @@ mod tests {
         }
     }
 
+    fn hear_offered(r: &mut Recogniser, l: &mut Listening, pictures: &[[u8; SPECTRUM_BANDS]], (from, to): (usize, usize), tracks: &[Offered]) {
+        for p in &pictures[from..to] {
+            l.push(p);
+            if l.total() % 50 == 0 {
+                r.step_offered(l, tracks);
+            }
+        }
+    }
+
     #[test]
     fn a_track_heard_for_long_enough_is_recognised_with_its_place() {
         let (a, b) = (music(21, 1200), music(22, 1200));
@@ -710,5 +810,74 @@ mod tests {
         hear(&mut r, &mut l, &a, (0, 600), &[("a", &pa)]);
         assert!(r.held().is_some());
         assert_eq!(r.step(&l, &[]), None);
+    }
+
+    /// A print kept on disk (a byte a value) finds a window where the print itself does.
+    #[test]
+    fn a_print_saved_and_read_back_finds_the_same_place() {
+        let track = music(41, 3000);
+        let print = Print::from_pictures(&track, 0.085);
+        let bytes = print.to_bytes();
+        assert!(bytes.len() < 3000 * BANDS + 64, "{} bytes", bytes.len());
+        let back = Print::from_bytes(&bytes).expect("read back");
+        assert_eq!(back.len(), print.len());
+        let heard = played(&track, 1200, 1.0, 300);
+        let w = heard.window(heard.total()).unwrap();
+        let (a, b) = (find(&w, &print, &speeds(), None).unwrap(), find(&w, &back, &speeds(), None).unwrap());
+        assert_eq!((a.end_s, a.speed), (b.end_s, b.speed));
+        assert!((a.score - b.score).abs() < 0.01, "{a:?} {b:?}");
+        // Anything else is not a print.
+        assert!(Print::from_bytes(&bytes[..bytes.len() - 5]).is_none(), "cut short");
+        assert!(Print::from_bytes(b"not a print at all").is_none());
+    }
+
+    /// The rough print (rows averaged in threes) is a third the size and
+    /// finds a window, roughened the same way, at the same place and speed.
+    #[test]
+    fn a_rough_print_finds_the_place_a_third_as_finely() {
+        let track = music(42, 3000);
+        let print = Print::from_pictures(&track, 0.0);
+        let small = print.rough();
+        assert_eq!(small.len(), 1000);
+        let heard = played(&track, 1201, 1.03, 300);
+        let w = heard.window(heard.total()).unwrap();
+        let full = find(&w, &print, &speeds(), None).unwrap();
+        let f = find(&rough_window(&w), &small, &speeds(), None).expect("found");
+        assert!((f.end_s - full.end_s).abs() < 0.2, "{f:?} for {full:?}");
+        assert!((f.speed - full.speed).abs() < 0.011, "{f:?}");
+        assert!(f.score > 0.6, "{f:?}");
+        // Saved and read back, it is still a rough print.
+        let back = Print::from_bytes(&small.to_bytes()).unwrap();
+        let g = find(&rough_window(&w), &back, &speeds(), None).unwrap();
+        assert!((g.end_s - f.end_s).abs() < 0.001 && (g.score - f.score).abs() < 0.01, "{g:?} {f:?}");
+    }
+
+    /// A track not yet logged by rekordbox is one of hundreds it could be:
+    /// it has to be found four windows running, and only at the speeds asked for.
+    #[test]
+    fn a_track_is_recognised_by_the_rule_it_is_offered_with() {
+        let b = music(43, 1200);
+        let pb = Print::from_pictures(&b, 0.0);
+        let all = speeds();
+        let (mut r, mut l) = (Recogniser::default(), Listening::default());
+        let four = [Offered { id: "b", print: &pb, speeds: &all, in_a_row: 4 }];
+        hear_offered(&mut r, &mut l, &b, (100, 450), &four);
+        assert_eq!(r.held(), None, "14 s heard: three windows");
+        hear_offered(&mut r, &mut l, &b, (450, 500), &four);
+        assert_eq!(r.held().map(|h| h.id.as_str()), Some("b"), "16 s heard: four");
+        // Played 8% fast and looked for 8% slow only: not found. At its speed: found.
+        let hear_fast = |speeds: &[f32]| {
+            let (mut r, mut l) = (Recogniser::default(), Listening::default());
+            let offered = [Offered { id: "b", print: &pb, speeds, in_a_row: 3 }];
+            for k in 0..600 {
+                l.push(&b[100 + (k as f32 * 1.08).round() as usize]);
+                if l.total() % 50 == 0 {
+                    r.step_offered(&l, &offered);
+                }
+            }
+            r.held().cloned()
+        };
+        assert_eq!(hear_fast(&[0.92, 0.93]), None);
+        assert!(hear_fast(&[1.07, 1.08]).is_some());
     }
 }
