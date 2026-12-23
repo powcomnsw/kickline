@@ -31,6 +31,9 @@ pub struct Played {
     pub added: String,
     /// That time as seconds since 1970, when it could be read.
     pub added_unix: Option<f64>,
+    /// Where the library says the music file is (empty: it doesn't).
+    #[serde(skip)]
+    pub path: String,
     /// Its analysis file (ANLZ0000.DAT), if rekordbox analysed it.
     #[serde(skip)]
     pub anlz: Option<PathBuf>,
@@ -144,12 +147,15 @@ impl Loaded {
 
     /// Start measuring the track's music file, in the background (a few
     /// seconds for a track). `file`: where rekordbox says it is.
-    pub fn measuring(mut self, file: Option<PathBuf>) -> Self {
-        self.file = file.clone();
+    pub fn measuring(mut self, file: Result<PathBuf, String>) -> Self {
+        self.file = file.clone().ok();
         let (map, parts, own_fullness, analysis) = (self.map.clone(), self.parts.clone(), self.own_fullness.clone(), self.analysis.clone());
-        let Some(file) = file else {
-            let _ = map.set(Err("rekordbox's analysis doesn't name the music file".into()));
-            return self;
+        let file = match file {
+            Ok(f) => f,
+            Err(e) => {
+                let _ = map.set(Err(e));
+                return self;
+            }
         };
         let work = move || {
             let beats: Vec<f64> = analysis.grid.iter().map(|b| b.ms as f64 / 1000.0).collect();
@@ -187,6 +193,18 @@ impl Loaded {
             }
         }
         out.join(", ")
+    }
+
+    /// The same without the file's name or folders, for a set recording.
+    pub fn map_status_unnamed(&self) -> String {
+        let mut s = self.map_status();
+        if let Some(f) = &self.file {
+            s = s.replace(&f.display().to_string(), "the file");
+            if let Some(n) = f.file_name() {
+                s = s.replace(&*n.to_string_lossy(), "the file");
+            }
+        }
+        s
     }
 
     /// Where the measuring of the music file stands, in words.
@@ -420,7 +438,8 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>) -> Result<()
             loaded.push(l);
         } else if !have.contains(&p.content_id) {
             if let Some(a) = p.anlz.as_deref().and_then(|d| load_analysis(d).ok()).filter(|a| !a.grid.is_empty() && !a.wave.is_empty()) {
-                let file = p.anlz.as_deref().and_then(|d| std::fs::read(d).ok()).and_then(|b| anlz::audio_path(&b)).map(PathBuf::from);
+                let named = p.anlz.as_deref().and_then(|d| std::fs::read(d).ok()).and_then(|b| anlz::audio_path(&b));
+                let file = music_file(&p.path, named);
                 loaded.push(Loaded::new(p.content_id.clone(), p.label(), a).measuring(file));
             }
         }
@@ -643,7 +662,7 @@ fn read_history(db: &Path, n: usize) -> Result<Vec<Played>, String> {
     let mut st = conn
         .prepare(
             "SELECT c.ID, IFNULL(c.Title, ''), IFNULL(a.Name, ''), IFNULL(c.BPM, 0), IFNULL(c.Length, 0), \
-             IFNULL(c.AnalysisDataPath, ''), CAST(h.created_at AS TEXT), IFNULL(g.Name, '') \
+             IFNULL(c.AnalysisDataPath, ''), CAST(h.created_at AS TEXT), IFNULL(g.Name, ''), IFNULL(c.FolderPath, '') \
              FROM djmdSongHistory AS h JOIN djmdContent AS c ON h.ContentID = c.ID \
              LEFT JOIN djmdArtist AS a ON c.ArtistID = a.ID \
              LEFT JOIN djmdGenre AS g ON c.GenreID = g.ID \
@@ -661,6 +680,7 @@ fn read_history(db: &Path, n: usize) -> Result<Vec<Played>, String> {
                 bpm: r.get::<_, i64>(3)? as f32 / 100.0,
                 length_s: r.get::<_, i64>(4)?.max(0) as u32,
                 genre: r.get(7)?,
+                path: r.get(8)?,
                 added_unix: parse_time(&added),
                 added,
                 anlz: (!anlz.is_empty()).then(|| share.join(anlz.trim_start_matches(['/', '\\']))),
@@ -714,6 +734,25 @@ fn inspect_files(dat: &Path) -> Vec<FileInfo> {
             }
         })
         .collect()
+}
+
+/// The track's music file: where the library says it is. The analysis file
+/// is no help on its own: on a computer's library it says only "?/Title.mp3"
+/// (`named`), which completes a library entry that gives just the folder.
+fn music_file(library: &str, named: Option<String>) -> Result<PathBuf, String> {
+    let named = named.map(PathBuf::from);
+    let p = PathBuf::from(library.strip_prefix("file://localhost").unwrap_or(library));
+    if p.is_absolute() {
+        return Ok(match named.as_deref().and_then(Path::file_name) {
+            Some(n) if p.is_dir() => p.join(n),
+            _ => p,
+        });
+    }
+    match named.filter(|n| n.is_absolute()) {
+        Some(n) => Ok(n),
+        None if library.is_empty() => Err("rekordbox's library doesn't say where the music file is".into()),
+        None => Err("no music file on this computer (streamed?)".into()),
+    }
 }
 
 /// "2026-12-14 07:41:03.123 +00:00" (rekordbox's own format) as seconds since 1970.
@@ -919,6 +958,24 @@ mod tests {
     }
 
     /// A library written with the key, read back the way Kickline reads rekordbox's.
+    /// From a recorded set where no track's file was measured: a computer
+    /// library's analysis files name the music only as "?/Title.mp3". Where
+    /// it is comes from the library.
+    #[test]
+    fn the_music_file_comes_from_the_library_not_the_analysis() {
+        let dir = std::env::temp_dir().join(format!("kickline-music-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let song = dir.join("Atlantis_320k.mp3");
+        std::fs::write(&song, b"x").unwrap();
+        let named = Some("?/Atlantis_320k.mp3".to_string());
+        assert_eq!(music_file(song.to_str().unwrap(), named.clone()).unwrap(), song);
+        assert_eq!(music_file(dir.to_str().unwrap(), named.clone()).unwrap(), song, "the folder alone, with the name from the analysis");
+        assert!(music_file("", named).is_err(), "a name says nothing of where it is");
+        assert_eq!(music_file("", Some(song.to_str().unwrap().into())).unwrap(), song, "a full path in the analysis will do");
+        assert!(music_file("soundcloud:tracks:123", None).unwrap_err().contains("streamed"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn reads_the_newest_history_from_an_encrypted_library() {
         let dir = std::env::temp_dir().join(format!("kickline-rb-{}", std::process::id()));
@@ -929,14 +986,14 @@ mod tests {
             let c = rusqlite::Connection::open(&db).unwrap();
             c.execute_batch(&format!(
                 "PRAGMA key = '{}';
-                 CREATE TABLE djmdContent (ID TEXT, Title TEXT, ArtistID TEXT, BPM INTEGER, Length INTEGER, AnalysisDataPath TEXT, GenreID TEXT);
+                 CREATE TABLE djmdContent (ID TEXT, Title TEXT, ArtistID TEXT, BPM INTEGER, Length INTEGER, AnalysisDataPath TEXT, GenreID TEXT, FolderPath TEXT);
                  CREATE TABLE djmdArtist (ID TEXT, Name TEXT);
                  CREATE TABLE djmdGenre (ID TEXT, Name TEXT);
                  INSERT INTO djmdGenre VALUES ('g1', 'Hardstyle');
                  CREATE TABLE djmdSongHistory (ID TEXT, ContentID TEXT, created_at DATETIME);
                  INSERT INTO djmdArtist VALUES ('a1', 'Sub Focus');
-                 INSERT INTO djmdContent VALUES ('c1', 'Older', 'a1', 17400, 300, '', NULL);
-                 INSERT INTO djmdContent VALUES ('c2', 'Newer', 'a1', 17450, 280, '/PIONEER/USBANLZ/abc/ANLZ0000.DAT', 'g1');
+                 INSERT INTO djmdContent VALUES ('c1', 'Older', 'a1', 17400, 300, '', NULL, NULL);
+                 INSERT INTO djmdContent VALUES ('c2', 'Newer', 'a1', 17450, 280, '/PIONEER/USBANLZ/abc/ANLZ0000.DAT', 'g1', '/Users/dj/Music/Hard/Newer.mp3');
                  INSERT INTO djmdSongHistory VALUES ('h1', 'c1', '2026-12-14 07:40:00.000 +00:00');
                  INSERT INTO djmdSongHistory VALUES ('h2', 'c2', '2026-12-14 07:44:10.000 +00:00');",
                 db_key().unwrap()
@@ -950,6 +1007,7 @@ mod tests {
         assert_eq!((r[0].genre.as_str(), r[1].genre.as_str()), ("Hardstyle", ""));
         assert_eq!(r[0].anlz.as_deref(), Some(dir.join("share/PIONEER/USBANLZ/abc/ANLZ0000.DAT").as_path()));
         assert!(r[0].added_unix.is_some());
+        assert_eq!((r[0].path.as_str(), r[1].path.as_str()), ("/Users/dj/Music/Hard/Newer.mp3", ""));
         assert_eq!(r[1].anlz, None);
         // Without the key it can't be read at all.
         let plain = rusqlite::Connection::open(&db).unwrap();

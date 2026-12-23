@@ -60,6 +60,7 @@ pub struct SetRecorder {
     last_style: String,
     tracks_written: Vec<String>,
     maps_written: Vec<String>,
+    measured_written: Vec<String>,
 }
 
 enum Line {
@@ -114,6 +115,7 @@ impl SetRecorder {
             last_style: String::new(),
             tracks_written: Vec::new(),
             maps_written: Vec::new(),
+            measured_written: Vec::new(),
         })
     }
 
@@ -181,6 +183,15 @@ impl SetRecorder {
             "content_id": content_id, "offset_s": round(m.offset_s as f64),
             "kick": nums(&m.kick), "bass": nums(&m.bass), "low_q": nums(&low_q), "mid": nums(&m.mid), "high": nums(&m.high), "level": nums(&m.level),
         }}));
+    }
+
+    /// How measuring a track's music file came out, once a track.
+    pub fn measured(&mut self, content_id: &str, status: &str) {
+        if self.measured_written.iter().any(|c| c == content_id) {
+            return;
+        }
+        self.measured_written.push(content_id.to_string());
+        self.event("measure", "", serde_json::json!({ "content_id": content_id, "status": status }));
     }
 
     pub fn track(&mut self, content_id: &str, title: &str, a: &lumen_core::anlz::Analysis) {
@@ -660,9 +671,9 @@ mod tests {
         let song = dir.join("song.wav");
         write_song(&song);
         let analysis = || Analysis { grid: (0..40).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 120.0, ms: b * 500 }).collect(), phrases: None, wave: vec![12; 150 * 21], low: vec![] };
-        let good = crate::rekordbox::Loaded::new("77".into(), "Song".into(), analysis()).measuring(Some(song.clone()));
-        let gone = crate::rekordbox::Loaded::new("78".into(), "Gone".into(), analysis()).measuring(Some(dir.join("moved-away.mp3")));
-        let unnamed = crate::rekordbox::Loaded::new("79".into(), "Unnamed".into(), analysis()).measuring(None);
+        let good = crate::rekordbox::Loaded::new("77".into(), "Song".into(), analysis()).measuring(Ok(song.clone()));
+        let gone = crate::rekordbox::Loaded::new("78".into(), "Gone".into(), analysis()).measuring(Ok(dir.join("moved-away.mp3")));
+        let unnamed = crate::rekordbox::Loaded::new("79".into(), "Unnamed".into(), analysis()).measuring(Err("nowhere".into()));
         // Measured in the background: wait for it (a few seconds at most).
         let t0 = Instant::now();
         while (good.map.get().is_none() || gone.map.get().is_none()) && t0.elapsed().as_secs() < 20 {
@@ -703,6 +714,11 @@ mod tests {
         let s = SetFile::read(&path).unwrap();
         assert_eq!(s.tracks.len(), 3);
         assert_eq!(s.trackmaps.len(), 1, "one line, once, for the track that could be measured");
+        // And why the others couldn't be, once each, without naming the file.
+        let why: Vec<_> = s.events.iter().filter(|e| e["e"] == "measure").map(|e| (e["content_id"].as_str().unwrap(), e["status"].as_str().unwrap())).collect();
+        assert_eq!(why.len(), 3, "{why:?}");
+        assert_eq!((why[0], why[2]), (("77", "measured: 40 beats"), ("79", "not measured: nowhere")));
+        assert!(why[1].1.starts_with("not measured: the file: "), "{why:?}");
         let tm = &s.trackmaps[0];
         assert_eq!(tm["content_id"], "77");
         for k in ["kick", "bass", "mid", "high", "level"] {

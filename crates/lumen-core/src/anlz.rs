@@ -139,7 +139,7 @@ fn u16_at(b: &[u8], i: usize) -> Option<u16> {
 }
 
 /// The audio file an analysis file belongs to, as rekordbox wrote it (its
-/// PPTH tag). On a computer's library that is the full path.
+/// PPTH tag). On a computer's library that is only "?/" and the file's name.
 pub fn audio_path(data: &[u8]) -> Option<String> {
     if data.get(0..4) != Some(b"PMAI") {
         return None;

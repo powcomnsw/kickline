@@ -93,11 +93,10 @@ pub fn guess(e: &Evidence) -> Option<(Genre, String)> {
     let off_share = if placed >= 16.0 { e.off_beat / placed } else { f32::NAN };
     let on_the_beat = off_share < 0.15;
     let steady = k >= 0.7 || on_the_beat;
-    // Drum & bass needs clear proof, since fast hard techno loses kicks too:
-    // kicks plainly between the beats, or very few kicks at all.
-    // (Few kicks alone isn't proof: at 180 BPM a hard dance track was heard
-    // at 0.2 kicks a beat.)
-    let drum_and_bass_shown = off_share >= 0.3 || (off_share.is_nan() && k < 0.45 && t < 170.0);
+    // Drum & bass needs clear proof, since fast hard dance loses kicks too:
+    // kicks plainly between the beats. Few kicks heard is no proof at any
+    // speed (hard dance was heard at 0.2 a beat at 163 and at 180 BPM).
+    let drum_and_bass_shown = off_share >= 0.3;
     let why = if on_the_beat && k < 0.7 {
         format!("{t:.0} BPM, kicks on the beat ({k:.1} heard a beat)")
     } else {
@@ -151,7 +150,10 @@ mod tests {
         // between the beats are (see the test below).
         assert_eq!(guess(&heard(174.0, 0.4)).unwrap().0, Genre::HardDance);
         assert_eq!(guess(&heard(174.0, 0.55)).unwrap().0, Genre::HardDance);
-        assert_eq!(guess(&heard(165.0, 0.4)).unwrap().0, Genre::DrumAndBass, "sparse kicks below 170 still count");
+        // Nor below it: a fifth recorded set was called drum & bass twice, at
+        // 163 and 160 BPM with 0.2 and 0.4 kicks a beat heard.
+        assert_eq!(guess(&heard(163.0, 0.2)).unwrap().0, Genre::HardDance);
+        assert_eq!(guess(&heard(160.4, 0.4)).unwrap().0, Genre::HardDance);
         // Fast but four to the floor is hard dance, not drum & bass.
         assert_eq!(guess(&heard(170.0, 0.9)).unwrap().0, Genre::HardDance);
         assert_eq!(guess(&heard(138.0, 0.9)).unwrap().0, Genre::Trance);

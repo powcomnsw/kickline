@@ -123,6 +123,13 @@ pub fn card(v: &mut View, ui: &mut egui::Ui) {
         ui.label(RichText::new(txt).color(col));
         ui.label(RichText::new(format!("energy {:.0}% · sure {:.0}%", d.energy * 100.0, v.e.comp.sections.reading.confidence * 100.0)).color(t.weak).size(t.text_size - 2.0));
     });
+    // Where that part comes from: the track's own file, or listening (and why).
+    let from = v.e.parts_note().unwrap_or_else(|| "by ear: place in the track not found yet".into());
+    let hover = v.e.track_lock.as_ref().map_or(String::new(), |l| format!("{}\nIts music file: {}", l.track.label, l.track.map_status()));
+    let note = ui.label(RichText::new(from).color(if v.e.part_by_track.is_some() { t.ok } else { t.weak }).size(t.text_size - 2.0));
+    if !hover.is_empty() {
+        note.on_hover_text(hover);
+    }
     if !d.look_name.is_empty() {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Look").color(t.weak).size(t.text_size - 2.0));

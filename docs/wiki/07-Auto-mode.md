@@ -47,7 +47,8 @@ The rest is groove or breakdown. Once Kickline has found your place in the
 track, and what it hears is as full as the track is at that place, the lights
 follow those parts: the build-up starts on its bar and the drop lands on its bar.
 
-The **rekordbox** line on the Play screen says which is deciding:
+The Auto card says which is deciding, under the part of the song (the
+**rekordbox** line in the Music card says it too):
 
 | It says | Meaning |
 |---|---|
@@ -57,7 +58,7 @@ The **rekordbox** line on the Play screen says which is deciding:
 | **measuring the music file** | The track has just loaded. This takes a few seconds |
 | **music file not read** | The file couldn't be opened (it has moved, or macOS wasn't allowed). Hover over the line to see why |
 | **no parts found in the music file** | The file is too short or silent |
-| Nothing about parts | No place in the track yet: listening decides |
+| **by ear: place in the track not found yet** | Listening decides |
 
 Kickline can only follow a track once rekordbox has logged it and the place
 in it is found, usually well under a minute in. It also needs to know how
