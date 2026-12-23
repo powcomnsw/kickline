@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "id": "lava-lamp",
+  "version": 1,
+  "name": "Lava lamp",
+  "about": "Soft blobs that drift, meet and merge",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "wash",
+  "energy": [0.0, 0.5],
+  "suits": ["melodic", "pause"],
+  "shapes": ["panel"],
+  "strobe": false,
+  "settings": [
+    {"id": "speed", "name": "Speed", "min": 0.25, "max": 3, "default": 1},
+    {"id": "size", "name": "Blob size", "min": 0.6, "max": 2, "default": 1.4}
+  ],
+  "let": [
+    ["t", "beat * speed"],
+    ["r", "0.016 * size * size * (1 + 0.15 * bass)"],
+    ["w1", "r / (0.004 + pow((u - 0.5 - 0.36 * sin((t * 0.0234375 + 0.0) * 2 * pi)) * 1.5, 2) + pow(v - 0.5 - 0.4 * sin((t * 0.03125 + 0.3) * 2 * pi), 2))"],
+    ["w2", "r / (0.004 + pow((u - 0.5 - 0.38 * sin((t * 0.015625 + 0.4) * 2 * pi)) * 1.5, 2) + pow(v - 0.5 - 0.4 * sin((t * 0.01953125 + 0.1) * 2 * pi), 2))"],
+    ["w3", "r / (0.004 + pow((u - 0.5 - 0.36 * sin((t * 0.01953125 + 0.7) * 2 * pi)) * 1.5, 2) + pow(v - 0.5 - 0.4 * sin((t * 0.0234375 + 0.55) * 2 * pi), 2))"],
+    ["w4", "r / (0.004 + pow((u - 0.5 - 0.34 * sin((t * 0.02734375 + 0.2) * 2 * pi)) * 1.5, 2) + pow(v - 0.5 - 0.4 * sin((t * 0.015625 + 0.8) * 2 * pi), 2))"],
+    ["all", "w1 + w2 + w3 + w4"]
+  ],
+  "brightness": "smooth(0.75, 1.25, all) * (0.6 + 0.4 * smooth(1, 4, all)) + 0.1 * smooth(0.3, 0.75, all)",
+  "colour": {"palette": "(w2 * 0.25 + w3 * 0.5 + w4 * 0.25) / all"}
+}
