@@ -787,11 +787,12 @@ impl StripStage {
         self.passes.is_empty()
     }
 
-    /// Time the effects that came as files, for a rig of this many lights.
-    pub fn time(&self, lights: usize, drawn: &mut Drawn) {
+    /// Time the effects that came as files.
+    /// `lights(group)` is how many a layer aimed at that group has, or all of them.
+    pub fn time(&self, lights: &dyn Fn(Option<&str>) -> usize, drawn: &mut Drawn) {
         for p in &self.passes {
             if let StripSource::Library(player) = &p.source {
-                drawn.took(&player.effect.id, player.time_ms(lights));
+                drawn.took(&player.effect.id, player.time_ms(lights(p.target.as_deref())));
             }
         }
     }

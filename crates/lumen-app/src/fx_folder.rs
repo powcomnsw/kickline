@@ -214,6 +214,12 @@ pub fn save_made(dir: &Path, loaded: &Loaded, text: &str, strobes: bool) -> Resu
         return Err(format!("{} came from the library, so it can't be changed. Make a copy.", e.name));
     }
     let to = loaded.files.iter().find(|(_, id)| **id == e.id).map_or_else(|| free_name(dir, &e.id), |(f, _)| dir.join(f));
+    // Formulas changed by hand can't be made again from the choices: keep them.
+    if let Some(old) = std::fs::read_to_string(&to).ok().and_then(|t| EffectFile::read(&t).ok()) {
+        if !old.recipe().and_then(|r| r.effect().ok()).is_some_and(|r| r.program == old.program && r.settings == old.settings) {
+            set_aside(&to)?;
+        }
+    }
     put(&to, text.as_bytes())?;
     let mut rec = Record::read(dir);
     rec.flashes.insert(sha256(text.as_bytes()), strobes);
@@ -363,6 +369,8 @@ mod tests {
         let l = load_now(&d.0);
         save_made(&d.0, &l, &RIPPLES.replace("\"Ripples\"", "\"Again\""), false).unwrap();
         assert_eq!(signature(&d.0).len(), 2);
+        // Those formulas were written by hand, so they are kept.
+        assert_eq!(std::fs::read_to_string(d.0.join("mine.kickfx.old")).unwrap(), RIPPLES);
         load_now(&d.0);
         assert_eq!(registry::ready("ripples").unwrap().name, "Again");
         // Never over one from the library, and never a broken one.

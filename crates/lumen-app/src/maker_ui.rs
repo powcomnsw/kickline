@@ -31,6 +31,9 @@ struct Verdict {
     heavy: f32,
 }
 
+/// Everything that's picked: recipe, name, song parts, for Auto.
+type Choices = (Recipe, String, Vec<Section>, bool);
+
 /// The effect being changed, when it isn't a new one.
 #[derive(Clone, Debug, PartialEq)]
 struct Editing {
@@ -50,6 +53,8 @@ struct Saving {
 pub struct Maker {
     screen: Screen,
     recipe: Recipe,
+    /// As it was when it was opened.
+    first: Choices,
     /// Before each change, for Undo.
     before: Vec<Recipe>,
     /// Which of the two shapes is being changed.
@@ -76,14 +81,17 @@ pub struct Maker {
 
 impl Maker {
     fn new(slot: Option<(usize, usize)>) -> Maker {
+        let suits = vec![Section::Groove, Section::BuildUp, Section::Drop];
+        let recipe = Recipe::new(Shape::Rings);
         Maker {
             screen: Screen::Start,
-            recipe: Recipe::new(Shape::Rings),
+            first: (recipe.clone(), String::new(), suits.clone(), true),
+            recipe,
             before: Vec::new(),
             part: 0,
             editing: None,
             name: String::new(),
-            suits: vec![Section::Groove, Section::BuildUp, Section::Drop],
+            suits,
             for_auto: true,
             on_lights: false,
             slot,
@@ -99,11 +107,16 @@ impl Maker {
 
     fn begin(&mut self, r: Recipe) {
         *self = Maker { screen: Screen::Make, recipe: r, ..Maker::new(self.slot) };
+        self.first = self.choices();
+    }
+
+    fn choices(&self) -> Choices {
+        (self.recipe.clone(), self.name.clone(), self.suits.clone(), self.for_auto)
     }
 
     /// Is there something here worth keeping?
-    fn started(&self) -> bool {
-        self.screen != Screen::Start
+    fn changed(&self) -> bool {
+        self.screen != Screen::Start && self.first != self.choices()
     }
 
     fn effect(&mut self, r: &Recipe) -> Result<Arc<EffectFile>, String> {
@@ -188,15 +201,35 @@ fn moved(a: &Recipe, b: &Recipe) -> Option<Vec<usize>> {
     (bare(a) == bare(b)).then(|| numbers(a).iter().zip(numbers(b)).enumerate().filter(|(_, (x, y))| **x != *y).map(|(i, _)| i).collect())
 }
 
-/// Open the maker; what was being made last time is offered again.
+/// Open the maker. An effect left half done is offered on its first page.
 pub fn open(v: &mut View, slot: Option<(usize, usize)>) {
+    put_aside(v);
     v.s.mode = Mode::Play;
     v.s.maker = Some(Maker::new(slot));
+}
+
+/// Close the maker, keeping what was being made if anything was changed.
+fn put_aside(v: &mut View) {
+    if let Some(mut m) = v.s.maker.take() {
+        (m.on_lights, m.slot) = (false, None);
+        if m.changed() {
+            m.screen = Screen::Make;
+            v.s.maker_kept.push(m);
+        }
+    }
+}
+
+/// Another show was opened: nothing meant for the last one carries over.
+pub fn another_show(v: &mut View) {
+    if let Some(m) = &mut v.s.maker {
+        (m.on_lights, m.slot) = (false, None);
+    }
 }
 
 /// Open one that was made in the maker: to change it, or as the start of another.
 pub fn open_effect(v: &mut View, e: &EffectFile, copy: bool) {
     let Some(r) = e.recipe() else { return };
+    put_aside(v);
     let mut m = Maker::new(None);
     m.begin(r);
     m.suits = e.parts();
@@ -205,6 +238,7 @@ pub fn open_effect(v: &mut View, e: &EffectFile, copy: bool) {
         m.editing = Some(Editing { id: e.id.clone(), version: e.version });
         m.for_auto = v.e.comp.director.library_effects.contains(&e.id);
     }
+    m.first = m.choices();
     v.s.mode = Mode::Play;
     v.s.maker = Some(m);
 }
@@ -254,8 +288,14 @@ pub fn keep_up(v: &mut View) {
             }
         }
     }
+    // Leaving the maker, or Show mode, ends it for good: it never comes back by itself.
+    if v.s.mode != Mode::Play || v.e.comp.director.show_mode {
+        if let Some(m) = &mut v.s.maker {
+            m.on_lights = false;
+        }
+    }
     let want = match &mut v.s.maker {
-        Some(m) if v.s.mode == Mode::Play && m.on_lights && m.started() => {
+        Some(m) if v.s.mode == Mode::Play && m.on_lights && m.screen != Screen::Start => {
             let (r, color) = (m.recipe.clone(), m.paint);
             m.effect(&r).ok().map(|effect| Trial { effect, color })
         }
@@ -289,12 +329,9 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
         // `start` may have opened another one.
         Stay::Other => {}
         Stay::Leave => {
-            m.on_lights = false;
-            if m.started() {
-                v.s.maker_kept = Some(m);
-            }
+            v.s.maker = Some(m);
+            put_aside(v);
         }
-        Stay::Close => {}
     }
 }
 
@@ -304,8 +341,6 @@ enum Stay {
     Other,
     /// Close, and keep it for next time.
     Leave,
-    /// Close; there is nothing to keep.
-    Close,
 }
 
 fn title(ui: &mut egui::Ui, back: &mut bool, text: &str, note: &str, right: impl FnOnce(&mut egui::Ui)) {
@@ -369,13 +404,13 @@ fn start(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
         return Stay::Leave;
     }
     let mut stay = Stay::Here;
-    let kept = v.s.maker_kept.as_ref().map(|k| (k.recipe.clone(), k.name.clone()));
+    let kept: Vec<_> = v.s.maker_kept.iter().map(|k| (k.recipe.clone(), k.name.clone())).collect();
     let own: Vec<Arc<EffectFile>> = {
         let shown = v.s.fx.shown();
         shown.items.iter().filter(|i| i.status == Status::Yours).filter_map(|i| i.effect.clone()).filter(|e| e.recipe().is_some()).collect()
     };
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        if let Some((r, name)) = kept {
+        for (i, (r, name)) in kept.into_iter().enumerate().rev() {
             card(ui, |ui| {
                 ui.horizontal(|ui| {
                     picture(ui, m, &r, now, 110.0, "", false);
@@ -384,14 +419,13 @@ fn start(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
                         weak(ui, "Not saved yet.");
                         ui.horizontal(|ui| {
                             if ui.button("Carry on").clicked() {
-                                if let Some(mut k) = v.s.maker_kept.take() {
-                                    k.slot = m.slot.or(k.slot);
-                                    v.s.maker = Some(k);
-                                    stay = Stay::Other;
-                                }
+                                let mut k = v.s.maker_kept.remove(i);
+                                k.slot = m.slot;
+                                v.s.maker = Some(k);
+                                stay = Stay::Other;
                             }
                             if ui.button("Throw away").clicked() {
-                                v.s.maker_kept = None;
+                                v.s.maker_kept.remove(i);
                             }
                         });
                     });
@@ -491,9 +525,8 @@ fn make(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
             }),
         }
     });
-    // Out of here with nothing changed loses nothing.
     if back {
-        return if m.editing.is_some() && m.before.is_empty() { Stay::Close } else { Stay::Leave };
+        return Stay::Leave;
     }
     Stay::Here
 }
@@ -511,6 +544,7 @@ fn see(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, e: &Arc<EffectFile>, now:
     let text = if now.practice { "No music playing: moving to a practice beat" } else { "● Playing to your music" };
     ui.painter().text(pic.min + Vec2::new(8.0, 8.0), egui::Align2::LEFT_TOP, text, egui::FontId::proportional(t.text_size - 2.0), if now.practice { t.weak } else { t.ok });
     ui.add_space(6.0);
+    let show_mode = v.e.comp.director.show_mode;
     ui.columns(2, |c| {
         let ui = &mut c[0];
         heading(ui, "On your lights");
@@ -525,13 +559,13 @@ fn see(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, e: &Arc<EffectFile>, now:
             let size = Vec2::new(ui.available_width(), (ui.available_height() - 4.0).max(80.0));
             stage::paint_these_lights(ui, v, &m.rig.1, size, &|_| None);
         }
-        about_it(&mut c[1], m);
+        about_it(&mut c[1], m, show_mode);
     });
 }
 
-fn about_it(ui: &mut egui::Ui, m: &mut Maker) {
+fn about_it(ui: &mut egui::Ui, m: &mut Maker, show_mode: bool) {
     let t = theme::current();
-    ui.checkbox(&mut m.on_lights, RichText::new("Try it on my lights").font(theme::bold(t.text_size)));
+    ui.add_enabled(!show_mode, egui::Checkbox::new(&mut m.on_lights, RichText::new("Try it on my lights").font(theme::bold(t.text_size)))).on_disabled_hover_text("Not in Show mode");
     weak(ui, if m.on_lights { "On: your lights show only this until you switch it off or leave." } else { "Off: your lights aren't changing." });
     ui.add_space(6.0);
     let verdict = m.look_over();
@@ -567,7 +601,7 @@ fn heavy_line(ui: &mut egui::Ui, v: Option<Verdict>) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width().min(260.0), 8.0), Sense::hover());
     ui.painter().rect_filled(r, 4.0, t.line);
     ui.painter().rect_filled(egui::Rect::from_min_size(r.min, Vec2::new(r.width() * k.clamp(0.0, 1.0), 8.0)), 4.0, col);
-    weak(ui, if k >= 0.75 { "Kickline may switch it off for being too slow. Simpler shapes are lighter." } else { "Kickline switches off effects that are too slow." });
+    weak(ui, if k >= 0.75 { "Once it's saved, Kickline may switch it off for being too slow. Simpler shapes are lighter." } else { "Kickline switches off effects that are too slow." });
 }
 
 fn large(p: &Player) -> Frame {
@@ -810,6 +844,7 @@ fn save(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
         m.screen = Screen::Make;
         return Stay::Here;
     };
+    let show_mode = v.e.comp.director.show_mode;
     let side = (ui.available_width() * 0.42).clamp(300.0, 480.0);
     egui::Panel::left("maker_seen").exact_size(side).resizable(false).show(ui, |ui| {
         let p = Player::new(e.clone(), &Default::default(), m.paint, now.beat, &now.audio, &now.palette);
@@ -819,7 +854,7 @@ fn save(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
         paint_thumb(ui.painter(), rect, &large(&p));
         weak(ui, &m.recipe.says());
         ui.add_space(8.0);
-        about_it(ui, m);
+        about_it(ui, m, show_mode);
     });
     egui::CentralPanel::default().show(ui, |ui| {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -908,7 +943,8 @@ fn send(v: &View, m: &mut Maker, name: &str, strobe: bool) {
         Some(e) => (e.id.clone(), e.version.saturating_add(1)),
         None => {
             let all = registry::all();
-            (new_id(name, &|s| all.iter().any(|e| e.id == s)), 1)
+            let salt = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u32);
+            (new_id(name, salt, &|s| all.iter().any(|e| e.id == s)), 1)
         }
     };
     let mut suits = m.suits.clone();
@@ -919,7 +955,10 @@ fn send(v: &View, m: &mut Maker, name: &str, strobe: bool) {
             let (tx, rx) = std::sync::mpsc::channel();
             v.s.fx.ask(Ask::Save(text, strobe, tx));
             m.trouble = None;
-            m.saving = Some(Saving { old: registry::ready(&id), new, answer: rx });
+            m.saving = Some(Saving { old: match registry::get(&id) {
+                registry::State::Ready(e) | registry::State::Off { effect: e, .. } => Some(e),
+                registry::State::Missing => None,
+            }, new, answer: rx });
         }
         Err(e) => m.trouble = Some(e),
     }
@@ -958,14 +997,11 @@ fn saved(v: &mut View, m: &Maker, s: Saving) {
     }
 }
 
+/// Sliders that weren't moved take the effect's new settings.
 fn follow(c: &mut LibraryClip, old: &EffectFile, new: &EffectFile) {
     c.name = new.name.clone();
     c.strip = new.is_strip();
-    let was = std::mem::take(&mut c.settings);
-    for s in &new.settings {
-        let moved = was.get(&s.id).copied().filter(|v| old.settings.iter().any(|o| o.id == s.id && (o.default - v).abs() > 1e-4));
-        c.settings.insert(s.id.clone(), moved.map_or(s.default, |v| v.clamp(s.min, s.max)));
-    }
+    c.settings.retain(|id, v| new.settings.iter().any(|s| s.id == *id) && old.settings.iter().any(|o| o.id == *id && (o.default - *v).abs() > 1e-4));
 }
 
 /// "Make your own", for the effect browser and the library page.
@@ -1002,6 +1038,19 @@ mod tests {
         assert_eq!(m.before.len(), 2);
         assert_eq!(m.before.pop(), Some(chosen));
         assert_eq!(m.before.pop(), Some(first));
+    }
+
+    #[test]
+    fn only_something_changed_is_kept() {
+        let mut m = Maker::new(None);
+        assert!(!m.changed());
+        m.begin(Recipe::new(Shape::Spiral));
+        assert!(!m.changed(), "a starting picture as it comes");
+        m.suits.pop();
+        assert!(m.changed());
+        m.begin(Recipe::new(Shape::Spiral));
+        m.recipe.parts[0].react = React::Snare;
+        assert!(m.changed());
     }
 
     #[test]
@@ -1042,6 +1091,6 @@ mod tests {
         let mut c = LibraryClip::new(&old);
         c.settings.insert("number1".into(), 7.0);
         follow(&mut c, &old, &new);
-        assert_eq!((c.settings["speed1"], c.settings["number1"]), (0.25, 7.0));
+        assert_eq!(c.settings.into_iter().collect::<Vec<_>>(), [("number1".to_string(), 7.0)]);
     }
 }

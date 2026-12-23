@@ -1318,7 +1318,11 @@ impl Engine {
                 .map(|f| vec![[0u8; 3]; self.output.types.get(f.type_id).map(|t| t.pixel_count()).unwrap_or(0)])
                 .collect::<Vec<_>>(),
         );
-        stage.time(lights.borrow().iter().map(Vec::len).sum(), drawn);
+        let count = |group: Option<&str>| {
+            let l = lights.borrow();
+            self.output.fixtures.iter().zip(l.iter()).filter(|(f, _)| group.is_none_or(|g| f.groups.iter().any(|x| x == g))).map(|(_, l)| l.len()).sum()
+        };
+        stage.time(&count, drawn);
         let blackout = self.blackout;
         let fixtures = &self.output.fixtures;
         // Left, centre and right faders, per fixture, from the roles of its groups.
@@ -2141,13 +2145,23 @@ mod tests {
             l.active = Some(0);
             p.composition.layers.insert(0, l);
         }
-        assert_eq!(crate::fx_folder::testing::load_now(&d.0).count, 3);
+        // Auto has them too, and some made in the effect maker.
+        use lumen_core::fx::maker::{new_id, Details, Recipe};
+        for (name, _, r) in Recipe::starts() {
+            let id = new_id(name, 1, &|_| false);
+            let text = r.file(&Details { id: id.clone(), name: name.into(), version: 1, suits: lumen_core::Section::ALL.to_vec(), strobe: false });
+            std::fs::write(d.0.join(format!("{id}.kickfx")), text).unwrap();
+        }
+        let count = crate::fx_folder::testing::load_now(&d.0).count;
+        assert!(count >= 10, "{count}");
+        p.composition.director.library_effects = lumen_core::fx::registry::all().iter().map(|e| e.id.clone()).collect();
         let minutes = std::env::var("SOAK_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(1);
         let (p99, _) = soak_with(minutes, p);
         if !cfg!(debug_assertions) {
             assert!(p99 < 5.0, "99% of ticks should take under 5 ms, not {p99:.2} ms");
         }
-        assert!(lumen_core::fx::registry::switched_off().is_empty(), "none of them is slow enough to be switched off");
+        let off = lumen_core::fx::registry::switched_off();
+        assert!(off.is_empty(), "none of them is slow enough to be switched off: {off:?}");
     }
 
     #[test]

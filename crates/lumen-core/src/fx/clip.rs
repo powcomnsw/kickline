@@ -26,6 +26,7 @@ pub struct LibraryClip {
     #[serde(default)]
     pub strip: bool,
     pub color: Paint,
+    /// Only sliders that were moved: the others follow the file when it changes.
     #[serde(default)]
     pub settings: BTreeMap<String, f32>,
     /// How fast it runs against the clip's beat.
@@ -40,7 +41,7 @@ impl LibraryClip {
             name: e.name.clone(),
             strip: e.is_strip(),
             color: Paint::Slot(0),
-            settings: e.settings.iter().map(|s| (s.id.clone(), s.default)).collect(),
+            settings: BTreeMap::new(),
             rate: 1.0,
         }
     }
@@ -352,7 +353,7 @@ mod tests {
         show.trigger(0, 0);
         for _ in 0..registry::SLOW_IN_A_ROW {
             let mut drawn = Default::default();
-            show.strip_stage().time(1_000_000_000, &mut drawn); // no Mac could do a billion lights in time
+            show.strip_stage().time(&|_| 1_000_000_000, &mut drawn); // no Mac could do a billion lights in time
             drawn.judge();
         }
         assert!(matches!(registry::get("run"), registry::State::Off { .. }));

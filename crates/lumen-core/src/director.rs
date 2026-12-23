@@ -301,6 +301,8 @@ pub struct Director {
     idle: bool,
     /// Changes so far that an effect file could have stood in for, by role.
     turns: [u32; 3],
+    /// A look is being shown by hand: no effect files in it.
+    as_written: bool,
     /// Whose turn is next, by role.
     next: [usize; 3],
     /// What stood in lately: (part, look, an effect id for each slot).
@@ -333,6 +335,7 @@ impl Default for Director {
             preview: None,
             idle: false,
             turns: [0; 3],
+            as_written: false,
             next: [0; 3],
             stood: Vec::new(),
         }
@@ -470,12 +473,13 @@ impl Director {
     }
 
     /// The effect files standing in for the look's own effects, slot by slot.
-    /// The ones ticked take turns, one change in `ONE_IN` of each role. No
+    /// The ones ticked take turns, one change in `ONE_IN` of each role, and one
+    /// role at a time, so they never pile up and slow the lights. No
     /// random numbers are used, so without any ticked nothing changes at all.
     fn stand_ins(&mut self, s: &DirectorSettings, look: &'static Look, inp: &Input, back: bool) -> Vec<Option<Arc<EffectFile>>> {
         const ONE_IN: u32 = 3;
         let mut out = vec![None; self.slots.len()];
-        if s.library_effects.is_empty() || inp.idle {
+        if s.library_effects.is_empty() || inp.idle || self.as_written {
             return out;
         }
         let ready: Vec<Arc<EffectFile>> = s.library_effects.iter().filter_map(|id| registry::ready(id)).filter(|e| Self::file_ok(s, e)).collect();
@@ -486,6 +490,7 @@ impl Director {
             }
             return out;
         }
+        let mut standing = false;
         for (r, (role, has)) in [(Role::Wash, look.wash.is_some()), (Role::Motion, look.motion.is_some()), (Role::Accent, look.accent.is_some())].into_iter().enumerate() {
             if !has {
                 continue;
@@ -501,9 +506,11 @@ impl Director {
                 continue;
             }
             self.turns[r] += 1;
-            if self.turns[r] % ONE_IN != 0 {
+            if self.turns[r] < ONE_IN || standing {
                 continue;
             }
+            self.turns[r] = 0;
+            standing = true;
             let from = self.next[r];
             self.next[r] += 1;
             for (o, sl) in out.iter_mut().zip(&self.slots).filter(|(_, sl)| sl.role == role) {
@@ -519,9 +526,8 @@ impl Director {
 
     /// Speed an effect up for a build-up. With flash-safe on, an effect file is
     /// only as fast as it was checked at.
-    fn faster(s: &DirectorSettings, g: &Generator, f: f32) -> Generator {
-        let f = if s.flash_safe && matches!(g, Generator::Library(_)) { f.min(1.0) } else { f };
-        playbook::scale_speed(g, f)
+    fn at_most(s: &DirectorSettings, g: &Generator, f: f32) -> f32 {
+        if s.flash_safe && matches!(g, Generator::Library(_)) { f.min(1.0) } else { f }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -560,7 +566,8 @@ impl Director {
                     sl.ramp = m.ramp;
                     sl.move_level = m.level;
                     sl.speed = m.ramp.speed_at(0.0);
-                    let g = if m.ramp.is_none() { g } else { Self::faster(s, &g, sl.speed) };
+                    sl.speed = Self::at_most(s, &g, sl.speed);
+                    let g = if m.ramp.is_none() { g } else { playbook::scale_speed(&g, sl.speed) };
                     l.clips[0] = Some(Clip::new(name.clone(), g));
                     l.active = Some(0);
                     l.trigger_beat = beat;
@@ -730,7 +737,10 @@ impl Director {
         let gone = self.slots.iter().any(|sl| matches!(&sl.base, Some(Generator::Library(c)) if registry::ready(&c.id).is_none_or(|e| !Self::file_ok(s, &e))));
         let stale = stale || gone;
         if let Some(l) = self.preview.take().and_then(playbook::find) {
+            // Just as it is, so the look that was asked for is the one seen.
+            self.as_written = true;
             self.apply_look(s, l, inp, auto, true, false, beat);
+            self.as_written = false;
         }
         // The music has stopped for good: idle calmly rather than go dark.
         let idle_changed = inp.idle != self.idle;
@@ -777,12 +787,12 @@ impl Director {
             if ramp.is_none() {
                 continue;
             }
-            let f = ramp.speed_at(progress);
+            let f = self.slots[si].base.as_ref().map_or(1.0, |g| Self::at_most(s, g, ramp.speed_at(progress)));
             if (f - self.slots[si].speed).abs() > 0.04 {
                 if let Some(base) = self.slots[si].base.clone() {
                     let (idx, old) = (si * 2 + self.slots[si].cur, self.slots[si].speed);
                     if let Some(c) = auto[idx].clips[0].as_mut() {
-                        c.generator = Self::faster(s, &base, f);
+                        c.generator = playbook::scale_speed(&base, f);
                     }
                     // Keep the effect's phase where it was while it speeds up.
                     auto[idx].trigger_beat = beat - (beat - auto[idx].trigger_beat) * (old / f) as f64;
@@ -867,11 +877,16 @@ mod tests {
 
         /// Play `beats` beats of a section (20 steps a beat). Returns the effect names seen.
         fn play(&mut self, section: Section, beats: u32) -> Vec<String> {
+            self.play_from(section, 0, beats)
+        }
+
+        /// The same, when `from` beats of it have already gone.
+        fn play_from(&mut self, section: Section, from: u32, beats: u32) -> Vec<String> {
             let mut seen: Vec<String> = Vec::new();
             for b in 0..beats * 20 {
                 self.audio.set(AudioBand::Level, 0.7);
                 self.phrase.update(self.beat, None, 4);
-                let inp = Input { audio: &self.audio, beat: self.beat, section, beats_in: b / 20, groups: &self.groups, user_playing: self.user, phrase: self.phrase, steady: self.steady, drops: self.drops, roles: &self.roles, idle: self.idle, shapes: &self.shapes };
+                let inp = Input { audio: &self.audio, beat: self.beat, section, beats_in: from + b / 20, groups: &self.groups, user_playing: self.user, phrase: self.phrase, steady: self.steady, drops: self.drops, roles: &self.roles, idle: self.idle, shapes: &self.shapes };
                 self.d.step(&self.s, &inp, &mut self.auto, &mut self.pal);
                 for (_, n) in &self.d.now {
                     if !n.is_empty() && !seen.contains(n) {
@@ -1517,7 +1532,8 @@ mod tests {
         }
         let n = |id: &str| changes.iter().filter(|x| *x == id).count();
         assert!(n("one") >= 5 && n("one").abs_diff(n("two")) <= 2, "{} {}", n("one"), n("two"));
-        assert_eq!(r.d.next[1] as u32, r.d.turns[1] / 3);
+        let share = (n("one") + n("two")) as f32 / changes.len() as f32;
+        assert!((0.2..0.5).contains(&share), "{share}");
         assert_eq!(n("unticked"), 0);
     }
 
@@ -1583,14 +1599,51 @@ mod tests {
     }
 
     #[test]
-    fn flash_safe_keeps_a_build_up_from_speeding_an_effect_file_past_what_was_checked() {
-        let g = Generator::Library(LibraryClip { id: "x".into(), name: "x".into(), strip: false, color: Paint::Slot(0), settings: Default::default(), rate: 1.0 });
-        let rate = |s: &DirectorSettings| match Director::faster(s, &g, 2.4) {
-            Generator::Library(c) => c.rate,
-            _ => 0.0,
-        };
-        assert_eq!(rate(&DirectorSettings { flash_safe: true, ..Default::default() }), 1.0);
-        assert_eq!(rate(&DirectorSettings { flash_safe: false, ..Default::default() }), 2.4);
+    fn an_effect_file_runs_smoothly_through_a_build_up_and_flash_safe_caps_it() {
+        let _t = files(&[("one", "motion", ANY, PANEL, false)]);
+        for flash_safe in [true, false] {
+            let mut r = Rig::new();
+            r.s.flash_safe = flash_safe;
+            r.s.library_effects = vec!["one".into()];
+            let (mut fastest, mut builds) = (0.0f32, 0);
+            for _ in 0..12 {
+                r.play(Section::Groove, 12);
+                let mut was: Option<(f64, f64, usize, f64)> = None;
+                for b in 0..32 {
+                    r.play_from(Section::BuildUp, b, 1);
+                    let si = r.d.slots.iter().position(|s| s.role == Role::Motion).unwrap();
+                    let at = si * 2 + r.d.slots[si].cur;
+                    let Some(Generator::Library(c)) = r.auto[at].clips[0].as_ref().map(|c| &c.generator) else {
+                        was = None;
+                        continue;
+                    };
+                    builds += 1;
+                    fastest = fastest.max(c.rate);
+                    let phase = (r.beat - r.auto[at].trigger_beat) * c.rate as f64;
+                    if let Some((p, b, _, rate)) = was.filter(|w| w.2 == at) {
+                        let went = phase - p;
+                        // It only ever gets faster, so never less than at the last look.
+                        assert!(went >= (r.beat - b) * rate * 0.99 && (!flash_safe || went <= (r.beat - b) * 1.01), "{went} in {} beats", r.beat - b);
+                    }
+                    was = Some((phase, r.beat, at, c.rate as f64));
+                }
+            }
+            assert!(builds > 20, "{builds}");
+            assert_eq!(fastest > 1.0, !flash_safe, "{fastest}");
+        }
+    }
+
+    #[test]
+    fn a_look_shown_by_hand_is_shown_as_written() {
+        let _t = files(&[("one", "motion", ANY, PANEL, false)]);
+        let mut r = Rig::new();
+        r.s.library_effects = vec!["one".into()];
+        r.play(Section::Groove, 12);
+        for l in playbook::looks_for(Section::Groove).filter(|l| l.motion.is_some()).take(6) {
+            r.d.preview = Some(l.id.into());
+            r.play(Section::Groove, 1);
+            assert!(r.d.slots.iter().all(|s| s.name != "one"), "{}", l.id);
+        }
     }
 
     #[test]

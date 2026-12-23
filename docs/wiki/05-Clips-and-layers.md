@@ -81,7 +81,7 @@ library page. Pick something to start from, then change it:
 5. **Add a second shape** – on top, or cutting holes in the first.
 
 **Undo change** (⌘Z) takes back the last thing you did. Your lights don't change
-unless you tick **Try it on my lights**, and go back when you leave. An effect
+unless you tick **Try it on my lights** (not in Show mode), and go back when you leave. An effect
 you leave half done is waiting on the first page until you close Kickline.
 
 Kickline checks it for **strobing** and for **how heavy it is** as you go.

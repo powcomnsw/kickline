@@ -137,9 +137,9 @@ pub struct LumenApp {
     /// Effects that come as files: the folder and the library.
     pub fx: fx_library::Handle,
     pub fx_page: fx_library_ui::State,
-    /// The effect maker, when it's open, and one put aside half done.
+    /// The effect maker, when it's open, and ones put aside half done.
     pub maker: Option<maker_ui::Maker>,
-    pub maker_kept: Option<maker_ui::Maker>,
+    pub maker_kept: Vec<maker_ui::Maker>,
     pub stage: stage::State,
     pub backdrop: backdrop::State,
     pub control: Arc<Mutex<control::Io>>,
@@ -227,7 +227,7 @@ impl LumenApp {
             fx,
             fx_page: Default::default(),
             maker: None,
-            maker_kept: None,
+            maker_kept: Vec::new(),
             stage: Default::default(),
             backdrop: Default::default(),
             control: control_io,

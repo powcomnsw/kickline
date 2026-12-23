@@ -672,7 +672,7 @@ impl Recipe {
         };
         let settings: Vec<_> = self.kept().iter().map(|s| serde_json::json!({ "id": s.id, "name": s.name, "min": s.min, "max": s.max, "default": s.value })).collect();
         let mut f = serde_json::json!({
-            "format": 1, "id": d.id, "version": d.version, "name": d.name.trim(), "about": self.says(), "made_by": "You, in Kickline", "licence": "Its maker's",
+            "format": 1, "id": d.id, "version": d.version, "name": d.name.trim(), "about": self.says(), "made_by": "Kickline's effect maker", "licence": "Its maker's",
             "kind": if self.is_strip() { "strip" } else { "canvas" }, "role": role, "energy": [lo, hi],
             "suits": d.suits.iter().map(|s| file::part_name(*s)).collect::<Vec<_>>(), "shapes": shapes, "strobe": d.strobe,
             "settings": settings, "let": lets, "brightness": light, "maker": self,
@@ -703,18 +703,18 @@ pub struct Details {
 
 /// An id for a new effect called this: "Kick rings!" as "my-kick-rings", or
 /// "my-kick-rings-2" when that is taken.
-pub fn new_id(name: &str, taken: &dyn Fn(&str) -> bool) -> String {
+/// Two people's "My rings" get different ones, so sharing doesn't replace
+/// anything: `salt` is any number that differs each time.
+pub fn new_id(name: &str, salt: u32, taken: &dyn Fn(&str) -> bool) -> String {
     let mut s = String::from("my");
     for w in name.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).skip_while(|w| *w == "my") {
         s.push('-');
         s.push_str(w);
     }
-    s.truncate(34);
+    s.truncate(30);
     let s = if s == "my" { "my-effect".to_string() } else { s.trim_end_matches('-').to_string() };
-    if !taken(&s) {
-        return s;
-    }
-    (2..).map(|n| format!("{s}-{n}")).find(|s| !taken(s)).unwrap_or(s)
+    let tail = |n: u32| (0..4).map(|k| char::from_digit(n.wrapping_mul(2_654_435_761) / 36u32.pow(k) % 36, 36).unwrap_or('0')).collect::<String>();
+    (0..).map(|n| format!("{s}-{}", tail(salt.wrapping_add(n)))).find(|s| !taken(s)).unwrap_or(s)
 }
 
 #[cfg(test)]
@@ -863,11 +863,15 @@ mod tests {
 
     #[test]
     fn ids_are_safe_and_free() {
-        assert_eq!(new_id("Kick rings!", &|_| false), "my-kick-rings");
-        assert_eq!(new_id("My rings", &|_| false), "my-rings");
-        assert_eq!(new_id("Kick rings", &|s| s == "my-kick-rings"), "my-kick-rings-2");
-        assert_eq!(new_id("炎 🔥", &|_| false), "my-effect");
-        assert!(file::is_id(&new_id(&"very long name ".repeat(9), &|s| !s.ends_with("-12"))));
+        let id = |name: &str, salt| new_id(name, salt, &|_| false);
+        assert!(id("Kick rings!", 1).starts_with("my-kick-rings-"));
+        assert!(id("My rings", 1).starts_with("my-rings-"));
+        assert!(id("炎 🔥", 1).starts_with("my-effect-"));
+        let many: std::collections::BTreeSet<String> = (0..500).map(|s| id("Rings", s)).collect();
+        assert!(many.len() > 495, "{}", many.len());
+        let first = id("Rings", 7);
+        assert_ne!(new_id("Rings", 7, &|s| s == first), first);
+        assert!(many.iter().all(|s| file::is_id(s)) && file::is_id(&id(&"very long name ".repeat(9), 3)));
         assert!(!formula::is_taken("speed1"));
     }
 

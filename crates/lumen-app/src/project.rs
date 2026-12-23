@@ -183,17 +183,18 @@ pub fn tick(v: &mut View, ctx: &egui::Context) -> Deferred {
         let redo_y = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
         let save = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
         // Check the longer shortcut first: Cmd+Shift+Z also matches Cmd+Z.
-        if ctx.input_mut(|i| i.consume_shortcut(&redo) || i.consume_shortcut(&redo_y)) {
-            redo_step(v);
-        } else if ctx.input_mut(|i| i.consume_shortcut(&undo)) {
-            // In the effect maker it takes back a choice made there.
-            if v.s.mode == crate::Mode::Play {
-                if let Some(m) = &mut v.s.maker {
+        let redo = ctx.input_mut(|i| i.consume_shortcut(&redo) || i.consume_shortcut(&redo_y));
+        let undo = !redo && ctx.input_mut(|i| i.consume_shortcut(&undo));
+        match &mut v.s.maker {
+            // In the effect maker it takes back a choice made there, never one in the show.
+            Some(m) if v.s.mode == crate::Mode::Play => {
+                if undo {
                     m.undo();
-                    return Deferred::default();
                 }
             }
-            undo_step(v);
+            _ if redo => redo_step(v),
+            _ if undo => undo_step(v),
+            _ => {}
         }
         if ctx.input_mut(|i| i.consume_shortcut(&save)) {
             save_now(v);
@@ -336,6 +337,7 @@ fn switch_to(v: &mut View, path: PathBuf, p: Project) {
     v.s.ao = Default::default();
     v.s.fe = Default::default();
     v.s.play = Default::default();
+    crate::maker_ui::another_show(v);
     v.s.session.path = path;
     let now = snapshot(v);
     v.s.session.reset(&now);
