@@ -33,8 +33,10 @@ fn drums(beat: f64) -> AudioBands {
     a.set(AudioBand::Snare, if n % 2 == 1 { hit(beat.fract(), 0.15) } else { 0.0 });
     a.set(AudioBand::HiHat, hat);
     a.set(AudioBand::Sub, 0.3 + 0.6 * kick);
-    a.set(AudioBand::Bass, 0.8 - 0.5 * kick);
-    a.set(AudioBand::LowMid, 0.5);
+    // A bassline under the kick, some notes louder than others.
+    let loud = [0.95, 0.6, 0.8, 0.5, 1.0, 0.7, 0.55, 0.85][n as usize % 8];
+    a.set(AudioBand::Bass, 0.15 + loud * hit(beat.fract(), 0.28) * 0.8);
+    a.set(AudioBand::LowMid, 0.25 + 0.35 * hit((beat * 1.5).fract() / 1.5, 0.2));
     a.set(AudioBand::HighMid, 0.4);
     a.set(AudioBand::High, 0.2 + 0.3 * hat);
     a.hits = [n + 1, n.div_ceil(2), (beat * 2.0) as u64 + 1, n + 1, n / 4 + 1];
