@@ -32,6 +32,16 @@
     },
     {
       "added": "2026-12-23",
+      "bytes": 1437,
+      "file": "lava-lamp.kickfx",
+      "format": 1,
+      "id": "lava-lamp",
+      "name": "Lava lamp",
+      "sha256": "722cce5930c0802225ebf51e8fdb10f350ce7e85d1330312a12e5f1ab2f2eceb",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
       "bytes": 862,
       "file": "lightning.kickfx",
       "format": 1,
@@ -68,6 +78,16 @@
       "id": "ripples",
       "name": "Ripples",
       "sha256": "7c7f6b2ccf3651856b8cee5ab38b41f3c33e177690ad1f6cc63446b20601c209",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
+      "bytes": 790,
+      "file": "riser-bars.kickfx",
+      "format": 1,
+      "id": "riser-bars",
+      "name": "Riser bars",
+      "sha256": "37693a82b442907d23dbb68052c513b144bc6d92f7cf09baae3e1054a822a24c",
       "version": 1
     },
     {
