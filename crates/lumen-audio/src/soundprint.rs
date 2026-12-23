@@ -100,14 +100,7 @@ impl Print {
         for p in pictures {
             rows.extend_from_slice(&maker.next(p));
         }
-        let mut energy = Vec::with_capacity(pictures.len() + 1);
-        let mut sum = 0.0f64;
-        energy.push(0.0);
-        for r in rows.chunks_exact(BANDS) {
-            sum += r.iter().map(|v| (*v as f64) * (*v as f64)).sum::<f64>();
-            energy.push(sum);
-        }
-        Print { rows, energy, first_s }
+        Print::from_rows(rows, first_s)
     }
 
     /// From a track's sound (mono, `fs` samples a second).
@@ -124,6 +117,24 @@ impl Print {
             i += 1;
         }
         Print::from_pictures(&pictures, SPECTRUM_WINDOW as f32 / fs)
+    }
+
+    /// A print from rows already worked out (`BANDS` values each), the
+    /// first one ending `first_s` into the track.
+    pub fn from_rows(rows: Vec<f32>, first_s: f32) -> Print {
+        let mut energy = Vec::with_capacity(rows.len() / BANDS + 1);
+        let mut sum = 0.0f64;
+        energy.push(0.0);
+        for r in rows.chunks_exact(BANDS) {
+            sum += r.iter().map(|v| (*v as f64) * (*v as f64)).sum::<f64>();
+            energy.push(sum);
+        }
+        Print { rows, energy, first_s }
+    }
+
+    /// The print's rows, `BANDS` values each.
+    pub fn rows(&self) -> &[f32] {
+        &self.rows
     }
 
     /// Rows in the print.

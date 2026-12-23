@@ -1209,6 +1209,95 @@ mod tests {
         std::fs::write(out, lines).unwrap();
     }
 
+    /// Could a quick rough search pick the likely tracks out of a whole
+    /// library, for the full search to check? Every two seconds of a
+    /// recorded set, each music file searched with smaller prints: the rows
+    /// averaged over `t` pictures and `b` bands, speeds `s` hundredths apart.
+    /// A line is time, file, the variant ("t5b2s2"), score, place, speed.
+    /// KICKLINE_SET, KICKLINE_FILES and KICKLINE_OUT as above.
+    #[test]
+    #[ignore]
+    fn rough_search_table() {
+        use lumen_audio::soundprint::{find, Listening, Print, BANDS, FILE_RATE, RATE};
+        let (Ok(set), Ok(files), Ok(out)) = (std::env::var("KICKLINE_SET"), std::env::var("KICKLINE_FILES"), std::env::var("KICKLINE_OUT")) else { return };
+        let s = SetFile::read(Path::new(set.trim())).unwrap();
+        // Rows averaged over `t` in time (from the first on) and `b` across the bands.
+        // (The band averages are written `b` times over, which scores the same as fewer bands.)
+        fn rough(rows: &[f32], t: usize, b: usize) -> Vec<f32> {
+            let mut out = Vec::new();
+            for block in rows.chunks_exact(t * BANDS) {
+                let mut row = [0.0f32; BANDS];
+                for r in block.chunks_exact(BANDS) {
+                    for k in 0..BANDS {
+                        row[k] += r[k] / t as f32;
+                    }
+                }
+                for g in row.chunks_exact_mut(b) {
+                    let m = g.iter().sum::<f32>() / b as f32;
+                    g.iter_mut().for_each(|v| *v = m);
+                }
+                out.extend_from_slice(&row);
+            }
+            out
+        }
+        // (Rows averaged over, bands averaged over, speeds apart in hundredths.)
+        let variants = [(5usize, 1usize, 2i32), (5, 2, 2), (10, 1, 2), (2, 1, 2), (5, 1, 1), (4, 1, 1), (3, 1, 1)];
+        let end = s.spectra.last().map_or(0.0, |x| x.0);
+        let mut windows: Vec<(f64, Vec<f32>)> = Vec::new();
+        let mut heard = Listening::default();
+        let (mut j, mut n) = (0usize, 0u64);
+        while (n as f64) / (RATE as f64) < end {
+            let t = n as f64 / RATE as f64;
+            while j + 1 < s.spectra.len() && s.spectra[j + 1].0 <= t {
+                j += 1;
+            }
+            let mut p = [0u8; lumen_audio::SPECTRUM_BANDS];
+            p.copy_from_slice(&s.spectra[j].1);
+            heard.push(&p);
+            n += 1;
+            if n % 50 == 0 {
+                if let Some(w) = heard.window(n) {
+                    windows.push((t, w));
+                }
+            }
+        }
+        let files: Vec<&str> = files.split(',').collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let lines = std::sync::Mutex::new(String::new());
+        let took = std::sync::Mutex::new(vec![std::time::Duration::ZERO; variants.len()]);
+        std::thread::scope(|sc| {
+            for _ in 0..2 {
+                sc.spawn(|| loop {
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let Some(f) = files.get(k) else { break };
+                    let path = Path::new(f.trim());
+                    let sound = lumen_audio::trackfile::decode_mono(path, FILE_RATE).unwrap();
+                    let print = Print::from_samples(&sound, FILE_RATE as f32);
+                    let name: String = path.file_name().unwrap().to_string_lossy().chars().take(40).collect();
+                    let mut mine = String::new();
+                    for (vi, &(t, b, step)) in variants.iter().enumerate() {
+                        let speeds: Vec<f32> = (-8 / step..=8 / step).map(|i| 1.0 + (i * step) as f32 * 0.01).collect();
+                        let small = Print::from_rows(rough(print.rows(), t, b), 0.0);
+                        let started = std::time::Instant::now();
+                        for (at, w) in &windows {
+                            if let Some(f) = find(&rough(w, t, b), &small, &speeds, None) {
+                                // (`find` counts the place in rows at `RATE`: these rows are `t` times as long.)
+                                mine += &format!("{at:.1}\t{name}\tt{t}b{b}s{step}\t{:.3}\t{:.2}\t{:.2}\n", f.score, f.end_s * t as f32, f.speed);
+                            }
+                        }
+                        took.lock().unwrap()[vi] += started.elapsed();
+                    }
+                    lines.lock().unwrap().push_str(&mine);
+                });
+            }
+        });
+        let searches = (windows.len() * files.len()).max(1) as f64;
+        for (v, d) in variants.iter().zip(took.lock().unwrap().iter()) {
+            println!("t{}b{}s{}: {:.2} ms a track a look", v.0, v.1, v.2, d.as_secs_f64() * 1000.0 / searches);
+        }
+        std::fs::write(out, lines.into_inner().unwrap()).unwrap();
+    }
+
     /// Every two seconds of a recorded set, where each music file's search
     /// finds the last ten seconds heard: the raw material for tuning the
     /// recogniser's rule. KICKLINE_SET, KICKLINE_FILES and KICKLINE_OUT as
