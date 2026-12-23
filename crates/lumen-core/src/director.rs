@@ -252,6 +252,12 @@ impl Slot {
     }
 }
 
+/// Beats a groove or a breakdown lasts before its look shows.
+const CALM_SETTLE_BEATS: u32 = 2;
+/// Beats within which going back to the part before brings its look back
+/// (a drop given up is back in four; two bars away is a part of its own).
+const BACK_BEATS: f64 = 5.0;
+
 #[derive(Clone, Debug)]
 pub struct Director {
     rng: u64,
@@ -273,6 +279,10 @@ pub struct Director {
     pub palette_name: String,
     bags: [Bag; 5],
     look: Option<&'static Look>,
+    /// The part the look that is showing was picked for.
+    shown: Option<Section>,
+    /// The part last left, the look it had, and the beat it was left on.
+    left: Option<(Section, &'static Look, f64)>,
     /// Bars since the look was picked.
     bars_in_look: u32,
     impact_until: f64,
@@ -302,6 +312,8 @@ impl Default for Director {
             palette_name: String::new(),
             bags: Default::default(),
             look: None,
+            shown: None,
+            left: None,
             bars_in_look: 0,
             impact_until: -1.0,
             hit: false,
@@ -638,16 +650,32 @@ impl Director {
         if idle_changed && inp.idle {
             self.apply_look(s, &playbook::IDLE, inp, auto, false, beat);
         }
-        let want_new = (idle_changed && !inp.idle) || (!inp.idle && (self.look.is_none() || stale || (changed && !self.hold) || (!self.hold && line && self.bars_in_look >= min_bars && long_section)));
+        // The look goes with the part. A groove or a breakdown gets its look
+        // once it has lasted `CALM_SETTLE_BEATS` (by ear a part can flicker by
+        // inside a second); a drop, a build-up and a pause at once, and so
+        // does whatever follows a pause.
+        let calm = matches!(inp.section, Section::Groove | Section::Melodic);
+        let settling = calm && inp.beats_in < CALM_SETTLE_BEATS && self.shown.is_some_and(|p| p != Section::Pause);
+        let part_due = self.shown != Some(inp.section) && !settling && !self.hold;
+        let want_new = (idle_changed && !inp.idle) || (!inp.idle && (self.look.is_none() || stale || part_due || (!self.hold && line && self.bars_in_look >= min_bars && long_section)));
+        let mut look_changed = false;
         if want_new {
-            if let Some(look) = self.pick_look(s, inp.section, inp.steady) {
-                self.apply_look(s, look, inp, auto, instant, beat);
-                if inp.section == Section::Drop && changed && beat >= self.impact_until {
-                    // A drop lands with a one-bar impact before its look settles
-                    // (unless its hit has already landed: by ear it comes first).
-                    self.impact_until = beat + bar_beats as f64;
+            // Back to a part left under `BACK_BEATS` ago (a short pause, a
+            // drop that was given up): the look it had, not a new one.
+            let back = self.left.filter(|l| part_due && l.0 == inp.section && beat - l.2 < BACK_BEATS && self.look_ok(s, l.1, inp.steady)).map(|l| l.1);
+            if let Some(look) = back.or_else(|| self.pick_look(s, inp.section, inp.steady)) {
+                if let (Some(part), Some(old)) = (self.shown.filter(|p| *p != inp.section), self.look) {
+                    self.left = Some((part, old, beat));
                 }
+                self.apply_look(s, look, inp, auto, matches!(inp.section, Section::Pause | Section::Drop), beat);
+                self.shown = Some(inp.section);
+                look_changed = part_due;
             }
+        }
+        if changed && inp.section == Section::Drop && !inp.idle && !self.hold && self.look.is_some() && beat >= self.impact_until {
+            // A drop lands with a one-bar impact before its look settles
+            // (unless its hit has already landed: by ear it comes first).
+            self.impact_until = beat + bar_beats as f64;
         }
 
         if hit && !inp.idle && inp.section != Section::Pause && beat >= self.impact_until {
@@ -675,7 +703,7 @@ impl Director {
             }
         }
 
-        if s.palettes && !self.hold && (changed && inp.section != Section::Pause || (bar_crossed && beat - self.last_palette >= 64.0)) {
+        if s.palettes && !self.hold && (look_changed && inp.section != Section::Pause || (bar_crossed && beat - self.last_palette >= 64.0)) {
             self.last_palette = beat;
             self.pick_palette(s, palettes, beat);
         }
@@ -1048,6 +1076,63 @@ mod tests {
         let before = r.d.impact_until;
         self_step(&mut r, Section::Groove, 0);
         assert_eq!(r.d.impact_until, before);
+    }
+
+    /// From a set on the rig: by ear a part could come and go inside a
+    /// second (a drop left for the last beat of a gap, a big hit taken for a
+    /// drop), and every one of those picked a fresh look. A groove or a
+    /// breakdown now gets its look two beats in, so one that flickers by
+    /// changes nothing; the drop it came back to still hits.
+    #[test]
+    fn a_calm_part_that_flickers_by_does_not_change_the_look() {
+        let mut r = Rig::new();
+        r.play(Section::Groove, 8);
+        r.play(Section::Drop, 16);
+        let drop_look = r.d.look_name.clone();
+        r.play(Section::Groove, 1);
+        assert_eq!(r.d.look_name, drop_look, "a beat of groove");
+        self_step(&mut r, Section::Drop, 0);
+        assert_eq!(r.d.look_name, drop_look, "and back: the same look");
+        assert!(r.d.impact_until > r.beat, "the drop coming back hits");
+        // One that stays gets its look two beats in.
+        r.play(Section::Drop, 16);
+        let drop_look = r.d.look_name.clone();
+        r.play(Section::Melodic, 1);
+        assert_eq!(r.d.look_name, drop_look);
+        for b in 20..60 {
+            self_step(&mut r, Section::Melodic, b / 20);
+        }
+        assert!(r.d.look_name.starts_with("melodic"), "{}", r.d.look_name);
+    }
+
+    /// From the same set: the music cut to silence four times in thirteen
+    /// seconds, and each time the groove came back with a different look.
+    /// Going back to a part left a few beats ago brings its look back:
+    /// after a short pause, and after a drop that was given up.
+    #[test]
+    fn going_back_to_a_part_just_left_brings_its_look_back() {
+        let mut r = Rig::new();
+        r.play(Section::Groove, 16);
+        let groove_look = r.d.look_name.clone();
+        r.play(Section::Pause, 2);
+        assert!(r.d.look_name.starts_with("pause"), "{}", r.d.look_name);
+        self_step(&mut r, Section::Groove, 0);
+        assert_eq!(r.d.look_name, groove_look, "at once after the pause");
+        r.play(Section::Groove, 16);
+        let groove_look = r.d.look_name.clone();
+        r.play(Section::Drop, 2);
+        assert!(r.d.look_name.starts_with("drop"), "{}", r.d.look_name);
+        r.play(Section::Groove, 4);
+        assert_eq!(r.d.look_name, groove_look, "after a drop that was given up");
+        // Longer away: a look of its own, as before.
+        let mut fresh = 0;
+        for _ in 0..6 {
+            let before = r.d.look_name.clone();
+            r.play(Section::Drop, 12);
+            r.play(Section::Groove, 12);
+            fresh += (r.d.look_name != before) as u32;
+        }
+        assert!(fresh >= 3, "{fresh} of 6 came back different");
     }
 
     /// By ear the hit lands the moment the low end does, and the drop's look

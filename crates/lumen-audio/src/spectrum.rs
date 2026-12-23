@@ -95,3 +95,32 @@ pub fn spectrum_of(samples: &[f32], fs: f32) -> [u8; SPECTRUM_BANDS] {
     }
     out
 }
+
+#[cfg(test)]
+mod study {
+    use super::*;
+
+    /// Music files as the set recorder's spectrum picture would show them, 50
+    /// pictures a second, for trying out ways of recognising a track from its
+    /// sound away from the code. KICKLINE_FILES: the files, comma-separated;
+    /// KICKLINE_OUT: a folder for `<file name>.spec` (64 bytes a picture).
+    #[test]
+    #[ignore]
+    fn dump_spectrum_pictures() {
+        let (Ok(files), Ok(out)) = (std::env::var("KICKLINE_FILES"), std::env::var("KICKLINE_OUT")) else { return };
+        let fs = 48_000;
+        for f in files.split(',') {
+            let path = std::path::Path::new(f.trim());
+            let s = crate::trackfile::decode_mono(path, fs).unwrap();
+            let mut bytes = Vec::new();
+            let mut end = SPECTRUM_WINDOW;
+            while end <= s.len() {
+                bytes.extend_from_slice(&spectrum_of(&s[end - SPECTRUM_WINDOW..end], fs as f32));
+                end += fs as usize / 50;
+            }
+            let name = path.file_name().unwrap().to_string_lossy();
+            std::fs::write(std::path::Path::new(&out).join(format!("{name}.spec")), &bytes).unwrap();
+            println!("{name}: {:.1} s, {} pictures", s.len() as f64 / fs as f64, bytes.len() / SPECTRUM_BANDS);
+        }
+    }
+}
