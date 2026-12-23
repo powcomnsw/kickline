@@ -1,3 +1,6 @@
+// On Windows, no black console window behind the app (kept in debug builds, for their messages).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod advanced_output;
 mod auto;
 mod backdrop;

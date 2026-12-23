@@ -1,0 +1,71 @@
+# Builds Kickline for Windows and its installer, Kickline-<version>-Setup.exe,
+# on GitHub's Windows runners. Runs on every push to main, beside the Mac
+# build, and adds the installer to the same release; started by hand on
+# another branch it publishes a test build instead.
+# The Mac build runs the tests and the long run; this one only builds.
+name: Windows build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["README.md", "docs/**", "ROADMAP.md", "effects/**", ".github/workflows/effects.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      # No separate Visual C++ runtime to install on the DJ's computer.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # (rekordbox's library is encrypted: reading it needs OpenSSL, built here with NASM.)
+      - uses: ilammy/setup-nasm@v1
+      - name: Build
+        run: cargo build --release --locked -p lumen-app --bin lumen-app
+      - name: Read version
+        id: ver
+        shell: bash
+        run: echo "version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - name: Make the installer
+        shell: pwsh
+        env:
+          KICKLINE_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc packaging\windows\kickline.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kickline-Windows
+          path: dist/Kickline-*-Setup.exe
+      - name: Publish test build
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: test-${{ github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: "Test build: ${{ github.ref_name }} (${{ steps.ver.outputs.version }}+)"
+          body: "A test build from the ${{ github.ref_name }} branch, not a release. Try it, and only what works becomes the next version."
+          prerelease: true
+          files: dist/Kickline-*-Setup.exe
+          overwrite_files: true
+      - name: Publish release
+        if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Kickline ${{ steps.ver.outputs.version }}
+          files: dist/Kickline-*-Setup.exe
+          generate_release_notes: true
+          overwrite_files: true

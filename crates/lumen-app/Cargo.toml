@@ -26,6 +26,10 @@ flate2 = "1.1.11"
 ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
 sha2 = "0.11"
 
+# On Windows there is no system OpenSSL for reading rekordbox's encrypted library: build one in.
+[target.'cfg(windows)'.dependencies]
+rusqlite = { version = "0.44.0", features = ["bundled-sqlcipher-vendored-openssl"] }
+
 [features]
 default = ["link"]
 # Ableton Link tempo/beat sync. The Link library is GPL-2.0-or-later, so builds
