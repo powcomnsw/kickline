@@ -249,10 +249,19 @@ impl Analyzer {
     /// A picture of the whole spectrum of the newest sound (see `spectrum`).
     /// Worked out when called, so it costs nothing unless a set is being recorded.
     pub fn spectrum(&self) -> [u8; SPECTRUM_BANDS] {
+        let (newest, fs) = self.newest_sound();
+        crate::spectrum::spectrum_of(&newest, fs)
+    }
+
+    /// The newest sound the spectrum picture is made of (oldest sample
+    /// first) and its sample rate, for making the picture elsewhere: a copy
+    /// is quick, the picture is not, and whoever asks may be holding the
+    /// analyzer back from the audio thread.
+    pub fn newest_sound(&self) -> (Vec<f32>, f32) {
         let mut newest = Vec::with_capacity(SPECTRUM_WINDOW);
         newest.extend_from_slice(&self.ring[self.ring_at..]);
         newest.extend_from_slice(&self.ring[..self.ring_at]);
-        crate::spectrum::spectrum_of(&newest, self.fs)
+        (newest, self.fs)
     }
 
     /// Adjust a detector (0 kick, 1 snare, 2 hi-hat): smoothing time constant and trigger ratio.

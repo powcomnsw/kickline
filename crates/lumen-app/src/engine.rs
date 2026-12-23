@@ -685,6 +685,7 @@ impl Engine {
                 );
             }
         }
+        self.listen_to_the_sound(dt);
     }
 
     /// Style auto-detect: listen to each track's grooves and drops (and read
@@ -756,6 +757,29 @@ impl Engine {
         }
     }
 
+    /// Keep the sound itself for recognising the track by it: a picture of
+    /// the spectrum at the sound print's pace. Called once the tick's output
+    /// has gone, and worked out without holding up the audio thread, so a
+    /// kick reaches the lights no later for it (measured: half a millisecond
+    /// later when this was done before sending).
+    fn listen_to_the_sound(&mut self, dt: f64) {
+        let every = 1.0 / lumen_audio::soundprint::RATE as f64;
+        self.heard_sound_age += dt;
+        if self.heard_sound_age < every {
+            return;
+        }
+        // (After a long gap, one picture: the gap can't be filled in.)
+        self.heard_sound_age = if self.heard_sound_age >= 2.0 * every { 0.0 } else { self.heard_sound_age - every };
+        let newest = match &self.audio {
+            AudioSource::Demo { analyzer, .. } => Some(analyzer.newest_sound()),
+            AudioSource::Live(feed) => feed.analyzer.lock().ok().map(|a| a.newest_sound()),
+            AudioSource::Off => None,
+        };
+        if let Some((samples, fs)) = newest {
+            self.heard_sound.push(&lumen_audio::spectrum::spectrum_of(&samples, fs));
+        }
+    }
+
     /// Keep the loudness at the matching rate for the last 20 s.
     fn listen_for_match(&mut self, dt: f64, now: Instant) {
         use lumen_core::AudioBand;
@@ -781,16 +805,6 @@ impl Engine {
             self.heard_total += 1;
             (*sum, *n) = (0.0, 0);
             self.heard_bass_sum = 0.0;
-        }
-        // And the sound itself, a picture of the spectrum at the sound print's pace.
-        let every = 1.0 / lumen_audio::soundprint::RATE as f64;
-        self.heard_sound_age += dt;
-        if self.heard_sound_age >= every {
-            // (After a long gap, one picture: the gap can't be filled in.)
-            self.heard_sound_age = if self.heard_sound_age >= 2.0 * every { 0.0 } else { self.heard_sound_age - every };
-            if let Some(p) = self.spectrum_now() {
-                self.heard_sound.push(&p);
-            }
         }
         let keep = (20.0 * lumen_core::tracklock::RATE) as usize;
         while self.heard_env.len() > keep {
