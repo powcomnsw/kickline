@@ -138,6 +138,30 @@ fn u16_at(b: &[u8], i: usize) -> Option<u16> {
     Some(u16::from_be_bytes(b.get(i..i + 2)?.try_into().ok()?))
 }
 
+/// The audio file an analysis file belongs to, as rekordbox wrote it (its
+/// PPTH tag). On a computer's library that is the full path.
+pub fn audio_path(data: &[u8]) -> Option<String> {
+    if data.get(0..4) != Some(b"PMAI") {
+        return None;
+    }
+    let mut i = u32_at(data, 4)? as usize;
+    let len_file = (u32_at(data, 8)? as usize).min(data.len());
+    while i + 16 <= len_file {
+        let len_tag = u32_at(data, i + 8)? as usize;
+        if len_tag < 12 || i + len_tag > len_file {
+            return None;
+        }
+        if &data[i..i + 4] == b"PPTH" {
+            let len_path = u32_at(data, i + 12)? as usize;
+            let text = data.get(i + 16..(i + 16 + len_path).min(i + len_tag))?;
+            let units: Vec<u16> = text.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
+            return String::from_utf16(&units).ok().filter(|p| !p.is_empty());
+        }
+        i += len_tag;
+    }
+    None
+}
+
 fn u32_at(b: &[u8], i: usize) -> Option<u32> {
     Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?))
 }
@@ -285,6 +309,30 @@ impl Phrases {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// rekordbox writes the track's audio file into each analysis file
+    /// (the PPTH tag, UTF-16, ending in a NUL): how Kickline finds the music
+    /// to measure for itself.
+    #[test]
+    fn the_analysis_file_names_the_audio_file() {
+        let path = "/Users/andrea/Music/Hard/Ätlantis_320k.mp3";
+        let mut text: Vec<u8> = path.encode_utf16().chain([0]).flat_map(|c| c.to_be_bytes()).collect();
+        let mut tag = b"PPTH".to_vec();
+        tag.extend(16u32.to_be_bytes());
+        tag.extend(((16 + text.len()) as u32).to_be_bytes());
+        tag.extend((text.len() as u32).to_be_bytes());
+        tag.append(&mut text);
+        let mut f = b"PMAI".to_vec();
+        f.extend(28u32.to_be_bytes());
+        f.extend(((28 + tag.len()) as u32).to_be_bytes());
+        f.extend([0; 16]);
+        f.extend(&tag);
+        assert_eq!(audio_path(&f).as_deref(), Some(path));
+        assert_eq!(audio_path(&f[..40]), None, "cut short");
+        assert_eq!(audio_path(b"nothing like it"), None);
+        // No path tag at all.
+        assert_eq!(audio_path(&file(&[(1, 12000, 0)], 1, &[], 1, None)), None);
+    }
 
     /// Write an analysis file the way rekordbox lays it out.
     pub fn file(grid: &[(u16, u16, u32)], mood: u16, phrases: &[(u16, u16, Option<u16>)], end: u16, masked_version: Option<u16>) -> Vec<u8> {

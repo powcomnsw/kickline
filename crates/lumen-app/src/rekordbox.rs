@@ -101,7 +101,15 @@ pub struct Loaded {
     pub bars: Option<Arc<lumen_core::tracklock::BarLevels>>,
     /// Where the waveform shows drops are due, for landing them on time.
     pub cues: Option<Arc<lumen_core::impact::DropCues>>,
+    /// The track's music file, as rekordbox's analysis names it.
+    pub file: Option<PathBuf>,
+    /// Kickline's own beat-by-beat measurements of that file, once the
+    /// background thread has made them (or why it couldn't).
+    pub map: Arc<std::sync::OnceLock<Result<Arc<lumen_audio::trackmap::TrackMap>, String>>>,
 }
+
+/// The sample rate the music file is measured at.
+const MEASURE_RATE: u32 = 22_050;
 
 impl Loaded {
     pub fn new(content_id: String, label: String, a: Analysis) -> Self {
@@ -111,7 +119,37 @@ impl Loaded {
         // (Beats are counted from 1 in rekordbox's phrases, from 0 in the cues.)
         let drop_phrases: Vec<u64> = a.phrases.iter().flat_map(|p| &p.list).filter(|ph| ph.kind.section() == lumen_core::Section::Drop).filter_map(|ph| (ph.beat as u64).checked_sub(1)).collect();
         let cues = lumen_core::impact::DropCues::new(&a.grid, &a.wave, &a.low, &drop_phrases).map(Arc::new);
-        Loaded { content_id, label, analysis: Arc::new(a), curve, bass, bars, cues }
+        Loaded { content_id, label, analysis: Arc::new(a), curve, bass, bars, cues, file: None, map: Default::default() }
+    }
+
+    /// Start measuring the track's music file, in the background (a few
+    /// seconds for a track). `file`: where rekordbox says it is.
+    pub fn measuring(mut self, file: Option<PathBuf>) -> Self {
+        self.file = file.clone();
+        let (map, analysis) = (self.map.clone(), self.analysis.clone());
+        let Some(file) = file else {
+            let _ = map.set(Err("rekordbox's analysis doesn't name the music file".into()));
+            return self;
+        };
+        let work = move || {
+            let beats: Vec<f64> = analysis.grid.iter().map(|b| b.ms as f64 / 1000.0).collect();
+            let made = lumen_audio::trackfile::decode_mono(&file, MEASURE_RATE)
+                .and_then(|s| lumen_audio::trackmap::measure(&s, MEASURE_RATE as f32, &beats).ok_or_else(|| format!("{}: too short to measure", file.display())));
+            let _ = map.set(made.map(Arc::new));
+        };
+        if let Err(e) = std::thread::Builder::new().name("track-measure".into()).spawn(work) {
+            let _ = self.map.set(Err(format!("couldn't start measuring: {e}")));
+        }
+        self
+    }
+
+    /// Where the measuring of the music file stands, in words.
+    pub fn map_status(&self) -> String {
+        match self.map.get() {
+            None => "measuring".into(),
+            Some(Ok(m)) => format!("measured: {} beats", m.kick.len()),
+            Some(Err(e)) => format!("not measured: {e}"),
+        }
     }
 
     /// The track's own tempo (its grid's, at the first beat).
@@ -336,7 +374,8 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>) -> Result<()
             loaded.push(l);
         } else if !have.contains(&p.content_id) {
             if let Some(a) = p.anlz.as_deref().and_then(|d| load_analysis(d).ok()).filter(|a| !a.grid.is_empty() && !a.wave.is_empty()) {
-                loaded.push(Loaded::new(p.content_id.clone(), p.label(), a));
+                let file = p.anlz.as_deref().and_then(|d| std::fs::read(d).ok()).and_then(|b| anlz::audio_path(&b)).map(PathBuf::from);
+                loaded.push(Loaded::new(p.content_id.clone(), p.label(), a).measuring(file));
             }
         }
     }

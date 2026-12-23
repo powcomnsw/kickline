@@ -89,7 +89,11 @@ it found you in each track. It also holds the tracks rekordbox played (their
 beat grids, phrases and waveforms) and a copy of your stage. It also keeps a
 picture of the sound's spectrum about 22 times a second: how loud each of 64
 pitch bands is, which is enough to study the music's shape and not enough to
-play it back. **The music itself is not recorded.** It takes about 12 MB an hour, and a recording stops
+play it back. For each track rekordbox plays, Kickline also reads the music file itself (rekordbox's
+analysis says where it is; macOS may ask you to allow it the first time) and
+measures it beat by beat: the kick, the bass between the kicks, the mids, the
+highs and the level. A recording keeps those numbers, and not where the file is.
+**The music itself is not recorded.** It takes about 12 MB an hour, and a recording stops
 by itself after 4 hours. If Kickline quits or crashes, what was recorded up
 to then is kept.
 

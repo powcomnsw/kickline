@@ -7,6 +7,8 @@ license.workspace = true
 [dependencies]
 lumen-core = { path = "../lumen-core" }
 cpal = "0.18"
+# Reads the music files (MP3, AAC and Apple Lossless in .m4a, FLAC, WAV, AIFF) for Kickline's own track measurements.
+symphonia = { version = "0.6", default-features = false, features = ["mp3", "aac", "alac", "isomp4", "flac", "wav", "aiff", "pcm", "opt-simd"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

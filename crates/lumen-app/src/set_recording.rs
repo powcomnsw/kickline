@@ -15,6 +15,7 @@
 //! - `{"f":[...]}` a frame, in the header's field order;
 //! - `{"e":"track"|"look"|"lock"|"style"|"alert", "t":…, …}` an event;
 //! - `{"track":{…}}` a track's analysis, the first time it's loaded;
+//! - `{"trackmap":{…}}` Kickline's own measurements of a track's music file, per beat of its grid;
 //! - `{"s":"…","t":…}` a picture of the whole spectrum at that time, every
 //!   other frame: two hex digits a band (the header's "spectrum" says how to read them).
 
@@ -54,6 +55,7 @@ pub struct SetRecorder {
     last_lock: String,
     last_style: String,
     tracks_written: Vec<String>,
+    maps_written: Vec<String>,
 }
 
 enum Line {
@@ -107,6 +109,7 @@ impl SetRecorder {
             last_lock: String::new(),
             last_style: String::new(),
             tracks_written: Vec::new(),
+            maps_written: Vec::new(),
         })
     }
 
@@ -161,6 +164,21 @@ impl SetRecorder {
     }
 
     /// A track's analysis, once per track.
+    /// Kickline's own beat-by-beat measurements of a track's music file, once
+    /// they are ready (written once a track). Not where the file is.
+    pub fn trackmap(&mut self, content_id: &str, m: &lumen_audio::trackmap::TrackMap) {
+        if self.maps_written.iter().any(|c| c == content_id) {
+            return;
+        }
+        self.maps_written.push(content_id.to_string());
+        let nums = |v: &[f32]| v.iter().map(|x| round(*x as f64)).collect::<Vec<_>>();
+        let low_q: Vec<f32> = m.low_q.iter().flatten().copied().collect();
+        self.send(serde_json::json!({ "trackmap": {
+            "content_id": content_id, "offset_s": round(m.offset_s as f64),
+            "kick": nums(&m.kick), "bass": nums(&m.bass), "low_q": nums(&low_q), "mid": nums(&m.mid), "high": nums(&m.high), "level": nums(&m.level),
+        }}));
+    }
+
     pub fn track(&mut self, content_id: &str, title: &str, a: &lumen_core::anlz::Analysis) {
         if self.tracks_written.iter().any(|c| c == content_id) {
             return;
@@ -230,6 +248,8 @@ pub struct SetFile {
     /// For each frame, the track (an index into `tracks`) whose place was
     /// known when it was written, going by the order of the file's lines.
     pub active_track: Vec<Option<usize>>,
+    /// Kickline's own measurements of the tracks' music files (see `SetRecorder::trackmap`).
+    pub trackmaps: Vec<serde_json::Value>,
 }
 
 #[allow(dead_code)]
@@ -264,6 +284,8 @@ impl SetFile {
                 out.events.push(v);
             } else if let Some(t) = v.get("track") {
                 out.tracks.push(t.clone());
+            } else if let Some(m) = v.get("trackmap") {
+                out.trackmaps.push(m.clone());
             }
         }
         Ok(out)
@@ -516,6 +538,88 @@ mod tests {
         // The demo's kick drum shows in the bass bands.
         let bass = s.spectra.iter().map(|(_, v)| *v[4..16].iter().max().unwrap()).max().unwrap();
         assert!(bass > 120, "bass was heard: {bass}");
+    }
+
+    /// A WAV file of 40 beats at 120 BPM: a kick on every beat, and a bassline
+    /// between the kicks from beat 20 on.
+    fn write_song(path: &Path) {
+        let rate = 22_050u32;
+        let n = rate * 21;
+        let mut f = Vec::new();
+        f.extend(b"RIFF");
+        f.extend((36 + n * 2).to_le_bytes());
+        f.extend(b"WAVEfmt ");
+        f.extend(16u32.to_le_bytes());
+        f.extend(1u16.to_le_bytes());
+        f.extend(1u16.to_le_bytes());
+        f.extend(rate.to_le_bytes());
+        f.extend((rate * 2).to_le_bytes());
+        f.extend(2u16.to_le_bytes());
+        f.extend(16u16.to_le_bytes());
+        f.extend(b"data");
+        f.extend((n * 2).to_le_bytes());
+        for i in 0..n {
+            let t = i as f32 / rate as f32;
+            let (beat, into) = ((t / 0.5).floor(), t % 0.5);
+            let kick = 0.8 * (-into / 0.05).exp() * (std::f32::consts::TAU * 55.0 * into).sin();
+            let bass = if beat >= 20.0 && into > 0.2 { 0.4 * (std::f32::consts::TAU * 80.0 * t).sin() } else { 0.0 };
+            f.extend((((kick + bass).clamp(-1.0, 1.0) * 32000.0) as i16).to_le_bytes());
+        }
+        std::fs::write(path, f).unwrap();
+    }
+
+    /// Kickline reads the music file of a track rekordbox is playing and
+    /// measures it beat by beat in the background; a recording carries the
+    /// measurements, so the song-part rules can be worked out from them
+    /// without the music leaving the DJ's computer.
+    #[test]
+    fn a_recorded_set_carries_kicklines_own_measurements_of_each_track() {
+        use lumen_core::anlz::{Analysis, GridBeat};
+        let dir = temp("trackmap-song").parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        let song = dir.join("song.wav");
+        write_song(&song);
+        let analysis = || Analysis { grid: (0..40).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 120.0, ms: b * 500 }).collect(), phrases: None, wave: vec![12; 150 * 21], low: vec![] };
+        let good = crate::rekordbox::Loaded::new("77".into(), "Song".into(), analysis()).measuring(Some(song.clone()));
+        let gone = crate::rekordbox::Loaded::new("78".into(), "Gone".into(), analysis()).measuring(Some(dir.join("moved-away.mp3")));
+        let unnamed = crate::rekordbox::Loaded::new("79".into(), "Unnamed".into(), analysis()).measuring(None);
+        // Measured in the background: wait for it (a few seconds at most).
+        let t0 = Instant::now();
+        while (good.map.get().is_none() || gone.map.get().is_none()) && t0.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let m = good.map.get().expect("measured").as_ref().expect("a map");
+        assert_eq!(m.kick.len(), 40);
+        assert!(m.bass[30] > 4.0 * m.bass[10], "the bassline comes in at beat 20: {} vs {}", m.bass[10], m.bass[30]);
+        assert!(gone.map.get().unwrap().as_ref().unwrap_err().contains("moved-away.mp3"));
+        assert!(unnamed.map.get().unwrap().is_err());
+        assert_eq!(good.map_status(), "measured: 40 beats");
+        assert!(gone.map_status().starts_with("not measured: "), "{}", gone.map_status());
+
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
+        rb.lock().unwrap().loaded.extend([good, gone, unnamed]);
+        e.rekordbox = Some(rb);
+        let path = temp("trackmap");
+        e.start_set_recording(path.clone()).unwrap();
+        for _ in 0..44 {
+            e.step(1.0 / 44.0, false, Instant::now());
+        }
+        e.stop_set_recording().unwrap().unwrap();
+        let s = SetFile::read(&path).unwrap();
+        assert_eq!(s.tracks.len(), 3);
+        assert_eq!(s.trackmaps.len(), 1, "one line, once, for the track that could be measured");
+        let tm = &s.trackmaps[0];
+        assert_eq!(tm["content_id"], "77");
+        for k in ["kick", "bass", "mid", "high", "level"] {
+            assert_eq!(tm[k].as_array().unwrap().len(), 40, "{k}");
+        }
+        assert_eq!(tm["low_q"].as_array().unwrap().len(), 160, "four a beat");
+        assert!(tm["bass"][30].as_f64().unwrap() > 4.0 * tm["bass"][10].as_f64().unwrap());
+        assert!(tm["offset_s"].as_f64().is_some());
+        // Where the file is stays out of the recording (it can name the DJ and their folders).
+        assert!(!std::fs::read(&path).map(|b| { let mut t = String::new(); std::io::Read::read_to_string(&mut flate2::read::MultiGzDecoder::new(&b[..]), &mut t).unwrap(); t }).unwrap().contains("song.wav"));
     }
 
     /// A crash mid-set still leaves what was written up to the last flush.

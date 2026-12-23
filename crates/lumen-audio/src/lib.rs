@@ -10,6 +10,8 @@ pub mod filter;
 pub mod input;
 pub mod mac_tap;
 pub mod spectrum;
+pub mod trackfile;
+pub mod trackmap;
 
 pub use beat::{BeatTracker, Reading as BeatReading};
 pub use analyzer::{Analyzer, KickResponse, Settings, Wake};

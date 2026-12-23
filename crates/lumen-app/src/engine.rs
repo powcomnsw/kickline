@@ -822,6 +822,9 @@ impl Engine {
         if let Some(r) = &mut self.set_rec {
             for l in &rb.loaded {
                 r.track(&l.content_id, &l.label, &l.analysis);
+                if let Some(Ok(m)) = l.map.get() {
+                    r.trackmap(&l.content_id, m);
+                }
             }
         }
     }
