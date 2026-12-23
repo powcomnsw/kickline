@@ -185,6 +185,12 @@ pub struct Engine {
     impact_t: f64,
     /// Drops landed this way since the engine started.
     pub impacts: u32,
+    /// Checks the place the track lock claims against how full the low end sounds.
+    place_check: lumen_core::trackparts::PlaceCheck,
+    /// Whether the place claimed in the playing track is believed.
+    pub place_ok: bool,
+    /// The part playing by the track's own parts, while they are followed.
+    pub part_by_track: Option<lumen_core::Section>,
     /// Where in the playing track Kickline found the DJ (set by the screen from the rekordbox matcher).
     pub track_lock: Option<crate::rekordbox::Lock>,
     /// Loudness at `tracklock::RATE` for the last 20 s, for matching against the track.
@@ -250,6 +256,9 @@ impl Engine {
             bands_for_test: None,
             impact: Default::default(),
             impact_t: 0.0,
+            place_check: Default::default(),
+            place_ok: false,
+            part_by_track: None,
             impacts: 0,
             track_lock: None,
             heard_env: std::collections::VecDeque::new(),
@@ -607,6 +616,8 @@ impl Engine {
         self.clock.set_track(place.map(|(t, _, _)| t));
         self.comp.sections.follow_phrase(place.and_then(|(_, phrase, _)| phrase));
         self.comp.sections.follow_track(place.and_then(|(_, _, bar)| bar));
+        self.part_by_track = self.part_by_the_track(dt, now);
+        self.comp.sections.follow_map(self.part_by_track);
         let lookahead = (self.sync.lookahead_ms / 1000.0) as f64;
         let out = self.clock.step(dt, audio_clock.as_ref(), link_clock.as_ref(), self.manual_bpm, lookahead);
         self.comp.set_clock_out(&out);
@@ -897,6 +908,24 @@ impl Engine {
         Some((clock, phrase, bar))
     }
 
+    /// The part playing by the track's own parts (worked out from its
+    /// file), while the place the lock claims in it is believed: while what
+    /// is heard is as full as the track is there (`PlaceCheck`). The lock
+    /// matches the pattern of the hits, and has claimed places in a track
+    /// that was no longer playing.
+    fn part_by_the_track(&mut self, dt: f64, now: Instant) -> Option<lumen_core::Section> {
+        use lumen_core::AudioBand as B;
+        let latency = self.metrics.input_latency_ms / 1000.0;
+        let claimed = self.track_lock.as_ref().filter(|l| l.place_known && now.saturating_duration_since(l.confirmed).as_secs_f32() <= crate::rekordbox::LOCK_CARRY_S).and_then(|l| {
+            let (pos_s, pitch) = (l.pos_s(now, latency) as f64, l.pitch as f64);
+            let claim = lumen_core::trackparts::Claim { track: track_number(&l.track.content_id), pos_s, full: l.track.full_before(pos_s, pitch)?, newest: l.track.label == self.rekordbox_track };
+            Some((claim, l.track.parts.get().and_then(|p| p.at(pos_s))))
+        });
+        let low = (self.bands.raw[B::Sub.index()] + self.bands.raw[B::Bass.index()]) as f64;
+        self.place_ok = self.place_check.tick(dt, low, claimed.map(|c| c.0));
+        claimed.and_then(|c| c.1).filter(|_| self.place_ok)
+    }
+
     /// One second of the record kept for the diagnostics report.
     fn record_trace(&mut self, r: &lumen_audio::BeatReading, link: Option<&lumen_core::LinkClock>) {
         use crate::trace::{link_offset, Sample};
@@ -1081,9 +1110,7 @@ impl Engine {
         let now = Instant::now();
         let place = self.track_lock.as_ref().filter(|l| l.place_known).and_then(|l| {
             let pos = l.pos_s(now, latency) as f64;
-            // Any number that differs between tracks.
-            let track = l.track.content_id.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
-            Some(lumen_core::impact::Place { track, pos, pitch: l.pitch as f64, cues: l.track.cues.as_deref()?, in_bars: l.track.bars.as_ref().is_some_and(|b| b.at(pos * 1000.0).is_some()) })
+            Some(lumen_core::impact::Place { track: track_number(&l.track.content_id), pos, pitch: l.pitch as f64, cues: l.track.cues.as_deref()?, in_bars: l.track.bars.as_ref().is_some_and(|b| b.at(pos * 1000.0).is_some()) })
         });
         let raw = self.bands.raw;
         let paused = self.comp.sections.current() == lumen_core::Section::Pause;
@@ -1122,6 +1149,7 @@ impl Engine {
                 bands: self.comp.audio,
                 mark: r.mark,
                 track: None,
+                map: None,
             });
         }
     }
@@ -2016,6 +2044,11 @@ pub fn group_shapes(o: &lumen_fixtures::AdvancedOutput) -> Vec<(String, lumen_co
         })
         .collect()
 }
+/// A number that differs between tracks, from rekordbox's id for one.
+fn track_number(content_id: &str) -> u64 {
+    content_id.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+}
+
 #[cfg(test)]
 mod hearing_tests {
     use super::*;
@@ -2079,6 +2112,99 @@ mod hearing_tests {
         assert_eq!((hits, after), (1, lumen_core::Section::Drop), "one hit as the bass lands");
         assert_eq!(run(false, true).1, 0, "the forecast alone never fires");
         assert_eq!(run(true, false).1, 0, "nor the bass without the place in the track");
+    }
+
+    /// With the place in the playing track known, and believed (what is
+    /// heard is as full as the track is there), the lights follow the
+    /// track's own parts, worked out ahead of time from its file: a build-up
+    /// the live rules take for a drop shows as the build-up, and the drop
+    /// lands on its bar.
+    #[test]
+    fn the_lights_follow_the_tracks_own_parts_while_the_place_is_believed() {
+        use lumen_core::anlz::{Analysis, GridBeat};
+        use lumen_core::trackparts::{BeatLevels, TrackParts};
+        use lumen_core::{AudioBand as B, Section};
+        let beat_s = 60.0 / 165.0;
+        let bar_s = 4.0 * beat_s;
+        // The track: full for 8 bars, the bass held back for 8 (the build), full from bar 16.
+        let held_back = |bar: f64| (8.0..16.0).contains(&bar);
+        let track = |measured: bool| {
+            let grid: Vec<GridBeat> = (0..400).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 165.0, ms: (b as f64 * beat_s * 1000.0) as u32 }).collect();
+            let low: Vec<u8> = (0..150 * 140).map(|c| if held_back(c as f64 / 150.0 / bar_s) { 3 } else { 20 }).collect();
+            let beats: Vec<(f64, u16)> = grid.iter().map(|b| (b.ms as f64 / 1000.0, b.in_bar)).collect();
+            let t = crate::rekordbox::Loaded::new("77".into(), "Atlantis_320k".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 140], low });
+            if measured {
+                let levels: Vec<BeatLevels> = (0..400).map(|b| if held_back(b as f64 / 4.0) { BeatLevels { kick: 0.3, bass: 0.1, mid: 0.6, high: 0.7, level: 0.4 } } else { BeatLevels { kick: 0.9, bass: 0.9, mid: 0.6, high: 0.7, level: 0.9 } }).collect();
+                let parts = TrackParts::new(&beats, &levels).expect("parts");
+                assert_eq!((parts.at(7.5 * bar_s), parts.at(8.5 * bar_s), parts.at(15.5 * bar_s), parts.at(16.5 * bar_s)), (Some(Section::Drop), Some(Section::BuildUp), Some(Section::BuildUp), Some(Section::Drop)));
+                let _ = t.parts.set(std::sync::Arc::new(parts));
+            }
+            t
+        };
+        // Bars 1 to 19 of it. `heard_is_the_track`: the low end heard goes with the
+        // track's (else a drop is heard all the way). Returns, at bar 4, whether the
+        // place is believed; at bar 14, the part shown and whether the place is
+        // believed; and the place in the track where the part turned to the drop last.
+        let run = |measured: bool, heard_is_the_track: bool, rekordbox_now: &str| {
+            let p = crate::stage::example_show();
+            let mut e = Engine::new(p.composition, p.output);
+            e.comp.director.on = true;
+            e.comp.director.genre = lumen_core::Genre::HardDance;
+            e.comp.director.auto_style = false;
+            let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
+            rb.lock().unwrap().recent.push(crate::rekordbox::Played { content_id: "77".into(), title: rekordbox_now.into(), bpm: 165.0, ..Default::default() });
+            e.rekordbox = Some(rb.clone());
+            let t = track(measured);
+            let dt = 1.0 / 44.0;
+            let (mut early, mut in_build, mut dropped_at, mut was) = (None, None, None, None);
+            for k in 0..(18.0 * bar_s / dt) as usize {
+                let pos = bar_s + k as f64 * dt;
+                let now = Instant::now();
+                let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
+                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now };
+                rb.lock().unwrap().lock = Some(lock.clone());
+                e.track_lock = Some(lock);
+                let full = !heard_is_the_track || !held_back(pos / bar_s);
+                let mut a = AudioBands::default();
+                a.raw[B::Sub.index()] = if full { 0.1 } else { 0.012 };
+                a.raw[B::Bass.index()] = if full { 0.1 } else { 0.012 };
+                a.raw[B::Level.index()] = 0.15;
+                // Levelled, it all looks full: the live rules call the whole of it a drop.
+                a.values[B::Level.index()] = 0.8;
+                a.values[B::Sub.index()] = 0.8;
+                a.values[B::Bass.index()] = 0.6;
+                a.values[B::High.index()] = 0.75;
+                e.bands_for_test = Some(a);
+                e.step(dt, false, now);
+                let part = e.comp.sections.current();
+                if early.is_none() && pos >= 4.0 * bar_s {
+                    early = Some(e.place_ok);
+                }
+                if in_build.is_none() && pos >= 14.0 * bar_s {
+                    in_build = Some((part, e.place_ok));
+                }
+                if part == Section::Drop && was != Some(Section::Drop) {
+                    dropped_at = Some(pos / bar_s);
+                }
+                was = Some(part);
+            }
+            (early.unwrap(), in_build.unwrap(), dropped_at.unwrap())
+        };
+        let (early, in_build, dropped_at) = run(true, true, "Atlantis_320k");
+        assert!(early, "believed a couple of seconds in");
+        assert_eq!(in_build, (Section::BuildUp, true), "the track's build-up, whatever the levelled sound says");
+        assert!((16.0..16.05).contains(&dropped_at), "the drop lands on its bar: bar {dropped_at:.3}");
+        // The file not measured (yet, or not found): the live rules, as before.
+        let (early, in_build, _) = run(false, true, "Atlantis_320k");
+        assert!(early, "the place is believed all the same");
+        assert_eq!(in_build.0, Section::Drop, "the live rules take the build for a drop");
+        // A drop heard all through the track's build: the place can't be right, and isn't followed.
+        let (early, in_build, _) = run(true, false, "Atlantis_320k");
+        assert!(early);
+        assert_eq!(in_build, (Section::Drop, false), "not believed: the live rules again");
+        // The place claimed is in the track before the newest rekordbox has logged: slower to be believed.
+        let (early, ..) = run(true, true, "Another track");
+        assert!(!early, "a claim on the older track has to agree for longer");
     }
 
 

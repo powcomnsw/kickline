@@ -101,11 +101,19 @@ pub struct Loaded {
     pub bars: Option<Arc<lumen_core::tracklock::BarLevels>>,
     /// Where the waveform shows drops are due, for landing them on time.
     pub cues: Option<Arc<lumen_core::impact::DropCues>>,
+    /// How full the low end is beat by beat, when rekordbox made a 3-band
+    /// waveform: what the place the lock claims is checked against.
+    pub fullness: Option<Arc<lumen_core::trackparts::Fullness>>,
     /// The track's music file, as rekordbox's analysis names it.
     pub file: Option<PathBuf>,
     /// Kickline's own beat-by-beat measurements of that file, once the
     /// background thread has made them (or why it couldn't).
     pub map: Arc<std::sync::OnceLock<Result<Arc<lumen_audio::trackmap::TrackMap>, String>>>,
+    /// The part playing in each bar, worked out from those measurements
+    /// (never set when there was too little to go on).
+    pub parts: Arc<std::sync::OnceLock<Arc<lumen_core::trackparts::TrackParts>>>,
+    /// The fullness by those measurements, for a track without rekordbox's low band.
+    pub own_fullness: Arc<std::sync::OnceLock<Arc<lumen_core::trackparts::Fullness>>>,
 }
 
 /// The sample rate the music file is measured at.
@@ -119,14 +127,26 @@ impl Loaded {
         // (Beats are counted from 1 in rekordbox's phrases, from 0 in the cues.)
         let drop_phrases: Vec<u64> = a.phrases.iter().flat_map(|p| &p.list).filter(|ph| ph.kind.section() == lumen_core::Section::Drop).filter_map(|ph| (ph.beat as u64).checked_sub(1)).collect();
         let cues = lumen_core::impact::DropCues::new(&a.grid, &a.wave, &a.low, &drop_phrases).map(Arc::new);
-        Loaded { content_id, label, analysis: Arc::new(a), curve, bass, bars, cues, file: None, map: Default::default() }
+        let beats: Vec<f64> = a.grid.iter().map(|b| b.ms as f64 / 1000.0).collect();
+        let fullness = lumen_core::trackparts::Fullness::from_waveform(&beats, &a.low, anlz::WAVE_RATE as f64).map(Arc::new);
+        Loaded { content_id, label, analysis: Arc::new(a), curve, bass, bars, cues, fullness, file: None, map: Default::default(), parts: Default::default(), own_fullness: Default::default() }
+    }
+
+    /// How full the track's low end has been over the couple of seconds
+    /// heard up to this place (`Fullness::before`): by rekordbox's low band,
+    /// or without one by Kickline's own measurements of the file.
+    pub fn full_before(&self, pos_s: f64, pitch: f64) -> Option<f32> {
+        match &self.fullness {
+            Some(f) => f.before(pos_s, pitch),
+            None => self.own_fullness.get()?.before(pos_s, pitch),
+        }
     }
 
     /// Start measuring the track's music file, in the background (a few
     /// seconds for a track). `file`: where rekordbox says it is.
     pub fn measuring(mut self, file: Option<PathBuf>) -> Self {
         self.file = file.clone();
-        let (map, analysis) = (self.map.clone(), self.analysis.clone());
+        let (map, parts, own_fullness, analysis) = (self.map.clone(), self.parts.clone(), self.own_fullness.clone(), self.analysis.clone());
         let Some(file) = file else {
             let _ = map.set(Err("rekordbox's analysis doesn't name the music file".into()));
             return self;
@@ -135,6 +155,17 @@ impl Loaded {
             let beats: Vec<f64> = analysis.grid.iter().map(|b| b.ms as f64 / 1000.0).collect();
             let made = lumen_audio::trackfile::decode_mono(&file, MEASURE_RATE)
                 .and_then(|s| lumen_audio::trackmap::measure(&s, MEASURE_RATE as f32, &beats).ok_or_else(|| format!("{}: too short to measure", file.display())));
+            // What the measurements say of the track, before they are handed over:
+            // its parts bar by bar, and how full it is beat by beat.
+            if let Ok(m) = &made {
+                let grid: Vec<(f64, u16)> = analysis.grid.iter().map(|b| (b.ms as f64 / 1000.0, b.in_bar)).collect();
+                if let Some(p) = lumen_core::trackparts::TrackParts::new(&grid, &m.levels()) {
+                    let _ = parts.set(Arc::new(p));
+                }
+                if let Some(f) = lumen_core::trackparts::Fullness::new(&beats, &m.low()) {
+                    let _ = own_fullness.set(Arc::new(f));
+                }
+            }
             let _ = map.set(made.map(Arc::new));
         };
         if let Err(e) = std::thread::Builder::new().name("track-measure".into()).spawn(work) {

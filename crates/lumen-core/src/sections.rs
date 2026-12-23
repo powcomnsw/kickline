@@ -259,6 +259,8 @@ pub struct SectionDetector {
     forced: Option<(Section, u32)>,
     /// The part rekordbox's phrase analysis says is playing, while the place in the track is known.
     phrase: Option<Section>,
+    /// The part playing by the track's own parts (`trackparts`), while they are known and believed.
+    map: Option<Section>,
     /// The beat at which the music went near-silent, while it stays that way.
     quiet_from: Option<f64>,
     /// The bar of the track that is playing, while the place is known.
@@ -291,6 +293,7 @@ impl Default for SectionDetector {
             past: VecDeque::new(),
             forced: None,
             phrase: None,
+            map: None,
             quiet_from: None,
             track: None,
             track_bar_seen: None,
@@ -301,15 +304,17 @@ impl Default for SectionDetector {
 }
 
 impl SectionDetector {
-    /// Judge music the way this genre profile says (deterministic: the same
-    /// audio always gives the same sections).
-    /// rekordbox's phrase, when it decides the part: not for styles judged
-    /// on fullness, where its phrases matched a DJ's own marks less often
-    /// than the sound did.
-    fn phrase_rules(&self) -> Option<Section> {
-        self.phrase.filter(|_| self.profile.drop_high <= 0.0)
+    /// The part known ahead of time, when it decides. For styles judged on
+    /// the sub (hard dance, where they were worked out): the track's own
+    /// parts from its file. For styles not judged on fullness: rekordbox's
+    /// phrase (in hard dance its phrases matched a DJ's own marks less often
+    /// than the sound did).
+    fn known_part(&self) -> Option<Section> {
+        self.map.filter(|_| self.profile.drop_sub > 0.0).or(self.phrase.filter(|_| self.profile.drop_high <= 0.0))
     }
 
+    /// Judge music the way this genre profile says (deterministic: the same
+    /// audio always gives the same sections).
     pub fn set_profile(&mut self, profile: GenreProfile) {
         self.profile = profile.sanitized();
     }
@@ -333,17 +338,27 @@ impl SectionDetector {
         self.phrase = s;
     }
 
-    /// Following rekordbox's phrases now.
     /// The bar of the track that is playing (None when the place isn't known).
     pub fn follow_track(&mut self, bar: Option<TrackBar>) {
         self.track = bar;
+    }
+
+    /// The part playing by the track's own parts, worked out ahead of time
+    /// from its file (None: not known or not to be believed, listen).
+    pub fn follow_map(&mut self, part: Option<Section>) {
+        self.map = part;
+    }
+
+    /// Following the track's own parts now.
+    pub fn following_map(&self) -> bool {
+        self.map.is_some() && self.profile.drop_sub > 0.0
     }
 
     /// A drop has just landed, confirmed by the sound (`impact`). After a
     /// build-up or a pause that is the drop, now; from any other part the
     /// usual rules decide. Returns the change, if it made one.
     pub fn confirm_drop(&mut self) -> Option<Section> {
-        if !self.listening() || self.phrase_rules().is_some() || !matches!(self.current, Section::BuildUp | Section::Pause) {
+        if !self.listening() || self.known_part().is_some() || !matches!(self.current, Section::BuildUp | Section::Pause) {
             return None;
         }
         self.switch_to(Section::Drop);
@@ -358,7 +373,7 @@ impl SectionDetector {
     }
 
     pub fn following_phrase(&self) -> bool {
-        self.phrase_rules().is_some()
+        self.known_part().is_some()
     }
 
     /// Hand the call back to the listening.
@@ -402,10 +417,8 @@ impl SectionDetector {
         if let Some(s) = self.fast_change(new_kick, low_now, vlow_now, level_now, beat) {
             return Some(s);
         }
-        // rekordbox's phrase, unless the music has really stopped. (Not for
-        // styles judged on fullness: there rekordbox's phrases matched a DJ's
-        // own marks less often than the sound did.)
-        if let Some(p) = self.phrase_rules() {
+        // The part known ahead of time, unless the music has really stopped.
+        if let Some(p) = self.known_part() {
             let silent = self.current == Section::Pause && self.quiet_from.is_some();
             if p != self.current && !silent {
                 self.switch_to(p);
@@ -444,7 +457,9 @@ impl SectionDetector {
         let on_the_one = if self.lined() { self.line_beat.is_some_and(|b| (beat - b).abs() < 1.0) } else { idx.rem_euclid(self.profile.beats_per_bar.clamp(2, 12) as i64) == 0 };
         let announced = self.ahead_left > 0;
         self.ahead_left = self.ahead_left.saturating_sub(1);
-        let changed = if self.phrase_rules().is_some() {
+        let changed = if self.known_part().is_some() {
+            // (Nothing half-heard is left to tip the balance when it lets go.)
+            self.candidate = None;
             None
         } else if announced {
             // The waveform called this part; the sound heard gets two bars to catch up.
@@ -485,7 +500,8 @@ impl SectionDetector {
             return None;
         }
         self.line_beat = Some(beat);
-        if !self.listening() {
+        // (With the track's own parts known there is nothing to announce.)
+        if !self.listening() || self.known_part().is_some() {
             return None;
         }
         let a = t.ahead?;
@@ -539,7 +555,7 @@ impl SectionDetector {
         // (Styles judged on fullness: only after a build that lasted a bar, or a
         // blip of build-up flips straight back to the drop it came from.)
         let built = self.profile.drop_high <= 0.0 || self.shown_beats >= self.profile.bar_beats();
-        let drop = self.phrase_rules().is_none() && self.ahead_left == 0 && new_kick && (self.current == Section::BuildUp && built || self.pause_before_a_drop()) && if self.profile.drop_high > 0.0 { vlow_now >= self.profile.drop_bass } else { low_now / self.ref_low.max(1e-6) > FAST_DROP_BASS };
+        let drop = self.known_part().is_none() && self.ahead_left == 0 && new_kick && (self.current == Section::BuildUp && built || self.pause_before_a_drop()) && if self.profile.drop_high > 0.0 { vlow_now >= self.profile.drop_bass } else { low_now / self.ref_low.max(1e-6) > FAST_DROP_BASS };
         // Two bars of the part before, so gaps in a roll can't bounce it in and out of pauses.
         let pause = matches!(self.current, Section::BuildUp | Section::Drop | Section::Groove)
             && self.beats_in >= 2 * self.profile.beats_per_bar.clamp(2, 12)
@@ -971,6 +987,72 @@ mod tests {
         assert!(free < 32.0, "without the place it changes within a few bars: {free}");
         let lined = run(true).expect("changes with the track");
         assert!((32.0..33.01).contains(&lined), "with the place it lands at bar 8's line: {lined}");
+    }
+
+    /// A track's parts worked out ahead of time (`trackparts`) rule while they
+    /// are handed over: the sound can't pull the part elsewhere (on four
+    /// recorded sets the live rules called three quarters of the DJ's
+    /// build-ups drops), and the change lands when the track's bar does.
+    #[test]
+    fn hard_dance_follows_the_tracks_own_parts_while_they_are_known() {
+        let mut d = SectionDetector::default();
+        d.set_profile(crate::director::Genre::HardDance.profile());
+        let (mut a, mut beat) = (AudioBands::default(), 0.0);
+        // Heard all along: the sub in and the highs up, a drop to the live rules.
+        let full = hd_part(0.75, 0.6);
+        play(&mut d, &mut a, &mut beat, 32, &full);
+        assert_eq!(d.current(), Section::Drop);
+        assert!(!d.following_map());
+        // The track says this is its build-up.
+        d.follow_map(Some(Section::BuildUp));
+        assert!(d.following_map());
+        let ch = play(&mut d, &mut a, &mut beat, 1, &full);
+        assert_eq!(ch.first().map(|c| c.1), Some(Section::BuildUp), "{ch:?}");
+        let ch = play(&mut d, &mut a, &mut beat, 30, &full);
+        assert!(ch.is_empty(), "the sound pulled it away: {ch:?}");
+        // Neither the waveform's look-ahead nor a drop the sound confirmed moves it.
+        let ch = play_in_track(&mut d, &mut a, &mut beat, 1, &full, |bar| Some(if bar == 16 { Ahead { before: 0.2, after: 0.9, wave_after: 0.9 } } else { Ahead { before: 0.9, after: 0.9, wave_after: 0.9 } }));
+        assert!(ch.is_empty(), "{ch:?}");
+        d.follow_track(None);
+        assert_eq!(d.confirm_drop(), None);
+        assert_eq!(d.current(), Section::BuildUp);
+        // The track's drop starts: at once, not when a beat ends.
+        beat += 0.3;
+        d.follow_map(Some(Section::Drop));
+        let at = beat;
+        let ch = play(&mut d, &mut a, &mut beat, 1, &full);
+        assert!(matches!(ch[..], [(b, Section::Drop)] if (b - at).abs() < 0.01), "{ch:?}");
+        // A groove, which the live rules for this style never show.
+        d.follow_map(Some(Section::Groove));
+        let ch = play(&mut d, &mut a, &mut beat, 16, &full);
+        assert_eq!(ch.iter().map(|c| c.1).collect::<Vec<_>>(), [Section::Groove]);
+        // Real silence is still a pause, and when the music is back, the track's part again.
+        let ch = play(&mut d, &mut a, &mut beat, 3, |a, _| beat_bands(0, 0, 0.0, 0.0, 0.0)(a));
+        assert_eq!(ch.iter().map(|c| c.1).collect::<Vec<_>>(), [Section::Pause], "{ch:?}");
+        let ch = play(&mut d, &mut a, &mut beat, 2, &full);
+        assert_eq!(ch.first().map(|c| c.1), Some(Section::Groove), "{ch:?}");
+        // The parts no longer known (the place lost, or not believed): the
+        // sound decides again, in its own time, from where things stand.
+        d.follow_map(None);
+        let ch = play(&mut d, &mut a, &mut beat, 1, &full);
+        assert!(ch.is_empty(), "no jump the moment it lets go: {ch:?}");
+        let ch = play(&mut d, &mut a, &mut beat, 47, &full);
+        assert_eq!(ch.last().map(|c| c.1), Some(Section::Drop), "{ch:?}");
+    }
+
+    /// Worked out on hard dance tracks, the parts from a track's file are for
+    /// that style only: other styles go on as they were.
+    #[test]
+    fn other_styles_do_not_follow_parts_worked_out_from_the_file() {
+        let mut d = SectionDetector::default();
+        let (mut a, mut beat) = (AudioBands::default(), 0.0);
+        let drop = |a: &mut AudioBands, _| beat_bands(1, 0, 1.0, 0.5, 1.0)(a);
+        play(&mut d, &mut a, &mut beat, 32, drop);
+        assert_eq!(d.current(), Section::Drop);
+        d.follow_map(Some(Section::Melodic));
+        assert!(!d.following_map());
+        let ch = play(&mut d, &mut a, &mut beat, 16, drop);
+        assert!(ch.is_empty(), "{ch:?}");
     }
 
     /// A drop the sound confirmed ends a build-up or a pause at once (that is

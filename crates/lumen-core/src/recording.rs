@@ -29,6 +29,9 @@ pub struct Frame {
     /// The bar of the track that was playing, while the place in it was known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track: Option<crate::sections::TrackBar>,
+    /// The part playing by the track's own parts (`trackparts`), while they were followed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map: Option<Section>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -95,6 +98,7 @@ impl Recording {
         let mut out = Vec::with_capacity(self.frames.len());
         for f in &self.frames {
             d.follow_track(f.track);
+            d.follow_map(f.map);
             d.update(&f.bands, clock(f));
             out.push(d.current());
         }
@@ -159,7 +163,7 @@ mod tests {
                     bands.raw[AudioBand::Bass.index()] = low * 0.6;
                     bands.raw[AudioBand::High.index()] = high;
                     bands.raw[AudioBand::Level.index()] = level;
-                    r.push(Frame { t, beat, tempo: 120.0, peers: 1, bands, mark, track: None });
+                    r.push(Frame { t, beat, tempo: 120.0, peers: 1, bands, mark, track: None, map: None });
                     t += 1.0 / 44.0;
                     beat += 0.5 / 22.0;
                 }
@@ -204,6 +208,28 @@ mod tests {
             ok as f64 / n as f64
         };
         assert!(s(&good) > s(&jumpy), "{} vs {}", s(&good), s(&jumpy));
+    }
+
+    /// A replay follows the track's own parts as the engine did live: the
+    /// frames carry the part that was handed over.
+    #[test]
+    fn a_replay_follows_the_tracks_own_parts_where_the_frames_carry_them() {
+        let mut r = demo_set();
+        r.genre = "Hard dance".into();
+        let hd = crate::director::Genre::HardDance.profile();
+        let plain = r.replay(hd);
+        // From a minute in, the track's parts were known: a build-up for 20 s, then its drop.
+        for f in r.frames.iter_mut().filter(|f| f.t >= 60.0) {
+            f.map = Some(if f.t < 80.0 { Section::BuildUp } else { Section::Drop });
+        }
+        let with = r.replay(hd);
+        let at = |t: f64| r.frames.iter().position(|f| f.t >= t).unwrap();
+        assert_eq!(with[..at(59.9)], plain[..at(59.9)], "nothing changes before they are known");
+        assert_eq!((with[at(60.1)], with[at(79.9)], with[at(80.1)], with[at(95.0)]), (Section::BuildUp, Section::BuildUp, Section::Drop, Section::Drop));
+        // Kept in the file, and left out of it where there is none.
+        let json = r.to_json().unwrap();
+        assert_eq!(Recording::from_json(&json).unwrap().frames[at(70.0)].map, Some(Section::BuildUp));
+        assert!(!demo_set().to_json().unwrap().contains("\"map\""));
     }
 
     #[test]

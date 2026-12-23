@@ -344,7 +344,7 @@ impl SetFile {
             for k in 0..5 {
                 bands.hits[k] = f[h0 + k].max(0.0) as u64;
             }
-            r.frames.push(lumen_core::recording::Frame { t: f[t], beat: f[beat], tempo: f[tempo], peers: 0, bands, mark: f[mark] as u8, track });
+            r.frames.push(lumen_core::recording::Frame { t: f[t], beat: f[beat], tempo: f[tempo], peers: 0, bands, mark: f[mark] as u8, track, map: None });
         }
         // A mark that stood for under a second and a half is a slip or two
         // keys at once, not a part of the song: not judged.

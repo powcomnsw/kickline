@@ -37,6 +37,19 @@ pub struct TrackMap {
     pub level: Vec<f32>,
 }
 
+impl TrackMap {
+    /// Each beat's levels, as a track's parts are worked out from them.
+    pub fn levels(&self) -> Vec<lumen_core::trackparts::BeatLevels> {
+        (0..self.kick.len()).map(|i| lumen_core::trackparts::BeatLevels { kick: self.kick[i], bass: self.bass[i], mid: self.mid[i], high: self.high[i], level: self.level[i] }).collect()
+    }
+
+    /// The low end over each whole beat (kick and bass together), as the
+    /// place check compares with what is heard.
+    pub fn low(&self) -> Vec<f32> {
+        self.low_q.iter().map(|q| q.iter().sum::<f32>() / 4.0).collect()
+    }
+}
+
 /// A band's loudness every `HOP` samples, as a running sum so the mean over
 /// any stretch is two lookups.
 struct Envelope {
@@ -197,6 +210,48 @@ mod tests {
         assert!(mean(&m.mid[melody.clone()]) > 5.0 * mean(&m.mid[groove.clone()]), "the melody is in the mids");
         assert!(mean(&m.high[groove.clone()]) > 5.0 * mean(&m.high[melody.clone()]), "the hats are in the highs");
         assert!(mean(&m.level[drop]) > mean(&m.level[groove]));
+    }
+
+    /// The measurements are what a track's parts and its fullness are worked
+    /// out from (`lumen_core::trackparts`): 16 bars of melody, 16 of kick and
+    /// hats, 16 of kick, hats and bass come out as breakdown, groove, the
+    /// build-up into the drop, and the drop.
+    #[test]
+    fn the_measurements_give_the_tracks_parts_and_how_full_it_is() {
+        use lumen_core::trackparts::{Fullness, TrackParts};
+        use lumen_core::Section::*;
+        let tau = std::f32::consts::TAU;
+        let samples: Vec<f32> = (0..(96.5 * RATE) as usize)
+            .map(|i| {
+                let t = i as f32 / RATE;
+                let beat = (t / 0.5).floor();
+                let into = t - beat * 0.5;
+                if beat < 64.0 {
+                    0.3 * (tau * 1000.0 * t).sin()
+                } else {
+                    let kick = 0.9 * (-into / 0.05).exp() * (tau * 55.0 * into).sin();
+                    let bass = if beat >= 128.0 && into > 0.2 { 0.5 * (tau * 80.0 * t).sin() } else { 0.0 };
+                    kick + 0.15 * (tau * 8000.0 * t).sin() + bass
+                }
+            })
+            .collect();
+        let grid: Vec<(f64, u16)> = (0..192).map(|b| (b as f64 * 0.5, (b % 4 + 1) as u16)).collect();
+        let times: Vec<f64> = grid.iter().map(|b| b.0).collect();
+        let m = measure(&samples, RATE, &times).expect("a map");
+        let levels = m.levels();
+        assert_eq!(levels.len(), 192);
+        assert_eq!((levels[150].kick, levels[150].bass, levels[150].mid, levels[150].high, levels[150].level), (m.kick[150], m.bass[150], m.mid[150], m.high[150], m.level[150]));
+        let parts = TrackParts::new(&grid, &levels).expect("parts");
+        let at = |bar: usize| parts.at(bar as f64 * 2.0 + 0.1).unwrap();
+        assert_eq!((at(0), at(15), at(16), at(23), at(24), at(31), at(32), at(47)), (Melodic, Melodic, Groove, Groove, BuildUp, BuildUp, Drop, Drop));
+        // How full the low end is: the whole beat's, kick and bass together.
+        let low = m.low();
+        assert_eq!(low.len(), 192);
+        assert!((low[150] - m.low_q[150].iter().sum::<f32>() / 4.0).abs() < 1e-6);
+        let f = Fullness::new(&times, &low).expect("fullness");
+        let (melody, kick_only, drop) = (f.before(20.0, 1.0).unwrap(), f.before(50.0, 1.0).unwrap(), f.before(80.0, 1.0).unwrap());
+        assert!(melody < 0.05 && (0.9..=1.1).contains(&drop), "{melody} {drop}");
+        assert!((0.1..0.6).contains(&kick_only), "a kick alone is well short of full: {kick_only}");
     }
 
     #[test]

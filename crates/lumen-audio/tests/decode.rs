@@ -62,8 +62,7 @@ fn timing() {
     // KICKLINE_ONE: which beat of the grid is the first downbeat (0 to 3). Prints the track's parts.
     let one = num("KICKLINE_ONE", 0.0) as usize;
     let grid: Vec<(f64, u16)> = own.unwrap_or_else(|| beats.iter().enumerate().map(|(i, &t)| (t, ((i + 4 - one % 4) % 4 + 1) as u16)).collect());
-    let levels: Vec<lumen_core::trackparts::BeatLevels> = (0..m.kick.len()).map(|i| lumen_core::trackparts::BeatLevels { kick: m.kick[i], bass: m.bass[i], mid: m.mid[i], high: m.high[i], level: m.level[i] }).collect();
-    let parts = lumen_core::trackparts::TrackParts::new(&grid, &levels);
+    let parts = lumen_core::trackparts::TrackParts::new(&grid, &m.levels());
     if let Some(p) = &parts {
         let mut last = None;
         for &(t, s) in &p.bars {

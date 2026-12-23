@@ -225,6 +225,23 @@ impl Fullness {
         Some(Fullness { beats: (0..n).map(|i| (times[i], low[i] / fullest)).collect(), end_s: times[n - 1] + (times[n - 1] - times[n - 2]) })
     }
 
+    /// From rekordbox's waveform: its low band, `rate` columns a second,
+    /// taken beat by beat. None without one.
+    pub fn from_waveform(times: &[f64], low: &[u8], rate: f64) -> Option<Self> {
+        let column = |t: f64| ((t * rate).max(0.0) as usize).min(low.len());
+        let mut levels = Vec::with_capacity(times.len());
+        for (i, &t) in times.iter().enumerate() {
+            let len = if i + 1 < times.len() { times[i + 1] - t } else if i > 0 { t - times[i - 1] } else { 0.0 };
+            let (a, b) = (column(t), column(t + len));
+            // (Beats past the end of the waveform aren't known.)
+            if b <= a {
+                break;
+            }
+            levels.push(low[a..b].iter().map(|&x| x as f32).sum::<f32>() / (b - a) as f32);
+        }
+        Self::new(&times[..levels.len()], &levels)
+    }
+
     /// How full the track has been over the last couple of seconds heard up
     /// to this place, played at `pitch` times its own speed: the newest
     /// counts most, as in `PlaceCheck`'s view of the sound. None outside the track.
@@ -367,6 +384,27 @@ mod tests {
         assert_eq!(Fullness::new(&[0.0, 0.4], &[0.1, 0.1]), None, "too little to go on");
         let times: Vec<f64> = (0..300).map(|i| i as f64 * 0.4).collect();
         assert_eq!(Fullness::new(&times, &vec![0.0; 300]), None, "silence");
+    }
+
+    /// rekordbox's own waveform gives the same fullness: its low band, a
+    /// column every 150th of a second, taken beat by beat.
+    #[test]
+    fn fullness_comes_from_rekordboxs_low_band_too() {
+        let times: Vec<f64> = (0..300).map(|i| i as f64 * 0.4).collect();
+        // Columns: 20 high in the full parts, 4 in a breakdown from 40 s to 60 s.
+        let low: Vec<u8> = (0..150 * 120).map(|c| if (40.0..60.0).contains(&(c as f64 / 150.0)) { 4 } else { 20 }).collect();
+        let f = Fullness::from_waveform(&times, &low, 150.0).expect("fullness");
+        let own = track_fullness();
+        for pos in [10.0, 30.0, 41.0, 45.0, 58.0, 61.0, 100.0] {
+            assert!((f.before(pos, 1.0).unwrap() - own.before(pos, 1.0).unwrap()).abs() < 0.01, "at {pos} s: the same as from the levels themselves");
+        }
+        assert!((f.before(30.0, 1.0).unwrap() - 1.0).abs() < 0.02 && (f.before(58.0, 1.0).unwrap() - 0.2).abs() < 0.02);
+        // No low band (an older analysis): nothing to go on.
+        assert_eq!(Fullness::from_waveform(&times, &[], 150.0), None);
+        // A grid that runs on past the waveform is taken as far as the waveform goes.
+        let f = Fullness::from_waveform(&times, &low[..150 * 50], 150.0).expect("fullness");
+        assert!(f.before(45.0, 1.0).is_some());
+        assert_eq!(f.before(55.0, 1.0), None);
     }
 
     /// 44 frames a second through the check: `heard(t)` is the low end heard
