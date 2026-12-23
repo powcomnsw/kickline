@@ -19,9 +19,9 @@
   "let": [
     ["d", "len(u - 0.5, v - 0.5)"],
     ["a", "atan2(v - 0.5, u - 0.5) / (2 * pi) + 0.5"],
-    ["s", "floor(a * stars)"],
+    ["s", "floor(a * stars + 0.5)"],
     ["t", "beat * speed * 0.2 * (0.5 + rand(s, 1)) + rand(s, 2)"],
     ["p", "fract(t)"]
   ],
-  "brightness": "smooth(0.09, 0, abs(d - p * 0.75)) * step(0.15, fract(a * stars)) * (0.25 + p)"
+  "brightness": "smooth(0.09, 0, abs(d - p * 0.75)) * step(0.15, fract(a * stars + 0.5)) * (0.25 + p)"
 }
