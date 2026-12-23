@@ -14,7 +14,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub const BASE: &str = "https://raw.githubusercontent.com/powcomnsw/kickline-effects/main/";
+/// The `effects` folder of Kickline's own repo: what is merged there is in the library.
+pub const BASE: &str = "https://raw.githubusercontent.com/powcomnsw/kickline/main/effects/";
 const LIST_BYTES: usize = 256 * 1024;
 const CANT_REACH: &str = "Can't reach the library.";
 pub const SHOW_MODE: &str = "Show mode is on, so nothing is fetched.";
@@ -808,7 +809,7 @@ mod tests {
     fn the_real_library_answers() {
         // Kickline's own readme, from the same place, first: it is there even before the library is.
         let w = Web::new();
-        let readme = BASE.replace("kickline-effects", "kickline") + "README.md";
+        let readme = BASE.replace("effects/", "README.md");
         assert!(w.get(&readme, 1 << 20).unwrap().len() > 1000);
         assert!(w.get(&readme, 100).is_err(), "too big is refused");
         assert!(w.get(&readme.replace("https", "http"), 1 << 20).is_err(), "only https");

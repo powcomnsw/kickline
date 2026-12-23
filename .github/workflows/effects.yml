@@ -1,0 +1,25 @@
+# The effects library: every effect must load, show something, change, own up
+# to strobing, be quick enough, and match list.json.
+name: Effects library
+on:
+  push:
+    branches: [main]
+    paths: ["effects/**"]
+  pull_request:
+    paths: ["effects/**"]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libssl-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Judged against the list people have now. (To take an effect out, add --removing <id> here, on purpose.)
+      - run: git show "$BEFORE:effects/list.json" > /tmp/published.json || rm -f /tmp/published.json
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      - run: cargo run --release --locked -p lumen-app --bin fxcheck -- effects --check-list --published /tmp/published.json

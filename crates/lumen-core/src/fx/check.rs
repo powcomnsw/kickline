@@ -271,7 +271,7 @@ mod tests {
             assert_eq!(problems(&text), Vec::<String>::new(), "{}", f.display());
             assert_eq!(EffectFile::read(&text).unwrap().id, f.file_stem().unwrap().to_str().unwrap());
         }
-        assert_eq!(pack().len(), 10);
+        assert!(pack().len() >= 10);
     }
 
     /// Pictures of every effect in `effects/`, for looking at: KICKLINE_OUT is a folder.

@@ -76,11 +76,12 @@ library** says what, at the bottom.
 
 ## Put it in the library
 
-The library is <https://github.com/powcomnsw/kickline-effects>. Check the files
-and rewrite its list with:
+The library is the [`effects`](../effects) folder of this repo. **Whatever is
+merged to `main` there reaches every user**, with no new version of Kickline.
+Check the files and rewrite the list with:
 
 ```sh
-cargo run --release -p lumen-app --bin fxcheck -- <folder> --write-list
+cargo run --release -p lumen-app --bin fxcheck -- effects --write-list
 ```
 
 It refuses an effect that shows nothing, never changes, flashes without saying

@@ -1,0 +1,105 @@
+{
+  "effects": [
+    {
+      "added": "2026-12-23",
+      "bytes": 728,
+      "file": "aurora.kickfx",
+      "format": 1,
+      "id": "aurora",
+      "name": "Aurora",
+      "sha256": "ae508070d370c2166f5f0b9501eb9bf9068b71759493dfafb1cb69b9d058167f",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
+      "bytes": 784,
+      "file": "fire.kickfx",
+      "format": 1,
+      "id": "fire",
+      "name": "Fire",
+      "sha256": "c6c3f4bc0fa0f766dc179c5e993381847cd45a609dc09504141c091c2444166d",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
+      "bytes": 862,
+      "file": "lightning.kickfx",
+      "format": 1,
+      "id": "lightning",
+      "name": "Lightning",
+      "sha256": "8f04f488abc990abf212e8e2a3a016320e20d7ad1c93110ad9c12c6a141cce34",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
+      "bytes": 738,
+      "file": "rain.kickfx",
+      "format": 1,
+      "id": "rain",
+      "name": "Rain",
+      "sha256": "cc636f5d2739f77fd2342065d8fb0728b6fee4fb2010331d3569156051ddd43d",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
+      "bytes": 573,
+      "file": "ripples.kickfx",
+      "format": 1,
+      "id": "ripples",
+      "name": "Ripples",
+      "sha256": "7c7f6b2ccf3651856b8cee5ab38b41f3c33e177690ad1f6cc63446b20601c209",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
+      "bytes": 819,
+      "file": "spiral.kickfx",
+      "format": 1,
+      "id": "spiral",
+      "name": "Spiral",
+      "sha256": "13f3c1f02651da40b6e71970ae3c7af121182ebf1af8b172558b0682dd830dac",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
+      "bytes": 821,
+      "file": "starfield.kickfx",
+      "format": 1,
+      "id": "starfield",
+      "name": "Starfield",
+      "sha256": "74b70bf0ea82ec96b28baf6dabb0b81de9694aaaaabd2246a8686f3f572024f2",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
+      "bytes": 814,
+      "file": "strip-fire.kickfx",
+      "format": 1,
+      "id": "strip-fire",
+      "name": "Fire along strips",
+      "sha256": "9b4b55131a476e1d83fbea90e347e7bf86bb36b703397209ac5f7ca3f184a1bf",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
+      "bytes": 657,
+      "file": "theatre-chase.kickfx",
+      "format": 1,
+      "id": "theatre-chase",
+      "name": "Theatre chase",
+      "sha256": "78a76e0e4f01cf767686b6af19c45c2f0a3f3aea16cd6c2bbca6341ec3ecb637",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
+      "bytes": 627,
+      "file": "tunnel.kickfx",
+      "format": 1,
+      "id": "tunnel",
+      "name": "Tunnel",
+      "sha256": "27a06342fcdc9d7002800dc92b040653437e27c267fe5d9f3f33cc4c40c12b62",
+      "version": 1
+    }
+  ],
+  "format": 1
+}
