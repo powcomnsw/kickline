@@ -184,6 +184,10 @@ fn one() -> f32 {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Composition {
+    /// An effect being tried on the real lights from the maker: it plays
+    /// instead of everything else.
+    #[serde(skip)]
+    pub trial: Option<crate::fx::Trial>,
     pub width: usize,
     pub height: usize,
     pub columns: usize,
@@ -262,6 +266,7 @@ pub struct Composition {
 impl Composition {
     pub fn new(width: usize, height: usize, columns: usize) -> Self {
         Composition {
+            trial: None,
             width,
             height,
             columns,
@@ -598,6 +603,13 @@ impl Composition {
     pub fn strip_stage(&self) -> StripStage {
         let palette = self.palettes.current(self.beat);
         let mut passes = Vec::new();
+        if let Some(t) = &self.trial {
+            let p = t.player(self.beat, &self.audio, &palette);
+            if p.effect.is_strip() {
+                passes.push(StripPass { source: StripSource::Library(Box::new(p)), beat: self.beat, opacity: 1.0, blend: crate::BlendMode::Normal, effects: Vec::new(), target: None });
+            }
+            return StripStage { passes, palette, audio: self.audio, master: self.master };
+        }
         for layer in self.stack().rev() {
             if layer.bypass {
                 continue;
@@ -654,6 +666,14 @@ impl Composition {
         let mut out = Frame::black(self.width, self.height);
         let mut scratch = Frame::transparent(self.width, self.height);
         let palette = self.palettes.current(self.beat);
+        if let Some(t) = &self.trial {
+            let p = t.player(self.beat, &self.audio, &palette);
+            if !p.effect.is_strip() {
+                p.draw(&mut scratch);
+            }
+            composite(&mut out, &scratch, crate::BlendMode::Normal, self.master);
+            return out;
+        }
         for (at, layer) in self.stack().rev().enumerate() {
             if layer.bypass {
                 continue;

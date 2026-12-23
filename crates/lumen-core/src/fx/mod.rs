@@ -6,8 +6,9 @@ pub mod check;
 pub mod clip;
 pub mod file;
 pub mod formula;
+pub mod maker;
 pub mod registry;
 
-pub use clip::{LibraryClip, Player};
+pub use clip::{LibraryClip, Player, Trial};
 pub use file::{Colour, EffectFile, Kind, Setting};
 pub use registry::State;

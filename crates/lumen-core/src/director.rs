@@ -11,6 +11,9 @@
 //! crossfade: the new effect starts on the idle layer and fades in while the
 //! old one fades out.
 
+use crate::fx::{registry, EffectFile, LibraryClip};
+use crate::generator::Generator;
+use std::sync::Arc;
 use crate::audio::{AudioBand, AudioBands};
 use crate::composition::{Clip, Layer};
 use crate::blend::BlendMode;
@@ -175,6 +178,8 @@ pub struct DirectorSettings {
     pub under_manual: f32,
     /// Effects Auto must not use (by name).
     pub off_effects: Vec<String>,
+    /// Effects that came as files (from the library, or your own) Auto may use, by id.
+    pub library_effects: Vec<String>,
     /// Looks Auto must not play (by id).
     pub off_looks: Vec<String>,
     /// Palettes Auto must not use.
@@ -198,6 +203,7 @@ impl Default for DirectorSettings {
             palettes: true,
             under_manual: 0.4,
             off_effects: Vec::new(),
+            library_effects: Vec::new(),
             off_looks: Vec::new(),
             off_palettes: Vec::new(),
             off_groups: Vec::new(),
@@ -293,6 +299,12 @@ pub struct Director {
     /// Play this look now (a button in Set up asks for it).
     pub preview: Option<&'static str>,
     idle: bool,
+    /// Changes so far that an effect file could have stood in for, by role.
+    turns: [u32; 3],
+    /// Whose turn is next, by role.
+    next: [usize; 3],
+    /// What stood in lately: (part, look, an effect id for each slot).
+    stood: Vec<(Section, &'static str, Vec<Option<String>>)>,
 }
 
 impl Default for Director {
@@ -320,6 +332,9 @@ impl Default for Director {
             look_name: String::new(),
             preview: None,
             idle: false,
+            turns: [0; 3],
+            next: [0; 3],
+            stood: Vec::new(),
         }
     }
 }
@@ -449,7 +464,69 @@ impl Director {
             .map_or(m, |sc| playbook::Move { effect: sc.name.as_str(), ..m })
     }
 
-    fn apply_look(&mut self, s: &DirectorSettings, look: &'static Look, inp: &Input, auto: &mut [Layer], instant: bool, beat: f64) {
+    /// May Auto play this effect file at all just now?
+    fn file_ok(s: &DirectorSettings, e: &EffectFile) -> bool {
+        s.library_effects.contains(&e.id) && !(s.flash_safe && e.tags.strobe)
+    }
+
+    /// The effect files standing in for the look's own effects, slot by slot.
+    /// The ones ticked take turns, one change in `ONE_IN` of each role. No
+    /// random numbers are used, so without any ticked nothing changes at all.
+    fn stand_ins(&mut self, s: &DirectorSettings, look: &'static Look, inp: &Input, back: bool) -> Vec<Option<Arc<EffectFile>>> {
+        const ONE_IN: u32 = 3;
+        let mut out = vec![None; self.slots.len()];
+        if s.library_effects.is_empty() || inp.idle {
+            return out;
+        }
+        let ready: Vec<Arc<EffectFile>> = s.library_effects.iter().filter_map(|id| registry::ready(id)).filter(|e| Self::file_ok(s, e)).collect();
+        // Going back to a look brings back what stood in for it.
+        if let Some((_, _, ids)) = self.stood.iter().rev().find(|x| back && x.0 == inp.section && x.1 == look.id) {
+            for (o, id) in out.iter_mut().zip(ids) {
+                *o = id.as_ref().and_then(|id| ready.iter().find(|e| e.id == *id)).cloned();
+            }
+            return out;
+        }
+        for (r, (role, has)) in [(Role::Wash, look.wash.is_some()), (Role::Motion, look.motion.is_some()), (Role::Accent, look.accent.is_some())].into_iter().enumerate() {
+            if !has {
+                continue;
+            }
+            let shape = |sl: &Slot| sl.group.as_ref().and_then(|g| inp.shapes.iter().find(|(n, _)| n == g)).map_or(crate::shape::Shape::Mixed, |x| x.1);
+            // For each slot of this role, which of them would do.
+            let fits: Vec<&Arc<EffectFile>> = ready
+                .iter()
+                .filter(|e| e.tags.role == role && e.tags.suits(inp.section))
+                .filter(|e| self.slots.iter().any(|sl| sl.role == role && e.fits(shape(sl))))
+                .collect();
+            if fits.is_empty() {
+                continue;
+            }
+            self.turns[r] += 1;
+            if self.turns[r] % ONE_IN != 0 {
+                continue;
+            }
+            let from = self.next[r];
+            self.next[r] += 1;
+            for (o, sl) in out.iter_mut().zip(&self.slots).filter(|(_, sl)| sl.role == role) {
+                *o = (0..fits.len()).map(|k| fits[(from + k) % fits.len()]).find(|e| e.fits(shape(sl))).cloned();
+            }
+        }
+        self.stood.push((inp.section, look.id, out.iter().map(|e| e.as_ref().map(|e| e.id.clone())).collect()));
+        if self.stood.len() > 4 {
+            self.stood.remove(0);
+        }
+        out
+    }
+
+    /// Speed an effect up for a build-up. With flash-safe on, an effect file is
+    /// only as fast as it was checked at.
+    fn faster(s: &DirectorSettings, g: &Generator, f: f32) -> Generator {
+        let f = if s.flash_safe && matches!(g, Generator::Library(_)) { f.min(1.0) } else { f };
+        playbook::scale_speed(g, f)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_look(&mut self, s: &DirectorSettings, look: &'static Look, inp: &Input, auto: &mut [Layer], instant: bool, back: bool, beat: f64) {
+        let stand_ins = self.stand_ins(s, look, inp, back);
         self.look = Some(look);
         self.look_name = look.id.to_string();
         self.bars_in_look = 0;
@@ -466,24 +543,32 @@ impl Director {
                 _ => mv,
             };
             let new = 1 - self.slots[si].cur;
-            let gen = mv.and_then(|m| playbook::generator_for(&m, inp.drops, inp.section).map(|g| (m, g)));
+            let gen = mv.and_then(|m| playbook::generator_for(&m, inp.drops, inp.section).map(|g| (m, g, m.effect.to_string())));
+            let gen = match (gen, &stand_ins[si]) {
+                (Some((m, mut own, _)), Some(e)) => {
+                    let mut c = LibraryClip::new(e);
+                    c.color = own.paint_mut().map_or(crate::palette::Paint::Slot(m.slot), |p| *p);
+                    Some((m, Generator::Library(c), e.name.clone()))
+                }
+                (g, _) => g,
+            };
             let l = &mut auto[si * 2 + new];
             let sl = &mut self.slots[si];
             match gen {
-                Some((m, g)) => {
+                Some((m, g, name)) => {
                     sl.base = Some(g.clone());
                     sl.ramp = m.ramp;
                     sl.move_level = m.level;
                     sl.speed = m.ramp.speed_at(0.0);
-                    let g = if m.ramp.is_none() { g } else { playbook::scale_speed(&g, sl.speed) };
-                    l.clips[0] = Some(Clip::new(m.effect, g));
+                    let g = if m.ramp.is_none() { g } else { Self::faster(s, &g, sl.speed) };
+                    l.clips[0] = Some(Clip::new(name.clone(), g));
                     l.active = Some(0);
                     l.trigger_beat = beat;
                     // The right half of a pair answers the left, half a cycle behind.
                     if role == Role::Motion && sl.group.as_ref().is_some_and(|g| inp.roles.get(g) == Some(crate::roles::StageRole::Right)) {
                         l.trigger_beat = beat - 2.0;
                     }
-                    sl.name = m.effect.to_string();
+                    sl.name = name;
                 }
                 None => {
                     l.clips[0] = None;
@@ -641,14 +726,17 @@ impl Director {
         // every frame.
         let beat_free_left = || playbook::looks_for(inp.section).any(|l| self.look_ok(s, l, false));
         let stale = self.look.is_some_and(|l| !self.look_ok(s, l, inp.steady) && (inp.steady || !self.look_ok(s, l, true) || beat_free_left()));
+        // An effect file that was taken away, unticked or switched off makes room at once.
+        let gone = self.slots.iter().any(|sl| matches!(&sl.base, Some(Generator::Library(c)) if registry::ready(&c.id).is_none_or(|e| !Self::file_ok(s, &e))));
+        let stale = stale || gone;
         if let Some(l) = self.preview.take().and_then(playbook::find) {
-            self.apply_look(s, l, inp, auto, true, beat);
+            self.apply_look(s, l, inp, auto, true, false, beat);
         }
         // The music has stopped for good: idle calmly rather than go dark.
         let idle_changed = inp.idle != self.idle;
         self.idle = inp.idle;
         if idle_changed && inp.idle {
-            self.apply_look(s, &playbook::IDLE, inp, auto, false, beat);
+            self.apply_look(s, &playbook::IDLE, inp, auto, false, false, beat);
         }
         // The look goes with the part. A groove or a breakdown gets its look
         // once it has lasted `CALM_SETTLE_BEATS` (by ear a part can flicker by
@@ -667,7 +755,7 @@ impl Director {
                 if let (Some(part), Some(old)) = (self.shown.filter(|p| *p != inp.section), self.look) {
                     self.left = Some((part, old, beat));
                 }
-                self.apply_look(s, look, inp, auto, matches!(inp.section, Section::Pause | Section::Drop), beat);
+                self.apply_look(s, look, inp, auto, matches!(inp.section, Section::Pause | Section::Drop), back.is_some(), beat);
                 self.shown = Some(inp.section);
                 look_changed = part_due;
             }
@@ -694,7 +782,7 @@ impl Director {
                 if let Some(base) = self.slots[si].base.clone() {
                     let (idx, old) = (si * 2 + self.slots[si].cur, self.slots[si].speed);
                     if let Some(c) = auto[idx].clips[0].as_mut() {
-                        c.generator = playbook::scale_speed(&base, f);
+                        c.generator = Self::faster(s, &base, f);
                     }
                     // Keep the effect's phase where it was while it speeds up.
                     auto[idx].trigger_beat = beat - (beat - auto[idx].trigger_beat) * (old / f) as f64;
@@ -1360,6 +1448,148 @@ mod tests {
         r.play(Section::Pause, 8);
         assert_ne!(r.d.look_name, "idle");
         assert!(brightest(&r) < 0.12);
+    }
+
+    /// Effect files for Auto to use: `(id, role, parts, shapes, strobe)`.
+    fn files(list: &[(&str, &str, &str, &str, bool)]) -> std::sync::MutexGuard<'static, ()> {
+        use crate::fx::file::RIPPLES;
+        let t = registry::test_turn();
+        registry::replace_all(
+            list.iter()
+                .map(|(id, role, suits, shapes, strobe)| {
+                    let text = RIPPLES
+                        .replace("\"ripples\"", &format!("\"{id}\""))
+                        .replace("\"Ripples\"", &format!("\"{id}\""))
+                        .replace("\"motion\"", &format!("\"{role}\""))
+                        .replace("[\"groove\", \"drop\"]", suits)
+                        .replace("[\"panel\", \"loop\"]", shapes)
+                        .replace("\"strobe\": false", &format!("\"strobe\": {strobe}"));
+                    EffectFile::read(&text).unwrap()
+                })
+                .collect(),
+        );
+        t
+    }
+    const ANY: &str = "[\"groove\", \"melodic\", \"build-up\", \"drop\"]";
+    const PANEL: &str = "[\"panel\"]";
+
+    fn set(ticked: &[&str], looks: usize) -> (Rig, Vec<(String, String)>) {
+        let mut r = Rig::new();
+        r.s.library_effects = ticked.iter().map(|s| s.to_string()).collect();
+        let mut motions = Vec::new();
+        for i in 0..looks {
+            r.play([Section::Groove, Section::Melodic, Section::BuildUp, Section::Drop][i % 4], 12);
+            let m = r.d.slots.iter().find(|s| s.role == Role::Motion).unwrap().name.clone();
+            motions.push((r.d.look_name.clone(), m));
+        }
+        (r, motions)
+    }
+
+    #[test]
+    fn nothing_ticked_changes_nothing() {
+        let bare = {
+            let _t = files(&[]);
+            set(&[], 40).1
+        };
+        let _t = files(&[("one", "motion", ANY, PANEL, false), ("two", "wash", ANY, PANEL, false)]);
+        assert_eq!(set(&[], 40).1, bare);
+        // And ticked, the looks are still the same ones: only effects are swapped.
+        let looks = |v: &[(String, String)]| v.iter().map(|x| x.0.clone()).collect::<Vec<_>>();
+        assert_eq!(looks(&set(&["one", "two"], 40).1), looks(&bare));
+    }
+
+    #[test]
+    fn ticked_effects_take_every_third_turn_and_share() {
+        let _t = files(&[("one", "motion", ANY, PANEL, false), ("two", "motion", ANY, PANEL, false), ("unticked", "motion", ANY, PANEL, false)]);
+        let mut r = Rig::new();
+        r.s.library_effects = vec!["one".into(), "two".into()];
+        // Every change of the motion, as it happens (a part can bring two).
+        let mut changes: Vec<String> = Vec::new();
+        for i in 0..80 {
+            for _ in 0..12 {
+                r.play([Section::Groove, Section::Melodic, Section::BuildUp, Section::Drop][i % 4], 1);
+                let sl = r.d.slots.iter().find(|s| s.role == Role::Motion).unwrap();
+                if changes.last() != Some(&sl.name) {
+                    changes.push(sl.name.clone());
+                }
+            }
+        }
+        let n = |id: &str| changes.iter().filter(|x| *x == id).count();
+        assert!(n("one") >= 5 && n("one").abs_diff(n("two")) <= 2, "{} {}", n("one"), n("two"));
+        assert_eq!(r.d.next[1] as u32, r.d.turns[1] / 3);
+        assert_eq!(n("unticked"), 0);
+    }
+
+    #[test]
+    fn an_effect_file_only_plays_where_it_suits() {
+        let _t = files(&[("groove", "motion", "[\"groove\"]", PANEL, false), ("flash", "motion", ANY, PANEL, true), ("accent", "accent", ANY, PANEL, false), ("off", "motion", ANY, PANEL, false)]);
+        registry::switch_off("off", "x");
+        let (_, m) = set(&["groove", "flash", "accent", "off", "not here"], 80);
+        assert!(m.iter().any(|x| x.1 == "groove"));
+        for (look, name) in &m {
+            assert!(name != "groove" || look.starts_with("groove"), "{look}");
+            assert!(!["flash", "accent", "off"].contains(&name.as_str()), "{name}");
+        }
+        // On a group of the wrong shape: never.
+        let mut r = Rig::new();
+        r.s.library_effects = vec!["groove".into()];
+        r.groups = vec!["dot".into(), "wall".into()];
+        r.shapes = vec![("dot".into(), crate::shape::Shape::Spot), ("wall".into(), crate::shape::Shape::Panel)];
+        let mut wall = 0;
+        for _ in 0..12 {
+            r.play(Section::Groove, 12);
+            let on = |g: &str| r.d.slots.iter().any(|s| s.group.as_deref() == Some(g) && s.name == "groove");
+            assert!(!on("dot"));
+            wall += on("wall") as u32;
+            r.play(Section::Drop, 12);
+        }
+        assert!(wall > 1);
+    }
+
+    #[test]
+    fn going_back_brings_the_same_effect_file_back() {
+        let _t = files(&[("one", "motion", ANY, PANEL, false), ("two", "motion", ANY, PANEL, false)]);
+        let mut r = Rig::new();
+        r.s.library_effects = vec!["one".into(), "two".into()];
+        let motion = |r: &Rig| r.d.slots.iter().find(|s| s.role == Role::Motion).unwrap().name.clone();
+        let mut seen = 0;
+        for _ in 0..12 {
+            r.play(Section::Groove, 12);
+            let had = (r.d.look_name.clone(), motion(&r));
+            r.play(Section::Drop, 2);
+            r.play(Section::Groove, 4);
+            assert_eq!((r.d.look_name.clone(), motion(&r)), had);
+            seen += ["one", "two"].contains(&had.1.as_str()) as u32;
+            r.play(Section::Melodic, 12);
+        }
+        assert!(seen > 0);
+    }
+
+    #[test]
+    fn one_taken_away_while_it_plays_makes_room() {
+        let _t = files(&[("one", "motion", ANY, PANEL, false)]);
+        let mut r = Rig::new();
+        r.s.library_effects = vec!["one".into()];
+        let motion = |r: &Rig| r.d.slots.iter().find(|s| s.role == Role::Motion).unwrap().name.clone();
+        let mut i = 0;
+        while { r.play([Section::Groove, Section::Drop][i % 2], 12); motion(&r) != "one" } {
+            i += 1;
+            assert!(i < 30);
+        }
+        registry::switch_off("one", "x");
+        r.play([Section::Groove, Section::Drop][i % 2], 1);
+        assert_ne!(motion(&r), "one");
+    }
+
+    #[test]
+    fn flash_safe_keeps_a_build_up_from_speeding_an_effect_file_past_what_was_checked() {
+        let g = Generator::Library(LibraryClip { id: "x".into(), name: "x".into(), strip: false, color: Paint::Slot(0), settings: Default::default(), rate: 1.0 });
+        let rate = |s: &DirectorSettings| match Director::faster(s, &g, 2.4) {
+            Generator::Library(c) => c.rate,
+            _ => 0.0,
+        };
+        assert_eq!(rate(&DirectorSettings { flash_safe: true, ..Default::default() }), 1.0);
+        assert_eq!(rate(&DirectorSettings { flash_safe: false, ..Default::default() }), 2.4);
     }
 
     #[test]

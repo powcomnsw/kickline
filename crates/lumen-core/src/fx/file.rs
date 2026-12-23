@@ -12,7 +12,7 @@ pub const FORMAT: u32 = 1;
 pub const MAX_BYTES: usize = 64 * 1024;
 pub const MAX_SETTINGS: usize = 8;
 /// Strip effects are worked out light by light, so they get fewer steps.
-pub const MAX_STRIP_STEPS: usize = 128;
+pub const MAX_STRIP_STEPS: usize = 192;
 /// What `beat` and the hit counters wrap at, so they stay exact.
 pub const WRAP: u32 = 4096;
 
@@ -70,6 +70,7 @@ pub struct EffectFile {
     pub colour: Colour,
     /// Outputs: brightness, then the colour formula if there is one.
     pub program: Program,
+    maker: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -95,6 +96,9 @@ struct Raw {
     lets: Vec<(String, String)>,
     brightness: String,
     colour: Option<RawColour>,
+    /// The choices it was made from, when it was made in the maker.
+    #[serde(default)]
+    maker: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -107,6 +111,17 @@ enum RawColour {
 /// Small letters, digits and dashes, so an id is always a safe file name.
 pub fn is_id(s: &str) -> bool {
     (1..=40).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
+/// A part of a song, as files name it.
+pub fn part_name(s: Section) -> &'static str {
+    match s {
+        Section::Groove => "groove",
+        Section::Melodic => "melodic",
+        Section::BuildUp => "build-up",
+        Section::Pause => "pause",
+        Section::Drop => "drop",
+    }
 }
 
 fn part(s: &str) -> Option<Section> {
@@ -222,6 +237,7 @@ impl EffectFile {
             settings: r.settings,
             colour,
             program,
+            maker: r.maker,
         })
     }
 
@@ -235,6 +251,16 @@ impl EffectFile {
             Shape::Spot => "spot",
         };
         self.shapes.iter().any(|x| x == want)
+    }
+
+    /// The choices it was made from, if it can be opened in the maker.
+    pub fn recipe(&self) -> Option<super::maker::Recipe> {
+        serde_json::from_value::<super::maker::Recipe>(self.maker.clone()?).ok()?.mended()
+    }
+
+    /// The parts of a song it suits.
+    pub fn parts(&self) -> Vec<Section> {
+        Section::ALL.into_iter().filter(|s| self.tags.suits(*s)).collect()
     }
 
     pub fn is_strip(&self) -> bool {
@@ -303,6 +329,6 @@ mod tests {
     fn strip_effects_get_fewer_steps() {
         let strip = |f: &str| EffectFile::read(&RIPPLES.replace("\"canvas\"", "\"strip\"").replace("len(u - 0.5, v - 0.5)", "x").replace("(1 - d)", f));
         assert!(strip("(1 - d)").is_ok());
-        assert!(strip(&vec!["x"; 60].join("+")).unwrap_err().contains("too long for a strip"));
+        assert!(strip(&vec!["x"; 95].join("+")).unwrap_err().contains("too long for a strip"));
     }
 }

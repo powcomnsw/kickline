@@ -54,6 +54,20 @@ impl LibraryClip {
     }
 }
 
+/// An effect from the maker being tried on the lights. It isn't a file yet, so
+/// it isn't in the registry.
+#[derive(Clone, Debug)]
+pub struct Trial {
+    pub effect: Arc<EffectFile>,
+    pub color: Paint,
+}
+
+impl Trial {
+    pub fn player(&self, beat: f64, audio: &AudioBands, palette: &[Rgb; 4]) -> Player {
+        Player::new(self.effect.clone(), &BTreeMap::new(), self.color, beat, audio, palette)
+    }
+}
+
 /// One effect at one moment.
 #[derive(Clone, Debug)]
 pub struct Player {
@@ -398,6 +412,28 @@ mod tests {
         fresh();
         ticks(registry::SLOW_IN_A_ROW, &[("ripples", 1.9), ("other", 1.8)]);
         assert!(off("ripples") && !off("other"));
+    }
+
+    #[test]
+    fn a_trial_plays_instead_of_the_show_and_isnt_saved() {
+        let _t = registry::test_turn();
+        load(&[]);
+        let mut show = Composition::demo();
+        (0..show.layers.len()).for_each(|l| show.trigger(l, 1));
+        let before = show.render();
+        let trial = |text: &str| Some(Trial { effect: Arc::new(EffectFile::read(text).unwrap()), color: Paint::WHITE });
+        show.trial = trial(RIPPLES);
+        let during = show.render();
+        assert_ne!(during.pixels, before.pixels);
+        assert!(show.strip_stage().is_empty());
+        let saved: Composition = serde_json::from_str(&serde_json::to_string(&show).unwrap()).unwrap();
+        assert!(saved.trial.is_none());
+        // One that runs along strips: the canvas is dark under it.
+        show.trial = trial(&strip("x"));
+        assert!(show.render().pixels.iter().all(|p| p.r + p.g + p.b == 0.0));
+        assert!(!show.strip_stage().is_empty());
+        show.trial = None;
+        assert_eq!(show.render().pixels, before.pixels);
     }
 
     #[test]

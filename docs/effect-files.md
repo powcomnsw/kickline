@@ -61,7 +61,7 @@ A formula can only do sums. It can't open files, use the internet, or run for ev
 - `mod(a, b)`: what's left after dividing. `len(a, b)`: distance
 - `rand(a, b)`: a random number from 0 to 1, the same every time for the same whole numbers. `noise(a, b)`: smooth random hills
 
-At most 256 steps altogether for a canvas effect and 128 for a strip one. Each
+At most 256 steps altogether for a canvas effect and 192 for a strip one. Each
 name, number, sign and function is a step. A sum that can't be done (dividing by
 zero) counts as 0.
 
