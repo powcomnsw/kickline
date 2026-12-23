@@ -202,6 +202,10 @@ pub struct Engine {
     heard_at: Option<Instant>,
     /// Samples ever added to `heard_env`.
     heard_total: usize,
+    /// The last 20 s as sound-print rows, for recognising the track by its sound.
+    heard_sound: lumen_audio::soundprint::Listening,
+    /// Seconds since the newest of those rows.
+    heard_sound_age: f64,
     /// How far back the newest kick or snare was timed when the beat tracker took it (ms).
     hit_timed_back_ms: f32,
     /// The tempo the user typed or tapped (the one the demo beat plays at).
@@ -267,6 +271,8 @@ impl Engine {
             heard_bass_sum: 0.0,
             heard_at: None,
             heard_total: 0,
+            heard_sound: Default::default(),
+            heard_sound_age: 0.0,
             output_enabled: false,
             status: "DMX output off".into(),
             audio: AudioSource::Off,
@@ -460,12 +466,7 @@ impl Engine {
         r.frame(&f);
         // A picture of the whole spectrum with every other frame.
         if r.frames % 2 == 1 {
-            let picture = match &self.audio {
-                AudioSource::Demo { analyzer, .. } => Some(analyzer.spectrum()),
-                AudioSource::Live(feed) => feed.analyzer.lock().ok().map(|a| a.spectrum()),
-                AudioSource::Off => None,
-            };
-            if let (Some(p), Some(r)) = (picture, self.set_rec.as_mut()) {
+            if let (Some(p), Some(r)) = (self.spectrum_now(), self.set_rec.as_mut()) {
                 r.spectrum(&p);
             }
         }
@@ -473,8 +474,8 @@ impl Engine {
         let rt = &self.comp.director_rt;
         r.event("look", &format!("{}|{}", rt.look_name, rt.palette_name), serde_json::json!({ "section": self.comp.sections.current().name(), "look": rt.look_name, "palette": rt.palette_name }));
         r.event("track", &self.rekordbox_track, serde_json::json!({ "title": self.rekordbox_track, "bpm": self.track_bpm, "genre": self.track_genre }));
-        let lock_key = lock.map(|l| format!("{} {}", l.level(), l.track.content_id)).unwrap_or_default();
-        r.event("lock", &lock_key, serde_json::json!({ "level": lock.map(|l| l.level()), "track": lock.map(|l| l.track.label.clone()), "content_id": lock.map(|l| l.track.content_id.clone()), "score": lock.map(|l| l.fit.score), "pitch": lock.map(|l| l.pitch) }));
+        let lock_key = lock.map(|l| format!("{} {}", l.words(), l.track.content_id)).unwrap_or_default();
+        r.event("lock", &lock_key, serde_json::json!({ "level": lock.map(|l| l.level()), "track": lock.map(|l| l.track.label.clone()), "content_id": lock.map(|l| l.track.content_id.clone()), "score": lock.map(|l| l.fit.score), "pitch": lock.map(|l| l.pitch), "by_sound": lock.map(|l| l.by_sound) }));
         let d = &self.comp.director;
         r.event("style", &format!("{}|{}", d.genre.name(), d.auto_style), serde_json::json!({ "style": d.genre.name(), "auto_detect": d.auto_style, "why": self.style_why }));
     }
@@ -746,6 +747,15 @@ impl Engine {
         }
     }
 
+    /// A picture of the whole spectrum of the newest sound (None with no sound coming in).
+    fn spectrum_now(&self) -> Option<[u8; lumen_audio::SPECTRUM_BANDS]> {
+        match &self.audio {
+            AudioSource::Demo { analyzer, .. } => Some(analyzer.spectrum()),
+            AudioSource::Live(feed) => feed.analyzer.lock().ok().map(|a| a.spectrum()),
+            AudioSource::Off => None,
+        }
+    }
+
     /// Keep the loudness at the matching rate for the last 20 s.
     fn listen_for_match(&mut self, dt: f64, now: Instant) {
         use lumen_core::AudioBand;
@@ -771,6 +781,16 @@ impl Engine {
             self.heard_total += 1;
             (*sum, *n) = (0.0, 0);
             self.heard_bass_sum = 0.0;
+        }
+        // And the sound itself, a picture of the spectrum at the sound print's pace.
+        let every = 1.0 / lumen_audio::soundprint::RATE as f64;
+        self.heard_sound_age += dt;
+        if self.heard_sound_age >= every {
+            // (After a long gap, one picture: the gap can't be filled in.)
+            self.heard_sound_age = if self.heard_sound_age >= 2.0 * every { 0.0 } else { self.heard_sound_age - every };
+            if let Some(p) = self.spectrum_now() {
+                self.heard_sound.push(&p);
+            }
         }
         let keep = (20.0 * lumen_core::tracklock::RATE) as usize;
         while self.heard_env.len() > keep {
@@ -808,6 +828,8 @@ impl Engine {
             tempo: self.clock_out.tempo,
             tracker_tempo: self.tracker_seen.0,
             beat_clear: self.tracker_seen.1,
+            sound: self.heard_sound.clone(),
+            sound_age_s: self.heard_sound_age as f32,
         })
     }
 
@@ -1077,7 +1099,7 @@ impl Engine {
             "auto": { "on": d.on, "mix": d.mix.name(), "hold": self.comp.director_rt.hold, "energy": d.energy },
             "link": { "enabled": self.sync.link_enabled, "peers": self.link_status.as_ref().map_or(0, |l| l.peers), "following": self.clock.following_link() },
             "track": self.rekordbox_track,
-            "lock": self.track_lock.as_ref().map(|l| serde_json::json!({ "level": l.level(), "track": l.track.label, "score": l.fit.score, "pitch": l.pitch, "place_ok": self.place_ok, "part_by_track": self.part_by_track.map(|p| p.name()), "parts": self.parts_note() })),
+            "lock": self.track_lock.as_ref().map(|l| serde_json::json!({ "level": l.level(), "track": l.track.label, "score": l.fit.score, "pitch": l.pitch, "by_sound": l.by_sound, "place_ok": self.place_ok, "part_by_track": self.part_by_track.map(|p| p.name()), "parts": self.parts_note() })),
             "output": {
                 "on": self.output_enabled,
                 "blackout": self.blackout,
@@ -2133,7 +2155,7 @@ mod hearing_tests {
                 let pos = 11.0 * bar_s + k as f64 * dt;
                 let now = Instant::now();
                 let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known, confirmed: now };
+                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known, confirmed: now, by_sound: false };
                 rb.lock().unwrap().lock = Some(lock.clone());
                 e.track_lock = Some(lock);
                 let dropped = bass_lands && pos >= 16.0 * bar_s;
@@ -2208,7 +2230,7 @@ mod hearing_tests {
                 let pos = bar_s + k as f64 * dt;
                 let now = Instant::now();
                 let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now };
+                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false };
                 rb.lock().unwrap().lock = Some(lock.clone());
                 e.track_lock = Some(lock);
                 let full = !heard_is_the_track || !held_back(pos / bar_s);
@@ -2299,7 +2321,7 @@ mod hearing_tests {
                 let pos = from_bar * bar_s + k as f64 * dt;
                 let now = Instant::now();
                 let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now };
+                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false };
                 e.rekordbox.as_ref().unwrap().lock().unwrap().lock = Some(lock.clone());
                 e.track_lock = Some(lock);
                 let full = !held_back(pos / bar_s);
@@ -2386,6 +2408,22 @@ mod hearing_tests {
         assert_ne!(opening(Some(0.8 * 0.2)), Section::Drop);
     }
 
+    /// The matcher is handed the sound as well as the beat: a sound-print
+    /// row 25 times a second, whatever the engine's own pace.
+    #[test]
+    fn the_sound_heard_is_kept_for_recognising_the_track() {
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        e.start_demo_audio();
+        for _ in 0..(14 * 44) {
+            e.step(1.0 / 44.0, false, Instant::now());
+        }
+        let h = e.heard().expect("heard enough to match");
+        assert!((h.sound.total() as i64 - 14 * 25).abs() <= 1, "{} pictures in 14 s", h.sound.total());
+        assert!(h.sound.window(h.sound.total()).is_some_and(|w| w.iter().any(|v| *v > 0.0)), "the demo beat leaves a picture");
+        assert!((0.0..0.04).contains(&h.sound_age_s), "{}", h.sound_age_s);
+    }
+
     /// What the window says about where the song's parts come from, in a
     /// few words, so it can be seen on the night which is deciding.
     #[test]
@@ -2398,7 +2436,7 @@ mod hearing_tests {
         let t = crate::rekordbox::Loaded::new("77".into(), "Atlantis_320k".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 140], low: vec![20; 150 * 140] });
         let now = Instant::now();
         let fit = lumen_core::tracklock::Fit { end_s: 30.0, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-        e.track_lock = Some(crate::rekordbox::Lock { track: t.clone(), end_s: 30.0, at: now, pitch: 1.0, fit, bar_known: true, place_known: false, confirmed: now });
+        e.track_lock = Some(crate::rekordbox::Lock { track: t.clone(), end_s: 30.0, at: now, pitch: 1.0, fit, bar_known: true, place_known: false, confirmed: now, by_sound: false });
         assert_eq!(e.parts_note(), None, "only the beat or the bar known: the parts come from listening, as ever");
         e.track_lock.as_mut().unwrap().place_known = true;
         assert_eq!(e.parts_note().as_deref(), Some("measuring the music file"));

@@ -187,10 +187,12 @@ impl SetRecorder {
 
     /// How measuring a track's music file came out, once a track.
     pub fn measured(&mut self, content_id: &str, status: &str) {
-        if self.measured_written.iter().any(|c| c == content_id) {
+        // (Once for each thing there is to say: measured, then its sound print made.)
+        let said = format!("{content_id} {status}");
+        if self.measured_written.contains(&said) {
             return;
         }
-        self.measured_written.push(content_id.to_string());
+        self.measured_written.push(said);
         self.event("measure", "", serde_json::json!({ "content_id": content_id, "status": status }));
     }
 
@@ -479,7 +481,7 @@ mod tests {
         // The DJ is found a little into bar 16 (each bar is 1.4545 s).
         let end_s = (16.0 * 4.0 * beat_ms / 1000.0) as f32 + 0.2;
         let fit = lumen_core::tracklock::Fit { end_s, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-        let lock = crate::rekordbox::Lock { track, end_s, at: t0, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: t0 };
+        let lock = crate::rekordbox::Lock { track, end_s, at: t0, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: t0, by_sound: false };
         rb.lock().unwrap().lock = Some(lock.clone());
         e.track_lock = Some(lock);
         e.step(1.0 / 44.0, false, t0);
@@ -537,7 +539,7 @@ mod tests {
             let pos = bar_s + k as f64 * dt;
             let now = Instant::now();
             let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-            let lock = crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now };
+            let lock = crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false };
             rb.lock().unwrap().lock = Some(lock.clone());
             e.track_lock = Some(lock);
             let full = !held_back(pos / bar_s);
@@ -1045,6 +1047,208 @@ mod tests {
                 .unwrap();
             }
         }
+    }
+
+    /// A recorded set heard again by the sound-print recogniser, against
+    /// music files: which track it says is playing, and where, beside what
+    /// the lock said at the time. KICKLINE_SET: one recording; KICKLINE_FILES:
+    /// the music files, comma-separated; KICKLINE_OUT: a file for the lines
+    /// (one every two seconds: time, the file recognised, place, speed, score,
+    /// then the lock's track, level, place, and whether the place was believed).
+    #[test]
+    #[ignore]
+    fn recognise_by_sound() {
+        use lumen_audio::soundprint::{Listening, Print, Recogniser, FILE_RATE, RATE};
+        let (Ok(set), Ok(files)) = (std::env::var("KICKLINE_SET"), std::env::var("KICKLINE_FILES")) else { return };
+        let s = SetFile::read(Path::new(set.trim())).unwrap();
+        let prints: Vec<(String, Print)> = std::thread::scope(|sc| {
+            let jobs: Vec<_> = files
+                .split(',')
+                .map(|f| {
+                    sc.spawn(move || {
+                        let path = Path::new(f.trim());
+                        let sound = lumen_audio::trackfile::decode_mono(path, FILE_RATE).unwrap();
+                        (path.file_name().unwrap().to_string_lossy().chars().take(40).collect::<String>(), Print::from_samples(&sound, FILE_RATE as f32))
+                    })
+                })
+                .collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).collect()
+        });
+        // KICKLINE_LOGGED: offer only the two tracks rekordbox logged last, as the app does.
+        let only_logged = std::env::var("KICKLINE_LOGGED").is_ok();
+        let plain = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).take(8).collect::<String>();
+        let logged: Vec<(f64, String)> = s.events.iter().filter(|e| e["e"] == "track").filter_map(|e| Some((e["t"].as_f64()?, plain(e["title"].as_str()?)))).collect();
+        let (mut heard, mut rec) = (Listening::default(), Recogniser::default());
+        let end = s.spectra.last().map_or(0.0, |x| x.0);
+        let (mut j, mut fi) = (0usize, 0usize);
+        let mut out = String::new();
+        let started = std::time::Instant::now();
+        let mut n = 0u64;
+        while (n as f64) / (RATE as f64) < end {
+            let t = n as f64 / RATE as f64;
+            while j + 1 < s.spectra.len() && s.spectra[j + 1].0 <= t {
+                j += 1;
+            }
+            let mut p = [0u8; lumen_audio::SPECTRUM_BANDS];
+            p.copy_from_slice(&s.spectra[j].1);
+            heard.push(&p);
+            n += 1;
+            if n % 50 == 0 {
+                let newest: Vec<&String> = logged.iter().filter(|l| l.0 <= t).map(|l| &l.1).rev().take(2).collect();
+                // (The files' names start with an upload id of eight letters and a dash.)
+                let offered: Vec<(&str, &Print)> = prints.iter().filter(|(n, _)| !only_logged || newest.contains(&&plain(n.get(9..).unwrap_or(n)))).map(|(n, p)| (n.as_str(), p)).collect();
+                let got = rec.step(&heard, &offered).cloned();
+                while fi + 1 < s.frames.len() && s.get(fi + 1, "t").unwrap_or(0.0) <= t {
+                    fi += 1;
+                }
+                let lock = s.active_track[fi].map(|a| s.tracks[a]["title"].as_str().unwrap_or("").chars().take(30).collect::<String>()).unwrap_or_default();
+                let g = got.map(|g| format!("{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}", g.id, g.found.end_s as f64 + (n - g.mark) as f64 / RATE as f64 * g.found.speed as f64, g.found.speed, g.found.score, g.found.rival)).unwrap_or_else(|| "-\t\t\t\t".into());
+                out += &format!("{t:.1}\t{g}\t{lock}\t{}\t{:.2}\t{}\n", s.get(fi, "lock_level").unwrap_or(0.0), s.get(fi, "lock_pos_s").unwrap_or(0.0), s.get(fi, "place_ok").unwrap_or(0.0));
+            }
+        }
+        println!("{} s of set in {:?}", end as u32, started.elapsed());
+        match std::env::var("KICKLINE_OUT") {
+            Ok(f) => std::fs::write(f, out).unwrap(),
+            Err(_) => print!("{out}"),
+        }
+    }
+
+    /// A recorded set through the app's own path from sound to lock: the
+    /// tracks as rekordbox logged them, their music files measured in the
+    /// background as the app does it, the recogniser, then the lock with the
+    /// beat matcher setting the place on the beat. One line every two
+    /// seconds: time, the lock's track, its place, whether the beat matcher
+    /// set it, then the recorded lock's track, place and whether that was
+    /// believed. KICKLINE_SET, KICKLINE_FILES and KICKLINE_OUT as above.
+    #[test]
+    #[ignore]
+    fn sound_lock_replay() {
+        use crate::rekordbox::{match_heard, Heard, Loaded};
+        use lumen_audio::soundprint::{Listening, Print, Recogniser, RATE};
+        use lumen_core::tracklock::onsets;
+        let (Ok(set), Ok(files), Ok(out)) = (std::env::var("KICKLINE_SET"), std::env::var("KICKLINE_FILES"), std::env::var("KICKLINE_OUT")) else { return };
+        let s = SetFile::read(Path::new(set.trim())).unwrap();
+        let plain = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).take(8).collect::<String>();
+        // The recorded tracks with a music file here, measured as the app measures them.
+        let mut tracks: Vec<(String, Loaded)> = Vec::new();
+        for t in &s.tracks {
+            let (Some(id), Some(title)) = (t["content_id"].as_str(), t["title"].as_str()) else { continue };
+            let Some(file) = files.split(',').map(|f| Path::new(f.trim())).find(|f| plain(f.file_name().unwrap().to_string_lossy().get(9..).unwrap_or("")) == plain(title)) else { continue };
+            let grid: Vec<lumen_core::anlz::GridBeat> = t["grid"].as_array().unwrap().iter().filter_map(|b| Some(lumen_core::anlz::GridBeat { ms: b[0].as_u64()? as u32, in_bar: b[1].as_u64()? as u16, bpm: b[2].as_f64()? as f32 })).collect();
+            let a = lumen_core::anlz::Analysis { grid, phrases: None, wave: serde_json::from_value(t["wave"].clone()).unwrap_or_default(), low: serde_json::from_value(t["low"].clone()).unwrap_or_default() };
+            tracks.push((plain(title), Loaded::new(id.into(), title.into(), a).measuring(Ok(file.to_path_buf()))));
+        }
+        let waited = std::time::Instant::now();
+        while tracks.iter().any(|(_, l)| l.print.get().is_none()) && waited.elapsed().as_secs() < 120 {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        println!("{} tracks with a file: {:?}; prints made in {:?}", tracks.len(), tracks.iter().map(|(_, l)| l.map_status_unnamed()).collect::<Vec<_>>(), waited.elapsed());
+        let logged: Vec<(f64, String)> = s.events.iter().filter(|e| e["e"] == "track").filter_map(|e| Some((e["t"].as_f64()?, plain(e["title"].as_str()?)))).collect();
+        let r = s.to_recording();
+        let rate = lumen_core::tracklock::RATE as f64;
+        let (mut heard, mut rec) = (Listening::default(), Recogniser::default());
+        let (mut level, mut bass): (Vec<f32>, Vec<f32>) = (Vec::new(), Vec::new());
+        let end = s.spectra.last().map_or(0.0, |x| x.0);
+        let (mut j, mut fi, mut n) = (0usize, 0usize, 0u64);
+        let mut lines = String::new();
+        while (n as f64) / (RATE as f64) < end {
+            let t = n as f64 / RATE as f64;
+            while j + 1 < s.spectra.len() && s.spectra[j + 1].0 <= t {
+                j += 1;
+            }
+            let mut p = [0u8; lumen_audio::SPECTRUM_BANDS];
+            p.copy_from_slice(&s.spectra[j].1);
+            heard.push(&p);
+            n += 1;
+            // The loudness and the bass at the beat matcher's rate, as the engine keeps them.
+            while (level.len() as f64) / rate <= t {
+                while fi + 1 < r.frames.len() && r.frames[fi + 1].t <= level.len() as f64 / rate {
+                    fi += 1;
+                }
+                let b = &r.frames[fi].bands.raw;
+                level.push(b[lumen_core::AudioBand::Level.index()]);
+                bass.push(b[lumen_core::AudioBand::Sub.index()] + b[lumen_core::AudioBand::Bass.index()]);
+            }
+            if n % 50 != 0 || level.len() < (12.0 * rate) as usize {
+                continue;
+            }
+            let newest: Vec<&String> = logged.iter().filter(|l| l.0 <= t).map(|l| &l.1).rev().take(2).collect();
+            let loaded: Vec<Loaded> = tracks.iter().filter(|(name, _)| newest.contains(&name)).map(|(_, l)| l.clone()).collect();
+            let prints: Vec<(&str, &Print)> = loaded.iter().filter_map(|l| Some((l.content_id.as_str(), l.print.get()?.as_ref()))).collect();
+            let sound = rec.step(&heard, &prints).cloned();
+            let from = level.len().saturating_sub((20.0 * rate) as usize);
+            let h = Heard {
+                curve: onsets(&level[from..]),
+                bass: onsets(&bass[from..]),
+                level_env: Vec::new(),
+                bass_env: Vec::new(),
+                at: Instant::now(),
+                tracker_tempo: r.frames[fi].tempo,
+                beat_clear: true,
+                tempo: r.frames[fi].tempo,
+                sound: heard.clone(),
+                sound_age_s: 0.0,
+            };
+            let lock = match_heard(None, &h, &loaded, sound.as_ref()).and_then(|x| x.0);
+            let was = s.active_track[fi].map(|a| s.tracks[a]["title"].as_str().unwrap_or("").chars().take(30).collect::<String>()).unwrap_or_default();
+            let now = lock.map(|l| format!("{}\t{:.3}\t{}\t{:.3}", l.track.label.chars().take(30).collect::<String>(), l.end_s, (l.fit.rival_beat != 0.0) as u8, l.pitch)).unwrap_or_else(|| "-\t\t\t".into());
+            lines += &format!("{t:.1}\t{now}\t{was}\t{}\t{:.3}\t{}\n", s.get(fi, "lock_level").unwrap_or(0.0), s.get(fi, "lock_pos_s").unwrap_or(0.0), s.get(fi, "place_ok").unwrap_or(0.0));
+        }
+        std::fs::write(out, lines).unwrap();
+    }
+
+    /// Every two seconds of a recorded set, where each music file's search
+    /// finds the last ten seconds heard: the raw material for tuning the
+    /// recogniser's rule. KICKLINE_SET, KICKLINE_FILES and KICKLINE_OUT as
+    /// above; a line is time, file, place, speed, score, rival.
+    #[test]
+    #[ignore]
+    fn sound_search_table() {
+        use lumen_audio::soundprint::{find, speeds, Listening, Print, FILE_RATE, RATE};
+        let (Ok(set), Ok(files), Ok(out)) = (std::env::var("KICKLINE_SET"), std::env::var("KICKLINE_FILES"), std::env::var("KICKLINE_OUT")) else { return };
+        let s = SetFile::read(Path::new(set.trim())).unwrap();
+        let end = s.spectra.last().map_or(0.0, |x| x.0);
+        let mut windows: Vec<(f64, Vec<f32>)> = Vec::new();
+        let mut heard = Listening::default();
+        let (mut j, mut n) = (0usize, 0u64);
+        while (n as f64) / (RATE as f64) < end {
+            let t = n as f64 / RATE as f64;
+            while j + 1 < s.spectra.len() && s.spectra[j + 1].0 <= t {
+                j += 1;
+            }
+            let mut p = [0u8; lumen_audio::SPECTRUM_BANDS];
+            p.copy_from_slice(&s.spectra[j].1);
+            heard.push(&p);
+            n += 1;
+            if n % 50 == 0 {
+                if let Some(w) = heard.window(n) {
+                    windows.push((t, w));
+                }
+            }
+        }
+        let files: Vec<&str> = files.split(',').collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let lines = std::sync::Mutex::new(String::new());
+        std::thread::scope(|sc| {
+            for _ in 0..2 {
+                sc.spawn(|| loop {
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let Some(f) = files.get(k) else { break };
+                    let path = Path::new(f.trim());
+                    let sound = lumen_audio::trackfile::decode_mono(path, FILE_RATE).unwrap();
+                    let print = Print::from_samples(&sound, FILE_RATE as f32);
+                    let name: String = path.file_name().unwrap().to_string_lossy().chars().take(40).collect();
+                    let mut mine = String::new();
+                    for (t, w) in &windows {
+                        if let Some(f) = find(w, &print, &speeds(), None) {
+                            mine += &format!("{t:.1}\t{name}\t{:.2}\t{:.2}\t{:.3}\t{:.3}\n", f.end_s, f.speed, f.score, f.rival);
+                        }
+                    }
+                    lines.lock().unwrap().push_str(&mine);
+                });
+            }
+        });
+        std::fs::write(out, lines.into_inner().unwrap()).unwrap();
     }
 
     /// Could the playing track be recognised from its sound before rekordbox

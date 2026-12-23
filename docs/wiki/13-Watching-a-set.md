@@ -17,7 +17,7 @@ watch your set, or your own script.
 | Lights on the typed tempo | Music is playing but the beat hasn't been found yet | Tap tempo, or wait for a clear kick |
 | No sound coming in for 10 s | Kickline hears nothing | Check the audio source in Music settings |
 | Not following Link | Link is on a different tempo from the music | Turn on LINK on the rekordbox decks, or turn Link off in Kickline |
-| No place found in the track | A track has played for 90 s and Kickline still hasn't matched it to rekordbox's waveform | Nothing to do now. The next diagnostics report holds what was compared |
+| No place found in the track | A track has played for 90 s and Kickline still hasn't found your place in it, by its sound or by its beat | Nothing to do now. The next diagnostics report holds what was compared |
 | Auto changed look many times in 10 s | Auto is jumping between looks | Switch on a few more looks for this part of the song, or hold Auto (H) |
 
 When an alert starts, its evidence (the last minute of the per-second record,

@@ -47,6 +47,15 @@ The rest is groove or breakdown. Once Kickline has found your place in the
 track, and what it hears is as full as the track is at that place, the lights
 follow those parts: the build-up starts on its bar and the drop lands on its bar.
 
+Kickline finds your place **by the track's sound**. From the music file it
+makes a sound print of the track, and it compares the last ten seconds it
+heard with that print. It needs 14 seconds of the track, and rekordbox to
+have logged it, which rekordbox does about half a minute after the track
+starts. The **rekordbox** line then says **locked to this track (place, by
+its sound)**. While two tracks are blended, and until rekordbox logs the new
+one, listening decides. A track whose music file couldn't be read is found
+by its beat alone, which is slower and less sure.
+
 The Auto card says which is deciding, under the part of the song (the
 **rekordbox** line in the Music card says it too):
 

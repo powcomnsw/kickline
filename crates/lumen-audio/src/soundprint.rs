@@ -1,0 +1,703 @@
+//! Recognising a track, and the place in it, by its sound.
+//!
+//! A track's "sound print" is its spectrum picture (`spectrum`) taken 25
+//! times a second and gathered into 16 broad bands, keeping only the
+//! spectrum's shape and how it differs from the two seconds before: how loud
+//! it is overall and how it is equalised drop out. Ten seconds of what is
+//! heard, treated the same way, is slid along the print at each playing
+//! speed the DJ might use; where the two are alike, that is the track and
+//! the place. Unlike the beat matcher (`lumen_core::tracklock`) it tells one
+//! track from another, since it goes by everything in the sound and not the
+//! kick alone.
+//!
+//! Tried on a recorded set against fifteen music files: with prints of what
+//! comes in from picture to picture, the kick ruled and a wrong track at the
+//! same tempo scored as well as the right one one time in 25; with the
+//! spectrum's shape, one time in 300.
+
+use crate::spectrum::{spectrum_of, SPECTRUM_BANDS, SPECTRUM_WINDOW};
+use std::collections::VecDeque;
+
+/// Pictures a second.
+pub const RATE: f32 = 25.0;
+/// Broad bands a picture is gathered into.
+pub const BANDS: usize = 16;
+/// Seconds of what was heard that are matched at a time.
+pub const WINDOW_S: f32 = 10.0;
+/// Seconds of what was heard that are kept.
+pub const KEEP_S: f32 = 20.0;
+/// The sample rate a music file is read at for its print (the spectrum
+/// picture reaches 16 kHz).
+pub const FILE_RATE: u32 = 48_000;
+
+/// The rows in a matching window.
+pub fn window_rows() -> usize {
+    (WINDOW_S * RATE) as usize
+}
+
+/// Pictures the shape is compared with: the two seconds before.
+const BEFORE: usize = 50;
+
+/// A picture's shape: gathered into the broad bands, less its own average
+/// (so how loud it is overall drops out).
+fn shape(picture: &[u8; SPECTRUM_BANDS]) -> [f32; BANDS] {
+    let per = SPECTRUM_BANDS / BANDS;
+    let mut out = [0.0; BANDS];
+    for (b, o) in out.iter_mut().enumerate() {
+        *o = picture[b * per..(b + 1) * per].iter().map(|v| *v as f32).sum::<f32>() / per as f32;
+    }
+    let mean = out.iter().sum::<f32>() / BANDS as f32;
+    out.iter_mut().for_each(|o| *o -= mean);
+    out
+}
+
+/// Turns pictures into a print's rows: each picture's shape less the
+/// average shape of the two seconds up to it (so a steady tone, and the
+/// DJ's equaliser, drop out).
+#[derive(Clone, Debug, Default)]
+struct Rows {
+    lately: VecDeque<[f32; BANDS]>,
+    sum: [f32; BANDS],
+}
+
+impl Rows {
+    fn next(&mut self, picture: &[u8; SPECTRUM_BANDS]) -> [f32; BANDS] {
+        let g = shape(picture);
+        self.lately.push_back(g);
+        for b in 0..BANDS {
+            self.sum[b] += g[b];
+        }
+        if self.lately.len() > BEFORE + 1 {
+            let old = self.lately.pop_front().unwrap();
+            for b in 0..BANDS {
+                self.sum[b] -= old[b];
+            }
+        }
+        let mut row = [0.0; BANDS];
+        for b in 0..BANDS {
+            row[b] = g[b] - self.sum[b] / self.lately.len() as f32;
+        }
+        row
+    }
+}
+
+/// A track's sound print.
+#[derive(Clone, Debug, Default)]
+pub struct Print {
+    /// `BANDS` values a row, `RATE` rows a second.
+    rows: Vec<f32>,
+    /// The rows' energy summed up to each row (one more than there are rows).
+    energy: Vec<f64>,
+    /// The place in the track the first row's picture ends at.
+    first_s: f32,
+}
+
+impl Print {
+    /// From spectrum pictures `RATE` a second, the first one ending `first_s` into the track.
+    pub fn from_pictures(pictures: &[[u8; SPECTRUM_BANDS]], first_s: f32) -> Print {
+        let mut rows = Vec::with_capacity(pictures.len() * BANDS);
+        let mut maker = Rows::default();
+        for p in pictures {
+            rows.extend_from_slice(&maker.next(p));
+        }
+        let mut energy = Vec::with_capacity(pictures.len() + 1);
+        let mut sum = 0.0f64;
+        energy.push(0.0);
+        for r in rows.chunks_exact(BANDS) {
+            sum += r.iter().map(|v| (*v as f64) * (*v as f64)).sum::<f64>();
+            energy.push(sum);
+        }
+        Print { rows, energy, first_s }
+    }
+
+    /// From a track's sound (mono, `fs` samples a second).
+    pub fn from_samples(samples: &[f32], fs: f32) -> Print {
+        let hop = fs as f64 / RATE as f64;
+        let mut pictures = Vec::new();
+        let mut i = 0usize;
+        loop {
+            let end = SPECTRUM_WINDOW + (i as f64 * hop).round() as usize;
+            if end > samples.len() {
+                break;
+            }
+            pictures.push(spectrum_of(&samples[end - SPECTRUM_WINDOW..end], fs));
+            i += 1;
+        }
+        Print::from_pictures(&pictures, SPECTRUM_WINDOW as f32 / fs)
+    }
+
+    /// Rows in the print.
+    pub fn len(&self) -> usize {
+        self.energy.len() - 1
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The place in the track row `k`'s picture ends at.
+    pub fn end_s(&self, k: usize) -> f32 {
+        self.first_s + k as f32 / RATE
+    }
+}
+
+/// What has been heard lately, as a print's rows.
+#[derive(Clone, Debug, Default)]
+pub struct Listening {
+    rows: VecDeque<[f32; BANDS]>,
+    maker: Rows,
+    total: u64,
+}
+
+impl Listening {
+    /// The newest spectrum picture (call `RATE` times a second).
+    pub fn push(&mut self, picture: &[u8; SPECTRUM_BANDS]) {
+        let row = self.maker.next(picture);
+        self.rows.push_back(row);
+        self.total += 1;
+        while self.rows.len() > (KEEP_S * RATE) as usize {
+            self.rows.pop_front();
+        }
+    }
+
+    /// Pictures heard since the start.
+    pub fn total(&self) -> u64 {
+        self.total
+    }
+
+    /// The window of rows ending with picture number `mark` (counted as
+    /// `total` counts), if all of it is still kept.
+    pub fn window(&self, mark: u64) -> Option<Vec<f32>> {
+        let n = window_rows() as u64;
+        let oldest = self.total - self.rows.len() as u64;
+        if mark > self.total || mark < oldest + n {
+            return None;
+        }
+        let from = (mark - n - oldest) as usize;
+        Some(self.rows.iter().skip(from).take(n as usize).flatten().copied().collect())
+    }
+}
+
+/// Where a window of what was heard is found in a track.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Found {
+    /// The place in the track (seconds at its own speed) at the window's end.
+    pub end_s: f32,
+    /// Playing speed over the track's own.
+    pub speed: f32,
+    /// How alike they are there (0 to 1).
+    pub score: f32,
+    /// How alike they are at the best place at least `RIVAL_S` from there
+    /// (0 when only one place was searched).
+    pub rival: f32,
+}
+
+/// How far off another place must be to count as a rival.
+pub const RIVAL_S: f32 = 2.0;
+
+/// The playing speeds searched: 8% either way, a step of 1%.
+pub fn speeds() -> Vec<f32> {
+    (-8..=8).map(|i| 1.0 + i as f32 * 0.01).collect()
+}
+
+/// Find a window of what was heard (`Listening::window`) in `track`, at any
+/// of `speeds`; with `near` (a place in seconds and a distance), only that
+/// close to it. None when there was nothing to hear, or the track is too short.
+pub fn find(heard: &[f32], track: &Print, speeds: &[f32], near: Option<(f32, f32)>) -> Option<Found> {
+    let n = heard.len() / BANDS;
+    if n < 2 || heard.iter().all(|v| *v == 0.0) {
+        return None;
+    }
+    let mut best: Option<Found> = None;
+    // The best score with the window ending at each row of the track, at any speed.
+    let mut by_row = vec![0.0f32; track.len()];
+    let mut stretched: Vec<f32> = Vec::new();
+    for &speed in speeds {
+        // What was heard, as it lies in the track: `speed` rows of the track to each row heard.
+        let m = ((n - 1) as f32 * speed) as usize + 1;
+        if m > track.len() {
+            continue;
+        }
+        stretched.clear();
+        for j in 0..m {
+            let x = (j as f32 / speed).min((n - 1) as f32);
+            let i = (x as usize).min(n - 2);
+            let a = x - i as f32;
+            for b in 0..BANDS {
+                stretched.push(heard[i * BANDS + b] * (1.0 - a) + heard[(i + 1) * BANDS + b] * a);
+            }
+        }
+        let own: f64 = stretched.iter().map(|v| (*v as f64) * (*v as f64)).sum();
+        if own < 1e-9 {
+            continue;
+        }
+        // The first rows the window may start at.
+        let last = track.len() - m;
+        let (from, to) = match near {
+            None => (0, last),
+            Some((at, within)) => {
+                let row = |s: f32| ((s - track.first_s) * RATE).round() - (m - 1) as f32;
+                let (lo, hi) = (row(at - within), row(at + within));
+                if hi < 0.0 || lo > last as f32 {
+                    continue;
+                }
+                (lo.max(0.0) as usize, (hi as usize).min(last))
+            }
+        };
+        for o in from..=to {
+            let theirs = track.energy[o + m] - track.energy[o];
+            if theirs < 1e-9 {
+                continue;
+            }
+            let score = (dot(&stretched, &track.rows[o * BANDS..(o + m) * BANDS]) as f64 / (own * theirs).sqrt()) as f32;
+            by_row[o + m - 1] = by_row[o + m - 1].max(score);
+            if best.is_none_or(|b| score > b.score) {
+                best = Some(Found { end_s: track.end_s(o + m - 1), speed, score, rival: 0.0 });
+            }
+        }
+    }
+    let mut best = best?;
+    let (at, apart) = (((best.end_s - track.first_s) * RATE).round() as usize, (RIVAL_S * RATE) as usize);
+    best.rival = by_row.iter().enumerate().filter(|(k, _)| k.abs_diff(at) >= apart).map(|(_, v)| *v).fold(0.0, f32::max);
+    Some(best)
+}
+
+/// The sum of the products, eight at a time (so the compiler can do them side by side).
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let mut acc = [0.0f32; 8];
+    let (ca, cb) = (a.chunks_exact(8), b.chunks_exact(8));
+    let tail: f32 = ca.remainder().iter().zip(cb.remainder()).map(|(x, y)| x * y).sum();
+    for (x, y) in ca.zip(cb) {
+        for k in 0..8 {
+            acc[k] += x[k] * y[k];
+        }
+    }
+    acc.iter().sum::<f32>() + tail
+}
+
+/// Seconds between the windows matched.
+pub const STEP_S: f32 = 2.0;
+/// A track is recognised when this many windows in a row are found in it,
+/// each where the one before leads: fourteen seconds of it heard. (Two
+/// recorded sets against fifteen music files, 12,000 searches of a wrong
+/// track: with the score below, three in a row were never wrong and found
+/// the right track every time; two in a row were wrong once.)
+pub const IN_A_ROW: usize = 3;
+/// The least alike a window may be to count. (The same sets: the right
+/// track scored 0.82 as a rule and under 0.7 one time in thirty; a wrong
+/// one 0.34 as a rule and over 0.7 four times in 12,000.)
+pub const MIN_SCORE: f32 = 0.7;
+/// How far (seconds) a window may be found from where the one before leads.
+pub const IN_STEP_S: f32 = 0.1;
+/// The least alike a window may be where a recognised track leads, for the
+/// track to be followed on (only that one place is looked at, so less will do).
+pub const FOLLOW_SCORE: f32 = 0.5;
+/// A recognised track is let go when this many windows in a row aren't found where it leads.
+pub const LET_GO: u32 = 3;
+
+/// A track recognised by its sound.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recognised {
+    /// The track's name among those offered.
+    pub id: String,
+    pub found: Found,
+    /// The picture (as `Listening::total` counts) `found` was the place at.
+    pub mark: u64,
+}
+
+/// Tells which track is playing, and where, from what is heard: see `IN_A_ROW`.
+#[derive(Clone, Debug, Default)]
+pub struct Recogniser {
+    /// What each track's search found at the newest marks.
+    seen: std::collections::HashMap<String, VecDeque<(u64, Option<Found>)>>,
+    held: Option<Recognised>,
+    /// Windows in a row not found where the held track leads.
+    missed: u32,
+}
+
+impl Recogniser {
+    /// The track recognised now.
+    pub fn held(&self) -> Option<&Recognised> {
+        self.held.as_ref()
+    }
+
+    /// Look again, with what has been heard since. `tracks`: each one's name and print.
+    pub fn step(&mut self, heard: &Listening, tracks: &[(&str, &Print)]) -> Option<&Recognised> {
+        let step = (STEP_S * RATE) as u64;
+        let newest = heard.total() / step * step;
+        self.seen.retain(|id, _| tracks.iter().any(|(t, _)| t == id));
+        if self.held.as_ref().is_some_and(|h| !tracks.iter().any(|(t, _)| *t == h.id)) {
+            self.held = None;
+        }
+        // Following: is each new window where the track leads?
+        if let Some(h) = self.held.clone() {
+            let print = tracks.iter().find(|(t, _)| *t == h.id).map(|(_, p)| *p)?;
+            let mut at = h;
+            let mut mark = at.mark + step;
+            while mark <= newest && self.held.is_some() {
+                if let Some(w) = heard.window(mark) {
+                    let leads = at.found.end_s + (mark - at.mark) as f32 / RATE * at.found.speed;
+                    let around = [at.found.speed - 0.01, at.found.speed, at.found.speed + 0.01];
+                    match find(&w, print, &around, Some((leads, IN_STEP_S))).filter(|f| f.score >= FOLLOW_SCORE) {
+                        Some(found) => {
+                            at = Recognised { id: at.id, found, mark };
+                            self.held = Some(at.clone());
+                            self.missed = 0;
+                        }
+                        None => {
+                            self.missed += 1;
+                            if self.missed >= LET_GO {
+                                self.held = None;
+                            }
+                        }
+                    }
+                }
+                mark += step;
+            }
+            if self.held.is_some() {
+                self.seen.clear();
+                return self.held.as_ref();
+            }
+        }
+        // Searching: each track's newest windows, wherever in it they are.
+        self.missed = 0;
+        let marks: Vec<u64> = (0..IN_A_ROW as u64).rev().filter_map(|k| newest.checked_sub(k * step)).collect();
+        let all = speeds();
+        let mut best: Option<Recognised> = None;
+        for (id, print) in tracks {
+            let seen = self.seen.entry(id.to_string()).or_default();
+            seen.retain(|(m, _)| marks.contains(m));
+            for &m in &marks {
+                if !seen.iter().any(|(sm, _)| *sm == m) {
+                    if let Some(w) = heard.window(m) {
+                        seen.push_back((m, find(&w, print, &all, None)));
+                    }
+                }
+            }
+            seen.make_contiguous().sort_by_key(|(m, _)| *m);
+            let found: Vec<Found> = seen.iter().filter_map(|(_, f)| f.filter(|f| f.score >= MIN_SCORE)).collect();
+            if found.len() < IN_A_ROW || marks.len() < IN_A_ROW {
+                continue;
+            }
+            let in_step = found.windows(2).all(|w| ((w[1].end_s - w[0].end_s) - STEP_S * w[1].speed).abs() <= IN_STEP_S);
+            let last = found[found.len() - 1];
+            if in_step && best.as_ref().is_none_or(|b| last.score > b.found.score) {
+                best = Some(Recognised { id: id.to_string(), found: last, mark: newest });
+            }
+        }
+        self.held = best;
+        self.held.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Pictures of made-up music: every band wanders, and things come in at odd moments.
+    fn music(seed: u64, n: usize) -> Vec<[u8; SPECTRUM_BANDS]> {
+        let mut s = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut next = move || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s >> 40) as f32 / (1u64 << 24) as f32
+        };
+        let mut level = [120.0f32; SPECTRUM_BANDS];
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            for l in level.iter_mut() {
+                *l = (*l * 0.9 + 12.0 + if next() < 0.08 { 60.0 * next() } else { 0.0 }).clamp(0.0, 255.0);
+            }
+            let mut p = [0u8; SPECTRUM_BANDS];
+            for (o, l) in p.iter_mut().zip(&level) {
+                *o = *l as u8;
+            }
+            out.push(p);
+        }
+        out
+    }
+
+    /// What is heard of `pictures` from picture `from` on, played at `speed`:
+    /// `n` pictures, each the one nearest in the track.
+    fn played(pictures: &[[u8; SPECTRUM_BANDS]], from: usize, speed: f32, n: usize) -> Listening {
+        let mut l = Listening::default();
+        for j in 0..n {
+            l.push(&pictures[from + (j as f32 * speed).round() as usize]);
+        }
+        l
+    }
+
+    #[test]
+    fn a_stretch_of_a_track_is_found_where_it_was_taken_from() {
+        let track = music(1, 3000);
+        let print = Print::from_pictures(&track, 0.0);
+        let heard = played(&track, 1200, 1.0, 300);
+        let f = find(&heard.window(heard.total()).unwrap(), &print, &speeds(), None).expect("found");
+        // The last picture heard was the track's picture 1499: a minute in, less one picture.
+        assert!((f.end_s - 1499.0 / RATE).abs() < 0.05, "{f:?}");
+        assert!((f.speed - 1.0).abs() < 0.001, "{f:?}");
+        assert!(f.score > 0.9, "{f:?}");
+    }
+
+    #[test]
+    fn a_track_played_faster_is_found_at_its_speed() {
+        let track = music(2, 3000);
+        let print = Print::from_pictures(&track, 0.0);
+        let heard = played(&track, 1000, 1.05, 300);
+        let f = find(&heard.window(heard.total()).unwrap(), &print, &speeds(), None).expect("found");
+        let last = 1000.0 + 299.0 * 1.05;
+        assert!((f.end_s - last / RATE).abs() < 0.1, "{f:?} for {}", last / RATE);
+        assert!((f.speed - 1.05).abs() < 0.011, "{f:?}");
+        assert!(f.score > 0.6, "{f:?}");
+    }
+
+    #[test]
+    fn another_tracks_sound_scores_low() {
+        let print = Print::from_pictures(&music(3, 3000), 0.0);
+        let other = music(4, 3000);
+        let heard = played(&other, 1200, 1.0, 300);
+        let f = find(&heard.window(heard.total()).unwrap(), &print, &speeds(), None).expect("something");
+        assert!(f.score < 0.4, "{f:?}");
+    }
+
+    #[test]
+    fn silence_is_found_nowhere() {
+        let print = Print::from_pictures(&music(5, 3000), 0.0);
+        let mut heard = Listening::default();
+        for _ in 0..300 {
+            heard.push(&[0; SPECTRUM_BANDS]);
+        }
+        assert_eq!(find(&heard.window(heard.total()).unwrap(), &print, &speeds(), None), None);
+    }
+
+    #[test]
+    fn a_search_near_a_place_looks_nowhere_else() {
+        // The same eight seconds twice in a track: asked near the second, that is the one found.
+        let mut track = music(6, 1000);
+        let again: Vec<_> = track[400..700].to_vec();
+        track.extend(music(7, 500));
+        track.extend(again);
+        track.extend(music(8, 500));
+        let print = Print::from_pictures(&track, 0.0);
+        let heard = played(&track, 400, 1.0, 300);
+        let second = (1500.0 + 299.0) / RATE;
+        let f = find(&heard.window(heard.total()).unwrap(), &print, &speeds(), Some((second, 1.0))).expect("found");
+        assert!((f.end_s - second).abs() < 0.05, "{f:?}");
+        let nowhere = find(&heard.window(heard.total()).unwrap(), &print, &speeds(), Some((30.0, 1.0))).expect("something");
+        assert!(nowhere.score < 0.4, "{nowhere:?}");
+    }
+
+    #[test]
+    fn a_window_that_fits_in_many_places_has_a_rival_as_good() {
+        // Two seconds going round and round (a kick and nothing else): no telling where in it.
+        let bar = music(12, 50);
+        let looped: Vec<_> = (0..2000).map(|i| bar[i % 50]).collect();
+        let print = Print::from_pictures(&looped, 0.0);
+        let heard = played(&looped, 500, 1.0, 300);
+        let f = find(&heard.window(heard.total()).unwrap(), &print, &speeds(), None).expect("found");
+        assert!(f.score > 0.9 && f.rival > 0.9, "{f:?}");
+        // Music that never repeats: nowhere else comes close.
+        let track = music(13, 2000);
+        let print = Print::from_pictures(&track, 0.0);
+        let heard = played(&track, 500, 1.0, 300);
+        let f = find(&heard.window(heard.total()).unwrap(), &print, &speeds(), None).expect("found");
+        assert!(f.score > 0.9 && f.rival < 0.5, "{f:?}");
+    }
+
+    #[test]
+    fn a_track_shorter_than_the_window_is_not_searched() {
+        let track = music(9, 200);
+        let print = Print::from_pictures(&track, 0.0);
+        let heard = played(&music(9, 400), 0, 1.0, 300);
+        assert_eq!(find(&heard.window(heard.total()).unwrap(), &print, &speeds(), None), None);
+    }
+
+    #[test]
+    fn only_a_whole_window_still_kept_is_handed_out() {
+        let track = music(10, 1000);
+        let mut l = Listening::default();
+        for p in &track[..200] {
+            l.push(p);
+        }
+        assert!(l.window(200).is_none(), "ten seconds haven't been heard yet");
+        for p in &track[200..] {
+            l.push(p);
+        }
+        assert_eq!(l.total(), 1000);
+        assert_eq!(l.window(1000).unwrap().len(), window_rows() * BANDS);
+        assert!(l.window(800).is_some(), "a window that ended eight seconds ago is still kept");
+        assert!(l.window(700).is_none(), "one that started more than twenty seconds ago is not");
+        assert!(l.window(1001).is_none(), "nor one that hasn't ended yet");
+    }
+
+    /// A sound with something of its own in every moment: bursts of noise in
+    /// shifting bands at uneven times.
+    fn sound(seed: u64, seconds: f32, fs: f32) -> Vec<f32> {
+        let mut s = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut next = move || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s >> 40) as f32 / (1u64 << 24) as f32
+        };
+        let n = (seconds * fs) as usize;
+        let mut out = vec![0.0f32; n];
+        let mut at = 0usize;
+        while at < n {
+            let hz = 60.0 * (200.0f32).powf(next());
+            let len = (fs * (0.03 + 0.1 * next())) as usize;
+            let gain = 0.2 + 0.6 * next();
+            for i in 0..len.min(n - at) {
+                let t = i as f32 / fs;
+                out[at + i] += gain * (2.0 * std::f32::consts::PI * hz * t).sin() * (-t * 30.0).exp();
+            }
+            at += (fs * (0.05 + 0.2 * next())) as usize;
+        }
+        out
+    }
+
+    #[test]
+    fn a_track_heard_through_the_analyzers_pictures_is_found_to_the_place() {
+        let fs = 48_000.0;
+        let track = sound(11, 60.0, fs);
+        let print = Print::from_samples(&track, fs);
+        assert!((print.len() as f32 - (60.0 - SPECTRUM_WINDOW as f32 / fs) * RATE).abs() < 2.0, "{}", print.len());
+        // Heard from 20.013 s into the track (not on the print's own pictures) for 12 s.
+        let start = (20.013 * fs) as usize;
+        let mut heard = Listening::default();
+        let mut end = start + SPECTRUM_WINDOW;
+        let mut last_end = end;
+        for _ in 0..300 {
+            heard.push(&spectrum_of(&track[end - SPECTRUM_WINDOW..end], fs));
+            last_end = end;
+            end += (fs / RATE) as usize;
+        }
+        let f = find(&heard.window(heard.total()).unwrap(), &print, &speeds(), None).expect("found");
+        assert!((f.end_s - last_end as f32 / fs).abs() < 0.03, "{f:?} for {}", last_end as f32 / fs);
+        assert!(f.score > 0.7, "{f:?}");
+    }
+
+    /// Hear `pictures[from..to]`, looking again every two seconds as the app does.
+    fn hear(r: &mut Recogniser, l: &mut Listening, pictures: &[[u8; SPECTRUM_BANDS]], (from, to): (usize, usize), tracks: &[(&str, &Print)]) {
+        for p in &pictures[from..to] {
+            l.push(p);
+            if l.total() % 50 == 0 {
+                r.step(l, tracks);
+            }
+        }
+    }
+
+    #[test]
+    fn a_track_heard_for_long_enough_is_recognised_with_its_place() {
+        let (a, b) = (music(21, 1200), music(22, 1200));
+        let (pa, pb) = (Print::from_pictures(&a, 0.0), Print::from_pictures(&b, 0.0));
+        let tracks = [("a", &pa), ("b", &pb)];
+        let (mut r, mut l) = (Recogniser::default(), Listening::default());
+        // Ten seconds for a window and two more windows two seconds apart: 14 s. Not before.
+        hear(&mut r, &mut l, &b, (100, 400), &tracks);
+        assert_eq!(r.held(), None, "12 s heard");
+        hear(&mut r, &mut l, &b, (400, 450), &tracks);
+        let h = r.held().expect("recognised at 14 s");
+        assert_eq!(h.id, "b");
+        assert_eq!(h.mark, 350);
+        assert!((h.found.end_s - 449.0 / RATE).abs() < 0.05, "{h:?}");
+    }
+
+    #[test]
+    fn a_track_offered_late_is_recognised_at_once_from_what_was_already_heard() {
+        // rekordbox logs a track half a minute after it starts: by then it has been heard.
+        let (a, b) = (music(23, 1200), music(24, 1200));
+        let (pa, pb) = (Print::from_pictures(&a, 0.0), Print::from_pictures(&b, 0.0));
+        let (mut r, mut l) = (Recogniser::default(), Listening::default());
+        hear(&mut r, &mut l, &b, (0, 750), &[("a", &pa)]);
+        assert_eq!(r.held(), None);
+        let h = r.step(&l, &[("a", &pa), ("b", &pb)]).expect("recognised on the first look");
+        assert_eq!(h.id, "b");
+        assert!((h.found.end_s - 749.0 / RATE).abs() < 0.05, "{h:?}");
+    }
+
+    #[test]
+    fn windows_found_here_and_there_do_not_make_a_track() {
+        // The same four seconds over and over score well each time, but lead nowhere.
+        let a = music(25, 1200);
+        let pa = Print::from_pictures(&a, 0.0);
+        let (mut r, mut l) = (Recogniser::default(), Listening::default());
+        let mut looped = Vec::new();
+        for _ in 0..12 {
+            looped.extend_from_slice(&a[300..400]);
+        }
+        hear(&mut r, &mut l, &looped, (0, 1200), &[("a", &pa)]);
+        assert_eq!(r.held(), None);
+    }
+
+    #[test]
+    fn a_recognised_track_is_followed_then_let_go_when_the_music_moves_on() {
+        let (a, b) = (music(26, 1500), music(27, 1500));
+        let pa = Print::from_pictures(&a, 0.0);
+        let tracks = [("a", &pa)];
+        let (mut r, mut l) = (Recogniser::default(), Listening::default());
+        hear(&mut r, &mut l, &a, (0, 1000), &tracks);
+        let h = r.held().expect("recognised").clone();
+        assert_eq!(h.mark, 1000);
+        assert!((h.found.end_s - 999.0 / RATE).abs() < 0.05, "followed to 40 s: {h:?}");
+        // Another track comes in: the window is half the old one for a while, then none of it.
+        hear(&mut r, &mut l, &b, (0, 100), &tracks);
+        assert_eq!(r.held().map(|h| h.id.as_str()), Some("a"), "four seconds on: not let go yet");
+        hear(&mut r, &mut l, &b, (100, 500), &tracks);
+        assert_eq!(r.held(), None, "twenty seconds on");
+    }
+
+    /// How long one whole search of a six-minute track takes (run with --release --ignored --nocapture).
+    #[test]
+    #[ignore]
+    fn time_a_whole_search() {
+        let track = music(40, 9000);
+        let print = Print::from_pictures(&track, 0.0);
+        let heard = played(&track, 5000, 1.03, 300);
+        let w = heard.window(heard.total()).unwrap();
+        let t = std::time::Instant::now();
+        let f = find(&w, &print, &speeds(), None);
+        println!("{f:?} in {:?}", t.elapsed());
+    }
+
+    /// From a recorded set: followed with room for a whole beat either way,
+    /// the place slipped a beat, then two, in music that repeats every beat.
+    /// A followed track is looked for only where it leads, to a tenth of a second.
+    #[test]
+    fn a_followed_track_does_not_slip_to_the_beat_next_door() {
+        // Eight pictures over and over (a beat at 187 BPM): every beat fits as well as the next.
+        let beat = music(29, 8);
+        let track: Vec<_> = (0..1500).map(|i| beat[i % 8]).collect();
+        let pt = Print::from_pictures(&track, 0.0);
+        // Heard with other sound over it, so now one beat fits best, now another.
+        let other = music(30, 1500);
+        let heard: Vec<_> = (0..1500)
+            .map(|i| {
+                let mut p = track[i];
+                for b in 0..SPECTRUM_BANDS {
+                    p[b] = p[b] / 2 + other[i][b] / 4;
+                }
+                p
+            })
+            .collect();
+        let (mut r, mut l) = (Recogniser::default(), Listening::default());
+        // Held at a place by hand, then followed for forty seconds.
+        hear(&mut r, &mut l, &heard, (0, 400), &[]);
+        r.held = Some(Recognised { id: "t".into(), found: Found { end_s: 399.0 / RATE, speed: 1.0, score: 0.9, rival: 0.9 }, mark: 400 });
+        hear(&mut r, &mut l, &heard, (400, 1400), &[("t", &pt)]);
+        let h = r.held().expect("still held");
+        assert_eq!(h.mark, 1400);
+        assert!((h.found.end_s - 1399.0 / RATE).abs() < 0.1, "{h:?}");
+    }
+
+    #[test]
+    fn a_track_no_longer_offered_is_let_go() {
+        let a = music(28, 1200);
+        let pa = Print::from_pictures(&a, 0.0);
+        let (mut r, mut l) = (Recogniser::default(), Listening::default());
+        hear(&mut r, &mut l, &a, (0, 600), &[("a", &pa)]);
+        assert!(r.held().is_some());
+        assert_eq!(r.step(&l, &[]), None);
+    }
+}

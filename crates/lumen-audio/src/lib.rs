@@ -9,6 +9,7 @@ pub mod demo;
 pub mod filter;
 pub mod input;
 pub mod mac_tap;
+pub mod soundprint;
 pub mod spectrum;
 pub mod trackfile;
 pub mod trackmap;

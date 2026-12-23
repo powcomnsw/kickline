@@ -441,7 +441,7 @@ mod tests {
             if k % 88 == 0 && k > 44 * 20 {
                 if let Some(h) = e.heard() {
                     let h = crate::rekordbox::Heard { at: now, ..h };
-                    if let Some((l, _)) = match_heard(lock.as_ref(), &h, std::slice::from_ref(&track)) {
+                    if let Some((l, _)) = match_heard(lock.as_ref(), &h, std::slice::from_ref(&track), None) {
                         lock = l;
                     }
                 }
