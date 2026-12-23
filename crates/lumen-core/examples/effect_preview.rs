@@ -5,7 +5,7 @@
 //!         effects/shockwave.kickfx effects/shockwave.kickfx:drum=1
 //!
 //! One picture for each file, three across; `:slider=value,...` moves sliders.
-//! Eight seconds at 120 BPM, with drums that fade as Kickline hears them.
+//! Eight seconds at 120 BPM (`--seconds=16` first for longer), with drums that fade as Kickline hears them.
 
 use lumen_core::fx::{EffectFile, Player};
 use lumen_core::{AudioBand, AudioBands, Frame, Paint, StripPixel};
@@ -58,9 +58,13 @@ fn draw(p: &Player) -> Frame {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let seconds = args.first().and_then(|a| a.strip_prefix("--seconds=")?.parse().ok());
+    if seconds.is_some() {
+        args.remove(0);
+    }
     let Some((out, files)) = args.split_first().filter(|a| !a.1.is_empty()) else {
-        eprintln!("effect_preview <out.mp4> <file.kickfx[:slider=value,...]>...");
+        eprintln!("effect_preview [--seconds=8] <out.mp4> <file.kickfx[:slider=value,...]>...");
         std::process::exit(2);
     };
     let shown: Vec<_> = files
@@ -106,7 +110,7 @@ fn main() {
         let c = (DOT as f32 - 1.0) / 2.0;
         (DOT as f32 / 2.0 + 0.1 - (x as f32 - c).hypot(y as f32 - c)).clamp(0.0, 1.0)
     };
-    for f in 0..FPS * 8 {
+    for f in 0..FPS * seconds.unwrap_or(8) {
         let beat = f as f64 / FPS as f64 * BPM / 60.0;
         let mut pic = [18u8, 15, 13].repeat(w * h);
         for (i, (e, set, _)) in shown.iter().enumerate() {
