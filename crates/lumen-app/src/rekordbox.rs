@@ -226,7 +226,7 @@ impl Loaded {
     pub fn map_status(&self) -> String {
         match self.map.get() {
             None => "measuring".into(),
-            Some(Ok(m)) => format!("measured: {} beats{}", m.kick.len(), if self.print.get().is_some() { ", sound print made" } else { "" }),
+            Some(Ok(m)) => format!("measured: {} beats", m.kick.len()),
             Some(Err(e)) => format!("not measured: {e}"),
         }
     }

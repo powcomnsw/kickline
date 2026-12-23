@@ -865,6 +865,9 @@ impl Engine {
                 if let Some(Ok(m)) = l.map.get() {
                     r.trackmap(&l.content_id, m);
                 }
+                if l.print.get().is_some() {
+                    r.printed(&l.content_id);
+                }
             }
         }
     }

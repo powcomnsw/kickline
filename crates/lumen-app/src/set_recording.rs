@@ -61,6 +61,7 @@ pub struct SetRecorder {
     tracks_written: Vec<String>,
     maps_written: Vec<String>,
     measured_written: Vec<String>,
+    printed_written: Vec<String>,
 }
 
 enum Line {
@@ -116,6 +117,7 @@ impl SetRecorder {
             tracks_written: Vec::new(),
             maps_written: Vec::new(),
             measured_written: Vec::new(),
+            printed_written: Vec::new(),
         })
     }
 
@@ -187,13 +189,20 @@ impl SetRecorder {
 
     /// How measuring a track's music file came out, once a track.
     pub fn measured(&mut self, content_id: &str, status: &str) {
-        // (Once for each thing there is to say: measured, then its sound print made.)
-        let said = format!("{content_id} {status}");
-        if self.measured_written.contains(&said) {
+        if self.measured_written.iter().any(|c| c == content_id) {
             return;
         }
-        self.measured_written.push(said);
+        self.measured_written.push(content_id.to_string());
         self.event("measure", "", serde_json::json!({ "content_id": content_id, "status": status }));
+    }
+
+    /// That a track's sound print was made (what it is recognised by), once a track.
+    pub fn printed(&mut self, content_id: &str) {
+        if self.printed_written.iter().any(|c| c == content_id) {
+            return;
+        }
+        self.printed_written.push(content_id.to_string());
+        self.event("print", "", serde_json::json!({ "content_id": content_id }));
     }
 
     pub fn track(&mut self, content_id: &str, title: &str, a: &lumen_core::anlz::Analysis) {
@@ -678,7 +687,7 @@ mod tests {
         let unnamed = crate::rekordbox::Loaded::new("79".into(), "Unnamed".into(), analysis()).measuring(Err("nowhere".into()));
         // Measured in the background: wait for it (a few seconds at most).
         let t0 = Instant::now();
-        while (good.map.get().is_none() || gone.map.get().is_none()) && t0.elapsed().as_secs() < 20 {
+        while (good.map.get().is_none() || gone.map.get().is_none() || good.print.get().is_none()) && t0.elapsed().as_secs() < 20 {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let m = good.map.get().expect("measured").as_ref().expect("a map");
@@ -721,6 +730,9 @@ mod tests {
         assert_eq!(why.len(), 3, "{why:?}");
         assert_eq!((why[0], why[2]), (("77", "measured: 40 beats"), ("79", "not measured: nowhere")));
         assert!(why[1].1.starts_with("not measured: the file: "), "{why:?}");
+        // And which tracks got a sound print (what they are recognised by), once each.
+        let printed: Vec<_> = s.events.iter().filter(|e| e["e"] == "print").map(|e| e["content_id"].as_str().unwrap()).collect();
+        assert_eq!(printed, ["77"]);
         let tm = &s.trackmaps[0];
         assert_eq!(tm["content_id"], "77");
         for k in ["kick", "bass", "mid", "high", "level"] {
