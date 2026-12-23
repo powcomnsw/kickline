@@ -56,7 +56,7 @@ fi
 echo "==> Kickline $VERSION ($BUILD) for ${TARGETS[*]}"
 for t in "${TARGETS[@]}"; do
   rustup target add "$t" >/dev/null
-  cargo build --release --locked -p lumen-app --target "$t" ${FEATURES[@]+"${FEATURES[@]}"}
+  cargo build --release --locked -p lumen-app --bin lumen-app --target "$t" ${FEATURES[@]+"${FEATURES[@]}"}
 done
 
 echo "==> Assembling Kickline.app"

@@ -1,7 +1,8 @@
 use crate::util::band_combo;
+use crate::fx_library_ui::{self, trouble_with, Trouble};
 use crate::{theme, View};
 use eframe::egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
-use lumen_core::{AudioBands, Frame};
+use lumen_core::{fx, AudioBands, Frame};
 use eframe::egui;
 use lumen_core::palette::Rgb;
 use lumen_core::{AudioBand, AudioLink, BlendMode, Clip, Effect, Generator, Layer, LayerLook, Paint, Palette, Section, Transport, StripClip, StripEffect, StripPixel};
@@ -32,7 +33,7 @@ fn swatch(ui: &mut egui::Ui, c: Rgb, size: Vec2, selected: bool) -> egui::Respon
 }
 
 /// Colour picker for a clip: one of the four palette colours, or a fixed colour.
-fn paint_edit(ui: &mut egui::Ui, paint: &mut Paint, palette: &[Rgb; 4]) {
+pub fn paint_edit(ui: &mut egui::Ui, paint: &mut Paint, palette: &[Rgb; 4]) {
     ui.horizontal(|ui| {
         ui.label("Colour");
         for i in 0..4u8 {
@@ -80,19 +81,40 @@ const NAME_W: f32 = 168.0;
 /// An effect drawn small (32 × 18), for thumbnails. Strip effects run along
 /// four little strips so you can see them move.
 pub fn thumb(g: &Generator, beat: f64, audio: &AudioBands, palette: &[Rgb; 4]) -> Frame {
-    let mut f = Frame::transparent(32, 18);
-    if let Generator::Strip(sc) = g {
-        for (k, row) in [2usize, 6, 10, 14].into_iter().enumerate() {
-            for x in 0..32 {
-                let px = StripPixel { fixture: k, fixtures: 4, index: x, count: 32, x: x as f32 / 31.0, y: 0.0 };
-                let col = sc.shade(px, beat, audio, palette);
-                f.pixels[row * 32 + x] = col;
-                f.pixels[(row + 1) * 32 + x] = col;
-            }
+    match g {
+        Generator::Strip(sc) => thumb_strips(&|px| sc.shade(px, beat, audio, palette)),
+        Generator::Library(c) if c.strip => match c.player(beat, audio, palette) {
+            Some(p) => thumb_strips(&|px| p.shade(px)),
+            None => Frame::transparent(32, 18),
+        },
+        _ => {
+            let mut f = Frame::transparent(32, 18);
+            g.render(&mut f, beat, audio, palette);
+            f
         }
-    } else {
-        g.render(&mut f, beat, audio, palette);
     }
+}
+
+fn thumb_strips(shade: &dyn Fn(StripPixel) -> lumen_core::Rgba) -> Frame {
+    let mut f = Frame::transparent(32, 18);
+    for (k, row) in [2usize, 6, 10, 14].into_iter().enumerate() {
+        for x in 0..32 {
+            let col = shade(StripPixel { fixture: k, fixtures: 4, index: x, count: 32, x: x as f32 / 31.0, y: 0.0 });
+            f.pixels[row * 32 + x] = col;
+            f.pixels[(row + 1) * 32 + x] = col;
+        }
+    }
+    f
+}
+
+/// The same for an effect file, got or not.
+pub fn thumb_effect(e: &std::sync::Arc<fx::EffectFile>, settings: &std::collections::BTreeMap<String, f32>, paint: Paint, beat: f64, audio: &AudioBands, palette: &[Rgb; 4]) -> Frame {
+    let p = fx::Player::new(e.clone(), settings, paint, beat, audio, palette);
+    if e.is_strip() {
+        return thumb_strips(&|px| p.shade(px));
+    }
+    let mut f = Frame::transparent(32, 18);
+    p.draw(&mut f);
     f
 }
 
@@ -146,6 +168,14 @@ fn clip_cell(ui: &mut egui::Ui, size: Vec2, clip: Option<&Clip>, active: bool, c
                 FontId::proportional(if size.y < 50.0 { t.text_size - 4.0 } else { t.text_size - 2.0 }),
                 if active { Color32::WHITE } else { t.text },
             );
+            if let Some(bad) = trouble_with(&c.generator) {
+                let (text, col) = match bad {
+                    Trouble::Missing => ("File missing", t.err),
+                    Trouble::Off(_) => ("Too slow: off", t.warn),
+                };
+                p.text(rect.min + Vec2::new(8.0, 8.0), Align2::LEFT_TOP, text, theme::bold(t.text_size - 3.0), col);
+                p.rect_stroke(rect, radius, Stroke::new(1.5, col), StrokeKind::Inside);
+            }
             if active {
                 p.rect_stroke(rect, radius, Stroke::new(3.0, color), StrokeKind::Inside);
             } else if resp.hovered() {
@@ -254,7 +284,7 @@ impl Default for State {
 
 /// Effects by kind, for the browser. Colours are set separately.
 pub fn catalog() -> Vec<(&'static str, &'static str, Vec<Generator>)> {
-    lumen_core::scenes::catalog()
+    lumen_core::scenes::catalog_with_library()
 }
 
 fn generator_name(g: &Generator) -> String {
@@ -630,7 +660,23 @@ fn clip_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, ci: usize) {
     let palette = app.e.comp.palettes.current(beat);
     let empty = app.e.comp.layers[li].clips[ci].is_none();
     if empty || app.s.play.browsing {
-        let picked = browser(ui, &mut app.s.play, beat, &audio, &palette);
+        let shown = app.s.fx.shown();
+        let mut library = false;
+        egui::Frame::new().stroke(Stroke::new(1.0, t.accent)).corner_radius(t.radius).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Effects library").font(theme::bold(t.text_size)));
+                fx_library_ui::new_badge(ui, shown.new_ones());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    library = ui.button("Open").on_hover_text("More effects, without updating Kickline").clicked();
+                });
+            });
+        });
+        if library {
+            fx_library_ui::open(app, None);
+        }
+        let own: Vec<String> = shown.items.iter().filter(|i| i.status == crate::fx_library::Status::Yours).map(|i| i.id.clone()).collect();
+        let picked = browser(ui, &mut app.s.play, beat, &audio, &palette, &own);
         if let Some((name, g)) = picked {
             app.e.comp.layers[li].clips[ci] = Some(Clip::new(name, g));
             app.e.comp.trigger(li, ci);
@@ -640,6 +686,9 @@ fn clip_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, ci: usize) {
             app.s.play.browsing = false;
         }
         return;
+    }
+    if let Some(g) = app.e.comp.layers[li].clips[ci].as_ref().map(|c| c.generator.clone()) {
+        effect_trouble(app, ui, &g);
     }
     let mut clear = false;
     let mut play = false;
@@ -681,6 +730,52 @@ fn clip_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, ci: usize) {
     }
     if play {
         app.e.comp.trigger(li, ci);
+    }
+}
+
+/// A clip whose effect is missing or switched off: why, and the way out.
+fn effect_trouble(app: &mut View, ui: &mut egui::Ui, g: &Generator) {
+    let t = theme::current();
+    let Generator::Library(c) = g else { return };
+    let Some(bad) = trouble_with(g) else { return };
+    let shown = app.s.fx.shown();
+    let listed = shown.items.iter().any(|i| i.id == c.id && i.status == crate::fx_library::Status::New);
+    match bad {
+        Trouble::Missing => {
+            fx_library_ui::notice(ui, t.err, |ui| {
+                ui.label(RichText::new("This clip is dark: its effect is missing").font(theme::bold(t.text_size)).color(t.err));
+                ui.label(missing_note(&c.name, listed));
+                ui.label(RichText::new("The other clips play as usual, and this one's settings are kept.").color(t.weak).size(t.text_size - 2.0));
+            });
+            if listed {
+                let may = !app.s.fx.in_show_mode();
+                if fx_library_ui::main_button(ui, &format!("Get {}", c.name), ui.available_width(), may).on_disabled_hover_text(crate::fx_library::SHOW_MODE).clicked() {
+                    app.s.fx.ask(crate::fx_library::Ask::Get(c.id.clone()));
+                }
+            } else if ui.button("Open the Effects library").clicked() {
+                fx_library_ui::open(app, None);
+            }
+            if let Some(Err(e)) = &shown.note {
+                ui.colored_label(t.err, e);
+            }
+        }
+        Trouble::Off(why) => {
+            fx_library_ui::notice(ui, t.warn, |ui| {
+                ui.label(RichText::new(format!("{} is switched off", c.name)).font(theme::bold(t.text_size)).color(t.warn));
+                ui.label(format!("{why}. The rest of the show carried on."));
+                if ui.button("Try again").clicked() {
+                    fx::registry::try_again(&c.id);
+                }
+            });
+        }
+    }
+}
+
+fn missing_note(name: &str, listed: bool) -> String {
+    if listed {
+        format!("Missing effect: {name}. Get it from the library.")
+    } else {
+        format!("Missing effect: {name}. Put its file back in your Effects folder, or look for it in the library.")
     }
 }
 
@@ -782,11 +877,19 @@ fn gen_edit(ui: &mut egui::Ui, id: (usize, usize), g: &mut Generator) {
         Generator::Throb { .. } | Generator::Grow { .. } => {
             ui.label("Follows the bass.");
         }
+        Generator::Library(c) => {
+            let Some(e) = fx::registry::ready(&c.id) else { return };
+            ui.weak(&e.about);
+            for s in &e.settings {
+                let v = c.settings.entry(s.id.clone()).or_insert(s.default);
+                ui.add(egui::Slider::new(v, s.min..=s.max).text(&s.name));
+            }
+        }
     }
 }
 
 /// Pick an effect: categories of live tiles, colour chosen on its own.
-fn browser(ui: &mut egui::Ui, st: &mut State, beat: f64, audio: &AudioBands, palette: &[Rgb; 4]) -> Option<(String, Generator)> {
+fn browser(ui: &mut egui::Ui, st: &mut State, beat: f64, audio: &AudioBands, palette: &[Rgb; 4], own: &[String]) -> Option<(String, Generator)> {
     let t = theme::current();
     let cat = catalog();
     let mut picked = None;
@@ -813,6 +916,12 @@ fn browser(ui: &mut egui::Ui, st: &mut State, beat: f64, audio: &AudioBands, pal
             }
             let clip = Clip::new(name.clone(), g.clone());
             let r = clip_cell(ui, size, Some(&clip), false, t.accent, beat, audio, palette);
+            if let Generator::Library(c) = &g {
+                let text = if own.contains(&c.id) { "Yours" } else { "Library" };
+                let b = Rect::from_min_size(egui::pos2(r.rect.max.x - 52.0, r.rect.min.y + 5.0), Vec2::new(47.0, 16.0));
+                ui.painter().rect_filled(b, 8.0, Color32::from_black_alpha(190));
+                ui.painter().text(b.center(), Align2::CENTER_CENTER, text, theme::bold(t.text_size - 4.0), Color32::WHITE);
+            }
             if r.on_hover_text("Use this effect").clicked() {
                 picked = Some((name, g));
             }
@@ -878,5 +987,25 @@ fn palette_editor(app: &mut View, ui: &mut egui::Ui) {
     });
     if let Some(i) = pick {
         pals.select(i, beat);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fx_folder::testing::*;
+
+    #[test]
+    fn a_missing_clip_says_so() {
+        let d = scratch();
+        got(&d.0, FIRE);
+        crate::fx_folder::load(&d.0);
+        let g = Generator::Library(fx::LibraryClip::new(&fx::registry::ready("fire").unwrap()));
+        assert!(trouble_with(&g).is_none());
+        fx::registry::switch_off("fire", "Too slow for this Mac");
+        assert!(matches!(trouble_with(&g), Some(Trouble::Off(_))));
+        fx::registry::replace_all(vec![]);
+        assert!(matches!(trouble_with(&g), Some(Trouble::Missing)));
+        assert_eq!(missing_note("Fire", true), "Missing effect: Fire. Get it from the library.");
     }
 }

@@ -121,6 +121,13 @@ pub fn fixtures_dir() -> PathBuf {
     d
 }
 
+/// Effect files (.kickfx): the ones got from the library, and your own.
+pub fn effects_dir() -> PathBuf {
+    let d = projects_dir().join("Effects");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
 /// Folders the fixture library scans: yours, plus an installed QLC+'s user fixtures.
 pub fn fixture_folders() -> Vec<PathBuf> {
     let mut v = vec![fixtures_dir()];

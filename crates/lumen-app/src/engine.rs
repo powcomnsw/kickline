@@ -1293,6 +1293,7 @@ impl Engine {
                 .map(|f| vec![[0u8; 3]; self.output.types.get(f.type_id).map(|t| t.pixel_count()).unwrap_or(0)])
                 .collect::<Vec<_>>(),
         );
+        stage.note_times(lights.borrow().iter().map(Vec::len).sum());
         let blackout = self.blackout;
         let fixtures = &self.output.fixtures;
         // Left, centre and right faders, per fixture, from the roles of its groups.

@@ -9,6 +9,9 @@ mod dmx_monitor;
 mod engine;
 mod example_stages;
 mod fixture_editor;
+mod fx_folder;
+mod fx_library;
+mod fx_library_ui;
 mod guide;
 mod link;
 mod layout;
@@ -48,6 +51,7 @@ pub enum Page {
     Output,
     Stage,
     Library,
+    Effects,
     Auto,
     Music,
     Dmx,
@@ -56,13 +60,14 @@ pub enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 8] = [Page::Output, Page::Stage, Page::Auto, Page::Library, Page::Music, Page::Controllers, Page::Dmx, Page::Diagnostics];
+    const ALL: [Page; 9] = [Page::Output, Page::Stage, Page::Auto, Page::Library, Page::Effects, Page::Music, Page::Controllers, Page::Dmx, Page::Diagnostics];
 
     fn name(self) -> &'static str {
         match self {
             Page::Output => "Output",
             Page::Stage => "Stage",
             Page::Library => "Fixture library",
+            Page::Effects => "Effects library",
             Page::Auto => "Auto mode",
             Page::Music => "Music",
             Page::Dmx => "DMX values",
@@ -76,6 +81,7 @@ impl Page {
             Page::Output => "Controllers, universes and where each fixture sits",
             Page::Stage => "Groups, looks for each part of a song, stage profiles",
             Page::Library => "Fixture types: search thousands, or make your own",
+            Page::Effects => "New effects: get them, no app update needed",
             Page::Auto => "Style of music, mood, and which effects and colours Auto may use",
             Page::Music => "Audio input and drum detection",
             Page::Dmx => "Every channel being sent, live",
@@ -127,6 +133,9 @@ pub struct LumenApp {
     /// What rekordbox is playing, read from its library.
     pub rekordbox: Arc<Mutex<rekordbox::Status>>,
     pub play: clips::State,
+    /// Effects that come as files: the folder and the library.
+    pub fx: fx_library::Handle,
+    pub fx_page: fx_library_ui::State,
     pub stage: stage::State,
     pub backdrop: backdrop::State,
     pub control: Arc<Mutex<control::Io>>,
@@ -159,6 +168,8 @@ impl DerefMut for View<'_> {
 impl LumenApp {
     fn new(gpu: String) -> Self {
         let (path, show, first_run) = project::startup();
+        // The show's effect files first, so its clips are lit from the first tick.
+        let fx = fx_library::start(show.composition.director.show_mode);
         let engine = Arc::new(Mutex::new(Engine::new(show.composition, show.output)));
         let engine_thread = Some(engine::spawn(engine.clone()));
         let rekordbox_status = rekordbox::start();
@@ -209,6 +220,8 @@ impl LumenApp {
             rekordbox: rekordbox_status,
             page: Page::Output,
             play: Default::default(),
+            fx,
+            fx_page: Default::default(),
             stage: Default::default(),
             backdrop: Default::default(),
             control: control_io,
@@ -555,6 +568,7 @@ impl View<'_> {
         let t = theme::current();
         ui.add_space(10.0);
         let (_, errs) = log::counts();
+        let new_effects = self.s.fx.shown().new_ones();
         for p in Page::ALL {
             let sel = self.s.page == p;
             let name = if p == Page::Diagnostics && errs > 0 { format!("{} ({errs})", p.name()) } else { p.name().to_string() };
@@ -564,7 +578,12 @@ impl View<'_> {
                 .inner_margin(egui::Margin::symmetric(10, 7))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(egui::RichText::new(name).font(theme::bold(t.text_size)).color(if sel { t.text } else { t.weak }));
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(name).font(theme::bold(t.text_size)).color(if sel { t.text } else { t.weak }));
+                        if p == Page::Effects {
+                            fx_library_ui::new_badge(ui, new_effects);
+                        }
+                    });
                     ui.label(egui::RichText::new(p.note()).color(t.weak).size(t.text_size - 3.0));
                 })
                 .response
@@ -586,6 +605,7 @@ impl View<'_> {
             Page::Stage => stage::ui(self, ui),
             Page::Auto => auto::page(self, ui),
             Page::Library => fixture_editor::ui(self, ui),
+            Page::Effects => fx_library_ui::ui(self, ui),
             Page::Music => {
                 stage::music_sections(self, ui);
                 audio_panel::ui(self, ui);
@@ -805,6 +825,8 @@ impl eframe::App for LumenApp {
         // working when this window isn't being drawn).
         backdrop::sync(&mut v, &ctx);
         v.route_windows();
+        fx_library_ui::watch_page(&mut v);
+        files_dropped(&mut v, &ctx);
         // Poll for nodes while output is on or the patch is open.
         let patching = v.mode == Mode::Setup && matches!(v.page, Page::Output | Page::Diagnostics);
         v.s.nodes.set_active(v.e.output_enabled || patching || v.s.guide.wants_nodes());
@@ -1078,6 +1100,7 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
 "controllers" => Page::Controllers,
                 "auto" => Page::Auto,
                 "library" => Page::Library,
+                "effects" => Page::Effects,
                 "music" => Page::Music,
                 "dmx" => Page::Dmx,
                 "diagnostics" => Page::Diagnostics,
@@ -1095,6 +1118,8 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
                 (Some("palette"), _) => Some(clips::Inspect::Palette),
                 _ => None,
             };
+        } else if let Some(id) = arg.strip_prefix("--effect=") {
+            fx_library_ui::open(&mut v, Some(id.to_string()));
         } else if let Some(n) = arg.strip_prefix("--category=") {
             v.s.play.category = n.parse().unwrap_or(0);
         } else if arg == "--controller" {
@@ -1111,6 +1136,21 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
             v.e.blackout = true;
         } else if arg == "--test-crash" {
             panic!("test crash requested with --test-crash");
+        }
+    }
+}
+
+/// Files dropped on the window: effects and fixtures go in their folders.
+fn files_dropped(v: &mut View, ctx: &egui::Context) {
+    for f in ctx.input(|i| i.raw.dropped_files.clone()).iter().map(|f| f.path().to_path_buf()) {
+        let ending = f.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+        if ending == "kickfx" {
+            v.s.fx.ask(fx_library::Ask::Import(f));
+            fx_library_ui::open(v, None);
+        } else if ending == "qxf" {
+            v.s.fe.import_dropped(&f);
+            v.s.mode = Mode::Setup;
+            v.s.page = Page::Library;
         }
     }
 }

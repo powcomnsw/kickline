@@ -352,6 +352,15 @@ fn system_checks(app: &View) -> Vec<Check> {
         )
         .hint("Check permissions on ~/Documents/Kickline.")
     });
+    let off = lumen_core::fx::registry::switched_off();
+    let fx = app.s.fx.shown();
+    let effects = lumen_core::fx::registry::all().len();
+    if off.is_empty() && fx.errors.is_empty() {
+        v.push(check("System", "Effect files", Status::Pass, format!("{effects} loaded")));
+    } else {
+        let bad: Vec<String> = off.iter().map(|(e, why)| format!("{}: {why}", e.name)).chain(fx.errors.iter().map(|(f, why)| format!("{f}: {why}"))).collect();
+        v.push(check("System", "Effect files", Status::Warn, format!("{effects} loaded. {}", bad.join("; "))).hint("See Set up, Effects library."));
+    }
     let crashes = log::previous_crashes();
     if crashes.is_empty() {
         v.push(check(

@@ -51,6 +51,17 @@ pub fn catalog() -> Vec<(&'static str, &'static str, Vec<Generator>)> {
     ]
 }
 
+/// `catalog` with the effects that came as files added to its categories.
+pub fn catalog_with_library() -> Vec<(&'static str, &'static str, Vec<Generator>)> {
+    let mut cat = catalog();
+    for e in crate::fx::registry::all().iter().filter(|e| crate::fx::registry::ready(&e.id).is_some()) {
+        if let Some(c) = cat.iter_mut().find(|c| c.0 == e.category()) {
+            c.2.push(Generator::Library(crate::fx::LibraryClip::new(e)));
+        }
+    }
+    cat
+}
+
 /// The name an effect goes by in the browser and on clips.
 pub fn name(g: &Generator) -> String {
     match g {
@@ -203,6 +214,25 @@ mod tests {
             assert!(s.tags.energy.0 <= s.tags.energy.1);
         }
         assert_eq!(bank().len(), 31);
+    }
+
+    #[test]
+    fn library_effects_join_the_right_category_and_leave_the_built_in_ones_alone() {
+        use crate::fx::{file::RIPPLES, registry, EffectFile};
+        let _t = registry::test_turn();
+        let e = |t: &str| EffectFile::read(t).unwrap();
+        let along = RIPPLES.replace("\"ripples\"", "\"along\"").replace("\"canvas\"", "\"strip\"").replace("len(u - 0.5, v - 0.5)", "x");
+        let wash = RIPPLES.replace("\"ripples\"", "\"wash\"").replace("\"motion\"", "\"wash\"");
+        registry::replace_all(vec![e(RIPPLES), e(&along), e(&wash)]);
+        let last = |c: &str| catalog_with_library().into_iter().find(|x| x.0 == c).and_then(|x| x.2.last().cloned());
+        for (cat, id) in [("Movement", "ripples"), ("Along strips", "along"), ("Washes", "wash")] {
+            assert!(matches!(last(cat), Some(Generator::Library(c)) if c.id == id), "{cat}");
+        }
+        assert_eq!(bank().len(), 31);
+        assert!(!bank().iter().any(|s| matches!(s.generator, Generator::Library(_))));
+        registry::switch_off("ripples", "x");
+        assert!(!matches!(last("Movement"), Some(Generator::Library(_))));
+        registry::replace_all(vec![]);
     }
 
     #[test]

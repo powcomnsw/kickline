@@ -3,6 +3,7 @@ name = "lumen-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+default-run = "lumen-app"
 
 [dependencies]
 lumen-core = { path = "../lumen-core" }
@@ -21,6 +22,9 @@ midir = "0.11"
 rosc = "0.11"
 rusqlite = { version = "0.44.0", features = ["bundled-sqlcipher"] }
 flate2 = "1.1.11"
+# The effects library: fetching its files (with the system's own TLS) and checking their fingerprints.
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
+sha2 = "0.11"
 
 [features]
 default = ["link"]
