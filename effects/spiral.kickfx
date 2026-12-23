@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "spiral",
+  "version": 1,
+  "name": "Spiral",
+  "about": "Turning arms, once round every bar",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "motion",
+  "energy": [0.3, 0.9],
+  "suits": ["groove", "build-up"],
+  "shapes": ["panel", "loop"],
+  "strobe": false,
+  "settings": [
+    {"id": "speed", "name": "Speed", "min": 0.25, "max": 4, "default": 1},
+    {"id": "arms", "name": "Arms", "min": 1, "max": 6, "default": 2},
+    {"id": "twist", "name": "Twist", "min": 0, "max": 6, "default": 2.5}
+  ],
+  "let": [
+    ["d", "len(u - 0.5, v - 0.5)"],
+    ["a", "atan2(v - 0.5, u - 0.5) / (2 * pi) + 0.5"],
+    ["s", "fract(a * floor(arms) + d * twist - beat * speed * 0.25 * floor(arms))"]
+  ],
+  "brightness": "smooth(0.25, 0, abs(s - 0.5))",
+  "colour": {"palette": "d * 0.8"}
+}

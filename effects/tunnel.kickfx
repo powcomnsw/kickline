@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "tunnel",
+  "version": 1,
+  "name": "Tunnel",
+  "about": "Frames rushing towards you",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "motion",
+  "energy": [0.5, 1.0],
+  "suits": ["build-up", "drop"],
+  "shapes": ["panel"],
+  "strobe": false,
+  "settings": [
+    {"id": "speed", "name": "Speed", "min": 0.25, "max": 2, "default": 1}
+  ],
+  "let": [
+    ["d", "max(abs(u - 0.5), abs(v - 0.5)) * 2"],
+    ["z", "0.7 / (d + 0.08) + beat * speed * 0.5"]
+  ],
+  "brightness": "smooth(0.5, 0.75, fract(z)) * smooth(0.05, 0.5, d)",
+  "colour": {"palette": "floor(z) * 0.25"}
+}

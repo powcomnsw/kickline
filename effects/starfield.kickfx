@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "starfield",
+  "version": 1,
+  "name": "Starfield",
+  "about": "Stars drifting out from the middle",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "accent",
+  "energy": [0.0, 0.6],
+  "suits": ["melodic", "pause"],
+  "shapes": ["panel"],
+  "strobe": false,
+  "settings": [
+    {"id": "speed", "name": "Speed", "min": 0.25, "max": 4, "default": 1},
+    {"id": "stars", "name": "Stars", "min": 8, "max": 64, "default": 36}
+  ],
+  "let": [
+    ["d", "len(u - 0.5, v - 0.5)"],
+    ["a", "atan2(v - 0.5, u - 0.5) / (2 * pi) + 0.5"],
+    ["s", "floor(a * stars)"],
+    ["t", "beat * speed * 0.2 * (0.5 + rand(s, 1)) + rand(s, 2)"],
+    ["p", "fract(t)"]
+  ],
+  "brightness": "smooth(0.09, 0, abs(d - p * 0.75)) * step(0.15, fract(a * stars)) * (0.25 + p)"
+}

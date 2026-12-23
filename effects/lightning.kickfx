@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "id": "lightning",
+  "version": 1,
+  "name": "Lightning",
+  "about": "A fork strikes on every kick",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "accent",
+  "energy": [0.8, 1.0],
+  "suits": ["drop"],
+  "shapes": ["panel"],
+  "strobe": true,
+  "settings": [
+    {"id": "width", "name": "Width", "min": 0.02, "max": 0.15, "default": 0.05},
+    {"id": "glow", "name": "Glow", "min": 0, "max": 0.5, "default": 0.15}
+  ],
+  "let": [
+    ["n", "kicks * 3.7"],
+    ["x", "0.2 + 0.6 * rand(kicks, 1) + (noise(v * 5, n) - 0.5) * 0.5 + (noise(v * 18, n) - 0.5) * 0.12"],
+    ["side", "x + (v - 0.4) * (rand(kicks, 2) - 0.5) * 1.4"],
+    ["bolt", "max(smooth(width, 0, abs(u - x)), smooth(width, 0, abs(u - side)) * step(0.4, v) * 0.7)"]
+  ],
+  "brightness": "(bolt + glow) * kick * kick"
+}

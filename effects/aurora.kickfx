@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "id": "aurora",
+  "version": 1,
+  "name": "Aurora",
+  "about": "Slow curtains of colour",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "wash",
+  "energy": [0.0, 0.5],
+  "suits": ["melodic", "pause"],
+  "shapes": ["panel", "line", "loop"],
+  "strobe": false,
+  "settings": [
+    {"id": "speed", "name": "Speed", "min": 0.25, "max": 4, "default": 1}
+  ],
+  "let": [
+    ["t", "beat * speed"],
+    ["y", "0.2 + 0.6 * noise(u * 2.5 + t * 0.08, t * 0.06)"],
+    ["f", "(v - y) * 3"],
+    ["folds", "0.45 + 0.55 * noise(u * 12 + t * 0.15, t * 0.1)"]
+  ],
+  "brightness": "exp(-f * f) * folds",
+  "colour": {"hue": "0.33 + 0.4 * noise(u * 2 - t * 0.05, 9 + t * 0.04) + v * 0.08"}
+}

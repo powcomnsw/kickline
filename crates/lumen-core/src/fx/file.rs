@@ -252,7 +252,7 @@ impl EffectFile {
 
 /// A small effect for tests.
 #[cfg(test)]
-pub const RIPPLES: &str = include_str!("ripples.kickfx");
+pub const RIPPLES: &str = include_str!("../../testdata/ripples.kickfx");
 
 #[cfg(test)]
 mod tests {
