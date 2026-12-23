@@ -22,6 +22,7 @@ pub mod set;
 pub mod shape;
 pub mod style;
 pub mod tracklock;
+pub mod trackparts;
 pub mod sections;
 pub mod strip;
 

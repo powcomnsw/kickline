@@ -782,6 +782,142 @@ mod tests {
         }
     }
 
+    /// A recorded track's parts from rekordbox's own waveform, standing in
+    /// for Kickline's measurements of the music file (which the earlier
+    /// recordings don't have): the kick and the bass between kicks from its
+    /// low band, 150 columns a second. No highs in it, so groove and
+    /// breakdown can't be told apart this way.
+    fn parts_from_waveform(t: &serde_json::Value) -> Option<lumen_core::trackparts::TrackParts> {
+        let grid: Vec<(f64, u16)> = t["grid"].as_array()?.iter().filter_map(|b| Some((b[0].as_f64()? / 1000.0, b[1].as_u64()? as u16))).collect();
+        let wave: Vec<u8> = serde_json::from_value(t["wave"].clone()).ok()?;
+        let low: Vec<u8> = serde_json::from_value(t["low"].clone()).ok()?;
+        if low.is_empty() {
+            return None;
+        }
+        let rate = lumen_core::anlz::WAVE_RATE as f64;
+        let span = |v: &[u8], a: f64, b: f64| -> (f32, f32) {
+            let (i, j) = (((a * rate).max(0.0) as usize).min(v.len()), ((b * rate).max(0.0) as usize + 1).min(v.len()));
+            if j <= i {
+                return (0.0, 0.0);
+            }
+            let s = &v[i..j];
+            (s.iter().map(|&x| x as f32).sum::<f32>() / s.len() as f32, s.iter().copied().max().unwrap_or(0) as f32)
+        };
+        let levels: Vec<lumen_core::trackparts::BeatLevels> = (0..grid.len())
+            .map(|i| {
+                let t = grid[i].0;
+                let d = if i + 1 < grid.len() { grid[i + 1].0 - t } else { t - grid[i - 1].0 };
+                let kick = (span(&low, t - 0.02, t + 0.07).1 - span(&low, t + 0.5 * d, t + 0.95 * d).0).max(0.0);
+                lumen_core::trackparts::BeatLevels { kick, bass: span(&low, t + 0.45 * d, t + 0.95 * d).0, mid: 0.0, high: 0.0, level: span(&wave, t, t + d).0 }
+            })
+            .collect();
+        lumen_core::trackparts::TrackParts::new(&grid, &levels)
+    }
+
+    /// How full a recorded track's low end is beat by beat, from rekordbox's waveform.
+    fn fullness_from_waveform(t: &serde_json::Value) -> Option<lumen_core::trackparts::Fullness> {
+        let times: Vec<f64> = t["grid"].as_array()?.iter().filter_map(|b| Some(b[0].as_f64()? / 1000.0)).collect();
+        let low: Vec<u8> = serde_json::from_value(t["low"].clone()).ok()?;
+        let rate = lumen_core::anlz::WAVE_RATE as f64;
+        let per_beat: Vec<f32> = (0..times.len())
+            .map(|i| {
+                let d = if i + 1 < times.len() { times[i + 1] - times[i] } else { times[i] - times[i - 1] };
+                let (a, b) = (((times[i] * rate) as usize).min(low.len()), (((times[i] + d) * rate) as usize).min(low.len()));
+                if b > a { low[a..b].iter().map(|&x| x as f32).sum::<f32>() / (b - a) as f32 } else { 0.0 }
+            })
+            .collect();
+        lumen_core::trackparts::Fullness::new(&times, &per_beat)
+    }
+
+    /// How well a track's parts worked out ahead of time match the DJ's
+    /// marks, against the live rules, over the frames where the lock claimed
+    /// the place in the track: taken as they are, and only where the place
+    /// is believed (what is heard agrees with it), with the live rules
+    /// otherwise. KICKLINE_SET as below.
+    #[test]
+    #[ignore]
+    fn score_parts_worked_out_ahead() {
+        use lumen_core::Section::*;
+        let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
+        // Groove and Melodic count as one ("calm"): rekordbox's waveform has no highs to split them.
+        let class = |s: lumen_core::Section| match s {
+            Drop => 0,
+            BuildUp => 1,
+            Pause => 3,
+            _ => 2,
+        };
+        const NAMES: [&str; 4] = ["live rules", "worked out ahead, taken as it is", "worked out ahead where the place is believed", "the same frames, live rules"];
+        let mut total = [[[0.0f64; 4]; 4]; 4];
+        let (mut believed_s, mut claimed_s) = (0.0, 0.0);
+        for p in paths.split(',') {
+            let s = SetFile::read(Path::new(p.trim())).unwrap();
+            let parts: Vec<_> = s.tracks.iter().map(parts_from_waveform).collect();
+            let full: Vec<_> = s.tracks.iter().map(fullness_from_waveform).collect();
+            let r = s.to_recording();
+            let live = r.replay(lumen_core::Genre::HardDance.profile());
+            let mut check = lumen_core::trackparts::PlaceCheck::default();
+            let mut m = [[[0.0f64; 4]; 4]; 4];
+            // Per track: seconds marked while believed, and of those the seconds each way got right.
+            let mut by_track: Vec<[f64; 3]> = vec![[0.0; 3]; s.tracks.len()];
+            let show = std::env::var("KICKLINE_TRACK").ok();
+            let mut shown_at = -10.0;
+            for (i, w) in r.frames.windows(2).enumerate() {
+                let dt = (w[1].t - w[0].t).max(0.0);
+                let (pos, pitch, level) = (s.get(i, "lock_pos_s").unwrap_or(-1.0), s.get(i, "lock_pitch").unwrap_or(1.0), s.get(i, "lock_level"));
+                let id = s.active_track[i].filter(|_| level == Some(3.0));
+                let raw = |b: lumen_core::AudioBand| w[0].bands.raw[b.index()] as f64;
+                let believed = check.tick(dt, raw(lumen_core::AudioBand::Sub) + raw(lumen_core::AudioBand::Bass), id.and_then(|id| full.get(id)?.as_ref()?.before(pos, pitch)));
+                let Some(ahead) = id.and_then(|id| parts.get(id)?.as_ref()?.at(pos)) else { continue };
+                if let (Some(want), Some(id)) = (&show, id) {
+                    let title = s.tracks[id]["title"].as_str().unwrap_or("");
+                    if title.contains(want.as_str()) && w[0].t - shown_at >= 2.0 {
+                        shown_at = w[0].t;
+                        let (h, t) = check.reading.unwrap_or((-1.0, -1.0));
+                        println!("   {:7.1}s  at {:6.1}s  marked {:8}  ahead {:8}  live {:8}  {}  heard {:.2} track {:.2}", w[0].t, pos, lumen_core::recording::section_for_mark(w[0].mark).map_or("-", |m| m.name()), ahead.name(), live[i].name(), if believed { "believed" } else { "DOUBTED " }, h, t);
+                    }
+                }
+                claimed_s += dt;
+                if believed {
+                    believed_s += dt;
+                }
+                let Some(mark) = lumen_core::recording::section_for_mark(w[0].mark) else { continue };
+                if let (true, Some(id)) = (believed, id) {
+                    by_track[id][0] += dt;
+                    by_track[id][1] += if class(mark) == class(ahead) { dt } else { 0.0 };
+                    by_track[id][2] += if class(mark) == class(live[i]) { dt } else { 0.0 };
+                }
+                m[0][class(mark)][class(live[i])] += dt;
+                m[1][class(mark)][class(ahead)] += dt;
+                if believed {
+                    m[2][class(mark)][class(ahead)] += dt;
+                    m[3][class(mark)][class(live[i])] += dt;
+                }
+            }
+            let pct = |m: &[[f64; 4]; 4]| 100.0 * (0..4).map(|k| m[k][k]).sum::<f64>() / m.iter().flatten().sum::<f64>().max(1e-9);
+            let secs = |m: &[[f64; 4]; 4]| m.iter().flatten().sum::<f64>();
+            println!("{}: {:.0} s marked with a place claimed: live {:.1}%, ahead {:.1}%. Believed for {:.0} s of them: ahead {:.1}%, live {:.1}%", r.created, secs(&m[0]), pct(&m[0]), pct(&m[1]), secs(&m[2]), pct(&m[2]), pct(&m[3]));
+            for (id, t) in by_track.iter().enumerate().filter(|(_, t)| t[0] >= 5.0) {
+                println!("     {:5.0} s  ahead {:3.0}%  live {:3.0}%  {}", t[0], 100.0 * t[1] / t[0], 100.0 * t[2] / t[0], s.tracks[id]["title"].as_str().unwrap_or("?"));
+            }
+            for k in 0..4 {
+                for a in 0..4 {
+                    for b in 0..4 {
+                        total[k][a][b] += m[k][a][b];
+                    }
+                }
+            }
+        }
+        println!("The place was believed for {:.0} of the {:.0} s it was claimed ({:.0}%).", believed_s, claimed_s, 100.0 * believed_s / f64::max(claimed_s, 1e-9));
+        for (k, name) in NAMES.iter().enumerate() {
+            let m = &total[k];
+            let all: f64 = m.iter().flatten().sum();
+            println!("{name}: {:.1}% of {:.0} s. Rows: marked drop, build-up, calm, pause. Columns: shown as the same.", 100.0 * (0..4).map(|i| m[i][i]).sum::<f64>() / all.max(1e-9), all);
+            for row in m {
+                println!("   {:6.0} {:6.0} {:6.0} {:6.0}", row[0], row[1], row[2], row[3]);
+            }
+        }
+    }
+
     /// Score the song-part detector against a recorded set's marks. Point
     /// KICKLINE_SET at a recording (it's skipped otherwise).
     #[test]

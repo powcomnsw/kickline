@@ -1,9 +1,9 @@
 //! Kickline's own measurements of a track, beat by beat, from its music file.
 //!
-//! On rekordbox's beat grid: the kick on the beat (the 40-120 Hz thump against
-//! the quiet later in the beat) and the bass between the kicks (40-250 Hz in
-//! the back half of the beat) are measured apart, with the mids, highs and
-//! level. The live bands and rekordbox's waveform can't separate a kick's own
+//! On rekordbox's beat grid: the kick on the beat (the 40-120 Hz thump at the
+//! front of the beat against what is left in its back half) and the bass
+//! between the kicks (40-250 Hz in the back half of the beat) are measured
+//! apart, with the mids, highs and level. The live bands and rekordbox's waveform can't separate a kick's own
 //! thump from a bassline, and that is the difference between a groove and a
 //! drop. (The two measures follow the approach of the rekordbox.tools project.)
 
@@ -11,15 +11,19 @@ use crate::filter::Chain;
 
 /// Samples per step of the envelopes (about 3 ms at 22 kHz).
 const HOP: usize = 64;
-/// How far the grid may sit from the kicks in the file (decoders pad differently).
-const MAX_OFFSET_S: f64 = 0.08;
+/// How far the grid may sit from the hits in the file (decoders pad differently).
+const MAX_OFFSET_S: f64 = 0.06;
+/// How long after a kick's first click its low thump can take to peak: the
+/// body of a kick sweeps down to the bass after the click. (Measured on a
+/// hard techno track against rekordbox's grid: 30 to 85 ms.)
+const THUMP_S: f64 = 0.14;
 
 /// What a track sounds like on each beat of its grid. Levels are as in the
 /// file (0 to about 1), not scaled to the track.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TrackMap {
-    /// Seconds added to the grid's beat times to line them up with the kicks
-    /// in the file (with the peak of their thump, some 20 ms after they start).
+    /// Seconds added to the grid's beat times to line them up with the hits
+    /// in the file (where the sound jumps: a kick's first click).
     pub offset_s: f32,
     /// The kick: the low thump on the beat, over what is left later in the beat.
     pub kick: Vec<f32>,
@@ -95,15 +99,20 @@ pub fn measure(samples: &[f32], rate: f32, beats: &[f64]) -> Option<TrackMap> {
     let mid = Envelope::new(samples, rate, Some(Chain::band(rate, 250.0, 4000.0)));
     let high = Envelope::new(samples, rate, Some(Chain::hp4(rate, 6000.0)));
     let full = Envelope::new(samples, rate, None);
-    // Where the kicks really are against the grid: the shift that puts the
-    // most low thump on the beats, over the middle half of the track.
+    // Where the hits really are against the grid: the shift that puts the
+    // sharpest jumps in loudness on the beats, over the middle half of the
+    // track. (Not the low thump's peak: that comes well after the hit.)
     let middle = &beats[beats.len() / 4..beats.len() * 3 / 4];
+    let step = 1.0 / full.per_s;
+    let jump = |t: f64| (full.at(t + step) - full.at(t - step)).max(0.0);
     let mut offset = 0.0;
-    let mut best = -1.0;
-    for step in -16..=16 {
-        let off = step as f64 * 0.005;
-        let v: f32 = middle.iter().map(|&t| kick.at(t + off)).sum();
-        if v > best {
+    let mut best = 0.0;
+    let steps = (MAX_OFFSET_S / step) as i32;
+    for k in -steps..=steps {
+        let off = k as f64 * step;
+        let v: f32 = middle.iter().map(|&t| jump(t + off)).sum();
+        // (The nearer shift wins a tie, so a track without hits stays where the grid put it.)
+        if v > best * 1.0001 || (v >= best && off.abs() < f64::abs(offset)) {
             (best, offset) = (v, off);
         }
     }
@@ -114,8 +123,9 @@ pub fn measure(samples: &[f32], rate: f32, beats: &[f64]) -> Option<TrackMap> {
         if t + d > end {
             break;
         }
-        m.kick.push((kick.peak(t - 0.02, t + 0.07) - kick.mean(t + 0.5 * d, t + 0.95 * d)).max(0.0));
-        m.bass.push(low.mean(t + 0.45 * d, t + 0.95 * d));
+        // The thump at the front of the beat against what is left in its back half.
+        m.kick.push((kick.peak(t, t + THUMP_S.min(0.4 * d)) - kick.mean(t + 0.55 * d, t + 0.92 * d)).max(0.0));
+        m.bass.push(low.mean(t + 0.5 * d, t + 0.92 * d));
         m.low_q.push(std::array::from_fn(|q| low.mean(t + 0.25 * d * q as f64, t + 0.25 * d * (q + 1) as f64)));
         m.mid.push(mid.mean(t, t + d));
         m.high.push(high.mean(t, t + d));
@@ -170,8 +180,7 @@ mod tests {
         let (samples, beats) = song();
         let m = measure(&samples, RATE, &beats).expect("a map");
         assert_eq!((m.kick.len(), m.bass.len(), m.low_q.len(), m.mid.len(), m.high.len(), m.level.len()), (48, 48, 48, 48, 48, 48));
-        // (30 ms behind, plus the 20 ms or so a kick takes to reach its thump.)
-        assert!((0.03..=0.06).contains(&m.offset_s), "the sound is 30 ms behind the grid: {}", m.offset_s);
+        assert!((0.025..=0.04).contains(&m.offset_s), "the sound is 30 ms behind the grid: {}", m.offset_s);
         // The same sound with the grid on time is found 30 ms earlier.
         let on_time: Vec<f64> = beats.iter().map(|b| b + 0.03).collect();
         let m0 = measure(&samples, RATE, &on_time).unwrap();

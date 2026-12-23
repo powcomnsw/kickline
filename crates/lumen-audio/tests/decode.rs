@@ -50,12 +50,33 @@ fn timing() {
     // KICKLINE_BPM and KICKLINE_FIRST_S: the track's grid, when known. KICKLINE_OUT: write the map there.
     let num = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let (bpm, first) = (num("KICKLINE_BPM", 175.0), num("KICKLINE_FIRST_S", 0.0));
-    let beats: Vec<f64> = (0..).map(|b| first + b as f64 * 60.0 / bpm).take_while(|t| *t < s.len() as f64 / 22_050.0).collect();
+    // KICKLINE_GRID: a file of rekordbox's own grid, a beat a line: its time in ms and its number in the bar.
+    let own: Option<Vec<(f64, u16)>> = std::env::var("KICKLINE_GRID").ok().map(|p| {
+        std::fs::read_to_string(p).unwrap().lines().filter_map(|l| l.split_once(' ')).map(|(ms, n)| (ms.parse::<f64>().unwrap() / 1000.0, n.trim().parse().unwrap())).collect()
+    });
+    let beats: Vec<f64> = match &own {
+        Some(g) => g.iter().map(|b| b.0).collect(),
+        None => (0..).map(|b| first + b as f64 * 60.0 / bpm).take_while(|t| *t < s.len() as f64 / 22_050.0).collect(),
+    };
     let m = lumen_audio::trackmap::measure(&s, 22_050.0, &beats).unwrap();
+    // KICKLINE_ONE: which beat of the grid is the first downbeat (0 to 3). Prints the track's parts.
+    let one = num("KICKLINE_ONE", 0.0) as usize;
+    let grid: Vec<(f64, u16)> = own.unwrap_or_else(|| beats.iter().enumerate().map(|(i, &t)| (t, ((i + 4 - one % 4) % 4 + 1) as u16)).collect());
+    let levels: Vec<lumen_core::trackparts::BeatLevels> = (0..m.kick.len()).map(|i| lumen_core::trackparts::BeatLevels { kick: m.kick[i], bass: m.bass[i], mid: m.mid[i], high: m.high[i], level: m.level[i] }).collect();
+    let parts = lumen_core::trackparts::TrackParts::new(&grid, &levels);
+    if let Some(p) = &parts {
+        let mut last = None;
+        for &(t, s) in &p.bars {
+            if last != Some(s) {
+                println!("PART {}:{:04.1} {}", (t / 60.0) as u32, t % 60.0, s.name());
+                last = Some(s);
+            }
+        }
+    }
     if let Ok(out) = std::env::var("KICKLINE_OUT") {
         let col = |v: &[f32]| format!("[{}]", v.iter().map(|x| format!("{x:.4}")).collect::<Vec<_>>().join(","));
         let q: Vec<f32> = m.low_q.iter().flatten().copied().collect();
-        std::fs::write(out, format!("{{\"offset_s\":{},\"kick\":{},\"bass\":{},\"low_q\":{},\"mid\":{},\"high\":{},\"level\":{}}}", m.offset_s, col(&m.kick), col(&m.bass), col(&q), col(&m.mid), col(&m.high), col(&m.level))).unwrap();
+        std::fs::write(out, format!("{{\"offset_s\":{},\"kick\":{},\"bass\":{},\"low_q\":{},\"mid\":{},\"high\":{},\"level\":{},\"bars\":[{}]}}", m.offset_s, col(&m.kick), col(&m.bass), col(&q), col(&m.mid), col(&m.high), col(&m.level), parts.iter().flat_map(|p| &p.bars).map(|(t, s)| format!("[{t:.3},\"{}\"]", s.name())).collect::<Vec<_>>().join(","))).unwrap();
     }
     println!("{path}: {:.0} s of sound, decoded in {:.2} s, measured in {:.2} s, {} beats", s.len() as f32 / 22_050.0, decoded.as_secs_f32(), (t0.elapsed() - decoded).as_secs_f32(), m.kick.len());
 }
