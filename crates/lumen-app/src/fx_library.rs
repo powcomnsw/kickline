@@ -757,7 +757,13 @@ mod tests {
     #[test]
     #[ignore]
     fn the_real_library_answers() {
-        let b = Web::new().get(&format!("{BASE}list.json"), LIST_BYTES).unwrap();
+        // Kickline's own readme, from the same place, first: it is there even before the library is.
+        let w = Web::new();
+        let readme = BASE.replace("kickline-effects", "kickline") + "README.md";
+        assert!(w.get(&readme, 1 << 20).unwrap().len() > 1000);
+        assert!(w.get(&readme, 100).is_err(), "too big is refused");
+        assert!(w.get(&readme.replace("https", "http"), 1 << 20).is_err(), "only https");
+        let b = w.get(&format!("{BASE}list.json"), LIST_BYTES).unwrap();
         println!("{:#?}", read_list(&b).unwrap());
     }
 }

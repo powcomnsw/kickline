@@ -39,6 +39,29 @@ previews, sorted by kind:
 Pick a **Colour** at the top (a palette colour or a fixed one), click an effect
 to try it, then **Use this effect**.
 
+## Get more effects
+
+New effects arrive in the **Effects library**, with no update to Kickline. Open
+it from the top of the effect browser, or under **Set up › Effects library**.
+
+![The Effects library](images/effects-library.png)
+
+- **Get** adds an effect. It turns up in the effect browser, marked *Library*, and works offline from then on.
+- Click a preview to see the effect up close: on a strip, on a panel and across the whole canvas, with its settings to try.
+- **Update available** means there's a newer version. It changes how the effect looks in shows that use it, so it's your choice.
+- **Remove** is on the effect's own page.
+
+Kickline looks at the library's list when it opens (you can switch that off at
+the bottom of the page). Nothing is added, changed or removed until you press a
+button, and in **Show mode** nothing is fetched at all.
+
+**Got an effect file from someone?** Drop the `.kickfx` file on the window. It
+goes in `Documents/Kickline/Effects` and is marked *Yours*. An effect file can
+only draw light: it can't read your files or use the internet. To write one, see
+[Effect files](../effect-files.md).
+
+> A show that uses a library effect can't be opened by Kickline 0.14.0 or older.
+
 ## Change a clip
 
 **Right-click** a clip to open its settings:

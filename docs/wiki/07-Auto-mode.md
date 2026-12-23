@@ -121,6 +121,10 @@ in its own card.
 3. **Right-click** a look to see it on your lights straight away.
 4. Shortcuts: **All on**, **All off**, **Calm only** (gentle looks, no strobes), **No strobes**.
 
+> Auto uses the built-in effects only. Effects from the
+> [library](05-Clips-and-layers.md#get-more-effects) play when you put them on
+> your own layers.
+
 ## More Auto settings
 
 Scroll down on **Set up › Auto mode** for:

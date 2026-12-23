@@ -70,6 +70,23 @@ Set up › Output and set **Refresh** to a cap. 30 Hz is a safe start.
 rekordbox must be in **Performance** mode with **LINK** on in the global section
 and on the decks, on the same Wi-Fi or network as the Mac.
 
+## A clip says "File missing"
+
+The show uses an effect from the Effects library that isn't on this Mac.
+Right-click the clip and press **Get**. The clip's settings are kept. With no
+internet, copy the `.kickfx` file into `Documents/Kickline/Effects`.
+
+## A clip says "Too slow: off"
+
+The effect took too long to draw, so Kickline switched it off to keep the rest
+of the show on time. Right-click the clip and press **Try again**, or pick
+another effect.
+
+## "Can't reach the library"
+
+Everything you've got still works. Check the internet connection (a venue's
+Wi-Fi often wants you to log in first), then press **Try again**.
+
 ## My show won't open
 
 Kickline never overwrites a show it can't read. It renames it *"… (couldn't

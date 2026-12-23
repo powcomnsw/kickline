@@ -299,7 +299,7 @@ cargo run --release -p lumen-app
 cargo test --workspace
 ```
 
-Linux needs ALSA headers (`sudo apt install libasound2-dev`).
+Linux needs ALSA headers and OpenSSL's (`sudo apt install libasound2-dev libssl-dev`).
 
 **Mac app:** on a Mac with Xcode Command Line Tools and Rust:
 

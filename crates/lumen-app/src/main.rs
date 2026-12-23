@@ -878,7 +878,8 @@ impl eframe::App for LumenApp {
             Mode::Setup => {
                 let w = v.s.layout.width("nav", 200.0);
                 let r = egui::Panel::left("nav").default_size(w).min_size(150.0).max_size(360.0).resizable(true).show(ui, |ui| {
-                    v.setup_nav(ui);
+                    let room = (ui.available_height() - 62.0).max(100.0);
+                    egui::ScrollArea::vertical().max_height(room).show(ui, |ui| v.setup_nav(ui));
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                         ui.add_space(8.0);
                         let mut i = theme::index();

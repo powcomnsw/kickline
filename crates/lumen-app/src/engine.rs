@@ -2056,8 +2056,11 @@ mod tests {
     /// Runs a show headless, faster than real time, and checks that nothing
     /// grows, goes bad or falls over. `minutes` of music at 44 ticks a second.
     fn soak(minutes: usize) -> (f64, usize) {
+        soak_with(minutes, crate::stage::example_show())
+    }
+
+    fn soak_with(minutes: usize, p: crate::project::Project) -> (f64, usize) {
         let mut times: Vec<f64> = Vec::new();
-        let p = crate::stage::example_show();
         let mut e = Engine::new(p.composition, p.output);
         e.comp.director.on = true;
         e.start_demo_audio();
@@ -2098,6 +2101,28 @@ mod tests {
         let p999 = times[(times.len() as f64 * 0.999) as usize - 1];
         eprintln!("soak: {} ticks, median {:.2} ms, 99% {:.2} ms, 99.9% {:.2} ms, worst {:.1} ms", times.len(), times[times.len() / 2], p99, p999, worst_ms);
         (p99, auto_len)
+    }
+
+    #[test]
+    fn library_effects_keep_up_over_a_long_set() {
+        let d = crate::fx_folder::testing::scratch();
+        let mut p = crate::stage::example_show();
+        p.composition.director.mix = lumen_core::AutoMix::Layered;
+        for text in [include_str!("../../../effects/aurora.kickfx"), include_str!("../../../effects/fire.kickfx"), include_str!("../../../effects/strip-fire.kickfx")] {
+            crate::fx_folder::testing::got(&d.0, text);
+            let e = lumen_core::fx::EffectFile::read(text).unwrap();
+            let mut l = lumen_core::Layer::new(e.name.clone(), p.composition.columns);
+            l.clips[0] = Some(lumen_core::Clip::new(e.name.clone(), lumen_core::Generator::Library(lumen_core::fx::LibraryClip::new(&e))));
+            l.active = Some(0);
+            p.composition.layers.insert(0, l);
+        }
+        assert_eq!(crate::fx_folder::load(&d.0).count, 3);
+        let minutes = std::env::var("SOAK_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(1);
+        let (p99, _) = soak_with(minutes, p);
+        if !cfg!(debug_assertions) {
+            assert!(p99 < 5.0, "99% of ticks should take under 5 ms, not {p99:.2} ms");
+        }
+        assert!(lumen_core::fx::registry::switched_off().is_empty(), "none of them is slow enough to be switched off");
     }
 
     #[test]

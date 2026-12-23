@@ -1,6 +1,7 @@
 //! The Effects library page under Set up: what there is, one effect up
 //! close, and what came of getting it.
 
+use crate::engine::AudioSource;
 use crate::clips::{paint_edit, paint_thumb, thumb_effect};
 use crate::fx_library::{visible, Ask, Filter, Item, Status, Which, SHOW_MODE};
 use crate::{paths, stage, theme, Mode, Page, View};
@@ -76,9 +77,12 @@ fn strobes(ui: &mut egui::Ui) {
 pub fn main_button(ui: &mut egui::Ui, text: &str, width: f32, on: bool) -> egui::Response {
     let t = theme::current();
     let b = egui::Button::new(RichText::new(text).font(theme::bold(t.text_size)).color(if on { t.on_accent } else { t.weak }))
-        .fill(if on { t.accent } else { t.raised })
-        .min_size(Vec2::new(width, 28.0));
-    ui.add_enabled(on, b)
+        .fill(if on { t.accent } else { t.raised });
+    wide(ui, width, on, b)
+}
+
+fn wide(ui: &mut egui::Ui, width: f32, on: bool, b: egui::Button) -> egui::Response {
+    ui.add_enabled_ui(on, |ui| ui.add_sized(Vec2::new(width, 28.0), b)).inner
 }
 
 /// Get, Update available, Got: whichever it is.
@@ -92,8 +96,8 @@ fn get_button(ui: &mut egui::Ui, i: &Item, width: f32, may: bool, asks: &mut Vec
             }
         }
         Status::Update => {
-            let b = egui::Button::new(RichText::new("Update available").font(theme::bold(t.text_size - 1.0)).color(t.accent)).stroke(Stroke::new(1.0, t.accent)).min_size(Vec2::new(width, 28.0));
-            if ui.add_enabled(may, b).on_hover_text("Changes how it looks in shows that use it").on_disabled_hover_text(why).clicked() {
+            let b = egui::Button::new(RichText::new("Update available").font(theme::bold(t.text_size - 1.0)).color(t.accent)).stroke(Stroke::new(1.0, t.accent));
+            if wide(ui, width, may, b).on_hover_text("Changes how it looks in shows that use it").on_disabled_hover_text(why).clicked() {
                 asks.push(Ask::Get(i.id.clone()));
             }
         }
@@ -134,7 +138,9 @@ fn ago(then: u64) -> String {
 pub fn ui(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
     let shown = v.s.fx.shown();
-    let (beat, audio) = (v.e.comp.beat, v.e.comp.audio);
+    let beat = v.e.comp.beat;
+    // With no music playing, previews move to a made-up beat instead of sitting dark.
+    let audio = if matches!(v.e.audio, AudioSource::Off) { lumen_core::fx::check::sound(beat) } else { v.e.comp.audio };
     let palette = v.e.comp.palettes.current(beat);
     let may = !v.s.fx.in_show_mode();
     let mut asks: Vec<Ask> = Vec::new();
