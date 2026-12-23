@@ -47,7 +47,15 @@ fn timing() {
     let t0 = std::time::Instant::now();
     let s = decode_mono(&PathBuf::from(&path), 22_050).unwrap();
     let decoded = t0.elapsed();
-    let beats: Vec<f64> = (0..).map(|b| b as f64 * 60.0 / 175.0).take_while(|t| *t < s.len() as f64 / 22_050.0).collect();
+    // KICKLINE_BPM and KICKLINE_FIRST_S: the track's grid, when known. KICKLINE_OUT: write the map there.
+    let num = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let (bpm, first) = (num("KICKLINE_BPM", 175.0), num("KICKLINE_FIRST_S", 0.0));
+    let beats: Vec<f64> = (0..).map(|b| first + b as f64 * 60.0 / bpm).take_while(|t| *t < s.len() as f64 / 22_050.0).collect();
     let m = lumen_audio::trackmap::measure(&s, 22_050.0, &beats).unwrap();
+    if let Ok(out) = std::env::var("KICKLINE_OUT") {
+        let col = |v: &[f32]| format!("[{}]", v.iter().map(|x| format!("{x:.4}")).collect::<Vec<_>>().join(","));
+        let q: Vec<f32> = m.low_q.iter().flatten().copied().collect();
+        std::fs::write(out, format!("{{\"offset_s\":{},\"kick\":{},\"bass\":{},\"low_q\":{},\"mid\":{},\"high\":{},\"level\":{}}}", m.offset_s, col(&m.kick), col(&m.bass), col(&q), col(&m.mid), col(&m.high), col(&m.level))).unwrap();
+    }
     println!("{path}: {:.0} s of sound, decoded in {:.2} s, measured in {:.2} s, {} beats", s.len() as f32 / 22_050.0, decoded.as_secs_f32(), (t0.elapsed() - decoded).as_secs_f32(), m.kick.len());
 }
