@@ -644,10 +644,17 @@ impl Composition {
     /// group's area on the canvas if these fixtures belong to it. Layers aimed
     /// at a group are drawn across that group's area only.
     pub fn render_with(&self, member: &dyn Fn(&str) -> Option<[f32; 4]>) -> Frame {
+        self.render_drawn(member, &mut Drawn::default())
+    }
+
+    /// `render_with`, for several pictures of the same moment: what a library
+    /// effect drew for one is used again in the next. (Built-in effects cost
+    /// too little to be worth keeping.)
+    pub fn render_drawn(&self, member: &dyn Fn(&str) -> Option<[f32; 4]>, drawn: &mut Drawn) -> Frame {
         let mut out = Frame::black(self.width, self.height);
         let mut scratch = Frame::transparent(self.width, self.height);
         let palette = self.palettes.current(self.beat);
-        for layer in self.stack().rev() {
+        for (at, layer) in self.stack().rev().enumerate() {
             if layer.bypass {
                 continue;
             }
@@ -663,11 +670,17 @@ impl Composition {
                 },
             };
             let Some((local_beat, fade)) = layer.playing(self.beat) else { continue };
-            scratch.pixels.fill(Default::default());
-            let started = std::time::Instant::now();
-            clip.generator.render(&mut scratch, local_beat, &self.audio, &palette);
-            if let Generator::Library(c) = &clip.generator {
-                crate::fx::registry::note_time(&c.id, started.elapsed().as_secs_f32() * 1000.0);
+            let before = drawn.pictures.iter().find(|d| d.0 == at && d.1 == scratch.area);
+            if let Some((_, _, pixels)) = before {
+                scratch.pixels.copy_from_slice(pixels);
+            } else {
+                scratch.pixels.fill(Default::default());
+                let started = std::time::Instant::now();
+                clip.generator.render(&mut scratch, local_beat, &self.audio, &palette);
+                if let Generator::Library(c) = &clip.generator {
+                    drawn.took(&c.id, started.elapsed().as_secs_f32() * 1000.0);
+                    drawn.pictures.push((at, scratch.area, scratch.pixels.clone()));
+                }
             }
             for e in &layer.effects {
                 e.apply(&mut scratch, local_beat, &self.audio);
@@ -685,6 +698,39 @@ impl Composition {
             p.b *= master;
         }
         out
+    }
+}
+
+/// What library effects have drawn at one moment, and how long each has taken
+/// altogether: on every layer, for every group, and along the strips.
+#[derive(Default)]
+pub struct Drawn {
+    /// (layer, area, picture)
+    pictures: Vec<(usize, [f32; 4], Vec<Rgba>)>,
+    /// (effect, ms)
+    times: Vec<(String, f32)>,
+}
+
+impl Drawn {
+    /// The most all library effects together may take, in ms.
+    const ALL_MS: f32 = 3.5;
+
+    pub(crate) fn took(&mut self, id: &str, ms: f32) {
+        match self.times.iter_mut().find(|t| t.0 == id) {
+            Some(t) => t.1 += ms,
+            None => self.times.push((id.to_string(), ms)),
+        }
+    }
+
+    /// The tick is done: an effect that keeps being too slow gets switched
+    /// off, and so does the slowest when they are too slow together.
+    pub fn judge(&self) {
+        let all: f32 = self.times.iter().map(|t| t.1).sum();
+        let slowest = self.times.iter().map(|t| t.1).fold(0.0, f32::max);
+        for (id, ms) in &self.times {
+            let ms = if all > Self::ALL_MS && *ms >= slowest { all } else { *ms };
+            crate::fx::registry::note_time(id, ms);
+        }
     }
 }
 
@@ -721,12 +767,11 @@ impl StripStage {
         self.passes.is_empty()
     }
 
-    /// Time the effects that came as files, for a rig of this many lights, so
-    /// one that is too slow gets switched off.
-    pub fn note_times(&self, lights: usize) {
+    /// Time the effects that came as files, for a rig of this many lights.
+    pub fn time(&self, lights: usize, drawn: &mut Drawn) {
         for p in &self.passes {
             if let StripSource::Library(player) = &p.source {
-                crate::fx::registry::note_time(&player.effect.id, player.time_ms(lights));
+                drawn.took(&player.effect.id, player.time_ms(lights));
             }
         }
     }

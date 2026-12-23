@@ -35,7 +35,7 @@ pub use frame::{Frame, Rgba};
 pub use generator::Generator;
 pub use palette::{Paint, Palette, Palettes};
 pub use strip::{StripClip, StripEffect, StripPixel};
-pub use composition::{StripPass, StripSource, StripStage};
+pub use composition::{Drawn, StripPass, StripSource, StripStage};
 pub use sections::{Ahead, GenreProfile, LayerLook, Looks, Section, SectionDetector, SectionTuning, TrackBar, MUSIC_LEVEL};
 pub use roles::{RoleGains, RoleMap, StageRole};
 pub use set::{Phrase, SetMemory};

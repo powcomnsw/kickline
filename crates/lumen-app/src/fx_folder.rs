@@ -31,7 +31,19 @@ pub struct Record {
 
 impl Record {
     pub fn read(dir: &Path) -> Record {
-        std::fs::read_to_string(dir.join("library.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        let file = dir.join("library.json");
+        let Ok(text) = std::fs::read_to_string(&file) else { return Record::default() };
+        serde_json::from_str(&text).unwrap_or_else(|e| {
+            // Never write over what can't be read.
+            crate::log::warn("effects", format!("library.json is damaged ({e}); it was put aside"));
+            let _ = std::fs::rename(&file, free(dir, "library.json.damaged"));
+            Record::default()
+        })
+    }
+
+    /// Is this exactly the file that was got from the library?
+    fn is_ours(&self, id: &str, sha: &str) -> bool {
+        self.got.get(id).is_some_and(|g| g.sha256 == sha)
     }
 
     pub fn write(&self, dir: &Path) -> Result<(), String> {
@@ -57,6 +69,19 @@ pub struct Loaded {
     pub errors: Vec<(String, String)>,
     /// Ids that came from the library; the others are the user's own.
     pub from_library: Vec<String>,
+    /// Some of the user's own haven't been watched for flashing yet.
+    pub unwatched: bool,
+    /// Which effect each file held.
+    files: BTreeMap<String, String>,
+}
+
+/// When to watch the user's own files for flashing: it can take seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Watch {
+    /// Now, on a thread of its own.
+    Now,
+    /// Later: until then a new one counts as a strobe.
+    Later,
 }
 
 fn read_file(p: &Path) -> Result<(String, EffectFile), String> {
@@ -86,8 +111,10 @@ pub fn signature(dir: &Path) -> Vec<(PathBuf, u64, Option<std::time::SystemTime>
     effect_files(dir).into_iter().map(|p| std::fs::metadata(&p).map_or((p.clone(), 0, None), |m| (p, m.len(), m.modified().ok()))).collect()
 }
 
-/// Read every effect file and make them the ones Kickline has.
-pub fn load(dir: &Path) -> Loaded {
+/// Read every effect file and make them the ones Kickline has. A file that
+/// can't be read any more (half saved, say) leaves the effect it held in
+/// `last` as it was, so nothing goes dark over a typing mistake.
+pub fn load(dir: &Path, last: &Loaded, watch: Watch) -> Loaded {
     let mut rec = Record::read(dir);
     let before = rec.clone();
     let mut out = Loaded::default();
@@ -97,16 +124,36 @@ pub fn load(dir: &Path) -> Loaded {
         let (text, mut e) = match read_file(&p) {
             Ok(x) => x,
             Err(why) => {
-                out.errors.push((file, why));
+                match last.files.get(&file).and_then(|id| registry::all().into_iter().find(|e| e.id == *id)) {
+                    Some(e) => {
+                        out.errors.push((file.clone(), format!("{why}. The one before is still in use.")));
+                        out.files.insert(file.clone(), e.id.clone());
+                        let ours = last.from_library.contains(&e.id);
+                        found.entry(e.id.clone()).or_insert((file, ours, (*e).clone()));
+                    }
+                    None => out.errors.push((file, why)),
+                }
                 continue;
             }
         };
+        out.files.insert(file.clone(), e.id.clone());
         let sha = sha256(text.as_bytes());
         // Changed since it was got? Then it's the user's own now.
-        let ours = rec.got.get(&e.id).is_some_and(|g| g.sha256 == sha);
+        let ours = rec.is_ours(&e.id, &sha);
         if !ours && !e.tags.strobe {
             // Nobody has checked this one, so its word isn't enough: flash-safe has to hold.
-            e.tags.strobe = *rec.flashes.entry(sha).or_insert_with(|| check::flashes(&Arc::new(e.clone())));
+            e.tags.strobe = match (rec.flashes.get(&sha), watch) {
+                (Some(f), _) => *f,
+                (None, Watch::Now) => {
+                    let f = check::flashes(&Arc::new(e.clone()));
+                    rec.flashes.insert(sha, f);
+                    f
+                }
+                (None, Watch::Later) => {
+                    out.unwatched = true;
+                    true
+                }
+            };
         }
         let twice = |loser: &str, winner: &str| (loser.to_string(), format!("Not used: it has the same id as {winner}"));
         match found.get(&e.id) {
@@ -128,30 +175,35 @@ pub fn load(dir: &Path) -> Loaded {
     out
 }
 
-/// Copy a dropped file in. Says what it is called, or why it can't be used
-/// (and then nothing changes).
+/// Copy a dropped file in. Says what came of it, or why it can't be used (and
+/// then nothing changes). An older file of the user's own with the same id is
+/// kept, under a name that isn't loaded.
 pub fn import(dir: &Path, file: &Path) -> Result<String, String> {
     let (text, e) = read_file(file)?;
+    let added = format!("Added {}. It's in the effect browser now.", e.name);
     if file.parent() == Some(dir) {
-        return Ok(e.name);
+        return Ok(added);
     }
     let same = |p: &Path| std::fs::read(p).is_ok_and(|b| b == text.as_bytes());
     for p in effect_files(dir) {
         if same(&p) {
-            return Ok(e.name); // already there
+            return Ok(added); // already there
         }
         if let Ok((_, other)) = read_file(&p) {
-            if other.id == e.id && Record::read(dir).got.contains_key(&e.id) {
+            if other.id != e.id {
+                continue;
+            }
+            let there = std::fs::read(&p).map_err(|e| e.to_string())?;
+            if Record::read(dir).is_ours(&e.id, &sha256(&there)) {
                 return Err(format!("You already have {} from the library. Remove that one first.", other.name));
             }
-            if other.id == e.id {
-                put(&p, text.as_bytes())?; // a newer copy of the user's own
-                return Ok(e.name);
-            }
+            let kept = set_aside(&p)?;
+            put(&p, text.as_bytes())?;
+            return Ok(format!("Added {}. The one it replaces is kept in the Effects folder as {kept}.", e.name));
         }
     }
     put(&free_name(dir, &e.id), text.as_bytes())?;
-    Ok(e.name)
+    Ok(added)
 }
 
 /// `<id>.kickfx`, or `<id>-2.kickfx`... if there's already a file called that.
@@ -161,6 +213,23 @@ pub fn free_name(dir: &Path, id: &str) -> PathBuf {
         return p;
     }
     (2..).map(|n| dir.join(format!("{id}-{n}.kickfx"))).find(|p| !p.exists()).unwrap_or(p)
+}
+
+/// `name`, or `name.2`, `name.3`... if that's taken.
+fn free(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    if !p.exists() {
+        return p;
+    }
+    (2..).map(|n| dir.join(format!("{name}.{n}"))).find(|p| !p.exists()).unwrap_or(p)
+}
+
+/// Rename a user's file to `<file>.old`, which isn't loaded. Says its new name.
+pub fn set_aside(p: &Path) -> Result<String, String> {
+    let name = format!("{}.old", p.file_name().unwrap_or_default().to_string_lossy());
+    let to = free(p.parent().unwrap_or(Path::new(".")), &name);
+    std::fs::rename(p, &to).map_err(|e| format!("Couldn't keep the one that's there: {e}"))?;
+    Ok(to.file_name().unwrap_or_default().to_string_lossy().to_string())
 }
 
 /// The registry and a scratch folder for tests, one test at a time.
@@ -191,6 +260,9 @@ pub mod testing {
         std::fs::write(dir.join(name), text).unwrap();
         dir.join(name)
     }
+    pub fn load_now(dir: &Path) -> Loaded {
+        load(dir, &Loaded::default(), Watch::Now)
+    }
     /// As if it had been got from the library.
     pub fn got(dir: &Path, text: &str) {
         let e = EffectFile::read(text).unwrap();
@@ -214,11 +286,11 @@ mod tests {
         save(&d.0, "broken.kickfx", "{");
         save(&d.0, "huge.kickfx", &" ".repeat(70_000));
         save(&d.0, "notes.txt", "hello");
-        let l = load(&d.0);
+        let l = load_now(&d.0);
         assert_eq!(l.count, 2);
         assert_eq!(l.errors.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["broken.kickfx", "huge.kickfx"]);
         assert!(registry::ready("fire").is_some() && l.from_library.is_empty());
-        assert_eq!(load(&d.0.join("nowhere")).count, 0);
+        assert_eq!(load_now(&d.0.join("nowhere")).count, 0);
     }
 
     #[test]
@@ -229,16 +301,48 @@ mod tests {
         assert!(import(&d.0, &bad).is_err());
         assert!(signature(&d.0).is_empty());
         let good = save(&other, "whatever.kickfx", RIPPLES);
-        assert_eq!(import(&d.0, &good), Ok("Ripples".into()));
-        assert_eq!(import(&d.0, &good), Ok("Ripples".into())); // twice is once
-        // The user's own, changed: replaces the one there.
+        assert!(import(&d.0, &good).unwrap().contains("Added Ripples"));
+        import(&d.0, &good).unwrap(); // twice is once
+        // Another with the same id takes its place, and the user's older one is kept.
         let newer = save(&other, "newer.kickfx", &RIPPLES.replace("\"Ripples\"", "\"Rings\""));
-        assert_eq!(import(&d.0, &newer), Ok("Rings".into()));
+        assert!(import(&d.0, &newer).unwrap().contains("ripples.kickfx.old"));
         assert_eq!(signature(&d.0).len(), 1);
-        // One from the library isn't written over.
+        assert_eq!(std::fs::read_to_string(d.0.join("ripples.kickfx.old")).unwrap(), RIPPLES);
+        import(&d.0, &good).unwrap();
+        assert!(std::fs::read_to_string(d.0.join("ripples.kickfx.old.2")).unwrap().contains("Rings"));
+        // One from the library isn't replaced...
         got(&d.0, RIPPLES);
         assert!(import(&d.0, &newer).unwrap_err().contains("from the library"));
+        // ...unless it was changed by hand since: then it's the user's own, and kept.
+        save(&d.0, "ripples.kickfx", &RIPPLES.replace("\"Ripples\"", "\"Edited\""));
+        import(&d.0, &newer).unwrap();
+        assert!(std::fs::read_to_string(d.0.join("ripples.kickfx.old.3")).unwrap().contains("Edited"));
         std::fs::remove_dir_all(other).unwrap();
+    }
+
+    #[test]
+    fn a_half_saved_file_leaves_the_effect_playing() {
+        let d = scratch();
+        save(&d.0, "x.kickfx", RIPPLES);
+        let first = load_now(&d.0);
+        save(&d.0, "x.kickfx", &RIPPLES[..200]);
+        let second = load(&d.0, &first, Watch::Now);
+        assert!(registry::ready("ripples").is_some());
+        assert!(second.errors[0].1.contains("still in use"));
+        let third = load(&d.0, &second, Watch::Now);
+        assert!(registry::ready("ripples").is_some() && third.errors.len() == 1);
+        // Taken away on purpose is another matter.
+        std::fs::remove_file(d.0.join("x.kickfx")).unwrap();
+        load(&d.0, &third, Watch::Now);
+        assert!(registry::ready("ripples").is_none());
+    }
+
+    #[test]
+    fn a_damaged_record_is_kept_aside() {
+        let d = scratch();
+        save(&d.0, "library.json", "{ oh no");
+        assert_eq!(Record::read(&d.0), Record::default());
+        assert!(d.0.join("library.json.damaged").exists());
     }
 
     #[test]
@@ -246,7 +350,7 @@ mod tests {
         let d = scratch();
         save(&d.0, "copy.kickfx", &RIPPLES.replace("\"Ripples\"", "\"My ripples\""));
         got(&d.0, RIPPLES);
-        let l = load(&d.0);
+        let l = load_now(&d.0);
         assert_eq!(registry::ready("ripples").unwrap().name, "Ripples");
         assert_eq!(l.errors[0].0, "copy.kickfx");
         assert!(l.errors[0].1.contains("ripples.kickfx"));
@@ -260,8 +364,12 @@ mod tests {
         assert!(RIPPLES.contains(draw));
         save(&d.0, "x.kickfx", &RIPPLES.replace(draw, "fract(beat * 4) < 0.5"));
         save(&d.0, "fire.kickfx", FIRE);
-        for _ in 0..2 {
-            load(&d.0); // the second time from what was remembered
+        // Not watched yet: both count as strobes, to be safe.
+        assert!(load(&d.0, &Loaded::default(), Watch::Later).unwatched);
+        assert!(registry::ready("fire").unwrap().tags.strobe);
+        for w in [Watch::Now, Watch::Later] {
+            // (the second time from what was remembered)
+            assert!(!load(&d.0, &Loaded::default(), w).unwatched);
             assert!(registry::ready("ripples").unwrap().tags.strobe);
             assert!(!registry::ready("fire").unwrap().tags.strobe);
         }

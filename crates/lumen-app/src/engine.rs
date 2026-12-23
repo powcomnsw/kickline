@@ -660,14 +660,16 @@ impl Engine {
         }
         self.update_audio(dt);
         let t = Instant::now();
-        self.frame = self.comp.render();
+        let mut drawn = lumen_core::Drawn::default();
+        self.frame = self.comp.render_drawn(&|_| None, &mut drawn);
         self.log_set();
         Metrics::smooth(
             &mut self.metrics.render_ms,
             t.elapsed().as_secs_f32() * 1000.0,
         );
-        self.send_dmx();
+        self.send_dmx(&mut drawn);
         let sent_at = Instant::now();
+        drawn.judge();
         self.metrics.output_tick(dt as f32 * 1000.0);
         self.last_send = sent_at;
         if self.trace.due(self.time_s) {
@@ -1249,7 +1251,7 @@ impl Engine {
         }
     }
 
-    fn send_dmx(&mut self) {
+    fn send_dmx(&mut self, drawn: &mut lumen_core::Drawn) {
         self.output.aspect = self.comp.width as f32 / self.comp.height as f32;
         let t = Instant::now();
         // Strip clips are laid over the mapped canvas per pixel; the fixture
@@ -1277,7 +1279,7 @@ impl Engine {
                 let idx = match keys.iter().position(|k| *k == key) {
                     Some(i) => i,
                     None => {
-                        let frame = self.comp.render_with(&|g| targeted.iter().position(|t| t == g).filter(|k| key.contains(k)).and_then(|k| areas[k]));
+                        let frame = self.comp.render_drawn(&|g| targeted.iter().position(|t| t == g).filter(|k| key.contains(k)).and_then(|k| areas[k]), drawn);
                         keys.push(key);
                         frames.push(frame);
                         keys.len() - 1
@@ -1293,7 +1295,7 @@ impl Engine {
                 .map(|f| vec![[0u8; 3]; self.output.types.get(f.type_id).map(|t| t.pixel_count()).unwrap_or(0)])
                 .collect::<Vec<_>>(),
         );
-        stage.note_times(lights.borrow().iter().map(Vec::len).sum());
+        stage.time(lights.borrow().iter().map(Vec::len).sum(), drawn);
         let blackout = self.blackout;
         let fixtures = &self.output.fixtures;
         // Left, centre and right faders, per fixture, from the roles of its groups.
@@ -2116,7 +2118,7 @@ mod tests {
             l.active = Some(0);
             p.composition.layers.insert(0, l);
         }
-        assert_eq!(crate::fx_folder::load(&d.0).count, 3);
+        assert_eq!(crate::fx_folder::testing::load_now(&d.0).count, 3);
         let minutes = std::env::var("SOAK_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(1);
         let (p99, _) = soak_with(minutes, p);
         if !cfg!(debug_assertions) {

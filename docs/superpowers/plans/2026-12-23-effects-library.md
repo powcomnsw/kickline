@@ -228,6 +228,8 @@ pub fn from_library(dir: &Path, id: &str) -> bool;     // listed in dir/library.
 
 ### Task 6: Auto
 
+**Not built yet:** waits for the song-part work to be tried on Phil's rig. Also add the "Let Auto use this" tick to the effect's page (mockup screen 3), and keep Auto's build-up ramp (up to 2.4 times as fast) from pushing a library effect past 3 flashes a second while Flash-safe is on. Then update the note in `docs/wiki/07-Auto-mode.md`.
+
 **Files:** Modify `director.rs`, `auto.rs`.
 
 **Interfaces — Produces:** `DirectorSettings.library_effects: Vec<String>` (ticked ids, empty by default), and

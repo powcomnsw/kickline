@@ -1,29 +1,41 @@
 //! Is an effect file good enough for the library? Each one is played to a
-//! made-up beat on three kinds of light: it has to show something, move, and
+//! made-up beat on a few kinds of light: it has to show something, change, and
 //! say so if it flashes.
+//!
+//! The flash check follows the usual rule for photosensitive viewers: more
+//! than three flashes a second over a good part of what can be seen. It looks
+//! at stretches of the first 4,000 beats, so it can miss one that is made to
+//! hide; the library is also looked over by a person.
 
 use super::clip::Player;
 use super::file::EffectFile;
 use crate::audio::{AudioBand, AudioBands};
-use crate::frame::Frame;
+use crate::frame::{Frame, Rgba};
 use crate::palette::{Paint, Rgb};
 use crate::strip::StripPixel;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-const BEATS: usize = 16;
-/// Pictures looked at per beat. At 180 BPM that is 72 a second.
-const PER_BEAT: usize = 24;
-/// How far the whole rig's brightness has to swing to count as a flash.
+/// Pictures looked at per beat, on average: about 100 a second at 180 BPM.
+const PER_BEAT: usize = 32;
+/// Stretches of beats watched: (from, how many).
+const STRETCHES: [(usize, usize); 3] = [(0, 8), (117, 8), (2050, 8)];
+/// How far a part of the rig has to swing, in any one colour, to count as a flash.
 const SWING: f32 = 0.2;
 /// The tempo flashes are counted at, and how many a second are too many.
 const BPM: f32 = 180.0;
 const MOST_FLASHES_A_SECOND: f32 = 3.0;
-const WHITE: [Rgb; 4] = [[1.0; 3]; 4];
+/// A rig is watched in sixteen parts, and three of them flashing is too many;
+/// a single strip in four, and one is (so a part always has plenty of lights,
+/// and sparkles even out).
+const PARTS: usize = 16;
+/// Four colours that share no channel's brightness, so a change of colour shows.
+const COLOURS: [Rgb; 4] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.3], [0.2, 0.3, 1.0], [1.0, 0.8, 0.6]];
 
 /// A made-up beat: a kick on every beat, a snare on two and four, hats between.
 pub fn sound(beat: f64) -> AudioBands {
     let mut a = AudioBands::default();
+    let beat = beat.max(0.0);
     let ph = beat.fract() as f32;
     let hit = |since: f32| (1.0 - since * 2.5).max(0.0);
     let n = beat.floor() as u64;
@@ -39,75 +51,121 @@ pub fn sound(beat: f64) -> AudioBands {
     a
 }
 
-/// The brightness of every light, for one moment.
-fn lights(e: &Arc<EffectFile>, settings: &BTreeMap<String, f32>, (w, h): (usize, usize), beat: f64) -> Vec<f32> {
-    let p = Player::new(e.clone(), settings, Paint::WHITE, beat, &sound(beat), &WHITE);
+type Settings = BTreeMap<String, f32>;
+/// Lights across and down (for a strip effect: along each strip, and how many strips).
+type Rig = (usize, usize);
+
+/// The colour of every light, for one moment.
+fn lights(e: &Arc<EffectFile>, settings: &Settings, (w, h): Rig, beat: f64) -> Vec<Rgb> {
+    let p = Player::new(e.clone(), settings, Paint::WHITE, beat, &sound(beat), &COLOURS);
+    let seen = |c: Rgba| [c.r * c.a, c.g * c.a, c.b * c.a];
     if e.is_strip() {
         let at = |i: usize| StripPixel { fixture: i / w, fixtures: h, index: i % w, count: w, x: (i % w) as f32 / (w - 1) as f32, y: 0.0 };
-        (0..w * h).map(|i| p.shade(at(i))).map(|c| c.a * c.r.max(c.g).max(c.b)).collect()
+        (0..w * h).map(|i| seen(p.shade(at(i)))).collect()
     } else {
         let mut f = Frame::transparent(w, h);
         p.draw(&mut f);
-        f.pixels.iter().map(|c| c.a * c.r.max(c.g).max(c.b)).collect()
+        f.pixels.into_iter().map(seen).collect()
     }
 }
 
-/// What an effect does over sixteen beats.
-struct Seen {
-    brightest: f32,
-    moves: bool,
-    flashes_a_second: f32,
+/// How many parts flashing is too many.
+fn too_many((_, h): Rig) -> usize {
+    if h < 4 { 1 } else { 3 }
 }
 
-fn watch(e: &Arc<EffectFile>, settings: &BTreeMap<String, f32>, rig: (usize, usize)) -> Seen {
-    let mut s = Seen { brightest: 0.0, moves: false, flashes_a_second: 0.0 };
-    let mut first: Option<Vec<f32>> = None;
-    // The last turning point of the whole rig's brightness, and which way it goes.
-    let (mut low, mut high, mut rising, mut swings) = (f32::MAX, f32::MIN, None::<bool>, 0u32);
-    for i in 0..BEATS * PER_BEAT {
-        let l = lights(e, settings, rig, i as f64 / PER_BEAT as f64);
-        s.brightest = l.iter().copied().fold(s.brightest, f32::max);
-        let mean = l.iter().sum::<f32>() / l.len() as f32;
-        low = low.min(mean);
-        high = high.max(mean);
-        if rising != Some(true) && mean > low + SWING {
-            (rising, high) = (Some(true), mean);
-            swings += 1;
-        } else if rising != Some(false) && mean < high - SWING {
-            (rising, low) = (Some(false), mean);
-            swings += 1;
-        }
-        match &first {
-            None => first = Some(l),
-            Some(f) => s.moves |= f.iter().zip(&l).any(|(a, b)| (a - b).abs() > 0.05),
+/// Which part of the rig a light is in: a 4 × 4 grid, or four lengths of one strip.
+fn part_of(i: usize, (w, h): Rig) -> usize {
+    let (x, y) = (i % w, i / w);
+    if h < 4 {
+        x * 4 / w
+    } else {
+        (y * 4 / h) * 4 + x * 4 / w
+    }
+}
+
+/// Counts swings up and down of one number.
+#[derive(Clone, Copy)]
+struct Swings {
+    low: f32,
+    high: f32,
+    rising: Option<bool>,
+    n: u32,
+}
+
+impl Swings {
+    const NEW: Swings = Swings { low: f32::MAX, high: f32::MIN, rising: None, n: 0 };
+
+    fn see(&mut self, x: f32) {
+        self.low = self.low.min(x);
+        self.high = self.high.max(x);
+        if self.rising != Some(true) && x > self.low + SWING {
+            (self.rising, self.high) = (Some(true), x);
+            self.n += 1;
+        } else if self.rising != Some(false) && x < self.high - SWING {
+            (self.rising, self.low) = (Some(false), x);
+            self.n += 1;
         }
     }
-    // A flash is up and down again.
-    s.flashes_a_second = (swings / 2) as f32 / (BEATS as f32 * 60.0 / BPM);
-    s
+}
+
+/// Does enough of the rig flash too fast, in any of the stretches?
+fn flashes_with(e: &Arc<EffectFile>, settings: &Settings, rig: Rig) -> bool {
+    let mut size = [0.0f32; PARTS];
+    (0..rig.0 * rig.1).for_each(|i| size[part_of(i, rig)] += 1.0);
+    size.iter_mut().for_each(|n| *n = n.max(1.0));
+    STRETCHES.iter().any(|&(from, beats)| {
+        let mut swings = [[Swings::NEW; 3]; PARTS];
+        for i in 0..beats * PER_BEAT {
+            // Not quite evenly spaced, so a flash can't keep in step and go unseen.
+            let at = (i as f64 + (i as f64 * 0.618_034).fract() * 0.9) / PER_BEAT as f64;
+            let mut mean = [[0.0f32; 3]; PARTS];
+            for (k, c) in lights(e, settings, rig, from as f64 + at).into_iter().enumerate() {
+                let p = part_of(k, rig);
+                (0..3).for_each(|ch| mean[p][ch] += c[ch] / size[p]);
+            }
+            for (s, m) in swings.iter_mut().flatten().zip(mean.iter().flatten()) {
+                s.see(*m);
+            }
+        }
+        let seconds = beats as f32 * 60.0 / BPM;
+        // A flash is up and down again.
+        let too_fast = |s: &Swings| (s.n / 2) as f32 / seconds > MOST_FLASHES_A_SECOND;
+        swings.iter().filter(|p| p.iter().any(too_fast)).count() >= too_many(rig)
+    })
 }
 
 /// Rigs to try it on: the usual canvas, a panel, one long strip.
-fn rigs(e: &EffectFile) -> &'static [(usize, usize)] {
+fn rigs(e: &EffectFile) -> &'static [Rig] {
     if e.is_strip() {
-        &[(144, 4), (30, 2)]
+        &[(144, 4), (32, 1)]
     } else {
         &[(64, 36), (16, 32), (144, 1)]
     }
 }
 
-/// The settings as they come, then each one at both ends.
-fn ways(e: &EffectFile) -> Vec<BTreeMap<String, f32>> {
-    let mut v = vec![BTreeMap::new()];
+/// Smaller ones for the flash check, which looks at thousands of pictures.
+fn small_rigs(e: &EffectFile) -> &'static [Rig] {
+    if e.is_strip() {
+        &[(144, 1), (96, 4)]
+    } else {
+        &[(32, 18), (144, 1)]
+    }
+}
+
+/// The settings as they come, each slider from end to end, and all of them at the top.
+fn ways(e: &EffectFile) -> Vec<Settings> {
+    let mut v = vec![BTreeMap::new(), e.settings.iter().map(|s| (s.id.clone(), s.max)).collect()];
     for s in &e.settings {
-        v.extend([s.min, s.max].map(|x| BTreeMap::from([(s.id.clone(), x)])));
+        v.extend([0.0, 0.25, 0.5, 0.75, 1.0].map(|k| BTreeMap::from([(s.id.clone(), s.min + (s.max - s.min) * k)])));
     }
     v
 }
 
-/// Does the whole rig flash more than three times a second at 180 BPM, at any of its settings?
+/// Does it flash more than three times a second at 180 BPM, at any of its settings?
+/// Takes up to a few seconds, so never call it where the lights or the window wait.
 pub fn flashes(e: &Arc<EffectFile>) -> bool {
-    ways(e).iter().any(|w| rigs(e).iter().any(|r| watch(e, w, *r).flashes_a_second > MOST_FLASHES_A_SECOND))
+    ways(e).iter().any(|w| small_rigs(e).iter().any(|r| flashes_with(e, w, *r)))
 }
 
 /// What is wrong with it; empty when it may go in the library.
@@ -118,11 +176,17 @@ pub fn problems(text: &str) -> Vec<String> {
     };
     let mut bad = Vec::new();
     for r in rigs(&e) {
-        let s = watch(&e, &BTreeMap::new(), *r);
         let on = format!("on {} × {} lights", r.0, r.1);
-        if s.brightest < 0.1 {
+        let first = lights(&e, &BTreeMap::new(), *r, 0.0);
+        let (mut brightest, mut moves) = (0.0f32, false);
+        for i in 0..16 * 8 {
+            let l = lights(&e, &BTreeMap::new(), *r, i as f64 / 8.0);
+            brightest = l.iter().flatten().copied().fold(brightest, f32::max);
+            moves |= first.iter().flatten().zip(l.iter().flatten()).any(|(a, b)| (a - b).abs() > 0.05);
+        }
+        if brightest < 0.1 {
             bad.push(format!("It shows nothing {on}"));
-        } else if !s.moves {
+        } else if !moves {
             bad.push(format!("It never changes {on}"));
         }
     }
@@ -164,6 +228,33 @@ mod tests {
         assert!(bad("fract(beat * rings / 3) < 0.5").contains("strobe"));
         // Small flickers all over the picture are no flash.
         assert_eq!(bad("rand(u * 64 + floor(beat * 8) * 7, v * 36)"), "");
+    }
+
+    #[test]
+    fn flashing_is_found_however_it_is_dressed_up() {
+        for (what, f) in [
+            ("two halves taking turns", "if(u < 0.5, fract(beat * 4) < 0.5, fract(beat * 4) >= 0.5)"),
+            ("a quarter of the rig", "(u < 0.25) * (fract(beat * 4) < 0.5) + 0.2 * v"),
+            ("only later on", "if(beat < 100, fract(beat) < 0.5, fract(beat * 4) < 0.5)"),
+            ("only in the middle of the slider", "if((rings > 3) * (rings < 4), fract(beat * 4) < 0.5, fract(beat) < 0.5)"),
+            ("in step with the pictures looked at", "fract(beat * 32) < 0.5"),
+        ] {
+            assert!(bad(f).contains("strobe"), "{what}");
+        }
+        // Red and blue swapping, always at full brightness.
+        let swap = |per_beat: &str| {
+            let c = format!("{{ \"hue\": \"(fract(beat * {per_beat}) < 0.5) * 0.66\" }}");
+            problems(&RIPPLES.replace(DRAW, "1").replace("{ \"palette\": \"d\" }", &c)).join("; ")
+        };
+        assert!(swap("4").contains("strobe"));
+        assert_eq!(swap("0.5"), "");
+    }
+
+    #[test]
+    fn a_change_of_colour_is_a_change() {
+        for c in ["{ \"hue\": \"u + beat / 16\" }", "{ \"palette\": \"u + beat / 16\" }"] {
+            assert_eq!(problems(&RIPPLES.replace(DRAW, "1").replace("{ \"palette\": \"d\" }", c)), Vec::<String>::new());
+        }
     }
 
     fn pack() -> Vec<std::path::PathBuf> {

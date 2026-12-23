@@ -337,9 +337,67 @@ mod tests {
         show.layers[0].clips[0] = Some(Clip::new("Run", Generator::Library(clip(&text))));
         show.trigger(0, 0);
         for _ in 0..registry::SLOW_IN_A_ROW {
-            show.strip_stage().note_times(1_000_000_000); // no Mac could do a billion lights in time
+            let mut drawn = Default::default();
+            show.strip_stage().time(1_000_000_000, &mut drawn); // no Mac could do a billion lights in time
+            drawn.judge();
         }
         assert!(matches!(registry::get("run"), registry::State::Off { .. }));
+    }
+
+    #[test]
+    fn pictures_of_one_moment_share_what_was_drawn_and_look_the_same() {
+        let _t = registry::test_turn();
+        load(&[RIPPLES]);
+        let mut show = Composition::new(16, 9, 1);
+        for target in [None, Some("arm".to_string())] {
+            let mut l = crate::composition::Layer::new("L", 1);
+            l.clips[0] = Some(Clip::new("R", Generator::Library(clip(RIPPLES))));
+            l.active = Some(0);
+            l.target = target;
+            show.layers.push(l);
+        }
+        show.beat = 0.3;
+        let area = |g: &str| (g == "arm").then_some([0.5, 0.0, 1.0, 1.0]);
+        let mut drawn = Default::default();
+        let first = show.render_drawn(&|_| None, &mut drawn);
+        let second = show.render_drawn(&area, &mut drawn);
+        assert_eq!(first.pixels, show.render().pixels);
+        assert_eq!(second.pixels, show.render_with(&area).pixels);
+        assert_ne!(first.pixels, second.pixels);
+    }
+
+    #[test]
+    fn an_effect_is_judged_by_all_it_took_in_the_tick() {
+        let _t = registry::test_turn();
+        let other = RIPPLES.replace("\"id\": \"ripples\"", "\"id\": \"other\"");
+        let off = |id: &str| matches!(registry::get(id), registry::State::Off { .. });
+        let ticks = |n: u32, took: &[(&str, f32)]| {
+            for _ in 0..n {
+                let mut d = crate::composition::Drawn::default();
+                took.iter().for_each(|(id, ms)| d.took(id, *ms));
+                d.judge();
+            }
+        };
+        let fresh = || {
+            load(&[]);
+            load(&[RIPPLES, &other]);
+        };
+        // Slow on one layer, quick on another: still slow.
+        fresh();
+        ticks(registry::SLOW_IN_A_ROW, &[("ripples", 9.0), ("ripples", 0.5)]);
+        assert!(off("ripples"));
+        // Many quick draws, one for each group.
+        fresh();
+        ticks(registry::SLOW_IN_A_ROW, &[("ripples", 0.3); 12]);
+        assert!(off("ripples"));
+        // It takes a second, however often it draws.
+        fresh();
+        ticks(registry::SLOW_IN_A_ROW - 1, &[("ripples", 2.5); 4]);
+        assert!(!off("ripples"));
+        // Each is quick enough, but not together: only the slowest goes.
+        fresh();
+        ticks(registry::SLOW_IN_A_ROW, &[("ripples", 1.9), ("other", 1.8)]);
+        assert!(off("ripples") && !off("other"));
     }
 
     #[test]

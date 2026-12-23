@@ -22,5 +22,5 @@
     ["side", "x + (v - 0.4) * (rand(kicks, 2) - 0.5) * 1.4"],
     ["bolt", "max(smooth(width, 0, abs(u - x)), smooth(width, 0, abs(u - side)) * step(0.4, v) * 0.7)"]
   ],
-  "brightness": "(bolt + glow) * kick * kick"
+  "brightness": "bolt * (0.15 + 0.85 * kick * kick) + glow * kick * kick"
 }

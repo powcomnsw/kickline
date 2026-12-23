@@ -53,10 +53,11 @@ it from the top of the effect browser, or under **Set up › Effects library**.
 
 Kickline looks at the library's list when it opens (you can switch that off at
 the bottom of the page). Nothing is added, changed or removed until you press a
-button, and in **Show mode** nothing is fetched at all.
+button. In **Show mode** nothing is fetched or removed at all.
 
 **Got an effect file from someone?** Drop the `.kickfx` file on the window. It
-goes in `Documents/Kickline/Effects` and is marked *Yours*. An effect file can
+goes in `Documents/Kickline/Effects` and is marked *Yours*. If you already had
+one of your own with the same id, that one is kept there too, ending in `.old`. An effect file can
 only draw light: it can't read your files or use the internet. To write one, see
 [Effect files](../effect-files.md).
 

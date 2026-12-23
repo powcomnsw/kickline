@@ -13,7 +13,7 @@
   "shapes": ["line", "loop", "panel"],
   "strobe": false,
   "settings": [
-    {"id": "speed", "name": "Speed", "min": 0.25, "max": 4, "default": 1},
+    {"id": "speed", "name": "Speed", "min": 0.25, "max": 1.5, "default": 1},
     {"id": "size", "name": "Block size", "min": 1, "max": 24, "default": 4}
   ],
   "let": [

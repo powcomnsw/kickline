@@ -3,7 +3,7 @@
   "id": "rain",
   "version": 1,
   "name": "Rain",
-  "about": "Drops falling, heavier with the hi-hats",
+  "about": "Drops falling, brighter on the hi-hats",
   "made_by": "Kickline",
   "licence": "CC0-1.0",
   "kind": "canvas",
@@ -13,7 +13,7 @@
   "shapes": ["panel"],
   "strobe": false,
   "settings": [
-    {"id": "speed", "name": "Speed", "min": 0.25, "max": 4, "default": 1},
+    {"id": "speed", "name": "Speed", "min": 0.25, "max": 1.5, "default": 1},
     {"id": "amount", "name": "Amount", "min": 0.1, "max": 1, "default": 0.45}
   ],
   "let": [
@@ -21,5 +21,5 @@
     ["t", "beat * speed * (0.25 + 0.35 * rand(c, 1)) + rand(c, 2)"],
     ["above", "fract(t - v)"]
   ],
-  "brightness": "clamp(1 - above / 0.3, 0, 1) * step(rand(c, floor(t - v)), amount + hats * 0.3)"
+  "brightness": "clamp(1 - above / 0.3, 0, 1) * step(rand(c, floor(t - v)), amount) * (0.75 + 0.25 * hats)"
 }

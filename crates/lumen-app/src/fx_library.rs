@@ -3,7 +3,7 @@
 //! an effect is only added, changed or removed when the user says so. All of
 //! it happens on a thread of its own, away from the lights and the window.
 
-use crate::fx_folder::{self, Got, Loaded, Record};
+use crate::fx_folder::{self, Got, Loaded, Record, Watch};
 use lumen_core::fx::{file, registry, EffectFile};
 use lumen_core::Section;
 use serde::{Deserialize, Serialize};
@@ -164,6 +164,8 @@ struct Library {
     show_mode: Arc<AtomicBool>,
     memory: Memory,
     previews: BTreeMap<String, (String, Arc<EffectFile>)>,
+    /// Previews that couldn't be had this time, by fingerprint.
+    passed_over: BTreeSet<String>,
     loaded: Loaded,
     trouble: Option<String>,
     note: Option<Result<String, String>>,
@@ -172,9 +174,10 @@ struct Library {
 impl Library {
     fn new(dir: PathBuf, data: PathBuf, fetch: Box<dyn Fetch>, show_mode: Arc<AtomicBool>) -> Library {
         let memory: Memory = std::fs::read_to_string(data.join("effects.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        let mut l = Library { dir, data, fetch, show_mode, memory, previews: BTreeMap::new(), loaded: Loaded::default(), trouble: None, note: None };
+        let mut l = Library { dir, data, fetch, show_mode, memory, previews: BTreeMap::new(), passed_over: BTreeSet::new(), loaded: Loaded::default(), trouble: None, note: None };
         l.memory.list.retain(Entry::good);
-        l.reload();
+        // Quickly: the lights are waiting to start.
+        l.reload(Watch::Later);
         l.previews_from_cache();
         l
     }
@@ -187,8 +190,8 @@ impl Library {
         }
     }
 
-    fn reload(&mut self) {
-        let l = fx_folder::load(&self.dir);
+    fn reload(&mut self, watch: Watch) {
+        let l = fx_folder::load(&self.dir, &self.loaded, watch);
         for (f, why) in l.errors.iter().filter(|e| !self.loaded.errors.contains(e)) {
             crate::log::warn("effects", format!("{f}: {why}"));
         }
@@ -239,7 +242,7 @@ impl Library {
 
     /// The next listed effect whose file isn't here yet.
     fn preview_wanted(&self) -> Option<Entry> {
-        self.memory.list.iter().find(|e| e.format <= file::FORMAT && self.previews.get(&e.id).is_none_or(|p| p.0 != e.sha256)).cloned()
+        self.memory.list.iter().find(|e| e.format <= file::FORMAT && !self.passed_over.contains(&e.sha256) && self.previews.get(&e.id).is_none_or(|p| p.0 != e.sha256)).cloned()
     }
 
     /// An entry's file, from the cache or the internet, exactly as listed.
@@ -262,9 +265,6 @@ impl Library {
     }
 
     fn try_get(&mut self, id: &str) -> Result<String, String> {
-        if self.show_mode.load(Ordering::Relaxed) {
-            return Err(SHOW_MODE.into());
-        }
         let e = self.memory.list.iter().find(|e| e.id == id).cloned().ok_or("That effect isn't in the library any more.")?;
         if e.format > file::FORMAT {
             return Err(format!("{} needs a newer Kickline.", e.name));
@@ -274,22 +274,25 @@ impl Library {
         std::fs::create_dir_all(&self.dir).map_err(|e| format!("Couldn't make the Effects folder: {e}"))?;
         let mut rec = Record::read(&self.dir);
         let to = self.dir.join(&e.file);
-        // The user's own file under that name is moved aside, never written over.
-        if let Ok(there) = std::fs::read(&to) {
-            if rec.got.get(id).is_none_or(|g| g.sha256 != fx_folder::sha256(&there)) {
-                std::fs::rename(&to, fx_folder::free_name(&self.dir, &format!("{id}-mine"))).map_err(|e| e.to_string())?;
-            }
+        // Anything under that name that isn't known to be the library's is kept aside.
+        let known = std::fs::read(&to).is_ok_and(|b| rec.got.get(id).is_some_and(|g| g.sha256 == fx_folder::sha256(&b)));
+        if to.exists() && !known {
+            fx_folder::set_aside(&to)?;
         }
         let had = rec.got.contains_key(id);
         fx_folder::put(&to, &bytes)?;
         rec.got.insert(id.to_string(), Got { version: e.version, sha256: e.sha256.clone() });
         rec.write(&self.dir)?;
-        self.reload();
+        self.reload(Watch::Now);
         Ok(if had { format!("{} is up to date.", e.name) } else { format!("Got {}. It's in the effect browser now.", e.name) })
     }
 
     /// Take away an effect that came from the library.
     fn remove(&mut self, id: &str) {
+        if self.show_mode.load(Ordering::Relaxed) {
+            self.note = Some(Err("Show mode is on, so nothing is removed.".into()));
+            return;
+        }
         let mut rec = Record::read(&self.dir);
         let name = registry::all().iter().find(|e| e.id == id).map_or(id.to_string(), |e| e.name.clone());
         if !self.loaded.from_library.iter().any(|x| x == id) || rec.got.remove(id).is_none() {
@@ -297,14 +300,14 @@ impl Library {
         }
         let r = std::fs::remove_file(self.dir.join(format!("{id}.kickfx"))).map_err(|e| format!("Couldn't remove {name}: {e}")).and_then(|_| rec.write(&self.dir));
         self.note = Some(r.map(|_| format!("Removed {name}. Clips that use it stay dark until you get it again.")));
-        self.reload();
+        self.reload(Watch::Now);
     }
 
     fn import(&mut self, file: &Path) {
         let _ = std::fs::create_dir_all(&self.dir);
         let f = file.file_name().unwrap_or_default().to_string_lossy().to_string();
-        self.note = Some(fx_folder::import(&self.dir, file).map(|n| format!("Added {n}. It's in the effect browser now.")).map_err(|e| format!("{f}: {e}")));
-        self.reload();
+        self.note = Some(fx_folder::import(&self.dir, file).map_err(|e| format!("{f}: {e}")));
+        self.reload(Watch::Now);
     }
 
     /// Everything on the page now has been seen.
@@ -427,15 +430,22 @@ fn start_with(dir: PathBuf, data: PathBuf, fetch: Box<dyn Fetch>, show_mode: boo
 
 fn run(mut lib: Library, asks: Receiver<Ask>, out: Arc<Mutex<Shown>>) {
     let show = |lib: &Library, busy: Option<String>| {
+        // Worked out first (it reads the disk): the window waits for this lock.
+        let new = Shown { busy, ..lib.shown() };
         if let Ok(mut s) = out.lock() {
-            *s = Shown { busy, ..lib.shown() };
+            *s = new;
         }
     };
+    if lib.loaded.unwatched {
+        lib.reload(Watch::Now);
+        show(&lib, None);
+    }
     if lib.memory.check_at_launch && !lib.show_mode.load(Ordering::Relaxed) {
         lib.check(now());
         show(&lib, None);
     }
     let mut folder = fx_folder::signature(&lib.dir);
+    let mut changing = None;
     // Previews still to fetch: one at a time, so a Get never waits for all of them.
     let mut previews = false;
     loop {
@@ -446,6 +456,7 @@ fn run(mut lib: Library, asks: Receiver<Ask>, out: Arc<Mutex<Shown>>) {
                     Ask::Open => {
                         show(&lib, Some("Looking for new effects…".into()));
                         lib.check(now());
+                        lib.passed_over.clear();
                         previews = lib.trouble.is_none();
                     }
                     Ask::Get(id) => {
@@ -467,19 +478,29 @@ fn run(mut lib: Library, asks: Receiver<Ask>, out: Arc<Mutex<Shown>>) {
             Err(RecvTimeoutError::Timeout) if previews => match lib.preview_wanted() {
                 Some(e) => match lib.bytes_of(&e) {
                     Ok(b) if lib.keep_preview(&e, &b).is_some() => {}
-                    // One that can't be shown isn't asked for over and over.
-                    _ => previews = false,
+                    // One that can't be shown is passed over; with no answer at all, stop.
+                    r => {
+                        previews = r != Err(CANT_REACH.to_string()) && r != Err(SHOW_MODE.to_string());
+                        lib.passed_over.insert(e.sha256.clone());
+                    }
                 },
                 None => previews = false,
             },
             Err(RecvTimeoutError::Timeout) => {
-                // A file put in the folder by hand turns up by itself.
+                // A file put in the folder by hand turns up by itself, once it has
+                // stopped changing. Not during a show: nothing may go dark by itself.
                 let s = fx_folder::signature(&lib.dir);
-                if s == folder {
+                if s == folder || lib.show_mode.load(Ordering::Relaxed) {
+                    changing = None;
+                    continue;
+                }
+                if changing.as_ref() != Some(&s) {
+                    changing = Some(s);
                     continue;
                 }
                 folder = s;
-                lib.reload();
+                changing = None;
+                lib.reload(Watch::Now);
             }
         }
         show(&lib, None);
@@ -672,6 +693,34 @@ mod tests {
         l.get("ripples");
         assert_eq!(web.asked(), before);
         assert_eq!(l.note, Some(Err(SHOW_MODE.into())));
+        // One that is already on this Mac can be got, and nothing can be taken away.
+        l.show_mode.store(false, Ordering::Relaxed);
+        l.get("ripples");
+        l.remove("ripples");
+        l.show_mode.store(true, Ordering::Relaxed);
+        let before = web.asked();
+        l.get("ripples");
+        assert!(l.note.as_ref().unwrap().is_ok());
+        l.remove("ripples");
+        assert!(registry::ready("ripples").is_some());
+        assert_eq!(web.asked(), before);
+    }
+
+    #[test]
+    fn one_bad_preview_doesnt_stop_the_others() {
+        let (d, web) = (scratch(), Pretend::default());
+        web.list(&[FIRE, RIPPLES]);
+        web.put("fire.kickfx", b"not what was listed");
+        std::fs::create_dir_all(d.0.join("data")).unwrap();
+        let h = start_with(d.0.join("Effects"), d.0.join("data"), Box::new(web.clone()), false);
+        h.ask(Ask::Open);
+        for _ in 0..200 {
+            if h.shown().items.iter().any(|i| i.id == "ripples" && i.effect.is_some()) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("{:?}", h.shown());
     }
 
     #[test]
@@ -681,19 +730,19 @@ mod tests {
         let mut l = library(&d, &web);
         let mine = RIPPLES.replace("\"Ripples\"", "\"Mine\"");
         save(&l.dir, "ripples.kickfx", &mine);
-        l.reload();
+        l.reload(Watch::Now);
         l.check(1);
         let own = l.shown().items.iter().any(|i| i.status == Status::Yours && i.name == "Mine");
         assert!(own);
         l.remove("ripples"); // not the library's to remove
         assert!(l.dir.join("ripples.kickfx").exists());
         l.get("ripples");
-        assert_eq!(std::fs::read_to_string(l.dir.join("ripples-mine.kickfx")).unwrap(), mine);
+        assert_eq!(std::fs::read_to_string(l.dir.join("ripples.kickfx.old")).unwrap(), mine);
         assert_eq!(registry::ready("ripples").unwrap().name, "Ripples");
         // One got from the library and then changed by hand is the user's own from then on.
         save(&l.dir, "ripples.kickfx", &RIPPLES.replace("\"Ripples\"", "\"Edited\""));
         l.get("ripples");
-        assert!(l.dir.join("ripples-mine-2.kickfx").exists());
+        assert!(l.dir.join("ripples.kickfx.old.2").exists());
     }
 
     #[test]

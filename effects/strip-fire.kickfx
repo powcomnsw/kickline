@@ -13,13 +13,13 @@
   "shapes": ["line", "loop", "panel"],
   "strobe": false,
   "settings": [
-    {"id": "speed", "name": "Speed", "min": 0.25, "max": 4, "default": 1},
+    {"id": "speed", "name": "Speed", "min": 0.25, "max": 1.5, "default": 1},
     {"id": "height", "name": "Height", "min": 0.3, "max": 1.5, "default": 1}
   ],
   "let": [
     ["t", "beat * speed"],
-    ["n", "noise(x * 9 - t * 2, strip * 7.3 + t * 0.7) * 0.7 + noise(x * 23 - t * 4, strip * 3.1) * 0.3"],
-    ["heat", "n * (0.9 + 0.5 * kick) + 0.55 - x * 1.25 / height"]
+    ["n", "noise(x * 9 - t * 2, strip * 7.3 + t * 0.7) * 0.7 + noise(x * 23 - t * 3, strip * 3.1) * 0.3"],
+    ["heat", "n * (0.95 + 0.35 * kick) + 0.55 - x * 1.25 / height"]
   ],
   "brightness": "smooth(0.05, 0.6, heat)",
   "colour": {"hue": "clamp(heat, 0, 1) * 0.14"}

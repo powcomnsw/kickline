@@ -84,5 +84,6 @@ cargo run --release -p lumen-app --bin fxcheck -- <folder> --write-list
 ```
 
 It refuses an effect that shows nothing, never changes, flashes without saying
-so, or changed without a higher `version`. To see the library in Kickline before
+so, takes too long to draw, or was changed without the next `version`. It also
+stops if an effect has gone missing, unless you add `--removing <id>`. To see the library in Kickline before
 it's published, start Kickline with `KICKLINE_LIBRARY=<folder>`.

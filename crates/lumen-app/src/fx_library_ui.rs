@@ -88,6 +88,8 @@ fn wide(ui: &mut egui::Ui, width: f32, on: bool, b: egui::Button) -> egui::Respo
 /// Get, Update available, Got: whichever it is.
 fn get_button(ui: &mut egui::Ui, i: &Item, width: f32, may: bool, asks: &mut Vec<Ask>) {
     let t = theme::current();
+    // One whose file is already on this Mac needs no fetching.
+    let may = may || (i.status == Status::New && i.effect.is_some());
     let why = if may { "" } else { SHOW_MODE };
     match i.status {
         Status::New => {
@@ -365,7 +367,7 @@ fn effect_page(v: &mut View, ui: &mut egui::Ui, i: &Item, may: bool, beat: f64, 
         heading(ui, "Suits these parts of a song");
         parts(ui, &e);
         heading(ui, "Strobes");
-        ui.label(if e.tags.strobe { "Yes. Not for a flash-safe show." } else { "No. Fine with Flash-safe on." });
+        ui.label(if e.tags.strobe { "Yes. Not for a flash-safe show." } else { if i.status == Status::Yours { "None found." } else { "No." } });
         heading(ui, "Where to find it");
         ui.label(format!("In the effect browser, under {}.", e.category()));
         heading(ui, "About this file");
@@ -373,7 +375,8 @@ fn effect_page(v: &mut View, ui: &mut egui::Ui, i: &Item, may: bool, beat: f64, 
         ui.label(format!("Version {} · by {} · {from}", e.version, e.made_by));
         if matches!(i.status, Status::Got | Status::Update) {
             ui.add_space(12.0);
-            if ui.button(RichText::new("Remove").color(t.err)).on_hover_text("Clips that use it stay dark until you get it again").clicked() {
+            let b = egui::Button::new(RichText::new("Remove").color(t.err));
+            if ui.add_enabled(may, b).on_hover_text("Clips that use it stay dark until you get it again").on_disabled_hover_text("Not in Show mode").clicked() {
                 asks.push(Ask::Remove(i.id.clone()));
             }
         } else if i.status == Status::Yours && ui.button("Show folder").clicked() {

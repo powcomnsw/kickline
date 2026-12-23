@@ -55,6 +55,8 @@ pub struct Setting {
 /// An effect, read and ready to draw.
 #[derive(Clone, Debug)]
 pub struct EffectFile {
+    /// The file format it was written in.
+    pub format: u32,
     pub id: String,
     pub version: u32,
     pub name: String,
@@ -73,7 +75,6 @@ pub struct EffectFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Raw {
-    #[allow(dead_code)]
     format: u32,
     id: String,
     version: u32,
@@ -208,6 +209,7 @@ impl EffectFile {
             return Err(format!("The formulas are too long for a strip effect: {} steps, {MAX_STRIP_STEPS} at most", program.steps()));
         }
         Ok(EffectFile {
+            format: r.format,
             id: r.id,
             version: r.version,
             name: r.name,

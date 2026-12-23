@@ -739,7 +739,8 @@ fn effect_trouble(app: &mut View, ui: &mut egui::Ui, g: &Generator) {
     let Generator::Library(c) = g else { return };
     let Some(bad) = trouble_with(g) else { return };
     let shown = app.s.fx.shown();
-    let listed = shown.items.iter().any(|i| i.id == c.id && i.status == crate::fx_library::Status::New);
+    let item = shown.items.iter().find(|i| i.id == c.id && i.status == crate::fx_library::Status::New);
+    let listed = item.is_some();
     match bad {
         Trouble::Missing => {
             fx_library_ui::notice(ui, t.err, |ui| {
@@ -748,7 +749,7 @@ fn effect_trouble(app: &mut View, ui: &mut egui::Ui, g: &Generator) {
                 ui.label(RichText::new("The other clips play as usual, and this one's settings are kept.").color(t.weak).size(t.text_size - 2.0));
             });
             if listed {
-                let may = !app.s.fx.in_show_mode();
+                let may = !app.s.fx.in_show_mode() || item.is_some_and(|i| i.effect.is_some());
                 if fx_library_ui::main_button(ui, &format!("Get {}", c.name), ui.available_width(), may).on_disabled_hover_text(crate::fx_library::SHOW_MODE).clicked() {
                     app.s.fx.ask(crate::fx_library::Ask::Get(c.id.clone()));
                 }
@@ -881,8 +882,11 @@ fn gen_edit(ui: &mut egui::Ui, id: (usize, usize), g: &mut Generator) {
             let Some(e) = fx::registry::ready(&c.id) else { return };
             ui.weak(&e.about);
             for s in &e.settings {
-                let v = c.settings.entry(s.id.clone()).or_insert(s.default);
-                ui.add(egui::Slider::new(v, s.min..=s.max).text(&s.name));
+                // Only written when it's moved: looking at a clip isn't changing the show.
+                let mut v = c.settings.get(&s.id).copied().unwrap_or(s.default);
+                if ui.add(egui::Slider::new(&mut v, s.min..=s.max).text(&s.name)).changed() {
+                    c.settings.insert(s.id.clone(), v);
+                }
             }
         }
     }
@@ -999,7 +1003,7 @@ mod tests {
     fn a_missing_clip_says_so() {
         let d = scratch();
         got(&d.0, FIRE);
-        crate::fx_folder::load(&d.0);
+        load_now(&d.0);
         let g = Generator::Library(fx::LibraryClip::new(&fx::registry::ready("fire").unwrap()));
         assert!(trouble_with(&g).is_none());
         fx::registry::switch_off("fire", "Too slow for this Mac");
