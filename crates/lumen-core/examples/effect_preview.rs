@@ -88,7 +88,7 @@ fn main() {
         .collect();
 
     let (pw, ph) = (LIGHTS.0 * DOT, LIGHTS.1 * DOT);
-    let cols = shown.len().min(3);
+    let cols = if shown.len() == 4 { 2 } else { shown.len().min(3) };
     let (w, h) = (GAP + cols * (pw + GAP), GAP / 2 + shown.len().div_ceil(cols) * (ph + LABEL + GAP / 2));
     let at = |i: usize| (GAP + i % cols * (pw + GAP), GAP / 2 + LABEL + i / cols * (ph + LABEL + GAP / 2));
     let labels: Vec<String> = shown
@@ -96,7 +96,7 @@ fn main() {
         .enumerate()
         .map(|(i, (_, _, l))| {
             let plain: String = l.chars().filter(|c| c.is_alphanumeric() || " .,()-".contains(*c)).collect();
-            format!("drawtext=text='{plain}':x={}:y={}:fontsize=18:fontcolor=0xf0e8e0", at(i).0, at(i).1 - 25)
+            format!("drawtext=text='{plain}':x={}:y={}:fontsize={}:fontcolor=0xf0e8e0", at(i).0, at(i).1 - 25, (pw * 9 / 5 / plain.len().max(1)).clamp(10, 18))
         })
         .collect();
     let mut ffmpeg = Command::new("ffmpeg")
