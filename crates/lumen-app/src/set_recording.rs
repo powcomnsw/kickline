@@ -981,6 +981,21 @@ mod tests {
         measured.or_else(|| parts_from_waveform(t))
     }
 
+    /// The parts worked out from each measured file in the recordings. KICKLINE_SET as below.
+    #[test]
+    #[ignore]
+    fn list_measured_parts() {
+        let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
+        for p in paths.split(',') {
+            let s = SetFile::read(Path::new(p.trim())).unwrap();
+            for t in s.tracks.iter().filter(|t| s.trackmaps.iter().any(|m| m["content_id"] == t["content_id"])) {
+                let Some(parts) = parts_of(&s, t) else { continue };
+                let list: Vec<String> = parts.bars.chunk_by(|a, b| a.1 == b.1).map(|r| format!("{} {}:{:02}", r[0].1.name(), r[0].0 as u32 / 60, r[0].0 as u32 % 60)).collect();
+                println!("PARTS {}: {}", t["title"].as_str().unwrap_or(""), list.join(", "));
+            }
+        }
+    }
+
     /// A recorded track's parts from rekordbox's own waveform, standing in
     /// for Kickline's measurements of the music file (which the earlier
     /// recordings don't have): the kick and the bass between kicks from its

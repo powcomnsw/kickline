@@ -8,7 +8,8 @@
 //! be tuned on recorded sets.
 //!
 //! - **Drop**: the bass between the kicks and the level both near the
-//!   track's fullest, for four bars or more. A one-bar fill doesn't break
+//!   track's fullest, for four bars or more; or the level at its fullest
+//!   with a hard kick over a fairly full bass. A one-bar fill doesn't break
 //!   it, nor do a few bars with the bass eased before it is back in full.
 //!   Not the kick: where the bass fills the beat the kick stands out less
 //!   than in a stretch of kick alone, so a strong kick isn't the sign.
@@ -39,6 +40,12 @@ const FULL_LEVEL: f32 = 0.6;
 const BRIGHT: f32 = 0.55;
 /// The kick, likewise, from which one is running (well short of a drop's).
 const KICKED: f32 = 0.35;
+/// Where a track's drops differ, the heaviest bass sets the scale and a drop
+/// that leans on its kick falls short of it: this loud, with this much kick
+/// and bass, it is one all the same.
+const HARD_LEVEL: f32 = 0.88;
+const HARD_KICK: f32 = 0.7;
+const HARD_BASS: f32 = 0.55;
 /// Inside a drop the bass can ease to this, for up to this many bars,
 /// before the full bass is back.
 const EASED: f32 = 0.5;
@@ -94,8 +101,10 @@ impl TrackParts {
         let bass: Vec<f32> = (0..nb).map(|i| over(i, |l| l.bass, bass_top)).collect();
         let high: Vec<f32> = (0..nb).map(|i| over(i, |l| l.high, high_top)).collect();
         let level: Vec<f32> = (0..nb).map(|i| over(i, |l| l.level, level_top)).collect();
-        // Drops: the bass and the level both full.
-        let strong: Vec<bool> = (0..nb).map(|i| bass[i] >= FULL && level[i] >= FULL_LEVEL).collect();
+        // Drops: the bass and the level both full, or as loud as the track
+        // gets with a hard kick over a bass that is only fairly full.
+        let hard = |i: usize| level[i] >= HARD_LEVEL && kick[i] >= HARD_KICK && bass[i] >= HARD_BASS;
+        let strong: Vec<bool> = (0..nb).map(|i| bass[i] >= FULL && level[i] >= FULL_LEVEL || hard(i)).collect();
         let eased: Vec<bool> = (0..nb).map(|i| bass[i] >= EASED && level[i] >= FULL_LEVEL).collect();
         let mut full = strong.clone();
         // Between two full stretches, a one-bar fill doesn't break the drop,
@@ -852,6 +861,26 @@ mod tests {
         bars.extend([DROP; 8]);
         let p = made(&bars);
         assert_eq!((p.bars[15].1, p.bars[16].1, p.bars[17].1, p.bars[18].1), (Drop, BuildUp, BuildUp, Drop));
+    }
+
+    /// From a recorded set (measured from the file): a track's first drop had
+    /// a bass so heavy that its last one, a hard kick over 0.66 of that bass
+    /// and just as loud, showed as a groove for 40 seconds.
+    #[test]
+    fn a_second_drop_with_more_kick_and_less_bass_is_still_a_drop() {
+        use Section::*;
+        let bar = |kick: f32, bass: f32, high: f32, level: f32| [BeatLevels { kick, bass, mid: 0.5, high, level }; 4];
+        let mut bars = vec![bar(0.05, 0.2, 0.2, 0.4); 16];
+        bars.extend(vec![bar(0.1, 1.0, 0.3, 0.97); 16]);
+        bars.extend(vec![bar(0.05, 0.2, 0.2, 0.4); 16]);
+        bars.extend(vec![bar(1.0, 0.66, 0.5, 0.95); 16]); // bars 48 to 63
+        bars.extend(vec![bar(1.0, 0.25, 0.7, 0.5); 16]); // a kick alone: groove
+        let levels: Vec<BeatLevels> = bars.concat();
+        let beats: Vec<(f64, u16)> = (0..levels.len()).map(|i| (i as f64 * 0.4, (i % 4 + 1) as u16)).collect();
+        let p = TrackParts::new(&beats, &levels).unwrap();
+        let part = |b: usize| p.bars[b].1;
+        assert_eq!((part(16), part(31), part(48), part(63)), (Drop, Drop, Drop, Drop), "{:?}", stretches(&p));
+        assert_eq!((part(47), part(70)), (BuildUp, Groove));
     }
 
     #[test]
