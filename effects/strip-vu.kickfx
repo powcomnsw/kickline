@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "id": "strip-vu",
+  "version": 1,
+  "name": "Strip VU",
+  "about": "A level meter on each strip, with a peak dot that drops slowly",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "strip",
+  "role": "motion",
+  "energy": [0.2, 1.0],
+  "suits": ["groove", "melodic", "build-up", "drop"],
+  "shapes": ["line", "panel"],
+  "strobe": false,
+  "settings": [
+    {"id": "listen", "name": "Bass or mids", "min": 0, "max": 1, "default": 0},
+    {"id": "blocks", "name": "Blocks", "min": 6, "max": 40, "default": 20},
+    {"id": "gain", "name": "How high", "min": 0.5, "max": 1.5, "default": 1}
+  ],
+  "let": [
+    ["level", "clamp(mix(bass, (lowmid + highmid) / 2, listen) * gain, 0, 1)"],
+    ["n", "floor(blocks)"],
+    ["b", "floor(x * n * 0.999)"],
+    ["top", "max(level, 0.95 * min(gain, 1) * pow(if(listen < 0.5, kick, snare), 0.3))"],
+    ["dot", "min(floor(top * n), n - 1)"]
+  ],
+  "brightness": "max((b + 0.5 < level * n) * (0.45 + 0.4 * x), abs(b - dot) < 0.5)",
+  "colour": {"palette": "min(b / n, 0.99) * 0.75"}
+}

@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "id": "strip-bounce",
+  "version": 1,
+  "name": "Strip bounce",
+  "about": "Beams shoot out from the middle of each strip and pull back",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "strip",
+  "role": "motion",
+  "energy": [0.4, 1.0],
+  "suits": ["groove", "build-up", "drop"],
+  "shapes": ["line", "loop", "panel"],
+  "strobe": false,
+  "settings": [
+    {"id": "length", "name": "How far out", "min": 0.3, "max": 1, "default": 1},
+    {"id": "glow", "name": "Beam body", "min": 0.1, "max": 0.8, "default": 0.5}
+  ],
+  "let": [
+    ["p", "fract(beat)"],
+    ["out", "0.04 + 0.96 * if(p < 0.5, 1 - pow(1 - p * 2, 2), 1 - pow(p * 2 - 1, 2))"],
+    ["far", "out * length"],
+    ["d", "abs(x - 0.5) * 2"]
+  ],
+  "brightness": "smooth(far + 0.03, far - 0.03, d) * max(glow * (0.4 + 0.6 * d / far), smooth(far - 0.22, far, d)) * (0.7 + 0.3 * kick)"
+}

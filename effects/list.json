@@ -112,6 +112,16 @@
     },
     {
       "added": "2026-12-23",
+      "bytes": 813,
+      "file": "split-flash.kickfx",
+      "format": 1,
+      "id": "split-flash",
+      "name": "Split flash",
+      "sha256": "2df69ad0d0d6b50ceb66adaeafea3428affb4332ccb03cf846ef6c211ec36cb0",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
       "bytes": 821,
       "file": "starfield.kickfx",
       "format": 1,
@@ -122,12 +132,32 @@
     },
     {
       "added": "2026-12-23",
+      "bytes": 880,
+      "file": "strip-bounce.kickfx",
+      "format": 1,
+      "id": "strip-bounce",
+      "name": "Strip bounce",
+      "sha256": "427bfefe9ee08a22b9a646271d981d731aa0d628c06192d9136a145732c63412",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
       "bytes": 814,
       "file": "strip-fire.kickfx",
       "format": 1,
       "id": "strip-fire",
       "name": "Fire along strips",
       "sha256": "9b4b55131a476e1d83fbea90e347e7bf86bb36b703397209ac5f7ca3f184a1bf",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
+      "bytes": 1051,
+      "file": "strip-vu.kickfx",
+      "format": 1,
+      "id": "strip-vu",
+      "name": "Strip VU",
+      "sha256": "3b1885d31df7241ad095be5f517d3ea68a07313e861d611d7036c3b68594ab49",
       "version": 1
     },
     {

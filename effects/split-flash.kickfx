@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "split-flash",
+  "version": 1,
+  "name": "Split flash",
+  "about": "Double or triple flashes, left half then right half",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "accent",
+  "energy": [0.8, 1.0],
+  "suits": ["build-up", "drop"],
+  "shapes": ["panel", "line", "loop"],
+  "strobe": true,
+  "settings": [
+    {"id": "flashes", "name": "Flashes each side", "min": 1, "max": 3, "default": 2},
+    {"id": "short", "name": "Flash length", "min": 0.2, "max": 0.7, "default": 0.45}
+  ],
+  "let": [
+    ["side", "mod(floor(beat), 2)"],
+    ["n", "floor(flashes + 0.5)"],
+    ["p", "fract(beat) / 0.75 * n"],
+    ["mine", "if(side < 0.5, u < 0.5, u >= 0.5)"]
+  ],
+  "brightness": "mine * (p < n) * (fract(p) < short)",
+  "colour": {"palette": "side * 0.25"}
+}
