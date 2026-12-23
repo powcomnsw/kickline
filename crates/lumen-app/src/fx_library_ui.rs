@@ -386,7 +386,8 @@ fn effect_page(v: &mut View, ui: &mut egui::Ui, i: &Item, may: bool, beat: f64, 
         heading(ui, "Strobes");
         ui.label(if e.tags.strobe { "Yes. Not for a flash-safe show." } else { if i.status == Status::Yours { "None found." } else { "No." } });
         heading(ui, "Where to find it");
-        ui.label(format!("In the effect browser, under {}.", e.category()));
+        let yours = if i.status == Status::Yours { " and Yours" } else { "" };
+        ui.label(format!("In the effect browser, under {}{yours}. In every show.", e.category()));
         heading(ui, "About this file");
         let from = if i.status == Status::Yours { "your own file" } else { "approved for the Kickline library" };
         ui.label(format!("Version {} · by {} · {from}", e.version, e.made_by));

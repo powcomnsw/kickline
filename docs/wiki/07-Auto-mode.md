@@ -121,9 +121,11 @@ in its own card.
 3. **Right-click** a look to see it on your lights straight away.
 4. Shortcuts: **All on**, **All off**, **Calm only** (gentle looks, no strobes), **No strobes**.
 
-> Auto uses the built-in effects only. Effects from the
-> [library](05-Clips-and-layers.md#get-more-effects) play when you put them on
-> your own layers.
+**Library and home-made effects:** tick **Let Auto use this** on the effect's
+page, or tick it in **Effects Auto may use** further down (**Tick all** does the
+lot). Ticked ones take turns, about one change in three, in the parts of a song
+they suit. The ticks belong to the show, so tick them once in each show. One
+that strobes waits until Flash-safe is off.
 
 ## More Auto settings
 

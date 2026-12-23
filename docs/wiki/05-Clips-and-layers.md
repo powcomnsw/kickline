@@ -51,6 +51,10 @@ it from the top of the effect browser, or under **Set up › Effects library**.
 - **Update available** means there's a newer version. It changes how the effect looks in shows that use it, so it's your choice.
 - **Remove** is on the effect's own page.
 
+Effects are kept on your Mac, not in a show, so **every show can use them**,
+the ones you made before too. To try them on a copy of a show, click the show's
+name and choose **Save as…**.
+
 Kickline looks at the library's list when it opens (you can switch that off at
 the bottom of the page). Nothing is added, changed or removed until you press a
 button. In **Show mode** nothing is fetched or removed at all.
@@ -62,6 +66,38 @@ only draw light: it can't read your files or use the internet. To write one, see
 [Effect files](../effect-files.md).
 
 > A show that uses a library effect can't be opened by Kickline 0.14.0 or older.
+
+## Make your own effects
+
+Click **+ Make your own** at the top of the effect browser or on the Effects
+library page. Pick something to start from, then change it:
+
+![The effect maker](images/effect-maker.png)
+
+1. **Shape** – rings, stripes, flames… or, along each strip, comets, blocks and more. The sliders set how many and how thick.
+2. **Movement** – which way it goes, and how fast against the beat.
+3. **Reacts to** – the kick, snare, hi-hats, bass or the beat, and what that changes.
+4. **Colour** – the clip's colour, the palette, a rainbow or fire.
+5. **Add a second shape** – on top, or cutting holes in the first.
+
+**Undo change** (⌘Z) takes back the last thing you did. Your lights don't change
+unless you tick **Try it on my lights**, and go back when you leave. An effect
+you leave half done is waiting on the first page until you close Kickline.
+
+Kickline checks it for **strobing** and for **how heavy it is** as you go.
+
+**Save…** asks for a name, the parts of a song it suits, and which sliders you
+want on the clip. **Let Auto use this** is ticked to begin with. If you started
+from an empty clip slot, the effect goes in it.
+
+Your effects are under **Yours** in the effect browser:
+
+- **Edit** changes it in every show that uses it. Sliders you moved on a clip stay put.
+- **Make a copy** starts a new one from it.
+- **Share file** shows the file to send to a friend, who drops it on their Kickline (0.15.0 or newer).
+- **Remove** takes it out of Kickline. The file is kept, ending in `.old`.
+
+Effects from the library and ones written by hand can't be opened in the maker.
 
 ## Change a clip
 

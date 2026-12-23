@@ -41,6 +41,7 @@ A formula can only do sums. It can't open files, use the internet, or run for ev
 | `settings` | Up to 8 sliders. Each one's `id` is a name for the formulas |
 | `let` | Up to 16 in-between results, in order, each usable in the lines after it |
 | `brightness` | 0 is dark, 1 is full |
+| `maker` | Only in effects made in Kickline's effect maker: the choices, so it can be edited there. Leave it out |
 | `colour` | Leave it out to use the clip's colour. `palette`: 0 to 1 across the four palette colours. `hue`: 0 to 1 round the rainbow |
 
 ## Names a formula can use

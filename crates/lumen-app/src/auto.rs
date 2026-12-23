@@ -296,6 +296,18 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 }
                 ui.add_space(4.0);
             }
+            if !files.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Library and Yours").color(t.weak));
+                    let l = &mut v.e.comp.director.library_effects;
+                    if ui.button("Tick all").on_hover_text("In this show. Each show has its own ticks").clicked() {
+                        *l = files.iter().map(|e| e.id.clone()).collect();
+                    }
+                    if ui.button("Untick all").clicked() {
+                        l.clear();
+                    }
+                });
+            }
             ui.label(RichText::new("Effects marked Library or Yours: the ticked ones take turns, about one change in three.").color(t.weak).size(t.text_size - 3.0));
             ui.label(RichText::new("Bar: how energetic the effect is. Dots: the parts of a song it suits (groove, melodic, build-up, pause, drop).").color(t.weak).size(t.text_size - 3.0));
         });

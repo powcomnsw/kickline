@@ -134,7 +134,8 @@ Key decisions:
 - [x] Set recorder, song parts worked out from each track's music file and followed bar by bar, a new by-ear rule for hard dance, looks that don't flicker (v0.14.0)
 - [x] Tracks recognised by their sound, from the whole rekordbox library, before rekordbox logs them (v0.14.0)
 - [x] Effects library: new effects arrive as small files, with no app update; ten to begin with (v0.14.1)
-- [ ] Auto uses the library effects you tick
+- [x] Auto uses the library effects you tick
+- [x] Effect maker: make your own effects by picking a shape, movement and colours
 - [ ] Track lock: find the place by bar-by-bar energy along the beat grid (kicks alone give the beat, not the place)
 - [ ] Capture only rekordbox's main outputs, not the headphone cue (check whether the cue leaks in first)
 - [ ] Kick detection on loud 170+ BPM tracks (about half the kicks missed; needs a recording to tune)
