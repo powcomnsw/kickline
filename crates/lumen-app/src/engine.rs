@@ -176,6 +176,15 @@ pub struct Engine {
     pub alerts_dir: Option<std::path::PathBuf>,
     #[cfg(test)]
     pub(crate) force_port_down_for_test: bool,
+    /// Tests: the analysis to use instead of the audio source's.
+    #[cfg(test)]
+    pub(crate) bands_for_test: Option<AudioBands>,
+    /// Watches for a drop the playing track's waveform forecast being confirmed by the sound.
+    impact: lumen_core::impact::ImpactWatch,
+    /// The watch's clock (seconds of engine time).
+    impact_t: f64,
+    /// Drops landed this way since the engine started.
+    pub impacts: u32,
     /// Where in the playing track Kickline found the DJ (set by the screen from the rekordbox matcher).
     pub track_lock: Option<crate::rekordbox::Lock>,
     /// Loudness at `tracklock::RATE` for the last 20 s, for matching against the track.
@@ -237,6 +246,11 @@ impl Engine {
             alerts_dir: None,
             #[cfg(test)]
             force_port_down_for_test: false,
+            #[cfg(test)]
+            bands_for_test: None,
+            impact: Default::default(),
+            impact_t: 0.0,
+            impacts: 0,
             track_lock: None,
             heard_env: std::collections::VecDeque::new(),
             heard_bin: (0.0, 0.0, 0),
@@ -1048,6 +1062,36 @@ impl Engine {
                 feed.bands()
             }
         };
+        #[cfg(test)]
+        if let Some(b) = self.bands_for_test {
+            self.bands = b;
+        }
+    }
+
+    /// With the place in the track known and a drop due by its waveform: the
+    /// moment the bass is heard to land, the lights hit (see `lumen_core::impact`).
+    /// For styles judged on the sub (hard dance), where it was worked out.
+    fn watch_for_the_drop(&mut self, dt: f64) {
+        use lumen_core::AudioBand as B;
+        self.impact_t += dt;
+        let latency = self.metrics.input_latency_ms / 1000.0;
+        let now = Instant::now();
+        let place = self.track_lock.as_ref().filter(|l| l.place_known).and_then(|l| {
+            let pos = l.pos_s(now, latency) as f64;
+            // Any number that differs between tracks.
+            let track = l.track.content_id.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+            Some(lumen_core::impact::Place { track, pos, pitch: l.pitch as f64, cues: l.track.cues.as_deref()?, in_bars: l.track.bars.as_ref().is_some_and(|b| b.at(pos * 1000.0).is_some()) })
+        });
+        let raw = self.bands.raw;
+        let paused = self.comp.sections.current() == lumen_core::Section::Pause;
+        let landed = self.impact.tick(self.impact_t, self.comp.bpm, raw[B::Sub.index()] as f64, raw[B::Bass.index()] as f64, raw[B::Level.index()] as f64, place, paused);
+        if landed && self.comp.director.genre.profile().drop_sub > 0.0 {
+            self.impacts += 1;
+            self.comp.drop_landed();
+            if let Some(r) = &mut self.set_rec {
+                r.event("impact", "", serde_json::json!({}));
+            }
+        }
     }
 
     /// Hand the analysis to the composition, now the clock is decided.
@@ -1062,6 +1106,7 @@ impl Engine {
         }
         self.quiet_hits = hits;
         self.comp.idle = self.quiet_s > IDLE_AFTER_S;
+        self.watch_for_the_drop(dt);
         self.comp.set_audio(self.bands);
         self.bands = self.comp.audio; // includes Beat/Bar from the clock
         self.record_set_tick(Instant::now());
@@ -1971,6 +2016,68 @@ pub fn group_shapes(o: &lumen_fixtures::AdvancedOutput) -> Vec<(String, lumen_co
 #[cfg(test)]
 mod hearing_tests {
     use super::*;
+
+    /// A drop the track's waveform forecasts hits the moment its bass is
+    /// heard, with the place in the track known. The forecast alone does
+    /// nothing, and neither does the bass without the place.
+    #[test]
+    fn a_forecast_drop_hits_when_its_bass_lands() {
+        use lumen_core::anlz::{Analysis, GridBeat};
+        use lumen_core::AudioBand as B;
+        let beat_s = 60.0 / 165.0;
+        let bar_s = 4.0 * beat_s;
+        let track = || {
+            let grid: Vec<GridBeat> = (0..400).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 165.0, ms: (b as f64 * beat_s * 1000.0) as u32 }).collect();
+            // Full for 8 bars, the bass held back for 8 (the build), full from bar 16.
+            let col = |c: usize| c as f64 / 150.0 / bar_s;
+            let low: Vec<u8> = (0..150 * 140).map(|c| if (8.0..16.0).contains(&col(c)) { 3 } else { 20 }).collect();
+            crate::rekordbox::Loaded::new("77".into(), "Atlantis_320k".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 140], low })
+        };
+        let run = |bass_lands: bool, place_known: bool| {
+            let p = crate::stage::example_show();
+            let mut e = Engine::new(p.composition, p.output);
+            e.comp.director.on = true;
+            e.comp.director.genre = lumen_core::Genre::HardDance;
+            e.comp.director.auto_style = false;
+            let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
+            e.rekordbox = Some(rb.clone());
+            let t = track();
+            assert!(t.cues.as_ref().is_some_and(|c| c.cues.iter().any(|c| (c.at - 16.0 * bar_s).abs() < 0.01)), "the waveform shows the drop at bar 16");
+            let dt = 1.0 / 44.0;
+            let mut part_at_drop = None;
+            // From bar 11 to bar 18.
+            for k in 0..(7.0 * bar_s / dt) as usize {
+                let pos = 11.0 * bar_s + k as f64 * dt;
+                let now = Instant::now();
+                let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
+                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known, confirmed: now };
+                rb.lock().unwrap().lock = Some(lock.clone());
+                e.track_lock = Some(lock);
+                let dropped = bass_lands && pos >= 16.0 * bar_s;
+                let mut a = AudioBands::default();
+                let (sub, bass, level) = if dropped { (0.1, 0.1, 0.15) } else { (0.01, 0.01, 0.1) };
+                a.raw[B::Sub.index()] = sub;
+                a.raw[B::Bass.index()] = bass;
+                a.raw[B::Level.index()] = level;
+                a.values[B::Level.index()] = 0.8;
+                a.values[B::Sub.index()] = if dropped { 0.8 } else { 0.25 };
+                a.values[B::Bass.index()] = 0.6;
+                a.values[B::High.index()] = 0.75;
+                e.bands_for_test = Some(a);
+                if part_at_drop.is_none() && pos >= 16.0 * bar_s - 2.0 * dt {
+                    part_at_drop = Some((e.comp.sections.current(), e.impacts));
+                }
+                e.step(dt, false, now);
+            }
+            (part_at_drop.unwrap(), e.impacts, e.comp.sections.current())
+        };
+        let ((before, hits_before), hits, after) = run(true, true);
+        assert_eq!((before, hits_before), (lumen_core::Section::BuildUp, 0), "a build-up, and nothing yet, going into the drop");
+        assert_eq!((hits, after), (1, lumen_core::Section::Drop), "one hit as the bass lands");
+        assert_eq!(run(false, true).1, 0, "the forecast alone never fires");
+        assert_eq!(run(true, false).1, 0, "nor the bass without the place in the track");
+    }
+
 
     /// From a live report: with rekordbox in front, macOS stopped drawing
     /// Kickline's window, and rekordbox's news only reached the lights when it

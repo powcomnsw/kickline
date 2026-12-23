@@ -276,6 +276,8 @@ pub struct Director {
     /// Bars since the look was picked.
     bars_in_look: u32,
     impact_until: f64,
+    /// A drop the sound just confirmed (see `hit`), until the next step takes it.
+    hit: bool,
     /// The beat the current section started on, for ramps.
     pub look_name: String,
     /// Play this look now (a button in Set up asks for it).
@@ -302,6 +304,7 @@ impl Default for Director {
             look: None,
             bars_in_look: 0,
             impact_until: -1.0,
+            hit: false,
             look_name: String::new(),
             preview: None,
             idle: false,
@@ -536,8 +539,15 @@ impl Director {
     }
 
     /// Run one frame of the director.
+    /// A drop has just landed, confirmed by the sound: fire the one-bar impact
+    /// now, whatever part is showing (unless one is already running).
+    pub fn hit(&mut self) {
+        self.hit = true;
+    }
+
     pub fn step(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut Vec<Layer>, palettes: &mut Palettes) {
         let beat = inp.beat;
+        let hit = std::mem::take(&mut self.hit);
         if !s.on {
             if !auto.is_empty() || !self.slots.is_empty() {
                 self.clear(auto);
@@ -637,6 +647,10 @@ impl Director {
                     self.impact_until = beat + bar_beats as f64;
                 }
             }
+        }
+
+        if hit && !inp.idle && inp.section != Section::Pause && beat >= self.impact_until {
+            self.impact_until = beat + bar_beats as f64;
         }
 
         // Ramps: speed and brightness follow how far through the section we are.
@@ -995,6 +1009,44 @@ mod tests {
             settled = r.auto.iter().map(|l| l.opacity).sum();
         }
         assert!(peak > settled * 1.15, "impact {peak} vs settled {settled}");
+    }
+
+    /// A drop confirmed by the sound (the track's waveform forecast it and the
+    /// bass landed) hits again even with the drop look already showing: the
+    /// lights were often on "drop" all through the build. One impact at a time.
+    #[test]
+    fn a_confirmed_hit_fires_the_impact_again_but_never_stacks() {
+        let mut r = Rig::new();
+        r.play(Section::Groove, 16);
+        let total = |r: &Rig| r.auto.iter().map(|l| l.opacity).sum::<f32>();
+        // Into the drop: its own impact runs for a bar. A hit in the middle of it changes nothing.
+        for b in 0..40 {
+            self_step(&mut r, Section::Drop, b / 20);
+        }
+        let ends = r.d.impact_until;
+        r.d.hit();
+        self_step(&mut r, Section::Drop, 2);
+        assert_eq!(r.d.impact_until, ends, "an impact already running isn't stretched");
+        // Long after it has settled, a hit lights it up again for a bar.
+        for b in 0..(12 * 20) {
+            self_step(&mut r, Section::Drop, 2 + b / 20);
+        }
+        let settled = total(&r);
+        r.d.hit();
+        self_step(&mut r, Section::Drop, 14);
+        assert!(total(&r) > settled * 1.15, "hit {} vs settled {settled}", total(&r));
+        for b in 0..(6 * 20) {
+            self_step(&mut r, Section::Drop, 14 + b / 20);
+        }
+        assert!((total(&r) - settled).abs() < settled * 0.05, "and eases back: {} vs {settled}", total(&r));
+        // Nothing to hit in a pause, and a hit asked for then isn't kept for later.
+        r.d.hit();
+        for b in 0..20 {
+            self_step(&mut r, Section::Pause, b / 20);
+        }
+        let before = r.d.impact_until;
+        self_step(&mut r, Section::Groove, 0);
+        assert_eq!(r.d.impact_until, before);
     }
 
     fn self_step(r: &mut Rig, section: Section, beats_in: u32) {

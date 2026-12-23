@@ -217,6 +217,9 @@ pub struct Composition {
     /// What Auto is doing right now.
     #[serde(skip)]
     pub director_rt: Director,
+    /// A drop the sound has just confirmed (see `drop_landed`), until the next frame takes it.
+    #[serde(skip)]
+    drop_hit: bool,
     /// Groups in the show, for Auto's per-group motion (set by the engine).
     #[serde(skip)]
     pub auto_groups: Vec<String>,
@@ -274,6 +277,7 @@ impl Composition {
             sections: SectionDetector::default(),
             auto: Vec::new(),
             director_rt: Director::default(),
+            drop_hit: false,
             auto_groups: Vec::new(),
             auto_roles: Default::default(),
             auto_shapes: Vec::new(),
@@ -412,6 +416,13 @@ impl Composition {
     }
 
     /// Feed in the latest audio analysis. Handles "advance on hit" layers.
+    /// A drop has just landed, confirmed by the sound (the engine's drop
+    /// watch): the impact fires on the next frame, and a build-up or pause
+    /// becomes the drop.
+    pub fn drop_landed(&mut self) {
+        self.drop_hit = true;
+    }
+
     pub fn set_audio(&mut self, mut audio: AudioBands) {
         self.clock_pulses(&mut audio);
         self.audio = audio;
@@ -420,7 +431,14 @@ impl Composition {
         let bpb = self.sections.profile.beats_per_bar;
         self.phrase.update(self.analysis_beat, self.bar_pos, bpb);
         self.memory.tempo(self.time_s, self.bpm, self.steady);
-        if let Some(s) = self.sections.update(&audio, self.analysis_beat) {
+        let mut changed = self.sections.update(&audio, self.analysis_beat);
+        if std::mem::take(&mut self.drop_hit) {
+            self.director_rt.hit();
+            if let Some(s) = self.sections.confirm_drop() {
+                changed = Some(s);
+            }
+        }
+        if let Some(s) = changed {
             self.memory.section(s);
             // A drop, or the groove returning after a pause, starts a phrase.
             if matches!(s, Section::Drop) || (s == Section::Groove && matches!(self.sections.past.back(), Some((Section::Pause, _)))) {

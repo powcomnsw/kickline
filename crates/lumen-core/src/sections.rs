@@ -339,6 +339,19 @@ impl SectionDetector {
         self.track = bar;
     }
 
+    /// A drop has just landed, confirmed by the sound (`impact`). After a
+    /// build-up or a pause that is the drop, now; from any other part the
+    /// usual rules decide. Returns the change, if it made one.
+    pub fn confirm_drop(&mut self) -> Option<Section> {
+        if !self.listening() || self.phrase_rules().is_some() || !matches!(self.current, Section::BuildUp | Section::Pause) {
+            return None;
+        }
+        self.switch_to(Section::Drop);
+        // The sound heard gets two bars to catch up, as with a change the waveform announced.
+        self.ahead_left = 2 * self.profile.bar_beats();
+        Some(Section::Drop)
+    }
+
     /// The bar of the track being followed, if any.
     pub fn track(&self) -> Option<TrackBar> {
         self.track
@@ -958,6 +971,30 @@ mod tests {
         assert!(free < 32.0, "without the place it changes within a few bars: {free}");
         let lined = run(true).expect("changes with the track");
         assert!((32.0..33.01).contains(&lined), "with the place it lands at bar 8's line: {lined}");
+    }
+
+    /// A drop the sound confirmed ends a build-up or a pause at once (that is
+    /// what a drop follows). From a groove or a breakdown it is left to the
+    /// usual rules: the hit still shows, the part isn't forced.
+    #[test]
+    fn a_confirmed_drop_ends_a_build_at_once() {
+        let mut d = SectionDetector::default();
+        d.set_profile(crate::director::Genre::HardDance.profile());
+        let (mut a, mut beat) = (AudioBands::default(), 0.0);
+        play(&mut d, &mut a, &mut beat, 32, hd_part(0.3, 0.75));
+        assert_eq!(d.current(), Section::BuildUp);
+        assert_eq!(d.confirm_drop(), Some(Section::Drop));
+        assert_eq!((d.current(), d.beats_in), (Section::Drop, 0));
+        assert_eq!(d.confirm_drop(), None, "already there");
+        // The sound heard is still the build for a moment: no flipping straight back.
+        let ch = play(&mut d, &mut a, &mut beat, 4, hd_part(0.3, 0.75));
+        assert_eq!(ch, vec![], "{ch:?}");
+        let mut d = SectionDetector::default();
+        d.set_profile(crate::director::Genre::HardDance.profile());
+        play(&mut d, &mut a, &mut beat, 32, hd_part(0.25, 0.35));
+        assert_eq!(d.current(), Section::Melodic);
+        assert_eq!(d.confirm_drop(), None);
+        assert_eq!(d.current(), Section::Melodic);
     }
 
     #[test]

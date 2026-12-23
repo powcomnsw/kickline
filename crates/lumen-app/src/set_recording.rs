@@ -227,6 +227,9 @@ pub struct SetFile {
     pub tracks: Vec<serde_json::Value>,
     /// The spectrum pictures: when, and a value per band.
     pub spectra: Vec<(f64, Vec<u8>)>,
+    /// For each frame, the track (an index into `tracks`) whose place was
+    /// known when it was written, going by the order of the file's lines.
+    pub active_track: Vec<Option<usize>>,
 }
 
 #[allow(dead_code)]
@@ -237,6 +240,7 @@ impl SetFile {
         let f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let r = std::io::BufReader::new(flate2::read::MultiGzDecoder::new(f));
         let mut out = SetFile::default();
+        let mut placed = None;
         for (i, line) in r.lines().enumerate() {
             let Ok(line) = line else { break };
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { break };
@@ -247,12 +251,16 @@ impl SetFile {
                 out.fields = v["fields"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
                 out.header = v;
             } else if let Some(f) = v.get("f").and_then(|f| f.as_array()) {
+                out.active_track.push(placed);
                 out.frames.push(f.iter().map(|x| x.as_f64().unwrap_or(-1.0)).collect());
             } else if let Some(h) = v.get("s").and_then(|h| h.as_str()) {
                 let bands = (0..h.len() / 2).filter_map(|i| u8::from_str_radix(h.get(2 * i..2 * i + 2)?, 16).ok()).collect();
                 out.spectra.push((v["t"].as_f64().unwrap_or(-1.0), bands));
             } else if v.get("e").is_some() {
                 // (Before tracks: a lock event names its track under "track" too.)
+                if v["e"] == "lock" {
+                    placed = v["content_id"].as_str().filter(|_| v["level"] == "place").and_then(|id| out.tracks.iter().position(|t| t["content_id"] == id));
+                }
                 out.events.push(v);
             } else if let Some(t) = v.get("track") {
                 out.tracks.push(t.clone());
@@ -573,6 +581,100 @@ mod tests {
             }
         } else {
             println!("{}: no marks to score", r.created);
+        }
+    }
+
+    /// A recorded track's drop cues and bars, as the engine works them out live.
+    fn cues_of(t: &serde_json::Value) -> Option<(lumen_core::impact::DropCues, lumen_core::tracklock::BarLevels)> {
+        let grid: Vec<lumen_core::anlz::GridBeat> = t["grid"].as_array()?.iter().filter_map(|b| Some(lumen_core::anlz::GridBeat { ms: b[0].as_u64()? as u32, in_bar: b[1].as_u64()? as u16, bpm: b[2].as_f64()? as f32 })).collect();
+        let wave: Vec<u8> = serde_json::from_value(t["wave"].clone()).ok()?;
+        let low: Vec<u8> = serde_json::from_value(t["low"].clone()).ok()?;
+        let drops: Vec<u64> = t["phrases"]["list"].as_array().into_iter().flatten().filter(|v| v[2] == "Drop").filter_map(|v| v[0].as_u64()?.checked_sub(1)).collect();
+        Some((lumen_core::impact::DropCues::new(&grid, &wave, &low, &drops)?, lumen_core::tracklock::BarLevels::new(&grid, &wave, &low)?))
+    }
+
+    /// A recorded set through the drop watch and the song-part rules, the way
+    /// the engine runs them: when the watch fires, when an impact starts (a
+    /// drop entered, or a hit with none running), and the part shown each frame.
+    fn impacts(s: &SetFile) -> (Vec<f64>, Vec<f64>, Vec<lumen_core::Section>) {
+        let cues: Vec<_> = s.tracks.iter().map(cues_of).collect();
+        let r = s.to_recording();
+        let mut d = lumen_core::SectionDetector::default();
+        d.set_profile(lumen_core::Genre::HardDance.profile());
+        let mut watch = lumen_core::impact::ImpactWatch::default();
+        let (mut hits, mut starts, mut parts) = (Vec::new(), Vec::new(), Vec::new());
+        let mut busy_until = 0.0;
+        for (i, f) in r.frames.iter().enumerate() {
+            let (pos, pitch) = (s.get(i, "lock_pos_s").unwrap_or(-1.0), s.get(i, "lock_pitch").unwrap_or(-1.0));
+            let locked = s.active_track[i].filter(|_| s.get(i, "lock_level") == Some(3.0) && pos >= 0.0 && pitch > 0.0).and_then(|id| Some((id, cues.get(id)?.as_ref()?)));
+            let place = locked.map(|(id, c)| lumen_core::impact::Place { track: id as u64, pos, pitch, cues: &c.0, in_bars: c.1.at(pos * 1000.0).is_some() });
+            let raw = |b: lumen_core::AudioBand| f.bands.raw[b.index()] as f64;
+            let was = d.current();
+            let hit = watch.tick(f.t, f.tempo, raw(lumen_core::AudioBand::Sub), raw(lumen_core::AudioBand::Bass), raw(lumen_core::AudioBand::Level), place, was == lumen_core::Section::Pause);
+            d.follow_track(locked.and_then(|(_, c)| c.1.at(pos * 1000.0)));
+            d.update(&f.bands, f.beat);
+            if hit {
+                hits.push(f.t);
+                d.confirm_drop();
+            }
+            let entered = d.current() == lumen_core::Section::Drop && was != lumen_core::Section::Drop;
+            if f.tempo > 0.0 && (entered || (hit && f.t >= busy_until && d.current() != lumen_core::Section::Pause)) {
+                if f.t >= busy_until {
+                    starts.push(f.t);
+                }
+                busy_until = f.t + 240.0 / f.tempo;
+            }
+            parts.push(d.current());
+        }
+        (hits, starts, parts)
+    }
+
+    /// The drop watch on recorded sets: how many of the DJ's drops an impact
+    /// lands within a beat of, with and without it, and what it does to the
+    /// parts shown. KICKLINE_SET as below.
+    #[test]
+    #[ignore]
+    fn replay_impacts() {
+        let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
+        for p in paths.split(',') {
+            let s = SetFile::read(Path::new(p.trim())).unwrap();
+            let (hits, starts, parts) = impacts(&s);
+            println!("IMPACTS {:?}", hits);
+            let r = s.to_recording();
+            let before = r.replay(lumen_core::Genre::HardDance.profile());
+            let entries: Vec<f64> = (1..before.len()).filter(|&i| before[i] == lumen_core::Section::Drop && before[i - 1] != lumen_core::Section::Drop).map(|i| r.frames[i].t).collect();
+            let targets: Vec<(f64, f64)> = r.frames.windows(2).filter(|w| w[0].mark != 5 && w[1].mark == 5 && w[1].tempo > 0.0).map(|w| (w[1].t, 60.0 / w[1].tempo)).collect();
+            // Each impact can answer one mark only.
+            let within = |events: &[f64], beats: f64| {
+                let (mut next, mut n) = (0, 0);
+                for &(t, beat) in &targets {
+                    while next < events.len() && events[next] < t - beat * beats {
+                        next += 1;
+                    }
+                    if next < events.len() && events[next] <= t + beat * beats {
+                        n += 1;
+                        next += 1;
+                    }
+                }
+                n
+            };
+            let far = |events: &[f64]| events.iter().filter(|&&e| !targets.iter().any(|&(t, beat)| (e - t).abs() <= 4.0 * beat)).count();
+            let right = |parts: &[lumen_core::Section]| {
+                let (mut ok, mut all) = (0.0, 0.0);
+                for (w, part) in r.frames.windows(2).zip(parts) {
+                    if let Some(m) = lumen_core::recording::section_for_mark(w[0].mark) {
+                        let dt = (w[1].t - w[0].t).max(0.0);
+                        all += dt;
+                        if m == *part {
+                            ok += dt;
+                        }
+                    }
+                }
+                100.0 * ok / f64::max(all, 1e-9)
+            };
+            println!("{}: {} marked drops", r.created, targets.len());
+            println!("  before: {} impacts, {} within a beat, {} within four, {} nowhere near a marked drop; parts right {:.1}%", entries.len(), within(&entries, 1.0), within(&entries, 4.0), far(&entries), right(&before));
+            println!("  now:    {} impacts, {} within a beat, {} within four, {} nowhere near a marked drop; parts right {:.1}%", starts.len(), within(&starts, 1.0), within(&starts, 4.0), far(&starts), right(&parts));
         }
     }
 

@@ -16,6 +16,7 @@ pub mod playbook;
 pub mod recording;
 pub mod roles;
 pub mod director;
+pub mod impact;
 pub mod scenes;
 pub mod set;
 pub mod shape;

@@ -99,6 +99,8 @@ pub struct Loaded {
     pub bass: Option<Arc<Vec<f32>>>,
     /// Each bar's fullness, when rekordbox made a 3-band waveform: how a drop is seen coming.
     pub bars: Option<Arc<lumen_core::tracklock::BarLevels>>,
+    /// Where the waveform shows drops are due, for landing them on time.
+    pub cues: Option<Arc<lumen_core::impact::DropCues>>,
 }
 
 impl Loaded {
@@ -106,7 +108,10 @@ impl Loaded {
         let curve = Arc::new(tracklock::track_curve(&a.wave));
         let bass = (!a.low.is_empty()).then(|| Arc::new(tracklock::track_curve(&a.low)));
         let bars = lumen_core::tracklock::BarLevels::new(&a.grid, &a.wave, &a.low).map(Arc::new);
-        Loaded { content_id, label, analysis: Arc::new(a), curve, bass, bars }
+        // (Beats are counted from 1 in rekordbox's phrases, from 0 in the cues.)
+        let drop_phrases: Vec<u64> = a.phrases.iter().flat_map(|p| &p.list).filter(|ph| ph.kind.section() == lumen_core::Section::Drop).filter_map(|ph| (ph.beat as u64).checked_sub(1)).collect();
+        let cues = lumen_core::impact::DropCues::new(&a.grid, &a.wave, &a.low, &drop_phrases).map(Arc::new);
+        Loaded { content_id, label, analysis: Arc::new(a), curve, bass, bars, cues }
     }
 
     /// The track's own tempo (its grid's, at the first beat).
