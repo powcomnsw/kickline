@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "id": "confetti",
+  "version": 1,
+  "name": "Confetti",
+  "about": "Bright pieces in every palette colour, new ones with each hi-hat",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "accent",
+  "energy": [0.5, 1.0],
+  "suits": ["groove", "drop"],
+  "shapes": ["panel", "line", "loop"],
+  "strobe": false,
+  "settings": [
+    {"id": "amount", "name": "How many", "min": 0.1, "max": 0.5, "default": 0.35},
+    {"id": "size", "name": "Pieces across", "min": 8, "max": 40, "default": 24}
+  ],
+  "let": [
+    ["n", "floor(size)"],
+    ["c", "floor(u * n) + floor(v * n * 0.6) * 41"],
+    ["age", "mod(hatcount + floor(rand(c, 1) * 3), 3)"],
+    ["born", "hatcount - age"],
+    ["left", "1 - (age + 1 - hats) / 3"]
+  ],
+  "brightness": "(rand(c, born) < amount) * left * left * smooth(0, 0.15, high + hats)",
+  "colour": {"palette": "floor(rand(c + 2000, born) * 4) * 0.25"}
+}

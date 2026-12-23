@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "shockwave",
+  "version": 1,
+  "name": "Shockwave",
+  "about": "A ring bursts out from the middle on every hit",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "accent",
+  "energy": [0.6, 1.0],
+  "suits": ["build-up", "drop"],
+  "shapes": ["panel", "line", "loop"],
+  "strobe": false,
+  "settings": [
+    {"id": "drum", "name": "Kick or snare", "min": 0, "max": 1, "default": 0},
+    {"id": "width", "name": "Thickness", "min": 0.05, "max": 0.4, "default": 0.16}
+  ],
+  "let": [
+    ["hit", "if(drum < 0.5, kick, snare)"],
+    ["d", "len(u - 0.5, v - 0.5) * 1.42"],
+    ["far", "(1 - hit) * (1.25 + width)"]
+  ],
+  "brightness": "smooth(width, 0, abs(d - far)) * smooth(0, 0.3, hit)"
+}
