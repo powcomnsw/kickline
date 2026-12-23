@@ -849,6 +849,7 @@ mod tests {
         const NAMES: [&str; 4] = ["live rules", "worked out ahead, taken as it is", "worked out ahead where the place is believed", "the same frames, live rules"];
         let mut total = [[[0.0f64; 4]; 4]; 4];
         let (mut believed_s, mut claimed_s) = (0.0, 0.0);
+        let mut dump = std::env::var("KICKLINE_DUMP").ok().and_then(|p| std::fs::File::create(p).ok()).map(std::io::BufWriter::new);
         for p in paths.split(',') {
             let s = SetFile::read(Path::new(p.trim())).unwrap();
             let parts: Vec<_> = s.tracks.iter().map(parts_from_waveform).collect();
@@ -856,6 +857,8 @@ mod tests {
             let r = s.to_recording();
             let live = r.replay(lumen_core::Genre::HardDance.profile());
             let mut check = lumen_core::trackparts::PlaceCheck::default();
+            let titles: Vec<(f64, &str)> = s.events.iter().filter(|e| e["e"] == "track").filter_map(|e| Some((e["t"].as_f64()?, e["title"].as_str()?))).collect();
+            let mut next_title = 0;
             let mut m = [[[0.0f64; 4]; 4]; 4];
             // Per track: seconds marked while believed, and of those the seconds each way got right.
             let mut by_track: Vec<[f64; 3]> = vec![[0.0; 3]; s.tracks.len()];
@@ -866,7 +869,21 @@ mod tests {
                 let (pos, pitch, level) = (s.get(i, "lock_pos_s").unwrap_or(-1.0), s.get(i, "lock_pitch").unwrap_or(1.0), s.get(i, "lock_level"));
                 let id = s.active_track[i].filter(|_| level == Some(3.0));
                 let raw = |b: lumen_core::AudioBand| w[0].bands.raw[b.index()] as f64;
-                let believed = check.tick(dt, raw(lumen_core::AudioBand::Sub) + raw(lumen_core::AudioBand::Bass), id.and_then(|id| full.get(id)?.as_ref()?.before(pos, pitch)));
+                // The newest track rekordbox had logged by then (its "track" events).
+                while next_title < titles.len() && titles[next_title].0 <= w[0].t {
+                    next_title += 1;
+                }
+                let newest = next_title.checked_sub(1).map(|k| titles[k].1);
+                let claim = id.and_then(|id| Some(lumen_core::trackparts::Claim { track: id as u64, pos_s: pos, full: full.get(id)?.as_ref()?.before(pos, pitch)?, newest: s.tracks[id]["title"].as_str() == newest }));
+                let believed = check.tick(dt, raw(lumen_core::AudioBand::Sub) + raw(lumen_core::AudioBand::Bass), claim);
+                // KICKLINE_DUMP: four rows a second to a file, for looking into the place check.
+                if let (Some(out), true) = (dump.as_mut(), i % 11 == 0) {
+                    use std::io::Write;
+                    let (h, t) = check.reading.unwrap_or((-1.0, -1.0));
+                    let title = id.and_then(|id| s.tracks[id]["title"].as_str()).unwrap_or("");
+                    let ahead = id.and_then(|id| parts.get(id)?.as_ref()?.at(pos)).map_or("-", |p| p.name());
+                    let _ = writeln!(out, "{}\t{:.2}\t{}\t{:.2}\t{:.3}\t{:.5}\t{:.3}\t{:.3}\t{}\t{}\t{}\t{}\t{}", r.created, w[0].t, id.map_or(-1, |i| i as i64), pos, pitch, raw(lumen_core::AudioBand::Sub) + raw(lumen_core::AudioBand::Bass), h, t, believed as u8, w[0].mark, ahead, live[i].name(), title);
+                }
                 let Some(ahead) = id.and_then(|id| parts.get(id)?.as_ref()?.at(pos)) else { continue };
                 if let (Some(want), Some(id)) = (&show, id) {
                     let title = s.tracks[id]["title"].as_str().unwrap_or("");

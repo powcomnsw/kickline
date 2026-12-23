@@ -8,9 +8,10 @@
 //! be tuned on recorded sets.
 //!
 //! - **Drop**: the bass between the kicks and the level both near the
-//!   track's fullest, for four bars or more (a one-bar fill doesn't break
-//!   it). Not the kick: where the bass fills the beat the kick stands out
-//!   less than in a stretch of kick alone, so a strong kick isn't the sign.
+//!   track's fullest, for four bars or more. A one-bar fill doesn't break
+//!   it, nor do a few bars with the bass eased before it is back in full.
+//!   Not the kick: where the bass fills the beat the kick stands out less
+//!   than in a stretch of kick alone, so a strong kick isn't the sign.
 //! - **Build-up**: up to eight bars leading into a drop.
 //! - **Groove**: the rhythm running without the drop's weight: the highs
 //!   (hats, percussion, a bright riff) in, or a kick going. In the confirmed
@@ -38,6 +39,10 @@ const FULL_LEVEL: f32 = 0.6;
 const BRIGHT: f32 = 0.55;
 /// The kick, likewise, from which one is running (well short of a drop's).
 const KICKED: f32 = 0.35;
+/// Inside a drop the bass can ease to this, for up to this many bars,
+/// before the full bass is back.
+const EASED: f32 = 0.5;
+const EASED_BARS: usize = 4;
 /// The shortest drop, and the longest build-up, in bars.
 const MIN_DROP_BARS: usize = 4;
 const BUILD_BARS: usize = 8;
@@ -89,14 +94,31 @@ impl TrackParts {
         let bass: Vec<f32> = (0..nb).map(|i| over(i, |l| l.bass, bass_top)).collect();
         let high: Vec<f32> = (0..nb).map(|i| over(i, |l| l.high, high_top)).collect();
         let level: Vec<f32> = (0..nb).map(|i| over(i, |l| l.level, level_top)).collect();
-        // Drops: the bass and the level both full. A one-bar fill inside one
-        // doesn't break it, and under four bars isn't one.
-        let mut full: Vec<bool> = (0..nb).map(|i| bass[i] >= FULL && level[i] >= FULL_LEVEL).collect();
+        // Drops: the bass and the level both full.
+        let strong: Vec<bool> = (0..nb).map(|i| bass[i] >= FULL && level[i] >= FULL_LEVEL).collect();
+        let eased: Vec<bool> = (0..nb).map(|i| bass[i] >= EASED && level[i] >= FULL_LEVEL).collect();
+        let mut full = strong.clone();
+        // Between two full stretches, a one-bar fill doesn't break the drop,
+        // nor do a few bars with the bass only eased (the answer to a phrase).
+        for gap in runs(&strong) {
+            let between = !strong[gap.start] && gap.start > 0 && gap.end < nb;
+            if between && (gap.len() == 1 || gap.len() <= EASED_BARS && gap.clone().all(|i| eased[i])) {
+                full[gap].fill(true);
+            }
+        }
+        // One eased bar straight after a drop is its last (the bassline
+        // resting before a break), and a single bar left between that and
+        // the next full one is a fill like any other.
+        let ends: Vec<usize> = (1..nb).filter(|&i| full[i - 1] && !full[i] && eased[i]).collect();
+        for i in ends {
+            full[i] = true;
+        }
         for i in 1..nb.saturating_sub(1) {
             if !full[i] && full[i - 1] && full[i + 1] {
                 full[i] = true;
             }
         }
+        // Under four bars isn't a drop.
         for run in runs(&full) {
             if full[run.start] && run.len() < MIN_DROP_BARS {
                 full[run].fill(false);
@@ -157,15 +179,27 @@ fn runs<T: PartialEq>(v: &[T]) -> Vec<std::ops::Range<usize>> {
 /// enough to ride over a fill or the DJ's filter, short enough to follow a
 /// breakdown.
 const CHECK_S: f64 = 2.0;
+/// "Full" for the sound heard is this much of the fullest it has been over
+/// the last two minutes. The very fullest is a peak (two basses in a mix, a
+/// louder first phrase), and a track with a lighter low end than the one
+/// before it should not look half empty for the next two minutes.
+const HEARD_FULL: f64 = 0.8;
+const HEARD_WINDOW_S: f64 = 120.0;
 /// How far the fullness heard and the fullness at the claimed place may sit
 /// apart. In recorded sets the right place stayed within about 0.15; a wrong
 /// one was 0.4 to 0.8 out.
 const CHECK_APART: f32 = 0.3;
-/// How long they must sit apart before the place is doubted, and agree before it is believed.
+/// How long they must sit apart before a believed place is doubted.
 const DOUBT_AFTER_S: f64 = 3.0;
+/// How long they must agree before a place is believed: on the track
+/// rekordbox logged last, and for a claim that has to prove itself (on the
+/// track before that one, or doubted once already). In a recorded set every
+/// wrong claim was on the track before, and agreed for up to seven and a
+/// half seconds before the two parted.
 const TRUST_AFTER_S: f64 = 2.0;
-/// "Full" for the sound heard is the fullest it has been over this long.
-const HEARD_WINDOW_S: f64 = 120.0;
+const PROVE_S: f64 = 10.0;
+/// A claim whose place moves by more than this in one go is a new claim.
+const CLAIM_JUMP_S: f64 = 1.5;
 
 /// How full a track's low end is, beat by beat, against its fullest beats:
 /// what the sound heard is checked against (see `PlaceCheck`).
@@ -214,12 +248,25 @@ impl Fullness {
     }
 }
 
+/// The place the track lock claims.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Claim {
+    /// Any number that tells one track from another.
+    pub track: u64,
+    /// Seconds into it.
+    pub pos_s: f64,
+    /// How full the track is there (`Fullness::before`).
+    pub full: f32,
+    /// On the track rekordbox logged last (the one most likely playing), not the one before it.
+    pub newest: bool,
+}
+
 /// Whether what is heard agrees with the place in a track that the track
 /// lock claims. The lock matches the pattern of the hits, and a kick fits a
 /// kick: with two tracks at one tempo it has claimed a quiet stretch of a
-/// track that had ended, for minutes, while the next track's drop played.
-/// How full the low end sounds against how full the track is at that place
-/// tells the two apart, whatever the input gain.
+/// track that had ended, again and again, while the next track's drop
+/// played. How full the low end sounds against how full the track is at that
+/// place tells the two apart, whatever the input gain.
 #[derive(Clone, Debug, Default)]
 pub struct PlaceCheck {
     t: f64,
@@ -228,19 +275,22 @@ pub struct PlaceCheck {
     /// Its recent peaks (time, level), newest last and falling: the first is
     /// the fullest of the last `HEARD_WINDOW_S`.
     peaks: std::collections::VecDeque<(f64, f64)>,
+    /// The claim as last seen: its track and place.
+    last: Option<(u64, f64)>,
     apart_for: f64,
     agree_for: f64,
     believed: bool,
+    /// This claim was believed and then doubted: it has to prove itself now.
+    doubted: bool,
     /// The last comparison: how full the sound heard, how full the place claimed.
     pub reading: Option<(f32, f32)>,
 }
 
 impl PlaceCheck {
     /// One frame: the time since the last, the un-levelled low end heard
-    /// (sub and bass), and how full the track is at the place the lock
-    /// claims (`Fullness::before`; None when it claims none). True while the
-    /// place is believed.
-    pub fn tick(&mut self, dt: f64, heard_low: f64, track_full: Option<f32>) -> bool {
+    /// (sub and bass), and the place the lock claims, if any. True while
+    /// the place is believed.
+    pub fn tick(&mut self, dt: f64, heard_low: f64, claim: Option<Claim>) -> bool {
         self.t += dt;
         let heard = match self.heard {
             Some(h) => h + (1.0 - (-dt.max(0.0) / CHECK_S).exp()) * (heard_low - h),
@@ -254,23 +304,31 @@ impl PlaceCheck {
         while self.peaks.front().is_some_and(|p| p.0 < self.t - HEARD_WINDOW_S) {
             self.peaks.pop_front();
         }
-        let fullest = self.peaks.front().map_or(0.0, |p| p.1);
-        let Some(track) = track_full else {
-            (self.apart_for, self.agree_for, self.believed, self.reading) = (0.0, 0.0, false, None);
+        let full = HEARD_FULL * self.peaks.front().map_or(0.0, |p| p.1);
+        let Some(claim) = claim else {
+            (self.last, self.apart_for, self.agree_for, self.believed, self.doubted, self.reading) = (None, 0.0, 0.0, false, false, None);
             return false;
         };
-        let heard_full = if fullest > 1e-9 { (heard / fullest) as f32 } else { 0.0 };
-        self.reading = Some((heard_full, track));
-        if (heard_full - track).abs() > CHECK_APART {
+        // The same claim carrying on, or a new one (another track, another place)?
+        let carries_on = self.last.is_some_and(|(track, pos)| track == claim.track && (claim.pos_s - pos - dt).abs() < CLAIM_JUMP_S);
+        self.last = Some((claim.track, claim.pos_s));
+        if !carries_on {
+            (self.apart_for, self.agree_for, self.believed, self.doubted) = (0.0, 0.0, false, false);
+        }
+        let heard_full = if full > 1e-9 { (heard / full).min(1.0) as f32 } else { 0.0 };
+        self.reading = Some((heard_full, claim.full));
+        if (heard_full - claim.full).abs() > CHECK_APART {
             self.apart_for += dt;
             self.agree_for = 0.0;
             if self.apart_for >= DOUBT_AFTER_S {
+                self.doubted |= self.believed;
                 self.believed = false;
             }
         } else {
             self.agree_for += dt;
             self.apart_for = 0.0;
-            if self.agree_for >= TRUST_AFTER_S {
+            let needed = if claim.newest && !self.doubted { TRUST_AFTER_S } else { PROVE_S };
+            if self.agree_for >= needed {
                 self.believed = true;
             }
         }
@@ -311,20 +369,25 @@ mod tests {
         assert_eq!(Fullness::new(&times, &vec![0.0; 300]), None, "silence");
     }
 
-    /// The sound of `f` played from `from_s`, at 44 frames a second, through
-    /// the check: `heard(t)` is the low end heard at session time t (None:
-    /// the track's own, at a twelfth of its fullness scale), `claim(t)` the
-    /// place the lock claims. Returns whether the place was believed at each second.
-    fn run_check(c: &mut PlaceCheck, f: &Fullness, secs: u32, heard: impl Fn(f64) -> f64, claim: impl Fn(f64) -> Option<f64>) -> Vec<bool> {
+    /// 44 frames a second through the check: `heard(t)` is the low end heard
+    /// at session time t, `claim(t)` the place the lock claims in the track
+    /// `f` (on the newest track rekordbox logged, or the one before it).
+    /// Returns whether the place was believed at each second.
+    fn run_claims(c: &mut PlaceCheck, f: &Fullness, secs: u32, heard: impl Fn(f64) -> f64, claim: impl Fn(f64) -> Option<f64>, newest: bool) -> Vec<bool> {
         let mut out = Vec::new();
         for k in 0..secs * 44 {
             let t = k as f64 / 44.0;
-            let believed = c.tick(1.0 / 44.0, heard(t), claim(t).and_then(|pos| f.before(pos, 1.0)));
+            let claim = claim(t).and_then(|pos_s| Some(Claim { track: 7, pos_s, full: f.before(pos_s, 1.0)?, newest }));
+            let believed = c.tick(1.0 / 44.0, heard(t), claim);
             if k % 44 == 43 {
                 out.push(believed);
             }
         }
         out
+    }
+
+    fn run_check(c: &mut PlaceCheck, f: &Fullness, secs: u32, heard: impl Fn(f64) -> f64, claim: impl Fn(f64) -> Option<f64>) -> Vec<bool> {
+        run_claims(c, f, secs, heard, claim, true)
     }
 
     /// From a recorded set: with the right place, how full the low end
@@ -362,6 +425,84 @@ mod tests {
         // No place claimed: nothing to believe.
         assert!(!c.tick(1.0 / 44.0, 0.03, None));
         assert!(!c.believed());
+    }
+
+    /// From the same set, second by second: the wrong claim was always on the
+    /// track before the newest one rekordbox had logged, it kept coming back
+    /// at one spot (a full stretch running into a quiet one), and each time
+    /// it agreed with the drop that was playing for six or seven seconds.
+    /// Believed after two, it showed that track's quiet part over the drop
+    /// for five seconds, four times over.
+    #[test]
+    fn a_claim_on_the_track_before_the_newest_has_to_agree_for_longer() {
+        let f = track_fullness();
+        // The claim: 7 s of the full stretch, then on into the breakdown. Heard: a drop all through.
+        let claim = |t: f64| Some(33.0 + t);
+        let mut c = PlaceCheck::default();
+        let seen = run_claims(&mut c, &f, 20, |_| 0.03, claim, false);
+        assert!(seen.iter().all(|b| !*b), "never believed: {seen:?}");
+        // The same claim on the newest track is taken at its word after two seconds.
+        let mut c = PlaceCheck::default();
+        let seen = run_claims(&mut c, &f, 6, |_| 0.03, claim, true);
+        assert!(seen[3] && seen[5], "{seen:?}");
+        // And a claim on the older track that goes on agreeing is believed in the end (a long blend).
+        let mut c = PlaceCheck::default();
+        let seen = run_claims(&mut c, &f, 16, |_| 0.03, |t| Some(5.0 + t), false);
+        assert!(!seen[7] && seen[11] && seen[15], "after ten seconds or so: {seen:?}");
+    }
+
+    /// A claim that jumps to another place is a new claim: what was believed
+    /// of the old one says nothing about it.
+    #[test]
+    fn a_claim_that_jumps_starts_from_nothing() {
+        let f = track_fullness();
+        let mut c = PlaceCheck::default();
+        run_claims(&mut c, &f, 15, |_| 0.03, |t| Some(5.0 + t), false);
+        assert!(c.believed());
+        // The same track, 60 seconds on, also full: not believed until it has agreed for as long again.
+        let seen = run_claims(&mut c, &f, 14, |_| 0.03, |t| Some(80.0 + t), false);
+        assert!(!seen[0] && !seen[7] && seen[12], "{seen:?}");
+        // Another track at the very same place likewise.
+        assert!(!c.tick(1.0 / 44.0, 0.03, Some(Claim { track: 8, pos_s: 94.0, full: 1.0, newest: false })));
+        // The lock's small corrections (a tenth of a second here) are not jumps.
+        let mut c = PlaceCheck::default();
+        let seen = run_claims(&mut c, &f, 10, |_| 0.03, |t| Some(5.0 + t + if (t * 2.0) as u32 % 2 == 0 { 0.1 } else { 0.0 }), true);
+        assert!(seen[3..].iter().all(|b| *b), "{seen:?}");
+    }
+
+    /// From two recorded sets: a track with a lighter low end than the one
+    /// before it (0.6 of it, in its drops) was doubted for a minute and more,
+    /// until the louder one had left the two minutes looked back on. The very
+    /// fullest moment is a peak (two basses in a mix, a louder first phrase):
+    /// "full" is a little under it.
+    #[test]
+    fn a_lighter_track_after_a_heavier_one_is_still_believed() {
+        let f = track_fullness();
+        let mut c = PlaceCheck::default();
+        // 30 s of a heavier track's drop with no place claimed, then this track's drop at 0.65 of that.
+        run_check(&mut c, &f, 30, |_| 0.03, |_| None);
+        let seen = run_check(&mut c, &f, 20, |_| 0.03 * 0.65, |t| Some(5.0 + t));
+        assert!(seen[5..].iter().all(|b| *b), "{seen:?}");
+        // At under half of it, a place that claims a drop is not what is playing.
+        let mut c = PlaceCheck::default();
+        run_check(&mut c, &f, 30, |_| 0.03, |_| None);
+        let seen = run_check(&mut c, &f, 20, |_| 0.03 * 0.45, |t| Some(5.0 + t));
+        assert!(seen[8..].iter().all(|b| !*b), "once the heavier drop has faded from the two seconds looked back on: {seen:?}");
+    }
+
+    /// Once doubted, a place has to prove itself: two seconds of agreement
+    /// would have it believed and doubted in turn every few seconds.
+    #[test]
+    fn a_place_doubted_once_takes_longer_to_believe_again() {
+        let f = track_fullness();
+        let mut c = PlaceCheck::default();
+        run_check(&mut c, &f, 10, |_| 0.03, Some);
+        assert!(c.believed());
+        // The low end gone for 8 s (the claim says drop), then back.
+        let seen = run_check(&mut c, &f, 24, |t| if t < 8.0 { 0.002 } else { 0.03 }, |t| Some(10.0 + t));
+        assert!(!seen[6] && !seen[7], "doubted: {seen:?}");
+        assert!(!seen[14], "back for five seconds: not yet. {seen:?}");
+        assert!(seen[22], "back for fourteen: believed again. {seen:?}");
     }
 
     /// Quiet against quiet agrees too (a breakdown heard, a breakdown
@@ -530,6 +671,68 @@ mod tests {
         bars.extend([DROP; 8]);
         let p = made(&bars);
         assert_eq!(p.bars[8].1, Melodic);
+    }
+
+    /// From a recorded set (a hardstyle track through rekordbox's waveform):
+    /// a drop in four-bar phrases, two bars of full bass and two with it
+    /// eased to 0.6 of that. Where one of the eased bars came out a shade
+    /// over the line the phrase was a drop; four bars on, with both a shade
+    /// under, the very same phrase was a breakdown.
+    #[test]
+    fn a_drop_whose_bass_eases_for_a_bar_or_two_is_still_the_drop() {
+        use Section::*;
+        let eased = (1.0, 0.6, 0.9);
+        let mut bars = vec![MELODY; 16];
+        bars.extend([DROP, DROP, eased, eased, DROP, DROP, eased]); // bars 16 to 22
+        bars.extend([MELODY; 8]); // a break, bars 23 to 30
+        bars.extend([DROP; 8]); // bars 31 to 38
+        bars.extend([(0.9, 0.6, 0.3); 8]); // the outro: the bass eased, and never back
+        let p = made(&bars);
+        let part = |bar: usize| p.bars[bar].1;
+        assert_eq!((16..=22).map(part).collect::<Vec<_>>(), [Drop; 7], "through the eased bars, and the one that ends the phrase");
+        assert_eq!((part(23), part(30)), (BuildUp, BuildUp));
+        assert_eq!((part(31), part(38)), (Drop, Drop));
+        assert_eq!(part(39), Drop, "one eased bar straight after is the drop's last");
+        assert_eq!((part(40), part(46)), (Groove, Groove), "the bass never comes back: the outro, not the drop");
+        // Eased for longer than half a phrase, the drop has ended: what follows leads into the next one.
+        let mut bars = vec![MELODY; 8];
+        bars.extend([DROP; 8]);
+        bars.extend([eased; 6]);
+        bars.extend([DROP; 8]);
+        let p = made(&bars);
+        let part = |bar: usize| p.bars[bar].1;
+        assert_eq!((part(15), part(16), part(17), part(21), part(22)), (Drop, Drop, BuildUp, BuildUp, Drop));
+        // Eased bars with nothing full before them are no drop at all.
+        let mut bars = vec![MELODY; 8];
+        bars.extend([eased; 8]);
+        bars.extend([MELODY; 8]);
+        bars.extend([DROP; 8]);
+        let p = made(&bars);
+        assert!((8..16).all(|b| p.bars[b].1 == Groove), "{:?}", stretches(&p));
+    }
+
+    /// From a track measured from its file, with its DJ's marks: the last bar
+    /// of a phrase eased, then one bar with the bass out, then the drop
+    /// again. Two bars are not a part of their own: the drop runs through.
+    #[test]
+    fn an_eased_bar_and_a_one_bar_gap_do_not_break_a_drop() {
+        use Section::*;
+        let mut bars = vec![MELODY; 8];
+        bars.extend([DROP; 8]);
+        bars.push((1.1, 0.65, 0.7)); // bar 16: eased
+        bars.push((0.9, 0.34, 1.0)); // bar 17: the bass out
+        bars.extend([DROP; 8]);
+        bars.extend([MELODY; 4]);
+        let p = made(&bars);
+        assert!((8..26).all(|b| p.bars[b].1 == Drop), "{:?}", stretches(&p));
+        assert_eq!(drop_starts(&p).len(), 1);
+        // Two bars with the bass right out are a break: they lead into the drop that follows.
+        let mut bars = vec![MELODY; 8];
+        bars.extend([DROP; 8]);
+        bars.extend([(0.4, 0.1, 0.6); 2]);
+        bars.extend([DROP; 8]);
+        let p = made(&bars);
+        assert_eq!((p.bars[15].1, p.bars[16].1, p.bars[17].1, p.bars[18].1), (Drop, BuildUp, BuildUp, Drop));
     }
 
     #[test]
