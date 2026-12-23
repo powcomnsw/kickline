@@ -12,6 +12,16 @@
     },
     {
       "added": "2026-12-23",
+      "bytes": 922,
+      "file": "confetti.kickfx",
+      "format": 1,
+      "id": "confetti",
+      "name": "Confetti",
+      "sha256": "c25b00af2205f6cdb47367465bdd61bf06989ee481255020ca4e01941e87f81f",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
       "bytes": 784,
       "file": "fire.kickfx",
       "format": 1,
@@ -32,6 +42,16 @@
     },
     {
       "added": "2026-12-23",
+      "bytes": 885,
+      "file": "pinwheel.kickfx",
+      "format": 1,
+      "id": "pinwheel",
+      "name": "Pinwheel",
+      "sha256": "570da40ea7f53e6f3d435f330dd65aea6f95b943abbae1d4efa7ce289e370564",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
       "bytes": 738,
       "file": "rain.kickfx",
       "format": 1,
@@ -48,6 +68,16 @@
       "id": "ripples",
       "name": "Ripples",
       "sha256": "7c7f6b2ccf3651856b8cee5ab38b41f3c33e177690ad1f6cc63446b20601c209",
+      "version": 1
+    },
+    {
+      "added": "2026-12-23",
+      "bytes": 743,
+      "file": "shockwave.kickfx",
+      "format": 1,
+      "id": "shockwave",
+      "name": "Shockwave",
+      "sha256": "a76aa07e3ed3ea01793a56175308a7ec3f9eb0674c2a017357a64494d6e67831",
       "version": 1
     },
     {
