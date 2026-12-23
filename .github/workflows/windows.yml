@@ -8,7 +8,7 @@ name: Windows build
 on:
   workflow_dispatch:
   push:
-    branches: [main, windows-installer]
+    branches: [main]
     tags: ["v*"]
     paths-ignore: ["README.md", "docs/**", "ROADMAP.md", "effects/**", ".github/workflows/effects.yml"]
 

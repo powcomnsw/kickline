@@ -94,7 +94,7 @@ Your effects are under **Yours** in the effect browser:
 
 - **Edit** changes it in every show that uses it. Sliders you moved on a clip stay put.
 - **Make a copy** starts a new one from it.
-- **Share file** shows the file to send to a friend, who drops it on their Kickline (0.15.0 or newer).
+- **Share file** shows the file to send to a friend, who drops it on their Kickline (0.14.2 or newer).
 - **Remove** takes it out of Kickline. The file is kept, ending in `.old`.
 
 Effects from the library and ones written by hand can't be opened in the maker.

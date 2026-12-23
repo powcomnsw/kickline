@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <b><a href="https://github.com/powcomnsw/kickline/releases/latest">Download for Mac</a></b>
+  <b><a href="https://github.com/powcomnsw/kickline/releases/latest">Download for Mac or Windows</a></b>
   &nbsp;·&nbsp; <a href="docs/wiki/README.md">User guide</a>
   &nbsp;·&nbsp; <a href="#quick-start">Quick start</a>
   &nbsp;·&nbsp; <a href="#features">Features</a>
@@ -106,12 +106,19 @@ rig.
 | **Auto mode**: the waveform strip, section and what Auto is showing | **Set up → Auto**: style of music, mood, and what Auto may use |
 | ![Controller](docs/screenshots/controller.png) | ![Song sections](docs/screenshots/music-sections.png) |
 | **Add a controller**: an H807SA with LEDs per output, addressed for you | **Set up → Music**: the sections Kickline heard in the demo track |
+| ![Effects library](docs/screenshots/effects-library.png) | ![Effect maker](docs/screenshots/effect-maker.png) |
+| **Set up → Effects library**: new effects to get, with no app update | **Make your own effect**: a shape, how it moves, what it reacts to and its colours |
+| ![Effect maker: where to start](docs/screenshots/effect-maker-start.png) | ![Music settings](docs/screenshots/music-library.png) |
+| **Make your own effect**: pick something to start from | **Set up → Music**: tracks from your rekordbox library, recognised by their sound |
 
 ## Quick start
 
 1. **Install.** Download the `.dmg` from [Releases](https://github.com/powcomnsw/kickline/releases/latest),
    drag the app into Applications, then right-click it and choose **Open** the first time
    (it isn't signed by Apple yet; see [first launch](packaging/macos/INSTALL.txt)).
+   On Windows, download `Kickline-<version>-Setup.exe` and run it. It isn't signed
+   either, so Windows shows "Windows protected your PC": choose **More info**, then
+   **Run anyway**. The Windows build is new and has had less use than the Mac one.
 2. **Setup guide.** It opens the first time: it finds your controller, asks what
    lights you have (strips, panels or anything from the library), then lets you
    **test each light** for colour order and wiring direction. About five minutes.
@@ -308,8 +315,9 @@ Linux needs ALSA headers and OpenSSL's (`sudo apt install libasound2-dev libssl-
 ./scripts/build-macos.sh --native # this Mac's architecture only, faster
 ```
 
-Every push to `main` that changes code builds the `.dmg` on GitHub and publishes
-it as a release named after the version in `Cargo.toml`.
+Every push to `main` that changes code builds the `.dmg` and the Windows installer
+(`packaging/windows/kickline.iss`, Inno Setup) on GitHub and publishes them as a
+release named after the version in `Cargo.toml`.
 
 ```
 crates/lumen-core      frames, generators, effects, palettes, composition (no I/O)
