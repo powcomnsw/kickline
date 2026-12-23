@@ -161,6 +161,9 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
             if ui.button("Back to Play").clicked() {
                 v.s.mode = Mode::Play;
             }
+            if crate::maker_ui::make_your_own(ui, 150.0) {
+                crate::maker_ui::open(v, None);
+            }
         });
     });
     ui.label(RichText::new("New lighting effects without updating Kickline. Nothing is added until you press Get.").color(t.weak));
@@ -338,6 +341,9 @@ fn effect_page(v: &mut View, ui: &mut egui::Ui, i: &Item, may: bool, beat: f64, 
         ui.label(RichText::new(&i.name).font(theme::bold(t.text_size + 6.0)));
         ui.label(RichText::new(&e.about).color(t.weak));
     });
+    if i.status == Status::Yours {
+        crate::maker_ui::own_buttons(v, ui, &e, i.file.as_deref());
+    }
     ui.add_space(4.0);
     let st = &mut v.s.fx_page;
     let mut paint = st.paint.unwrap_or(Paint::Slot(1));
@@ -348,6 +354,17 @@ fn effect_page(v: &mut View, ui: &mut egui::Ui, i: &Item, may: bool, beat: f64, 
             ui.label(RichText::new("Works offline once you've got it.").color(t.weak).size(t.text_size - 2.0));
         } else if i.status != Status::NeedsNewerKickline {
             find = ui.button("Use it: go to Play").clicked();
+            let auto = &mut v.e.comp.director.library_effects;
+            let mut on = auto.contains(&i.id);
+            if ui.checkbox(&mut on, "Let Auto use this").on_hover_text("Auto plays it now and then, in the parts it suits. Saved with this show").changed() {
+                auto.retain(|x| *x != i.id);
+                if on {
+                    auto.push(i.id.clone());
+                }
+            }
+            if on && e.tags.strobe && v.e.comp.director.flash_safe {
+                ui.label(RichText::new("It strobes, so not while Flash-safe is on.").color(t.warn).size(t.text_size - 2.0));
+            }
         }
         let heading = |ui: &mut egui::Ui, s: &str| {
             ui.add_space(10.0);
@@ -379,8 +396,6 @@ fn effect_page(v: &mut View, ui: &mut egui::Ui, i: &Item, may: bool, beat: f64, 
             if ui.add_enabled(may, b).on_hover_text("Clips that use it stay dark until you get it again").on_disabled_hover_text("Not in Show mode").clicked() {
                 asks.push(Ask::Remove(i.id.clone()));
             }
-        } else if i.status == Status::Yours && ui.button("Show folder").clicked() {
-            paths::reveal(&paths::effects_dir().join("."));
         }
     });
     st.paint = Some(paint);

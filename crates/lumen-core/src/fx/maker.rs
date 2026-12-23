@@ -437,6 +437,27 @@ impl Recipe {
         (!self.parts.is_empty()).then_some(self)
     }
 
+    /// The same, a step calmer: for when it strobes.
+    pub fn calmed(&self) -> Recipe {
+        let mut r = self.clone();
+        for p in &mut r.parts {
+            if p.has_speed() && p.speed > 0.5 {
+                p.speed *= 0.5;
+            } else if matches!(p.react, React::HiHats | React::Snare) {
+                p.react = React::Beat;
+            } else if p.react != React::Nothing {
+                p.amount *= 0.6;
+            } else if p.has_speed() {
+                p.speed = (p.speed * 0.5).max(0.125);
+            }
+        }
+        // A slider goes up to once a beat; without it the speed stays put.
+        if r.parts.iter().all(|p| p.speed <= 0.5) {
+            r.keep.retain(|k| !k.starts_with("speed"));
+        }
+        r
+    }
+
     /// Every slider these choices could have.
     pub fn sliders(&self) -> Vec<Slider> {
         let two = self.parts.len() > 1;
@@ -684,7 +705,7 @@ pub struct Details {
 /// "my-kick-rings-2" when that is taken.
 pub fn new_id(name: &str, taken: &dyn Fn(&str) -> bool) -> String {
     let mut s = String::from("my");
-    for w in name.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()) {
+    for w in name.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).skip_while(|w| *w == "my") {
         s.push('-');
         s.push_str(w);
     }
@@ -843,6 +864,7 @@ mod tests {
     #[test]
     fn ids_are_safe_and_free() {
         assert_eq!(new_id("Kick rings!", &|_| false), "my-kick-rings");
+        assert_eq!(new_id("My rings", &|_| false), "my-rings");
         assert_eq!(new_id("Kick rings", &|s| s == "my-kick-rings"), "my-kick-rings-2");
         assert_eq!(new_id("炎 🔥", &|_| false), "my-effect");
         assert!(file::is_id(&new_id(&"very long name ".repeat(9), &|s| !s.ends_with("-12"))));

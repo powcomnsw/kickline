@@ -7,8 +7,7 @@
 //!         --published <list.json>          the list people have now (else the one in the folder)
 //!         --removing <id>                  yes, take this effect out of the library
 
-use lumen_core::fx::{check, registry, EffectFile, Player};
-use lumen_core::{Frame, Paint, StripPixel};
+use lumen_core::fx::{check, registry, EffectFile};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -17,27 +16,6 @@ use std::sync::Arc;
 /// An effect may take this much of the time it is switched off for, on the
 /// machine checking it, so slower Macs manage too.
 const MOST_MS: f32 = registry::SLOW_MS * 0.6;
-
-/// How long one picture on the usual canvas takes, or 2,000 lights on strips. The
-/// best of many goes, so a busy machine doesn't count against it.
-fn draw_ms(e: &Arc<EffectFile>) -> f32 {
-    let one = |k: usize| {
-        let beat = k as f64 * 0.37;
-        let p = Player::new(e.clone(), &Default::default(), Paint::WHITE, beat, &check::sound(beat), &[[1.0; 3]; 4]);
-        let t = std::time::Instant::now();
-        if e.is_strip() {
-            for i in 0..2000 {
-                std::hint::black_box(p.shade(StripPixel { fixture: i / 200, fixtures: 10, index: i % 200, count: 200, x: (i % 200) as f32 / 199.0, y: 0.0 }));
-            }
-        } else {
-            let mut f = Frame::transparent(64, 36);
-            p.draw(&mut f);
-            std::hint::black_box(&f);
-        }
-        t.elapsed().as_secs_f32() * 1000.0
-    };
-    (0..60).map(one).fold(f32::MAX, f32::min)
-}
 
 fn list(dir: &Path, published: &Value, removing: &[String], today: &str) -> Result<Value, Vec<String>> {
     let mut files: Vec<_> = std::fs::read_dir(dir)
@@ -63,7 +41,7 @@ fn list(dir: &Path, published: &Value, removing: &[String], today: &str) -> Resu
         };
         let mut wrong = check::problems(&text);
         if let (true, Ok(e)) = (wrong.is_empty() && !cfg!(debug_assertions), EffectFile::read(&text)) {
-            let ms = draw_ms(&Arc::new(e));
+            let ms = check::draw_ms(&Arc::new(e), 60);
             if ms > MOST_MS {
                 wrong.push(format!("It takes {ms:.1} ms to draw, and {MOST_MS:.1} is the most: use fewer steps, or less noise"));
             }

@@ -43,6 +43,11 @@ pub fn section_color(s: Section) -> Color32 {
 /// Draw what every fixture is being sent, pixel by pixel. Returns the
 /// canvas rect.
 pub fn paint_lights(ui: &mut egui::Ui, v: &View, size: Vec2, outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
+    paint_these_lights(ui, v, &v.e.lights, size, outline)
+}
+
+/// The same, showing these colours instead.
+pub fn paint_these_lights(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2, outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
     let t = theme::current();
     let aspect = v.e.output.aspect.max(0.1);
     let w = size.x.min(size.y * aspect);
@@ -53,7 +58,7 @@ pub fn paint_lights(ui: &mut egui::Ui, v: &View, size: Vec2, outline: &dyn Fn(us
     let dot = (r.width() / 300.0).clamp(1.3, 3.2);
     for (fi, fx) in v.e.output.fixtures.iter().enumerate() {
         let Some(ty) = v.e.output.types.get(fx.type_id) else { continue };
-        let lit = v.e.lights.get(fi);
+        let lit = lights.get(fi);
         for (i, (u, vv)) in fx.pixel_positions(aspect, ty).into_iter().enumerate() {
             let c = lit.and_then(|l| l.get(i)).copied().unwrap_or([0, 0, 0]);
             let col = Color32::from_rgb(c[0], c[1], c[2]);

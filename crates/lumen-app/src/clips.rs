@@ -675,8 +675,11 @@ fn clip_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, ci: usize) {
         if library {
             fx_library_ui::open(app, None);
         }
-        let own: Vec<String> = shown.items.iter().filter(|i| i.status == crate::fx_library::Status::Yours).map(|i| i.id.clone()).collect();
-        let picked = browser(ui, &mut app.s.play, beat, &audio, &palette, &own);
+        if crate::maker_ui::make_your_own(ui, ui.available_width()) {
+            crate::maker_ui::open(app, empty.then_some((li, ci)));
+        }
+        let own: Vec<_> = shown.items.iter().filter(|i| i.status == crate::fx_library::Status::Yours).cloned().collect();
+        let picked = browser(ui, app, beat, &audio, &palette, &own);
         if let Some((name, g)) = picked {
             app.e.comp.layers[li].clips[ci] = Some(Clip::new(name, g));
             app.e.comp.trigger(li, ci);
@@ -893,11 +896,18 @@ fn gen_edit(ui: &mut egui::Ui, id: (usize, usize), g: &mut Generator) {
 }
 
 /// Pick an effect: categories of live tiles, colour chosen on its own.
-fn browser(ui: &mut egui::Ui, st: &mut State, beat: f64, audio: &AudioBands, palette: &[Rgb; 4], own: &[String]) -> Option<(String, Generator)> {
+fn browser(ui: &mut egui::Ui, app: &mut View, beat: f64, audio: &AudioBands, palette: &[Rgb; 4], own: &[crate::fx_library::Item]) -> Option<(String, Generator)> {
     let t = theme::current();
-    let cat = catalog();
+    let mut cat = catalog();
+    // The user's own have a place of their own, last.
+    let mine: Vec<Generator> = own.iter().filter_map(|i| fx::registry::ready(&i.id)).map(|e| Generator::Library(fx::LibraryClip::new(&e))).collect();
+    let yours = if mine.is_empty() { usize::MAX } else { cat.len() };
+    if !mine.is_empty() {
+        cat.push(("Yours", "Effects you made or added, on this Mac", mine));
+    }
     let mut picked = None;
     ui.add_space(4.0);
+    let st = &mut app.s.play;
     paint_edit(ui, &mut st.paint, palette);
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
@@ -905,7 +915,9 @@ fn browser(ui: &mut egui::Ui, st: &mut State, beat: f64, audio: &AudioBands, pal
             ui.selectable_value(&mut st.category, i, *name);
         }
     });
-    let (_, note, list) = &cat[st.category.min(cat.len() - 1)];
+    let at = st.category.min(cat.len() - 1);
+    let (_, note, list) = &cat[at];
+    let paint = st.paint;
     ui.label(RichText::new(*note).color(t.weak).size(t.text_size - 2.0));
     ui.add_space(4.0);
     let w = ((ui.available_width() - 12.0) / 2.0).floor();
@@ -916,18 +928,26 @@ fn browser(ui: &mut egui::Ui, st: &mut State, beat: f64, audio: &AudioBands, pal
             let name = generator_name(g);
             let mut g = g.clone();
             if let Some(p) = g.paint_mut() {
-                *p = st.paint;
+                *p = paint;
             }
             let clip = Clip::new(name.clone(), g.clone());
             let r = clip_cell(ui, size, Some(&clip), false, t.accent, beat, audio, palette);
             if let Generator::Library(c) = &g {
-                let text = if own.contains(&c.id) { "Yours" } else { "Library" };
-                let b = Rect::from_min_size(egui::pos2(r.rect.max.x - 52.0, r.rect.min.y + 5.0), Vec2::new(47.0, 16.0));
-                ui.painter().rect_filled(b, 8.0, Color32::from_black_alpha(190));
-                ui.painter().text(b.center(), Align2::CENTER_CENTER, text, theme::bold(t.text_size - 4.0), Color32::WHITE);
+                crate::maker_ui::mark(ui, r.rect, if own.iter().any(|i| i.id == c.id) { "Yours" } else { "Library" });
             }
             if r.on_hover_text("Use this effect").clicked() {
-                picked = Some((name, g));
+                picked = Some((name, g.clone()));
+            }
+            if at == yours {
+                // Beside each of the user's own: what can be done with it.
+                let item = own.iter().find(|i| matches!(&g, Generator::Library(c) if c.id == i.id));
+                ui.vertical(|ui| {
+                    ui.set_width(w);
+                    if let Some((i, e)) = item.and_then(|i| Some((i, i.effect.clone()?))) {
+                        ui.label(RichText::new(&e.about).color(t.weak).size(t.text_size - 3.0));
+                        crate::maker_ui::own_buttons(app, ui, &e, i.file.as_deref());
+                    }
+                });
             }
         }
     });

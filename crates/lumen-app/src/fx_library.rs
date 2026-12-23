@@ -114,6 +114,8 @@ pub struct Item {
     pub status: Status,
     /// Not on the page last time it was open.
     pub unseen: bool,
+    /// Its file in the Effects folder, when it's the user's own.
+    pub file: Option<String>,
 }
 
 /// Kept between launches, in Kickline's own data folder.
@@ -296,7 +298,15 @@ impl Library {
         }
         let mut rec = Record::read(&self.dir);
         let name = registry::all().iter().find(|e| e.id == id).map_or(id.to_string(), |e| e.name.clone());
-        if !self.loaded.from_library.iter().any(|x| x == id) || rec.got.remove(id).is_none() {
+        if !self.loaded.from_library.iter().any(|x| x == id) {
+            // The user's own: out of the way, not gone.
+            if let Some((f, _)) = self.loaded.files.iter().find(|(_, i)| *i == id) {
+                self.note = Some(fx_folder::set_aside(&self.dir.join(f)).map(|kept| format!("Removed {name}. Its file is still in your Effects folder, as {kept}.")));
+                self.reload(Watch::Now);
+            }
+            return;
+        }
+        if rec.got.remove(id).is_none() {
             return;
         }
         let r = std::fs::remove_file(self.dir.join(format!("{id}.kickfx"))).map_err(|e| format!("Couldn't remove {name}: {e}")).and_then(|_| rec.write(&self.dir));
@@ -309,6 +319,15 @@ impl Library {
         let f = file.file_name().unwrap_or_default().to_string_lossy().to_string();
         self.note = Some(fx_folder::import(&self.dir, file).map_err(|e| format!("{f}: {e}")));
         self.reload(Watch::Now);
+    }
+
+    /// Save an effect made in the maker.
+    fn save(&mut self, text: &str, strobes: bool) -> Result<(), String> {
+        let _ = std::fs::create_dir_all(&self.dir);
+        let name = fx_folder::save_made(&self.dir, &self.loaded, text, strobes)?;
+        self.note = Some(Ok(format!("Saved {name}. It's in the effect browser, marked Yours.")));
+        self.reload(Watch::Now);
+        Ok(())
     }
 
     /// Everything on the page now has been seen.
@@ -344,6 +363,7 @@ impl Library {
                     effect: self.previews.get(&e.id).map(|p| p.1.clone()).or_else(|| have.get(&e.id).filter(|_| ours(&e.id)).cloned()),
                     status,
                     unseen: !self.memory.seen.contains(&e.id),
+                    file: None,
                 }
             })
             .collect();
@@ -354,7 +374,7 @@ impl Library {
             let listed = ours(&e.id) && self.memory.list.iter().any(|l| l.id == e.id);
             if !listed {
                 let status = if ours(&e.id) { Status::Got } else { Status::Yours };
-                items.push(Item { id: e.id.clone(), name: e.name.clone(), version: e.version, added: String::new(), effect: Some(e), status, unseen: false });
+                items.push(Item { id: e.id.clone(), name: e.name.clone(), version: e.version, added: String::new(), effect: Some(e.clone()), status, unseen: false, file: self.loaded.files.iter().find(|(_, id)| **id == e.id).map(|(f, _)| f.clone()) });
             }
         }
         Shown {
@@ -370,13 +390,16 @@ impl Library {
 }
 
 /// What the window can ask for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum Ask {
     /// The page was opened, or "Check again": the list, then the previews.
     Open,
     Get(String),
     Remove(String),
     Import(PathBuf),
+    /// An effect from the maker: its file, and whether it strobes.
+    /// Answered once it's saved and playable, or with why it couldn't be.
+    Save(String, bool, Sender<Result<(), String>>),
     /// The page was left.
     Saw,
     CheckAtLaunch(bool),
@@ -466,6 +489,14 @@ fn run(mut lib: Library, asks: Receiver<Ask>, out: Arc<Mutex<Shown>>) {
                     }
                     Ask::Remove(id) => lib.remove(&id),
                     Ask::Import(p) => lib.import(&p),
+                    Ask::Save(text, strobes, answer) => {
+                        let r = lib.save(&text, strobes);
+                        if let Err(e) = &r {
+                            crate::log::warn("effects", format!("saving: {e}"));
+                        }
+                        show(&lib, None);
+                        let _ = answer.send(r);
+                    }
                     Ask::Saw => lib.saw(),
                     Ask::CheckAtLaunch(on) => {
                         lib.memory.check_at_launch = on;
@@ -735,8 +766,6 @@ mod tests {
         l.check(1);
         let own = l.shown().items.iter().any(|i| i.status == Status::Yours && i.name == "Mine");
         assert!(own);
-        l.remove("ripples"); // not the library's to remove
-        assert!(l.dir.join("ripples.kickfx").exists());
         l.get("ripples");
         assert_eq!(std::fs::read_to_string(l.dir.join("ripples.kickfx.old")).unwrap(), mine);
         assert_eq!(registry::ready("ripples").unwrap().name, "Ripples");
@@ -744,6 +773,21 @@ mod tests {
         save(&l.dir, "ripples.kickfx", &RIPPLES.replace("\"Ripples\"", "\"Edited\""));
         l.get("ripples");
         assert!(l.dir.join("ripples.kickfx.old.2").exists());
+    }
+
+    #[test]
+    fn removing_the_users_own_keeps_its_file() {
+        let (d, web) = (scratch(), Pretend::default());
+        let mut l = library(&d, &web);
+        l.save(RIPPLES, false).unwrap();
+        assert_eq!(l.shown().items[0].file.as_deref(), Some("ripples.kickfx"));
+        l.show_mode.store(true, Ordering::Relaxed);
+        l.remove("ripples");
+        assert!(registry::ready("ripples").is_some());
+        l.show_mode.store(false, Ordering::Relaxed);
+        l.remove("ripples");
+        assert!(registry::ready("ripples").is_none());
+        assert_eq!(std::fs::read_to_string(l.dir.join("ripples.kickfx.old")).unwrap(), RIPPLES);
     }
 
     #[test]
@@ -790,7 +834,7 @@ mod tests {
     fn filters_and_search() {
         let item = |t: &str, status| {
             let e = EffectFile::read(t).unwrap();
-            Item { id: e.id.clone(), name: e.name.clone(), version: 1, added: String::new(), effect: Some(Arc::new(e)), status, unseen: true }
+            Item { id: e.id.clone(), name: e.name.clone(), version: 1, added: String::new(), effect: Some(Arc::new(e)), status, unseen: true, file: None }
         };
         let mut v = vec![item(RIPPLES, Status::New), item(FIRE, Status::Update), item(include_str!("../../../effects/lightning.kickfx"), Status::Got)];
         v.push(Item { effect: None, name: "Later".into(), ..v[0].clone() });

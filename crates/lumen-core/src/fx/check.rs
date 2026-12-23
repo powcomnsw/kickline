@@ -168,6 +168,24 @@ pub fn flashes(e: &Arc<EffectFile>) -> bool {
     ways(e).iter().any(|w| small_rigs(e).iter().any(|r| flashes_with(e, w, *r)))
 }
 
+/// How long one picture on the usual canvas takes, or 2,000 lights on strips, in
+/// ms. The best of some goes, so a busy machine doesn't count against it.
+pub fn draw_ms(e: &Arc<EffectFile>, goes: usize) -> f32 {
+    let one = |k: usize| {
+        let beat = k as f64 * 0.37;
+        let p = Player::new(e.clone(), &BTreeMap::new(), Paint::WHITE, beat, &sound(beat), &COLOURS);
+        if e.is_strip() {
+            return p.time_ms(2000);
+        }
+        let t = std::time::Instant::now();
+        let mut f = Frame::transparent(64, 36);
+        p.draw(&mut f);
+        std::hint::black_box(&f);
+        t.elapsed().as_secs_f32() * 1000.0
+    };
+    (0..goes).map(one).fold(f32::MAX, f32::min)
+}
+
 /// What is wrong with it; empty when it may go in the library.
 pub fn problems(text: &str) -> Vec<String> {
     let e = match EffectFile::read(text) {

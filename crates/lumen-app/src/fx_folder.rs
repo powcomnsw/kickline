@@ -72,7 +72,7 @@ pub struct Loaded {
     /// Some of the user's own haven't been watched for flashing yet.
     pub unwatched: bool,
     /// Which effect each file held.
-    files: BTreeMap<String, String>,
+    pub files: BTreeMap<String, String>,
 }
 
 /// When to watch the user's own files for flashing: it can take seconds.
@@ -206,6 +206,21 @@ pub fn import(dir: &Path, file: &Path) -> Result<String, String> {
     Ok(added)
 }
 
+/// Save an effect made in the maker. `strobes` says what its flash check
+/// found, so it needn't be done again.
+pub fn save_made(dir: &Path, loaded: &Loaded, text: &str, strobes: bool) -> Result<String, String> {
+    let e = EffectFile::read(text)?;
+    if loaded.from_library.contains(&e.id) {
+        return Err(format!("{} came from the library, so it can't be changed. Make a copy.", e.name));
+    }
+    let to = loaded.files.iter().find(|(_, id)| **id == e.id).map_or_else(|| free_name(dir, &e.id), |(f, _)| dir.join(f));
+    put(&to, text.as_bytes())?;
+    let mut rec = Record::read(dir);
+    rec.flashes.insert(sha256(text.as_bytes()), strobes);
+    let _ = rec.write(dir);
+    Ok(e.name)
+}
+
 /// `<id>.kickfx`, or `<id>-2.kickfx`... if there's already a file called that.
 pub fn free_name(dir: &Path, id: &str) -> PathBuf {
     let p = dir.join(format!("{id}.kickfx"));
@@ -335,6 +350,24 @@ mod tests {
         std::fs::remove_file(d.0.join("x.kickfx")).unwrap();
         load(&d.0, &third, Watch::Now);
         assert!(registry::ready("ripples").is_none());
+    }
+
+    #[test]
+    fn saving_makes_a_file_and_saving_again_changes_that_one() {
+        let d = scratch();
+        got(&d.0, FIRE);
+        let l = load_now(&d.0);
+        assert_eq!(save_made(&d.0, &l, RIPPLES, false), Ok("Ripples".into()));
+        // It was called something else since: still that file.
+        std::fs::rename(d.0.join("ripples.kickfx"), d.0.join("mine.kickfx")).unwrap();
+        let l = load_now(&d.0);
+        save_made(&d.0, &l, &RIPPLES.replace("\"Ripples\"", "\"Again\""), false).unwrap();
+        assert_eq!(signature(&d.0).len(), 2);
+        load_now(&d.0);
+        assert_eq!(registry::ready("ripples").unwrap().name, "Again");
+        // Never over one from the library, and never a broken one.
+        assert!(save_made(&d.0, &l, FIRE, false).unwrap_err().contains("Make a copy"));
+        assert!(save_made(&d.0, &l, "{}", false).is_err());
     }
 
     #[test]

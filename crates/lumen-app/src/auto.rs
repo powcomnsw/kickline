@@ -244,6 +244,8 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
             }
         });
         section_box(ui, "Effects Auto may use", |ui| {
+            let files = lumen_core::fx::registry::all();
+            let own: Vec<String> = if files.is_empty() { Vec::new() } else { v.s.fx.shown().items.into_iter().filter(|i| i.status == crate::fx_library::Status::Yours).map(|i| i.id).collect() };
             for (cat, note, list) in scenes::catalog() {
                 ui.label(RichText::new(cat).font(theme::bold(t.text_size)));
                 ui.label(RichText::new(note).color(t.weak).size(t.text_size - 3.0));
@@ -268,8 +270,33 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                         }
                     });
                 }
+                for e in files.iter().filter(|e| e.category() == cat) {
+                    let mut on = v.e.comp.director.library_effects.contains(&e.id);
+                    ui.horizontal(|ui| {
+                        if ui.checkbox(&mut on, "").changed() {
+                            let l = &mut v.e.comp.director.library_effects;
+                            l.retain(|x| *x != e.id);
+                            if on {
+                                l.push(e.id.clone());
+                            }
+                        }
+                        left_label(ui, 150.0, RichText::new(&e.name).color(if on { t.text } else { t.weak }));
+                        ui.label(RichText::new(e.tags.role.name()).color(t.weak).size(t.text_size - 3.0));
+                        energy_bar(ui, e.tags.energy);
+                        for s in Section::ALL {
+                            let col = if e.tags.suits(s) { stage::section_color(s) } else { t.line };
+                            let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+                            ui.painter().circle_filled(r.center(), 3.5, col);
+                        }
+                        ui.label(RichText::new(if own.contains(&e.id) { "Yours" } else { "Library" }).color(t.accent).size(t.text_size - 3.0));
+                        if e.tags.strobe {
+                            ui.colored_label(t.warn, if v.e.comp.director.flash_safe { "strobe: not while Flash-safe is on" } else { "strobe" });
+                        }
+                    });
+                }
                 ui.add_space(4.0);
             }
+            ui.label(RichText::new("Effects marked Library or Yours: the ticked ones take turns, about one change in three.").color(t.weak).size(t.text_size - 3.0));
             ui.label(RichText::new("Bar: how energetic the effect is. Dots: the parts of a song it suits (groove, melodic, build-up, pause, drop).").color(t.weak).size(t.text_size - 3.0));
         });
         let pals: Vec<(String, [[f32; 3]; 4])> = v.e.comp.palettes.list.iter().map(|p| (p.name.clone(), p.colors)).collect();

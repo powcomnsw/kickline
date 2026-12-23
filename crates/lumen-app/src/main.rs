@@ -12,6 +12,7 @@ mod fixture_editor;
 mod fx_folder;
 mod fx_library;
 mod fx_library_ui;
+mod maker_ui;
 mod guide;
 mod link;
 mod layout;
@@ -136,6 +137,9 @@ pub struct LumenApp {
     /// Effects that come as files: the folder and the library.
     pub fx: fx_library::Handle,
     pub fx_page: fx_library_ui::State,
+    /// The effect maker, when it's open, and one put aside half done.
+    pub maker: Option<maker_ui::Maker>,
+    pub maker_kept: Option<maker_ui::Maker>,
     pub stage: stage::State,
     pub backdrop: backdrop::State,
     pub control: Arc<Mutex<control::Io>>,
@@ -222,6 +226,8 @@ impl LumenApp {
             play: Default::default(),
             fx,
             fx_page: Default::default(),
+            maker: None,
+            maker_kept: None,
             stage: Default::default(),
             backdrop: Default::default(),
             control: control_io,
@@ -827,6 +833,7 @@ impl eframe::App for LumenApp {
         v.route_windows();
         fx_library_ui::watch_page(&mut v);
         files_dropped(&mut v, &ctx);
+        maker_ui::keep_up(&mut v);
         // Poll for nodes while output is on or the patch is open.
         let patching = v.mode == Mode::Setup && matches!(v.page, Page::Output | Page::Diagnostics);
         v.s.nodes.set_active(v.e.output_enabled || patching || v.s.guide.wants_nodes());
@@ -864,6 +871,9 @@ impl eframe::App for LumenApp {
         match v.mode {
             Mode::Watch => {
                 egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::from_rgb(4, 4, 4)).inner_margin(egui::Margin::same(12))).show(ui, |ui| watch_page(&mut v, ui));
+            }
+            Mode::Play if v.s.maker.is_some() => {
+                egui::CentralPanel::default().show(ui, |ui| maker_ui::ui(&mut v, ui));
             }
             Mode::Play => {
                 // Drag the edge to make the settings wider or the clip grid wider.
@@ -1119,6 +1129,8 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
                 (Some("palette"), _) => Some(clips::Inspect::Palette),
                 _ => None,
             };
+        } else if arg == "--maker" {
+            maker_ui::open(&mut v, None);
         } else if let Some(id) = arg.strip_prefix("--effect=") {
             fx_library_ui::open(&mut v, Some(id.to_string()));
         } else if let Some(n) = arg.strip_prefix("--category=") {

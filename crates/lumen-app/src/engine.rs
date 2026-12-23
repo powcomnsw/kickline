@@ -1251,6 +1251,29 @@ impl Engine {
         }
     }
 
+    /// What every light would show with only this effect playing. Nothing is sent.
+    pub fn lights_for(&self, p: &lumen_core::fx::Player) -> Vec<Vec<[u8; 3]>> {
+        let mut picture = Frame::black(self.comp.width, self.comp.height);
+        if !p.effect.is_strip() {
+            p.draw(&mut picture);
+        }
+        let out = std::cell::RefCell::new(self.output.fixtures.iter().map(|f| vec![[0u8; 3]; self.output.types.get(f.type_id).map_or(0, |t| t.pixel_count())]).collect::<Vec<_>>());
+        self.output.render_dmx_each(&|_| &picture, &|px, sampled| {
+            let c = if p.effect.is_strip() {
+                let flip = self.output.fixtures.get(px.fixture).is_some_and(|f| f.path_reverse);
+                p.shade(if flip { StripPixel { x: 1.0 - px.x, ..px } } else { px })
+            } else {
+                sampled
+            };
+            let c = Rgba { r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: 1.0 };
+            if let Some(l) = out.borrow_mut().get_mut(px.fixture).and_then(|l| l.get_mut(px.index)) {
+                *l = c.to_u8();
+            }
+            c
+        });
+        out.into_inner()
+    }
+
     fn send_dmx(&mut self, drawn: &mut lumen_core::Drawn) {
         self.output.aspect = self.comp.width as f32 / self.comp.height as f32;
         let t = Instant::now();

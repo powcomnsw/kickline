@@ -186,6 +186,13 @@ pub fn tick(v: &mut View, ctx: &egui::Context) -> Deferred {
         if ctx.input_mut(|i| i.consume_shortcut(&redo) || i.consume_shortcut(&redo_y)) {
             redo_step(v);
         } else if ctx.input_mut(|i| i.consume_shortcut(&undo)) {
+            // In the effect maker it takes back a choice made there.
+            if v.s.mode == crate::Mode::Play {
+                if let Some(m) = &mut v.s.maker {
+                    m.undo();
+                    return Deferred::default();
+                }
+            }
             undo_step(v);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&save)) {
