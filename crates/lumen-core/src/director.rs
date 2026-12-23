@@ -1454,6 +1454,7 @@ mod tests {
     fn files(list: &[(&str, &str, &str, &str, bool)]) -> std::sync::MutexGuard<'static, ()> {
         use crate::fx::file::RIPPLES;
         let t = registry::test_turn();
+        registry::replace_all(vec![]); // forget what another test switched off
         registry::replace_all(
             list.iter()
                 .map(|(id, role, suits, shapes, strobe)| {
