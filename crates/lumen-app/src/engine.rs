@@ -1036,9 +1036,11 @@ impl Engine {
     }
 
     /// Start from the full level kept last time, so tonight's first track
-    /// isn't judged against nothing but itself.
+    /// isn't judged against nothing but itself: neither the place the lock
+    /// claims in it, nor its parts by ear.
     pub fn remember_heard_full(&mut self, level: f64) {
         self.place_check.remember(level);
+        self.comp.sections.remember_full(level as f32);
     }
 
     /// Where the song's parts come from right now, in a few words, while the
@@ -1142,7 +1144,7 @@ impl Engine {
 
     /// With the place in the track known and a drop due by its waveform: the
     /// moment the bass is heard to land, the lights hit (see `lumen_core::impact`).
-    /// For styles judged on the sub (hard dance), where it was worked out.
+    /// For styles judged on the low end (hard dance), where it was worked out.
     fn watch_for_the_drop(&mut self, dt: f64) {
         use lumen_core::AudioBand as B;
         self.impact_t += dt;
@@ -1155,7 +1157,7 @@ impl Engine {
         let raw = self.bands.raw;
         let paused = self.comp.sections.current() == lumen_core::Section::Pause;
         let landed = self.impact.tick(self.impact_t, self.comp.bpm, raw[B::Sub.index()] as f64, raw[B::Bass.index()] as f64, raw[B::Level.index()] as f64, place, paused);
-        if landed && self.comp.director.genre.profile().drop_sub > 0.0 {
+        if landed && self.comp.director.genre.profile().full_low > 0.0 {
             self.impacts += 1;
             self.comp.drop_landed();
             if let Some(r) = &mut self.set_rec {
@@ -2084,10 +2086,8 @@ pub fn group_shapes(o: &lumen_fixtures::AdvancedOutput) -> Vec<(String, lumen_co
         })
         .collect()
 }
-/// The un-levelled loudness above which something is playing. In four
-/// recorded sets breakdowns averaged 0.015 or more by the second; only stops
-/// and the odd near-silent second were under this.
-pub const MUSIC_LEVEL: f32 = 0.003;
+/// The un-levelled loudness above which something is playing.
+pub const MUSIC_LEVEL: f32 = lumen_core::MUSIC_LEVEL;
 
 /// A number that differs between tracks, from rekordbox's id for one.
 fn track_number(content_id: &str) -> u64 {
@@ -2122,6 +2122,8 @@ mod hearing_tests {
             e.comp.director.auto_style = false;
             let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
             e.rekordbox = Some(rb.clone());
+            // (How loud full is, kept from before: else the build, the first thing heard, reads as full.)
+            e.remember_heard_full(0.8 * 0.2);
             let t = track();
             assert!(t.cues.as_ref().is_some_and(|c| c.cues.iter().any(|c| (c.at - 16.0 * bar_s).abs() < 0.01)), "the waveform shows the drop at bar 16");
             let dt = 1.0 / 44.0;
@@ -2153,7 +2155,7 @@ mod hearing_tests {
             (part_at_drop.unwrap(), e.impacts, e.comp.sections.current())
         };
         let ((before, hits_before), hits, after) = run(true, true);
-        assert_eq!((before, hits_before), (lumen_core::Section::BuildUp, 0), "a build-up, and nothing yet, going into the drop");
+        assert_eq!((before, hits_before), (lumen_core::Section::Melodic, 0), "the low end out (by ear a build-up is a breakdown), and nothing yet, going into the drop");
         assert_eq!((hits, after), (1, lumen_core::Section::Drop), "one hit as the bass lands");
         assert_eq!(run(false, true).1, 0, "the forecast alone never fires");
         assert_eq!(run(true, false).1, 0, "nor the bass without the place in the track");
@@ -2161,9 +2163,8 @@ mod hearing_tests {
 
     /// With the place in the playing track known, and believed (what is
     /// heard is as full as the track is there), the lights follow the
-    /// track's own parts, worked out ahead of time from its file: a build-up
-    /// the live rules take for a drop shows as the build-up, and the drop
-    /// lands on its bar.
+    /// track's own parts, worked out ahead of time from its file: the
+    /// build-up shows as the build-up, and the drop lands on its bar.
     #[test]
     fn the_lights_follow_the_tracks_own_parts_while_the_place_is_believed() {
         use lumen_core::anlz::{Analysis, GridBeat};
@@ -2215,7 +2216,7 @@ mod hearing_tests {
                 a.raw[B::Sub.index()] = if full { 0.1 } else { 0.012 };
                 a.raw[B::Bass.index()] = if full { 0.1 } else { 0.012 };
                 a.raw[B::Level.index()] = 0.15;
-                // Levelled, it all looks full: the live rules call the whole of it a drop.
+                // (Levelled, it all looks full.)
                 a.values[B::Level.index()] = 0.8;
                 a.values[B::Sub.index()] = 0.8;
                 a.values[B::Bass.index()] = 0.6;
@@ -2248,7 +2249,7 @@ mod hearing_tests {
         // The file not measured (yet, or not found): the live rules, as before.
         let (early, in_build, _) = run(false, true, "Atlantis_320k");
         assert!(early, "the place is believed all the same");
-        assert_eq!(in_build.0, Section::Drop, "the live rules take the build for a drop");
+        assert_eq!(in_build.0, Section::BuildUp, "the track's waveform showed the bass going out with the rest still loud, and by ear the low end is out");
         // A drop heard all through the track's build: the place can't be right, and isn't followed.
         let (early, in_build, _) = run(true, false, "Atlantis_320k");
         assert!(early);
@@ -2350,6 +2351,39 @@ mod hearing_tests {
         assert!((e.heard_full_level().unwrap() - kept).abs() < 0.01, "silence doesn't run it down");
         let (three_in, _) = play(&mut e, 9.0, 15.9);
         assert_eq!(three_in, (true, Section::BuildUp));
+    }
+
+    /// The full level kept from last time also judges the first track by
+    /// ear, before rekordbox has said what it is: its opening at a fifth of
+    /// what full was is not a drop. Just opened with nothing kept, the first
+    /// music heard is all there is to go by, and reads as full.
+    #[test]
+    fn the_full_level_kept_from_last_time_judges_the_first_track_by_ear() {
+        use lumen_core::{AudioBand as B, AudioBands, Section};
+        let opening = |kept: Option<f64>| {
+            let p = crate::stage::example_show();
+            let mut e = Engine::new(p.composition, p.output);
+            e.comp.director.on = true;
+            e.comp.director.genre = lumen_core::Genre::HardDance;
+            e.comp.director.auto_style = false;
+            if let Some(level) = kept {
+                e.remember_heard_full(level);
+            }
+            let mut a = AudioBands::default();
+            a.raw[B::Sub.index()] = 0.02;
+            a.raw[B::Bass.index()] = 0.02;
+            a.raw[B::High.index()] = 0.05;
+            a.raw[B::Level.index()] = 0.1;
+            a.values[B::Level.index()] = 0.8;
+            // Eight seconds: sixteen beats at the clock's 120 BPM.
+            for _ in 0..(8 * 44) {
+                e.bands_for_test = Some(a);
+                e.step(1.0 / 44.0, false, Instant::now());
+            }
+            e.comp.sections.current()
+        };
+        assert_eq!(opening(None), Section::Drop);
+        assert_ne!(opening(Some(0.8 * 0.2)), Section::Drop);
     }
 
     /// What the window says about where the song's parts come from, in a

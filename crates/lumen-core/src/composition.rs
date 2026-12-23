@@ -432,6 +432,10 @@ impl Composition {
         self.phrase.update(self.analysis_beat, self.bar_pos, bpb);
         self.memory.tempo(self.time_s, self.bpm, self.steady);
         let mut changed = self.sections.update(&audio, self.analysis_beat);
+        // The low end heard to land between beats: the hit, whatever the part.
+        if self.sections.take_landed() {
+            self.director_rt.hit();
+        }
         if std::mem::take(&mut self.drop_hit) {
             self.director_rt.hit();
             if let Some(s) = self.sections.confirm_drop() {
@@ -989,6 +993,49 @@ mod tests {
         v.as_object_mut().unwrap().remove("director");
         let back: Composition = serde_json::from_value(v).unwrap();
         assert!(!back.director.on);
+    }
+
+    /// By ear in hard dance, full power arriving out of a groove is heard to
+    /// land between beats (`SectionDetector::take_landed`): the lights hit
+    /// then, before the beats have made it the drop.
+    #[test]
+    fn the_low_end_landing_by_ear_hits_the_lights_before_the_part_changes() {
+        let mut c = Composition::new(16, 8, 6);
+        c.director.on = true;
+        c.director.genre = crate::director::Genre::HardDance;
+        let heard = |low: f32| {
+            let mut a = AudioBands::default();
+            a.set(AudioBand::Level, 0.6);
+            a.raw[AudioBand::Level.index()] = 0.6;
+            a.raw[AudioBand::Sub.index()] = low * 0.4;
+            a.raw[AudioBand::Bass.index()] = low * 0.6;
+            a.raw[AudioBand::High.index()] = 0.5;
+            a
+        };
+        let total = |c: &Composition| c.auto.iter().map(|l| l.opacity).sum::<f32>();
+        // (120 BPM: 22 ticks a beat.)
+        let play = |c: &mut Composition, beats: u32, low: f32| {
+            let mut most = (0.0f32, Section::Pause);
+            for _ in 0..beats * 22 {
+                c.tick(1.0 / 44.0);
+                c.set_audio(heard(low));
+                if total(c) > most.0 {
+                    most = (total(c), c.sections.current());
+                }
+            }
+            most
+        };
+        play(&mut c, 64, 1.0);
+        assert_eq!(c.sections.current(), Section::Drop);
+        // A groove with the low end half in, then a bar without it.
+        play(&mut c, 32, 0.45);
+        assert_eq!(c.sections.current(), Section::Groove);
+        play(&mut c, 4, 0.1);
+        let calm = total(&c);
+        // Full power: within the beat the lights are up, the part still the one it was.
+        let (lit, part) = play(&mut c, 1, 1.0);
+        assert_ne!(part, Section::Drop, "the hit comes before the part");
+        assert!(lit > calm * 1.15, "hit {lit} against {calm}");
     }
 
     #[test]

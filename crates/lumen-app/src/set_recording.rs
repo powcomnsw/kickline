@@ -981,6 +981,144 @@ mod tests {
         measured.or_else(|| parts_from_waveform(t))
     }
 
+    /// Every frame of the recordings as a row, for working out rules away from
+    /// the code: what was heard, what the lights showed, what listening alone
+    /// would show now, and (where the lock claimed a place) the part and the
+    /// fullness the track itself gives there. KICKLINE_SET as below;
+    /// KICKLINE_STUDY: the file to write.
+    #[test]
+    #[ignore]
+    fn dump_for_study() {
+        use std::io::Write;
+        let (Ok(paths), Ok(out)) = (std::env::var("KICKLINE_SET"), std::env::var("KICKLINE_STUDY")) else { return };
+        let mut out = std::io::BufWriter::new(std::fs::File::create(out).unwrap());
+        writeln!(out, "set\tt\tbeat\ttempo\tsteady\tmark\tlock\tpos\tpitch\ttrack\tnewest\tlabel\tsrc\ttrack_full\theard_full\tbelieved\traw_level\traw_sub\traw_bass\traw_lowmid\traw_highmid\traw_high\tv_level\tv_sub\tv_bass\tv_lowmid\tv_highmid\tv_high\tkicks\tsnares\thats\tear\tshown\thit\ttitle").unwrap();
+        for (si, p) in paths.split(',').enumerate() {
+            let s = SetFile::read(Path::new(p.trim())).unwrap();
+            let parts: Vec<_> = s.tracks.iter().map(|t| parts_of(&s, t)).collect();
+            let measured: Vec<bool> = s.tracks.iter().map(|t| s.trackmaps.iter().any(|m| m["content_id"] == t["content_id"])).collect();
+            let full: Vec<_> = s.tracks.iter().map(fullness_from_waveform).collect();
+            let titles: Vec<(f64, &str)> = s.events.iter().filter(|e| e["e"] == "track").filter_map(|e| Some((e["t"].as_f64()?, e["title"].as_str()?))).collect();
+            let r = s.to_recording();
+            // Listening alone: nothing of the track, its bars or its parts.
+            // And the hits the listening lands between beats.
+            let mut d = lumen_core::SectionDetector::default();
+            d.set_profile(lumen_core::Genre::HardDance.profile());
+            let (ear, hits): (Vec<_>, Vec<bool>) = r
+                .frames
+                .iter()
+                .map(|f| {
+                    d.update(&f.bands, f.beat);
+                    (d.current(), d.take_landed())
+                })
+                .unzip();
+            let mut check = lumen_core::trackparts::PlaceCheck::default();
+            let mut last_t = 0.0;
+            for (i, f) in r.frames.iter().enumerate() {
+                let g = |k: &str| s.get(i, k).unwrap_or(-1.0);
+                let (pos, pitch) = (g("lock_pos_s"), g("lock_pitch"));
+                let id = s.active_track[i].filter(|_| g("lock_level") == 3.0 && pos >= 0.0 && pitch > 0.0);
+                let newest_title = titles.iter().rev().find(|e| e.0 <= f.t).map(|e| e.1);
+                let title = id.and_then(|id| s.tracks[id]["title"].as_str());
+                let newest = title.is_some() && title == newest_title;
+                let track_full = id.and_then(|id| full.get(id)?.as_ref()?.before(pos, pitch));
+                let raw = |b: lumen_core::AudioBand| f.bands.raw[b.index()] as f64;
+                let claim = id.and_then(|id| Some(lumen_core::trackparts::Claim { track: id as u64, pos_s: pos, full: track_full?, newest }));
+                let believed = check.tick((f.t - last_t).clamp(0.0, 0.2), raw(lumen_core::AudioBand::Sub) + raw(lumen_core::AudioBand::Bass), raw(lumen_core::AudioBand::Level) > crate::engine::MUSIC_LEVEL as f64, claim);
+                last_t = f.t;
+                let label = id.and_then(|id| parts.get(id)?.as_ref()?.at(pos));
+                let shown = lumen_core::recording::section_for_mark(g("section").max(0.0) as u8);
+                let b = &f.bands;
+                writeln!(
+                    out,
+                    "{si}\t{:.3}\t{:.3}\t{:.2}\t{}\t{}\t{}\t{:.2}\t{:.4}\t{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    f.t, f.beat, f.tempo, g("steady"), f.mark, g("lock_level"), pos, pitch,
+                    id.map_or(-1, |i| i as i64), newest as u8,
+                    label.map_or("-", |l| l.name()),
+                    id.map_or("-", |id| if measured[id] { "file" } else { "wave" }),
+                    track_full.unwrap_or(-1.0), check.reading.map_or(-1.0, |x| x.0), believed as u8,
+                    b.raw.iter().take(6).map(|x| format!("{x:.5}")).collect::<Vec<_>>().join("\t"),
+                    b.values.iter().take(6).map(|x| format!("{x:.3}")).collect::<Vec<_>>().join("\t"),
+                    b.hits.iter().take(3).map(|x| x.to_string()).collect::<Vec<_>>().join("\t"),
+                    ear[i].name(), shown.map_or("-", |x| x.name()), hits[i] as u8, title.unwrap_or(""),
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    /// Could the playing track be recognised from its sound before rekordbox
+    /// logs it? Every known track of all the recordings is tried, at moments
+    /// where the right one is known; one line per try, for study. KICKLINE_SET as below.
+    #[test]
+    #[ignore]
+    fn recognise_tracks() {
+        use lumen_core::tracklock::{fit_pitch, onsets, track_curve, RATE};
+        let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
+        let sets: Vec<SetFile> = paths.split(',').map(|p| SetFile::read(Path::new(p.trim())).unwrap()).collect();
+        struct T {
+            id: String,
+            title: String,
+            bpm: f32,
+            low: Vec<f32>,
+        }
+        let mut pool: Vec<T> = Vec::new();
+        for t in sets.iter().flat_map(|s| &s.tracks) {
+            let id = t["content_id"].as_str().unwrap_or("").to_string();
+            let low: Vec<u8> = serde_json::from_value(t["low"].clone()).unwrap_or_default();
+            let bpm = t["grid"][0][2].as_f64().unwrap_or(0.0) as f32;
+            if low.len() < 150 * 60 || low.len() > 150 * 900 || bpm < 60.0 || pool.iter().any(|p| p.id == id) {
+                continue;
+            }
+            pool.push(T { id, title: t["title"].as_str().unwrap_or("").chars().take(22).collect(), bpm, low: track_curve(&low) });
+        }
+        println!("POOL {}", pool.len());
+        for (si, s) in sets.iter().enumerate() {
+            let r = s.to_recording();
+            let end = r.frames.last().map_or(0.0, |f| f.t);
+            // The low end heard, at the matcher's rate.
+            let mut env = vec![0.0f32; (end * RATE as f64) as usize + 1];
+            let mut j = 0;
+            for (k, e) in env.iter_mut().enumerate() {
+                while j + 1 < r.frames.len() && r.frames[j + 1].t <= k as f64 / RATE as f64 {
+                    j += 1;
+                }
+                let b = &r.frames[j].bands.raw;
+                *e = b[lumen_core::AudioBand::Sub.index()] + b[lumen_core::AudioBand::Bass.index()];
+            }
+            // Truth: where each newly logged track was first placed, carried back to its start.
+            let logged: Vec<(f64, String)> = s.events.iter().filter(|e| e["e"] == "track").skip(1).filter_map(|e| Some((e["t"].as_f64()?, e["title"].as_str()?.to_string()))).collect();
+            for (t, title) in logged {
+                let Some(id) = s.tracks.iter().find(|x| x["title"].as_str() == Some(&title)).and_then(|x| x["content_id"].as_str()) else { continue };
+                let Some(i) = (0..r.frames.len()).find(|&i| r.frames[i].t >= t && r.frames[i].t < t + 25.0 && s.get(i, "lock_level") == Some(3.0) && s.active_track[i].is_some_and(|a| s.tracks[a]["content_id"] == id)) else { continue };
+                let (at, pos, pitch) = (r.frames[i].t, s.get(i, "lock_pos_s").unwrap(), s.get(i, "lock_pitch").unwrap());
+                for k in 0..11 {
+                    let now = t - 20.0 + 4.0 * k as f64;
+                    let truth = pos + (now - at) * pitch;
+                    let Some(f) = r.frames.iter().find(|f| f.t >= now) else { continue };
+                    if truth < 10.0 || f.tempo < 60.0 {
+                        continue;
+                    }
+                    let window = (truth / pitch).min(20.0);
+                    let (a, b) = (((now - window) * RATE as f64).max(0.0) as usize, (now * RATE as f64) as usize);
+                    let heard = onsets(&env[a..b.min(env.len())]);
+                    let mut got: Vec<(f32, f32, &T)> = std::thread::scope(|sc| {
+                        let jobs: Vec<_> = pool.chunks(pool.len().div_ceil(2)).map(|c| { let heard = &heard; sc.spawn(move || c.iter().filter_map(|p| {
+                            let v = f.tempo as f32 / p.bpm;
+                            if !(0.86..1.16).contains(&v) { return None; }
+                            let (fit, _) = fit_pitch(heard, &p.low, v, 240.0 / p.bpm, None)?;
+                            Some((fit.score, fit.end_s, p))
+                        }).collect::<Vec<_>>()) }).collect();
+                        jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+                    });
+                    got.sort_by(|a, b| b.0.total_cmp(&a.0));
+                    let right = got.iter().position(|g| g.2.id == id);
+                    println!("TRY {si}\t{now:.0}\t{:.0}\t{}\t{}\t{}", now - t, title.chars().take(22).collect::<String>(), right.map_or("-".into(), |i| format!("#{} {:.2} at {:.1} true {truth:.1}", i + 1, got[i].0, got[i].1)), got.iter().take(3).map(|g| format!("{} {:.2}@{:.0}", g.2.title, g.0, g.1)).collect::<Vec<_>>().join(" | "));
+                }
+            }
+        }
+    }
+
     /// The parts worked out from each measured file in the recordings. KICKLINE_SET as below.
     #[test]
     #[ignore]
@@ -1169,27 +1307,26 @@ mod tests {
             mean
         };
         show("now", profile);
-        // KICKLINE_SWEEP=1: try sub settings, print the best few by mean.
+        // KICKLINE_SWEEP=1: try how full "full" is and how long groove and
+        // breakdown hold, print the best few by mean.
         if std::env::var("KICKLINE_SWEEP").is_ok() {
             let mut tried = Vec::new();
-            for sub in [0.35, 0.4, 0.45, 0.5, 0.55] {
-                for high in [0.45, 0.55, 0.65] {
-                    for hold in [2, 4] {
-                        let p = lumen_core::GenreProfile { drop_sub: sub, drop_high: high, hold_bars: hold, ..profile };
-                        let (each, ch) = score(p);
-                        tried.push((each.iter().sum::<f64>() / each.len() as f64, each, sub, high, hold, ch));
-                    }
+            for full in [0.7, 0.75, 0.8, 0.85, 0.9] {
+                for hold in [2, 4] {
+                    let p = lumen_core::GenreProfile { full_low: full, hold_bars: hold, ..profile };
+                    let (each, ch) = score(p);
+                    tried.push((each.iter().sum::<f64>() / each.len() as f64, each, full, hold, ch));
                 }
             }
             tried.sort_by(|a, b| b.0.total_cmp(&a.0));
-            for (m, each, sub, high, hold, ch) in tried.iter().take(8) {
-                println!("{:.0}%  each {:?}  drop_sub {sub} drop_high {high} hold {hold}  ({ch:.1} changes a minute)", m * 100.0, each.iter().map(|a| (a * 100.0).round()).collect::<Vec<_>>());
+            for (m, each, full, hold, ch) in tried.iter().take(8) {
+                println!("{:.0}%  each {:?}  full_low {full} hold {hold}  ({ch:.1} changes a minute)", m * 100.0, each.iter().map(|a| (a * 100.0).round()).collect::<Vec<_>>());
             }
         }
-        // KICKLINE_TRY="drop_sub,drop_high,hold": score those and list every change of the first set.
+        // KICKLINE_TRY="full_low,hold": score those and list every change of the first set.
         if let Ok(v) = std::env::var("KICKLINE_TRY") {
             let x: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
-            let p = lumen_core::GenreProfile { drop_sub: x[0], drop_high: x[1], hold_bars: x[2] as u32, ..profile };
+            let p = lumen_core::GenreProfile { full_low: x[0], hold_bars: x[1] as u32, ..profile };
             show("try", p);
             if std::env::var("KICKLINE_LIST").is_ok() {
                 let r = &sets[0];

@@ -70,12 +70,12 @@ impl Genre {
             Genre::Edm => GenreProfile { build_rise: 1.15, ..base },
             // Long builds and breakdowns: wait two bars before believing a change.
             Genre::Trance => GenreProfile { settle_beats: 8, ..base },
-            // A hard kick on every beat: a drop is a big jump in bass, and builds rise steeply.
-            // Judged on the sub (a drop has it, a build filters it out with the
-            // highs full), tuned on three recorded sets the DJ marked: 68%
-            // agreement on average, against 64% for bass-and-highs and 43%
-            // live on kick counts.
-            Genre::HardDance => GenreProfile { settle_beats: 4, drop_bass: 0.75, build_rise: 1.15, drop_high: 0.55, melodic_bass: 0.55, drop_sub: 0.45, hold_bars: 2, ..base },
+            // A hard kick on every beat, in every part. Judged on how full the
+            // un-levelled low end is against the fullest of the last two
+            // minutes (`sections::LowEnd`), worked out on six recorded sets:
+            // the levelled sub used before showed a drop through two thirds of
+            // the builds, grooves and breakdowns.
+            Genre::HardDance => GenreProfile { settle_beats: 4, drop_bass: 0.75, build_rise: 1.15, drop_high: 0.55, melodic_bass: 0.55, full_low: 0.8, hold_bars: 2, ..base },
             // Two kicks a bar, snares on 2 and 4.
             Genre::DrumAndBass => GenreProfile { groove_kicks: 2, melodic_kicks: 0, ..base },
             // Felt at half the tempo: one snare a bar of eight beats, sparse kicks.
@@ -642,8 +642,9 @@ impl Director {
         if want_new {
             if let Some(look) = self.pick_look(s, inp.section, inp.steady) {
                 self.apply_look(s, look, inp, auto, instant, beat);
-                if inp.section == Section::Drop && changed {
-                    // A drop lands with a one-bar impact before its look settles.
+                if inp.section == Section::Drop && changed && beat >= self.impact_until {
+                    // A drop lands with a one-bar impact before its look settles
+                    // (unless its hit has already landed: by ear it comes first).
                     self.impact_until = beat + bar_beats as f64;
                 }
             }
@@ -1047,6 +1048,28 @@ mod tests {
         let before = r.d.impact_until;
         self_step(&mut r, Section::Groove, 0);
         assert_eq!(r.d.impact_until, before);
+    }
+
+    /// By ear the hit lands the moment the low end does, and the drop's look
+    /// a beat or two later: one impact, not a second one when the look arrives.
+    #[test]
+    fn a_drop_arriving_just_after_its_hit_does_not_hit_twice() {
+        let mut r = Rig::new();
+        r.play(Section::Groove, 16);
+        r.d.hit();
+        self_step(&mut r, Section::Groove, 16);
+        let ends = r.d.impact_until;
+        assert!(ends > r.beat, "the hit started an impact");
+        for _ in 0..20 {
+            self_step(&mut r, Section::Groove, 17);
+        }
+        self_step(&mut r, Section::Drop, 0);
+        assert_eq!(r.d.impact_until, ends, "the impact that is running goes on to its end");
+        // With none running, the drop arriving is its own impact, as before.
+        let mut r = Rig::new();
+        r.play(Section::Groove, 16);
+        self_step(&mut r, Section::Drop, 0);
+        assert!(r.d.impact_until > r.beat);
     }
 
     fn self_step(r: &mut Rig, section: Section, beats_in: u32) {
