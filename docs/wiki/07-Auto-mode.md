@@ -60,8 +60,10 @@ The **rekordbox** line on the Play screen says which is deciding:
 | Nothing about parts | No place in the track yet: listening decides |
 
 Kickline can only follow a track once rekordbox has logged it and the place
-in it is found, and it needs to have heard one full part to judge the place
-by. So the first build-up of a night is usually still judged by ear.
+in it is found, usually well under a minute in. It also needs to know how
+loud your music is when it's full. It learns that from the first drop it
+hears and keeps it for next time, so only the very first track after
+installing (or after a big change in level) is judged by ear until its drop.
 
 macOS may ask once whether Kickline may read files in the folder your music
 is in. Nothing is copied, and nothing leaves your Mac.

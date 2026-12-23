@@ -286,6 +286,7 @@ pub struct Claim {
 /// place tells the two apart, whatever the input gain.
 #[derive(Clone, Debug, Default)]
 pub struct PlaceCheck {
+    /// Seconds of music heard (the clock stands still while nothing plays).
     t: f64,
     /// The low end heard, smoothed over `CHECK_S`.
     heard: Option<f64>,
@@ -305,21 +306,25 @@ pub struct PlaceCheck {
 
 impl PlaceCheck {
     /// One frame: the time since the last, the un-levelled low end heard
-    /// (sub and bass), and the place the lock claims, if any. True while
-    /// the place is believed.
-    pub fn tick(&mut self, dt: f64, heard_low: f64, claim: Option<Claim>) -> bool {
-        self.t += dt;
+    /// (sub and bass), whether anything is playing at all, and the place the
+    /// lock claims, if any. True while the place is believed.
+    pub fn tick(&mut self, dt: f64, heard_low: f64, playing: bool, claim: Option<Claim>) -> bool {
         let heard = match self.heard {
             Some(h) => h + (1.0 - (-dt.max(0.0) / CHECK_S).exp()) * (heard_low - h),
             None => heard_low,
         };
         self.heard = Some(heard);
-        while self.peaks.back().is_some_and(|p| p.1 <= heard) {
-            self.peaks.pop_back();
-        }
-        self.peaks.push_back((self.t, heard));
-        while self.peaks.front().is_some_and(|p| p.0 < self.t - HEARD_WINDOW_S) {
-            self.peaks.pop_front();
+        // The two minutes looked back on are two minutes of music: with
+        // nothing playing they don't run down, and there is nothing to add.
+        if playing {
+            self.t += dt;
+            while self.peaks.back().is_some_and(|p| p.1 <= heard) {
+                self.peaks.pop_back();
+            }
+            self.peaks.push_back((self.t, heard));
+            while self.peaks.front().is_some_and(|p| p.0 < self.t - HEARD_WINDOW_S) {
+                self.peaks.pop_front();
+            }
         }
         let full = HEARD_FULL * self.peaks.front().map_or(0.0, |p| p.1);
         let Some(claim) = claim else {
@@ -354,6 +359,27 @@ impl PlaceCheck {
 
     pub fn believed(&self) -> bool {
         self.believed
+    }
+
+    /// How loud the low end is when the music is full, as far as it has
+    /// been heard (None: nothing yet). In the unit the sound is given in.
+    pub fn full_level(&self) -> Option<f64> {
+        self.peaks.front().map(|p| HEARD_FULL * p.1).filter(|l| *l > 1e-9)
+    }
+
+    /// Start from a full level kept from before (`full_level`), so the first
+    /// track isn't judged against nothing but itself. It counts as heard
+    /// just now: if the levels have changed since, it is gone in two minutes
+    /// of music like anything else.
+    pub fn remember(&mut self, full_level: f64) {
+        if !full_level.is_finite() || full_level <= 0.0 {
+            return;
+        }
+        let peak = full_level / HEARD_FULL;
+        while self.peaks.back().is_some_and(|p| p.1 <= peak) {
+            self.peaks.pop_back();
+        }
+        self.peaks.push_back((self.t, peak));
     }
 }
 
@@ -416,7 +442,7 @@ mod tests {
         for k in 0..secs * 44 {
             let t = k as f64 / 44.0;
             let claim = claim(t).and_then(|pos_s| Some(Claim { track: 7, pos_s, full: f.before(pos_s, 1.0)?, newest }));
-            let believed = c.tick(1.0 / 44.0, heard(t), claim);
+            let believed = c.tick(1.0 / 44.0, heard(t), true, claim);
             if k % 44 == 43 {
                 out.push(believed);
             }
@@ -461,7 +487,7 @@ mod tests {
         let seen = run_check(&mut c, &f, 12, |_| 0.004, |t| Some(80.0 + t));
         assert!(seen[8..].iter().all(|b| !*b), "{seen:?}");
         // No place claimed: nothing to believe.
-        assert!(!c.tick(1.0 / 44.0, 0.03, None));
+        assert!(!c.tick(1.0 / 44.0, 0.03, true, None));
         assert!(!c.believed());
     }
 
@@ -501,7 +527,7 @@ mod tests {
         let seen = run_claims(&mut c, &f, 14, |_| 0.03, |t| Some(80.0 + t), false);
         assert!(!seen[0] && !seen[7] && seen[12], "{seen:?}");
         // Another track at the very same place likewise.
-        assert!(!c.tick(1.0 / 44.0, 0.03, Some(Claim { track: 8, pos_s: 94.0, full: 1.0, newest: false })));
+        assert!(!c.tick(1.0 / 44.0, 0.03, true, Some(Claim { track: 8, pos_s: 94.0, full: 1.0, newest: false })));
         // The lock's small corrections (a tenth of a second here) are not jumps.
         let mut c = PlaceCheck::default();
         let seen = run_claims(&mut c, &f, 10, |_| 0.03, |t| Some(5.0 + t + if (t * 2.0) as u32 % 2 == 0 { 0.1 } else { 0.0 }), true);
@@ -526,6 +552,61 @@ mod tests {
         run_check(&mut c, &f, 30, |_| 0.03, |_| None);
         let seen = run_check(&mut c, &f, 20, |_| 0.03 * 0.45, |t| Some(5.0 + t));
         assert!(seen[8..].iter().all(|b| !*b), "once the heavier drop has faded from the two seconds looked back on: {seen:?}");
+    }
+
+    /// Stop the music for five minutes and start another track from its quiet
+    /// opening: "full" is still what the last track's drop sounded like. The
+    /// two minutes looked back on are two minutes of music, or every track
+    /// played after a pause would be judged against nothing but itself.
+    #[test]
+    fn silence_does_not_run_the_two_minutes_down() {
+        let f = track_fullness();
+        let stopped = |c: &mut PlaceCheck, secs: u32, playing: bool, heard: f64| {
+            for _ in 0..secs * 5 {
+                c.tick(0.2, heard, playing, None);
+            }
+        };
+        let mut c = PlaceCheck::default();
+        run_check(&mut c, &f, 30, |_| 0.03, |_| None);
+        stopped(&mut c, 300, false, 0.0);
+        // A quiet opening (a fifth as full), claimed at a place as quiet.
+        let seen = run_check(&mut c, &f, 8, |_| 0.006, |t| Some(45.0 + t));
+        assert!(seen[4..].iter().all(|b| *b), "{seen:?}");
+        // With music playing all that time, at a fifth of the level, it is the
+        // new level that counts as full (the gain turned down, a quieter night).
+        let mut c = PlaceCheck::default();
+        run_check(&mut c, &f, 30, |_| 0.03, |_| None);
+        stopped(&mut c, 300, true, 0.006);
+        let seen = run_check(&mut c, &f, 8, |_| 0.006, |t| Some(5.0 + t));
+        assert!(seen[4..].iter().all(|b| *b), "full again at the new level: {seen:?}");
+    }
+
+    /// The first track after the app opens has nothing to be judged against
+    /// until its first drop has been heard, so that drop was never the
+    /// track's own. How loud "full" is can be kept from one launch to the next.
+    #[test]
+    fn how_loud_full_is_can_be_kept_and_given_back() {
+        let f = track_fullness();
+        let mut last_night = PlaceCheck::default();
+        assert_eq!(last_night.full_level(), None, "nothing heard yet");
+        run_check(&mut last_night, &f, 10, |_| 0.03, |_| None);
+        let kept = last_night.full_level().expect("a level");
+        assert!((kept - 0.8 * 0.03).abs() < 0.001, "{kept}");
+        // Tonight: a quiet opening, claimed at a place as quiet.
+        let quiet_opening = |c: &mut PlaceCheck| run_check(c, &f, 8, |_| 0.006, |t| Some(45.0 + t));
+        let mut cold = PlaceCheck::default();
+        assert!(quiet_opening(&mut cold).iter().all(|b| !*b), "against nothing but itself, a quiet opening sounds full");
+        let mut tonight = PlaceCheck::default();
+        tonight.remember(kept);
+        let seen = quiet_opening(&mut tonight);
+        assert!(seen[4..].iter().all(|b| *b), "{seen:?}");
+        assert!((tonight.full_level().unwrap() - kept).abs() < 1e-9);
+        // Nonsense is not remembered.
+        let mut c = PlaceCheck::default();
+        for junk in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            c.remember(junk);
+        }
+        assert_eq!(c.full_level(), None);
     }
 
     /// Once doubted, a place has to prove itself: two seconds of agreement

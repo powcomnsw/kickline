@@ -928,7 +928,8 @@ impl Engine {
             Some((claim, l.track.parts.get().and_then(|p| p.at(pos_s + fire_early_s))))
         });
         let low = (self.bands.raw[B::Sub.index()] + self.bands.raw[B::Bass.index()]) as f64;
-        self.place_ok = self.place_check.tick(dt, low, claimed.map(|c| c.0));
+        let playing = self.bands.raw[B::Level.index()] > MUSIC_LEVEL;
+        self.place_ok = self.place_check.tick(dt, low, playing, claimed.map(|c| c.0));
         claimed.and_then(|c| c.1).filter(|_| self.place_ok)
     }
 
@@ -1019,6 +1020,22 @@ impl Engine {
         if let Some(p) = &self.status_path {
             let _ = crate::monitor::write_atomic(p, &self.status_json());
         }
+    }
+
+    /// How loud the low end is when the music is full, as far as it has
+    /// been heard (None: nothing yet). Worth keeping between launches.
+    /// (Not from the demo song, which says nothing about the DJ's levels.)
+    pub fn heard_full_level(&self) -> Option<f64> {
+        if matches!(self.audio, AudioSource::Demo { .. }) {
+            return None;
+        }
+        self.place_check.full_level()
+    }
+
+    /// Start from the full level kept last time, so tonight's first track
+    /// isn't judged against nothing but itself.
+    pub fn remember_heard_full(&mut self, level: f64) {
+        self.place_check.remember(level);
     }
 
     /// Where the song's parts come from right now, in a few words, while the
@@ -2064,6 +2081,11 @@ pub fn group_shapes(o: &lumen_fixtures::AdvancedOutput) -> Vec<(String, lumen_co
         })
         .collect()
 }
+/// The un-levelled loudness above which something is playing. In four
+/// recorded sets breakdowns averaged 0.015 or more by the second; only stops
+/// and the odd near-silent second were under this.
+pub const MUSIC_LEVEL: f32 = 0.003;
+
 /// A number that differs between tracks, from rekordbox's id for one.
 fn track_number(content_id: &str) -> u64 {
     content_id.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
@@ -2231,6 +2253,100 @@ mod hearing_tests {
         // The place claimed is in the track before the newest rekordbox has logged: slower to be believed.
         let (early, ..) = run(true, true, "Another track");
         assert!(!early, "a claim on the older track has to agree for longer");
+    }
+
+    /// How loud "full" is outlasts a pause between tracks, and can be kept
+    /// from one launch to the next: a track that opens quietly is followed
+    /// from its first bars, where it used to be judged against nothing but
+    /// itself until its first drop had been heard.
+    #[test]
+    fn how_loud_full_is_outlasts_a_pause_and_a_restart() {
+        use lumen_core::anlz::{Analysis, GridBeat};
+        use lumen_core::trackparts::{BeatLevels, TrackParts};
+        use lumen_core::{AudioBand as B, Section};
+        let beat_s = 60.0 / 165.0;
+        let bar_s = 4.0 * beat_s;
+        // The track: full for 8 bars, the bass held back for 8 (the build), full from bar 16.
+        let held_back = |bar: f64| (8.0..16.0).contains(&bar);
+        let grid: Vec<GridBeat> = (0..400).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 165.0, ms: (b as f64 * beat_s * 1000.0) as u32 }).collect();
+        let low: Vec<u8> = (0..150 * 140).map(|c| if held_back(c as f64 / 150.0 / bar_s) { 3 } else { 20 }).collect();
+        let beats: Vec<(f64, u16)> = grid.iter().map(|b| (b.ms as f64 / 1000.0, b.in_bar)).collect();
+        let t = crate::rekordbox::Loaded::new("77".into(), "Atlantis_320k".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 140], low });
+        let levels: Vec<BeatLevels> = (0..400).map(|b| if held_back(b as f64 / 4.0) { BeatLevels { kick: 0.3, bass: 0.1, mid: 0.6, high: 0.7, level: 0.4 } } else { BeatLevels { kick: 0.9, bass: 0.9, mid: 0.6, high: 0.7, level: 0.9 } }).collect();
+        let _ = t.parts.set(std::sync::Arc::new(TrackParts::new(&beats, &levels).expect("parts")));
+        let engine = || {
+            let p = crate::stage::example_show();
+            let mut e = Engine::new(p.composition, p.output);
+            e.sync.lookahead_ms = 0.0;
+            e.comp.director.on = true;
+            e.comp.director.genre = lumen_core::Genre::HardDance;
+            e.comp.director.auto_style = false;
+            let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
+            rb.lock().unwrap().recent.push(crate::rekordbox::Played { content_id: "77".into(), title: "Atlantis_320k".into(), bpm: 165.0, ..Default::default() });
+            e.rekordbox = Some(rb);
+            e
+        };
+        // The track from one bar to another, heard as it is. Returns whether the
+        // place was believed, and the part shown, three bars in and at the end.
+        let play = |e: &mut Engine, from_bar: f64, to_bar: f64| {
+            let dt = 1.0 / 44.0;
+            let mut three_in = None;
+            for k in 0..((to_bar - from_bar) * bar_s / dt) as usize {
+                let pos = from_bar * bar_s + k as f64 * dt;
+                let now = Instant::now();
+                let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
+                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now };
+                e.rekordbox.as_ref().unwrap().lock().unwrap().lock = Some(lock.clone());
+                e.track_lock = Some(lock);
+                let full = !held_back(pos / bar_s);
+                let mut a = AudioBands::default();
+                a.raw[B::Sub.index()] = if full { 0.1 } else { 0.012 };
+                a.raw[B::Bass.index()] = if full { 0.1 } else { 0.012 };
+                a.raw[B::Level.index()] = 0.15;
+                a.values[B::Level.index()] = 0.8;
+                a.values[B::Sub.index()] = 0.8;
+                a.values[B::Bass.index()] = 0.6;
+                a.values[B::High.index()] = 0.75;
+                e.bands_for_test = Some(a);
+                e.step(dt, false, now);
+                if three_in.is_none() && pos >= (from_bar + 3.0) * bar_s {
+                    three_in = Some((e.place_ok, e.comp.sections.current()));
+                }
+            }
+            (three_in.unwrap(), (e.place_ok, e.comp.sections.current()))
+        };
+        // Just opened, and the track is in its quiet build-up: nothing to judge the place by.
+        let mut cold = engine();
+        assert_eq!(cold.heard_full_level(), None);
+        let (three_in, at_end) = play(&mut cold, 9.0, 15.9);
+        assert!(!three_in.0 && !at_end.0, "not believed, all through the build-up");
+        cold.start_demo_audio();
+        cold.bands_for_test = None;
+        for _ in 0..88 {
+            cold.step(1.0 / 44.0, false, Instant::now());
+        }
+        assert_eq!(cold.heard_full_level(), None, "the demo song's level is not the DJ's");
+        // Last night it heard the track's drop. Tonight it starts from that.
+        let mut last_night = engine();
+        play(&mut last_night, 1.0, 7.9);
+        let kept = last_night.heard_full_level().expect("a level");
+        assert!((kept - 0.8 * 0.2).abs() < 0.01, "{kept}");
+        let mut tonight = engine();
+        tonight.remember_heard_full(kept);
+        let (three_in, at_end) = play(&mut tonight, 9.0, 15.9);
+        assert_eq!((three_in, at_end), ((true, Section::BuildUp), (true, Section::BuildUp)), "the build-up is the track's own from three bars in");
+        // The music stopped for five minutes between two tracks: the same.
+        let mut e = engine();
+        play(&mut e, 1.0, 7.9);
+        e.track_lock = None;
+        e.rekordbox.as_ref().unwrap().lock().unwrap().lock = None;
+        for _ in 0..1500 {
+            e.bands_for_test = Some(AudioBands::default());
+            e.step(0.2, false, Instant::now());
+        }
+        assert!((e.heard_full_level().unwrap() - kept).abs() < 0.01, "silence doesn't run it down");
+        let (three_in, _) = play(&mut e, 9.0, 15.9);
+        assert_eq!(three_in, (true, Section::BuildUp));
     }
 
     /// What the window says about where the song's parts come from, in a

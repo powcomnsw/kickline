@@ -701,6 +701,9 @@ impl eframe::App for LumenApp {
     /// saving of the window and what egui remembers.
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         layout::remember(storage, self.mode, self.page);
+        if let Ok(e) = self.engine.lock() {
+            layout::remember_full(storage, e.heard_full_level());
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -962,6 +965,9 @@ fn main() -> eframe::Result {
             let mut app = LumenApp::new(gpu);
             if let Some(s) = cc.storage {
                 (app.mode, app.page) = layout::recall(s);
+                if let (Some(level), Ok(mut e)) = (layout::recall_full(s), app.engine.lock()) {
+                    e.remember_heard_full(level);
+                }
             }
             apply_args(&mut app, &args);
             Ok(Box::new(app))

@@ -793,7 +793,10 @@ mod tests {
     /// A recorded set through the drop watch and the song-part rules, the way
     /// the engine runs them: when the watch fires, when an impact starts (a
     /// drop entered, or a hit with none running), and the part shown each frame.
-    fn impacts(s: &SetFile, with_parts: bool) -> (Vec<f64>, Vec<f64>, Vec<lumen_core::Section>) {
+    /// `kept`: how loud full was, from the set before (None: a first launch).
+    /// Also returns that level as this set leaves it.
+    #[allow(clippy::type_complexity)]
+    fn impacts(s: &SetFile, with_parts: bool, kept: Option<f64>) -> (Vec<f64>, Vec<f64>, Vec<lumen_core::Section>, Option<f64>) {
         let cues: Vec<_> = s.tracks.iter().map(cues_of).collect();
         let ahead: Vec<_> = s.tracks.iter().map(|t| parts_of(s, t)).collect();
         let full: Vec<_> = s.tracks.iter().map(fullness_from_waveform).collect();
@@ -803,6 +806,9 @@ mod tests {
         d.set_profile(lumen_core::Genre::HardDance.profile());
         let mut watch = lumen_core::impact::ImpactWatch::default();
         let mut check = lumen_core::trackparts::PlaceCheck::default();
+        if let Some(l) = kept {
+            check.remember(l);
+        }
         let (mut hits, mut starts, mut parts) = (Vec::new(), Vec::new(), Vec::new());
         let (mut busy_until, mut last_t) = (0.0, 0.0);
         for (i, f) in r.frames.iter().enumerate() {
@@ -817,7 +823,7 @@ mod tests {
             // The track's own parts, while its place is believed (as `Engine::part_by_the_track`).
             let newest = titles.iter().rev().find(|e| e.0 <= f.t).map(|e| e.1);
             let claim = placed.and_then(|id| Some(lumen_core::trackparts::Claim { track: id as u64, pos_s: pos, full: full.get(id)?.as_ref()?.before(pos, pitch)?, newest: s.tracks[id]["title"].as_str() == newest }));
-            let believed = check.tick((f.t - last_t).clamp(0.0, 0.2), raw(lumen_core::AudioBand::Sub) + raw(lumen_core::AudioBand::Bass), claim);
+            let believed = check.tick((f.t - last_t).clamp(0.0, 0.2), raw(lumen_core::AudioBand::Sub) + raw(lumen_core::AudioBand::Bass), raw(lumen_core::AudioBand::Level) > crate::engine::MUSIC_LEVEL as f64, claim);
             last_t = f.t;
             d.follow_map(placed.filter(|_| with_parts && believed).and_then(|id| ahead.get(id)?.as_ref()?.at(pos)));
             d.update(&f.bands, f.beat);
@@ -834,7 +840,7 @@ mod tests {
             }
             parts.push(d.current());
         }
-        (hits, starts, parts)
+        (hits, starts, parts, check.full_level())
     }
 
     /// The drop watch on recorded sets: how many of the DJ's drops an impact
@@ -844,10 +850,15 @@ mod tests {
     #[ignore]
     fn replay_impacts() {
         let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
+        let mut kept = None;
         for p in paths.split(',') {
             let s = SetFile::read(Path::new(p.trim())).unwrap();
-            let (_, starts, parts) = impacts(&s, false);
-            let (_, starts_ahead, parts_ahead) = impacts(&s, true);
+            let (_, starts, parts, _) = impacts(&s, false, None);
+            let (_, starts_ahead, parts_ahead, _) = impacts(&s, true, None);
+            // The sets in the order given, each starting from the full level the last one left.
+            let (_, starts_kept, parts_kept, level) = impacts(&s, true, kept);
+            println!("full level: {} at the start, {} at the end", kept.map_or("unknown".into(), |l| format!("{l:.3}")), level.map_or("unknown".into(), |l| format!("{l:.3}")));
+            kept = level;
             let r = s.to_recording();
             let before = r.replay(lumen_core::Genre::HardDance.profile());
             let entries: Vec<f64> = (1..before.len()).filter(|&i| before[i] == lumen_core::Section::Drop && before[i - 1] != lumen_core::Section::Drop).map(|i| r.frames[i].t).collect();
@@ -894,7 +905,7 @@ mod tests {
                 }
                 100.0 * ok / f64::max(all, 1e-9)
             };
-            for (name, at, shown) in [("listening only", &entries, &before), ("with the drop watch", &starts, &parts), ("following the track's parts", &starts_ahead, &parts_ahead)] {
+            for (name, at, shown) in [("listening only", &entries, &before), ("with the drop watch", &starts, &parts), ("following the track's parts", &starts_ahead, &parts_ahead), ("...with the level kept", &starts_kept, &parts_kept)] {
                 // How long each part shown lasted.
                 let mut lengths = Vec::new();
                 let mut from = 0;
@@ -927,7 +938,7 @@ mod tests {
                 println!("    drop marked at {t:6.1} s: the part turned to the drop {} beats off with the drop watch, {} following the track's parts; an impact {} / {}", nearest(&m_watch, t, beat), nearest(&m_parts, t, beat), nearest(&starts, t, beat), nearest(&starts_ahead, t, beat));
             }
             // By part: the seconds you marked each, and the seconds of them shown as the same.
-            for (name, shown) in [("with the drop watch", &parts), ("following the track's parts", &parts_ahead)] {
+            for (name, shown) in [("with the drop watch", &parts), ("following the track's parts", &parts_ahead), ("...with the level kept", &parts_kept)] {
                 let mut by = [[0.0f64; 2]; 5];
                 for (w, part) in r.frames.windows(2).zip(shown.iter()) {
                     if let Some(m) = lumen_core::recording::section_for_mark(w[0].mark) {
@@ -1039,7 +1050,7 @@ mod tests {
                 }
                 let newest = next_title.checked_sub(1).map(|k| titles[k].1);
                 let claim = id.and_then(|id| Some(lumen_core::trackparts::Claim { track: id as u64, pos_s: pos, full: full.get(id)?.as_ref()?.before(pos, pitch)?, newest: s.tracks[id]["title"].as_str() == newest }));
-                let believed = check.tick(dt, raw(lumen_core::AudioBand::Sub) + raw(lumen_core::AudioBand::Bass), claim);
+                let believed = check.tick(dt, raw(lumen_core::AudioBand::Sub) + raw(lumen_core::AudioBand::Bass), raw(lumen_core::AudioBand::Level) > crate::engine::MUSIC_LEVEL as f64, claim);
                 // KICKLINE_DUMP: four rows a second to a file, for looking into the place check.
                 if let (Some(out), true) = (dump.as_mut(), i % 11 == 0) {
                     use std::io::Write;

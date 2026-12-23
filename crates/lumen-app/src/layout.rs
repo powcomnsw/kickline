@@ -1,5 +1,5 @@
-//! Panel widths the user dragged, remembered between launches, and the page
-//! that was open. (The window's size and place, open sections and the rest of
+//! Panel widths the user dragged, remembered between launches, the page that
+//! was open, and how loud the music is when it's full. (The window's size and place, open sections and the rest of
 //! what egui itself keeps are saved by eframe, in `saved_file()`.)
 
 use eframe::egui;
@@ -61,6 +61,21 @@ pub fn remember(storage: &mut dyn eframe::Storage, mode: crate::Mode, page: crat
 pub fn recall(storage: &dyn eframe::Storage) -> (crate::Mode, crate::Page) {
     let (mode, page) = eframe::get_value(storage, WHERE_KEY).unwrap_or((crate::Mode::Play, crate::Page::Output));
     (if mode == crate::Mode::Watch { crate::Mode::Play } else { mode }, page)
+}
+
+const FULL_KEY: &str = "heard_full";
+
+/// Remember how loud the low end was when the music was full (`Engine::heard_full_level`).
+/// Nothing played this time (None) leaves what was kept before.
+pub fn remember_full(storage: &mut dyn eframe::Storage, level: Option<f64>) {
+    if let Some(l) = level {
+        eframe::set_value(storage, FULL_KEY, &l);
+    }
+}
+
+/// The full level kept from the last time music was played.
+pub fn recall_full(storage: &dyn eframe::Storage) -> Option<f64> {
+    eframe::get_value(storage, FULL_KEY)
 }
 
 fn parse(text: &str) -> BTreeMap<String, f32> {
@@ -137,5 +152,20 @@ mod where_tests {
         // A file from another version, or a damaged one, is just a first launch.
         s.set_string(WHERE_KEY, "(mode: Nowhere, page: 7)".into());
         assert_eq!(recall(&s), (Mode::Play, Page::Output));
+    }
+
+    /// How loud the music is when it's full comes back too, so the first
+    /// track of the night has something to be judged against.
+    #[test]
+    fn how_loud_full_was_comes_back() {
+        let mut s = Mem::default();
+        assert_eq!(recall_full(&s), None);
+        remember_full(&mut s, Some(0.16));
+        assert_eq!(recall_full(&s), Some(0.16));
+        // A launch where nothing was played keeps what was known.
+        remember_full(&mut s, None);
+        assert_eq!(recall_full(&s), Some(0.16));
+        s.set_string(FULL_KEY, "loud".into());
+        assert_eq!(recall_full(&s), None);
     }
 }
