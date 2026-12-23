@@ -85,7 +85,13 @@ Check the files and rewrite the list with:
 cargo run --release -p lumen-app --bin fxcheck -- effects --write-list
 ```
 
-It refuses an effect that shows nothing, never changes, flashes without saying
+Make a video of every new one, so it can be seen moving before it's published:
+
+```sh
+cargo run --release -p lumen-core --example effect_preview -- preview.mp4 effects/ripples.kickfx effects/ripples.kickfx:rings=6
+```
+
+The checker refuses an effect that shows nothing, never changes, flashes without saying
 so, takes too long to draw, or was changed without the next `version`. It also
 stops if an effect has gone missing, unless you add `--removing <id>`. To see the library in Kickline before
 it's published, start Kickline with `KICKLINE_LIBRARY=<folder>`.
