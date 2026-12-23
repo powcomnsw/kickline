@@ -458,8 +458,13 @@ impl View<'_> {
             if let Some(p) = rb.now() {
                 let phrases = rb.analysis.as_ref().and_then(|(_, a)| a.phrases.as_ref()).map_or(0, |p| p.list.len());
                 let lock = rb.lock.as_ref().map_or(String::new(), |l| format!("  ·  locked to {} ({})", if l.track.content_id == p.content_id { "this track" } else { "the other deck" }, l.level()));
-                ui.label(egui::RichText::new(format!("rekordbox: {}{lock}", p.label())).size(t.text_size - 1.0))
-                    .on_hover_text(if phrases > 0 { format!("{phrases} phrases from rekordbox's analysis") } else { "No phrase analysis for this track yet".to_string() });
+                // Where the song's parts come from, while the place in the track is known.
+                let parts = self.e.parts_note().map_or(String::new(), |n| format!("  ·  {n}"));
+                let about_parts = "\nWith the place in the track known, Kickline checks it against the sound; once confirmed, hard dance follows the parts worked out from the track's music file (build-up, drop, groove, breakdown), bar by bar. Otherwise the parts come from listening.";
+                // The file of the track the lock is on: measured, or why not.
+                let file = rb.lock.as_ref().map_or(String::new(), |l| format!("\nIts music file: {}.", l.track.map_status()));
+                ui.label(egui::RichText::new(format!("rekordbox: {}{lock}{parts}", p.label())).size(t.text_size - 1.0))
+                    .on_hover_text(format!("{}{about_parts}{file}", if phrases > 0 { format!("{phrases} phrases from rekordbox's analysis") } else { "No phrase analysis for this track yet".to_string() }));
             }
         }
         ui.add_space(4.0);

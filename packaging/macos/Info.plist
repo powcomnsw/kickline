@@ -40,6 +40,17 @@
 	<!-- macOS 15+: needed to send Art-Net / sACN to lighting nodes on your network. -->
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Kickline sends Art-Net and sACN to your lighting controllers, looks for Art-Net nodes, and syncs to rekordbox with Ableton Link.</string>
+	<!-- Shown if your music files live in a folder macOS guards (Downloads, Documents, Desktop, an external or network drive). -->
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Kickline reads the music files of the tracks rekordbox plays, to work out each track's build-ups and drops ahead of time. Nothing is copied or leaves this Mac.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Kickline reads the music files of the tracks rekordbox plays, to work out each track's build-ups and drops ahead of time. Nothing is copied or leaves this Mac.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Kickline reads the music files of the tracks rekordbox plays, to work out each track's build-ups and drops ahead of time. Nothing is copied or leaves this Mac.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Kickline reads the music files of the tracks rekordbox plays, to work out each track's build-ups and drops ahead of time. Nothing is copied or leaves this Mac.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Kickline reads the music files of the tracks rekordbox plays, to work out each track's build-ups and drops ahead of time. Nothing is copied or leaves this Mac.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Open source, MIT OR Apache-2.0</string>
 </dict>

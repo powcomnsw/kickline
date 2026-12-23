@@ -84,8 +84,9 @@ turns red and counts the time. Press it again at the end. Kickline saves a file 
 `kickline-set-<date>.json.gz` on your Desktop.
 
 It holds what Kickline heard and decided, many times a second: the kicks
-and levels, the tempo and beat, the song part and look it chose, and where
-it found you in each track. It also holds the tracks rekordbox played (their
+and levels, the tempo and beat, the song part and look it chose, where
+it found you in each track, whether it was sure of that place, and the part
+the track's own file gave there. It also holds the tracks rekordbox played (their
 beat grids, phrases and waveforms) and a copy of your stage. It also keeps a
 picture of the sound's spectrum about 22 times a second: how loud each of 64
 pitch bands is, which is enough to study the music's shape and not enough to

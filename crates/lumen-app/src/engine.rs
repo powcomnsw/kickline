@@ -455,6 +455,8 @@ impl Engine {
         f.extend(a.values.iter().map(|v| *v as f64));
         f.extend(a.raw.iter().map(|v| *v as f64));
         f.extend(a.hits.iter().map(|v| *v as f64));
+        f.push(self.place_ok as u8 as f64);
+        f.push(self.part_by_track.and_then(|p| lumen_core::Section::ALL.iter().position(|s| *s == p)).map_or(0.0, |i| i as f64 + 1.0));
         r.frame(&f);
         // A picture of the whole spectrum with every other frame.
         if r.frames % 2 == 1 {
@@ -616,8 +618,10 @@ impl Engine {
         self.clock.set_track(place.map(|(t, _, _)| t));
         self.comp.sections.follow_phrase(place.and_then(|(_, phrase, _)| phrase));
         self.comp.sections.follow_track(place.and_then(|(_, _, bar)| bar));
-        self.part_by_track = self.part_by_the_track(dt, now);
-        self.comp.sections.follow_map(self.part_by_track);
+        let part = self.part_by_the_track(dt, now);
+        self.comp.sections.follow_map(part);
+        // (Kept only where it is followed: not every style goes by the track's parts.)
+        self.part_by_track = part.filter(|_| self.comp.sections.following_map());
         let lookahead = (self.sync.lookahead_ms / 1000.0) as f64;
         let out = self.clock.step(dt, audio_clock.as_ref(), link_clock.as_ref(), self.manual_bpm, lookahead);
         self.comp.set_clock_out(&out);
@@ -919,7 +923,9 @@ impl Engine {
         let claimed = self.track_lock.as_ref().filter(|l| l.place_known && now.saturating_duration_since(l.confirmed).as_secs_f32() <= crate::rekordbox::LOCK_CARRY_S).and_then(|l| {
             let (pos_s, pitch) = (l.pos_s(now, latency) as f64, l.pitch as f64);
             let claim = lumen_core::trackparts::Claim { track: track_number(&l.track.content_id), pos_s, full: l.track.full_before(pos_s, pitch)?, newest: l.track.label == self.rekordbox_track };
-            Some((claim, l.track.parts.get().and_then(|p| p.at(pos_s))))
+            // The lights fire early to make up for the output's delay: the part is the one due by then.
+            let fire_early_s = (self.sync.lookahead_ms.max(0.0) / 1000.0) as f64 * pitch;
+            Some((claim, l.track.parts.get().and_then(|p| p.at(pos_s + fire_early_s))))
         });
         let low = (self.bands.raw[B::Sub.index()] + self.bands.raw[B::Bass.index()]) as f64;
         self.place_ok = self.place_check.tick(dt, low, claimed.map(|c| c.0));
@@ -1015,6 +1021,20 @@ impl Engine {
         }
     }
 
+    /// Where the song's parts come from right now, in a few words, while the
+    /// place in the playing track is known (None otherwise: from listening).
+    pub fn parts_note(&self) -> Option<String> {
+        let l = self.track_lock.as_ref().filter(|l| l.place_known)?;
+        Some(match (l.track.map.get(), l.track.parts.get(), self.part_by_track) {
+            (_, _, Some(part)) => format!("parts from the track: {}", part.name()),
+            (None, ..) => "measuring the music file".into(),
+            (Some(Err(_)), ..) => "music file not read".into(),
+            (Some(Ok(_)), None, _) => "no parts found in the music file".into(),
+            (Some(Ok(_)), Some(_), None) if self.place_ok => "place confirmed".into(),
+            (Some(Ok(_)), Some(_), None) => "checking the place against the sound".into(),
+        })
+    }
+
     /// What Kickline is doing right now, for the live status file.
     pub fn status_json(&self) -> serde_json::Value {
         let c = &self.clock_out;
@@ -1035,7 +1055,7 @@ impl Engine {
             "auto": { "on": d.on, "mix": d.mix.name(), "hold": self.comp.director_rt.hold, "energy": d.energy },
             "link": { "enabled": self.sync.link_enabled, "peers": self.link_status.as_ref().map_or(0, |l| l.peers), "following": self.clock.following_link() },
             "track": self.rekordbox_track,
-            "lock": self.track_lock.as_ref().map(|l| serde_json::json!({ "level": l.level(), "track": l.track.label, "score": l.fit.score, "pitch": l.pitch })),
+            "lock": self.track_lock.as_ref().map(|l| serde_json::json!({ "level": l.level(), "track": l.track.label, "score": l.fit.score, "pitch": l.pitch, "place_ok": self.place_ok, "part_by_track": self.part_by_track.map(|p| p.name()), "parts": self.parts_note() })),
             "output": {
                 "on": self.output_enabled,
                 "blackout": self.blackout,
@@ -2145,9 +2165,10 @@ mod hearing_tests {
         // track's (else a drop is heard all the way). Returns, at bar 4, whether the
         // place is believed; at bar 14, the part shown and whether the place is
         // believed; and the place in the track where the part turned to the drop last.
-        let run = |measured: bool, heard_is_the_track: bool, rekordbox_now: &str| {
+        let run_early = |measured: bool, heard_is_the_track: bool, rekordbox_now: &str, fire_early_ms: f32| {
             let p = crate::stage::example_show();
             let mut e = Engine::new(p.composition, p.output);
+            e.sync.lookahead_ms = fire_early_ms;
             e.comp.director.on = true;
             e.comp.director.genre = lumen_core::Genre::HardDance;
             e.comp.director.auto_style = false;
@@ -2190,10 +2211,15 @@ mod hearing_tests {
             }
             (early.unwrap(), in_build.unwrap(), dropped_at.unwrap())
         };
+        let run = |measured: bool, heard_is_the_track: bool, rekordbox_now: &str| run_early(measured, heard_is_the_track, rekordbox_now, 0.0);
         let (early, in_build, dropped_at) = run(true, true, "Atlantis_320k");
         assert!(early, "believed a couple of seconds in");
         assert_eq!(in_build, (Section::BuildUp, true), "the track's build-up, whatever the levelled sound says");
-        assert!((16.0..16.05).contains(&dropped_at), "the drop lands on its bar: bar {dropped_at:.3}");
+        assert!((16.0..16.02).contains(&dropped_at), "the drop lands on its bar: bar {dropped_at:.3}");
+        // The lights fire early to make up for the output's delay: the move to the drop with them.
+        let (.., dropped_at) = run_early(true, true, "Atlantis_320k", 60.0);
+        let early_s = (16.0 - dropped_at) * bar_s;
+        assert!((0.035..0.0605).contains(&early_s), "60 ms early (to within a frame): {early_s:.4} s");
         // The file not measured (yet, or not found): the live rules, as before.
         let (early, in_build, _) = run(false, true, "Atlantis_320k");
         assert!(early, "the place is believed all the same");
@@ -2205,6 +2231,39 @@ mod hearing_tests {
         // The place claimed is in the track before the newest rekordbox has logged: slower to be believed.
         let (early, ..) = run(true, true, "Another track");
         assert!(!early, "a claim on the older track has to agree for longer");
+    }
+
+    /// What the window says about where the song's parts come from, in a
+    /// few words, so it can be seen on the night which is deciding.
+    #[test]
+    fn the_status_says_where_the_parts_come_from() {
+        use lumen_core::anlz::{Analysis, GridBeat};
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        assert_eq!(e.parts_note(), None, "no track lock: nothing to say");
+        let grid: Vec<GridBeat> = (0..400).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 165.0, ms: b * 364 }).collect();
+        let t = crate::rekordbox::Loaded::new("77".into(), "Atlantis_320k".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 140], low: vec![20; 150 * 140] });
+        let now = Instant::now();
+        let fit = lumen_core::tracklock::Fit { end_s: 30.0, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
+        e.track_lock = Some(crate::rekordbox::Lock { track: t.clone(), end_s: 30.0, at: now, pitch: 1.0, fit, bar_known: true, place_known: false, confirmed: now });
+        assert_eq!(e.parts_note(), None, "only the beat or the bar known: the parts come from listening, as ever");
+        e.track_lock.as_mut().unwrap().place_known = true;
+        assert_eq!(e.parts_note().as_deref(), Some("measuring the music file"));
+        let _ = t.map.set(Err("/Music/a.mp3: No such file or directory".into()));
+        assert_eq!(e.parts_note().as_deref(), Some("music file not read"));
+        let t = crate::rekordbox::Loaded { map: Default::default(), ..t };
+        let _ = t.map.set(Ok(std::sync::Arc::new(Default::default())));
+        e.track_lock.as_mut().unwrap().track = t.clone();
+        assert_eq!(e.parts_note().as_deref(), Some("no parts found in the music file"));
+        let _ = t.parts.set(std::sync::Arc::new(Default::default()));
+        assert_eq!(e.parts_note().as_deref(), Some("checking the place against the sound"));
+        e.place_ok = true;
+        assert_eq!(e.parts_note().as_deref(), Some("place confirmed"), "confirmed, but this style's parts come from listening");
+        e.part_by_track = Some(lumen_core::Section::BuildUp);
+        assert_eq!(e.parts_note().as_deref(), Some("parts from the track: Build-up"));
+        // And the live status file carries the same.
+        let st = e.status_json();
+        assert_eq!((st["lock"]["place_ok"].as_bool(), st["lock"]["part_by_track"].as_str()), (Some(true), Some("Build-up")));
     }
 
 

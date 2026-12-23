@@ -2,7 +2,8 @@
 //!
 //! Everything the lights decided from, tick by tick: what the analyser heard
 //! (bands, hits), the clock, the song part Kickline chose and your marks of
-//! the real one (keys 1 to 5), and the track lock's place. Alongside: the
+//! the real one (keys 1 to 5), the track lock's place, whether that place was
+//! believed, and the part the track's own parts gave there. Alongside: the
 //! tracks rekordbox played (beat grid, phrases, waveforms), every look, track
 //! and lock change, and a copy of the stage so the lights can be redrawn.
 //! The music itself is not saved.
@@ -35,6 +36,9 @@ pub const FIELDS: &[&str] = &[
     "raw_level", "raw_sub", "raw_bass", "raw_lowmid", "raw_highmid", "raw_high",
     // running hit counters
     "hits_kick", "hits_snare", "hits_hihat", "hits_beat", "hits_bar",
+    // whether the place the lock claims was believed (1) or not (0), and the
+    // part the track's own parts gave while they were followed (0 none, 1 to 5 as "section")
+    "place_ok", "part_by_track",
 ];
 
 /// Longest set kept: 4 hours.
@@ -325,6 +329,8 @@ impl SetFile {
         let mut locks: Vec<(f64, String)> = self.events.iter().filter(|e| e["e"] == "lock").filter_map(|e| Some((e["t"].as_f64()?, e["content_id"].as_str()?.to_string()))).collect();
         locks.sort_by(|a, b| a.0.total_cmp(&b.0));
         let (lock_pos, lock_level) = (col("lock_pos_s"), col("lock_level"));
+        // (Recordings from before the track's own parts were followed have no such column.)
+        let part_by_track = col("part_by_track");
         for f in &self.frames {
             let track = match (lock_pos, lock_level) {
                 (Some(p), Some(l)) if f[l] >= 3.0 => {
@@ -344,7 +350,7 @@ impl SetFile {
             for k in 0..5 {
                 bands.hits[k] = f[h0 + k].max(0.0) as u64;
             }
-            r.frames.push(lumen_core::recording::Frame { t: f[t], beat: f[beat], tempo: f[tempo], peers: 0, bands, mark: f[mark] as u8, track, map: None });
+            r.frames.push(lumen_core::recording::Frame { t: f[t], beat: f[beat], tempo: f[tempo], peers: 0, bands, mark: f[mark] as u8, track, map: part_by_track.and_then(|k| lumen_core::recording::section_for_mark(f[k].max(0.0) as u8)) });
         }
         // A mark that stood for under a second and a half is a slip or two
         // keys at once, not a part of the song: not judged.
@@ -485,6 +491,80 @@ mod tests {
         assert_eq!(r.frames[2].track.map(|t| t.bar), Some(16));
     }
 
+    /// A set recorded while the lights followed a track's own parts says, tick
+    /// by tick, whether the place was believed and which part the track gave,
+    /// and replays with the same. An older recording replays as it always did.
+    #[test]
+    fn a_recorded_set_keeps_whether_the_place_was_believed_and_the_part_followed() {
+        use lumen_core::anlz::{Analysis, GridBeat};
+        use lumen_core::trackparts::{BeatLevels, TrackParts};
+        use lumen_core::{AudioBand as B, Section};
+        let beat_s = 60.0 / 165.0;
+        let bar_s = 4.0 * beat_s;
+        // Full for 8 bars, the bass held back for 8 (the build), full from bar 16.
+        let held_back = |bar: f64| (8.0..16.0).contains(&bar);
+        let grid: Vec<GridBeat> = (0..400).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 165.0, ms: (b as f64 * beat_s * 1000.0) as u32 }).collect();
+        let low: Vec<u8> = (0..150 * 140).map(|c| if held_back(c as f64 / 150.0 / bar_s) { 3 } else { 20 }).collect();
+        let beats: Vec<(f64, u16)> = grid.iter().map(|b| (b.ms as f64 / 1000.0, b.in_bar)).collect();
+        let track = crate::rekordbox::Loaded::new("77".into(), "Atlantis_320k".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 140], low });
+        let levels: Vec<BeatLevels> = (0..400).map(|b| if held_back(b as f64 / 4.0) { BeatLevels { kick: 0.3, bass: 0.1, mid: 0.6, high: 0.7, level: 0.4 } } else { BeatLevels { kick: 0.9, bass: 0.9, mid: 0.6, high: 0.7, level: 0.9 } }).collect();
+        let _ = track.parts.set(std::sync::Arc::new(TrackParts::new(&beats, &levels).unwrap()));
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        e.comp.director.on = true;
+        e.comp.director.genre = lumen_core::Genre::HardDance;
+        e.comp.director.auto_style = false;
+        let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
+        rb.lock().unwrap().recent.push(crate::rekordbox::Played { content_id: "77".into(), title: "Atlantis_320k".into(), bpm: 165.0, ..Default::default() });
+        e.rekordbox = Some(rb.clone());
+        let path = temp("parts");
+        e.start_set_recording(path.clone()).unwrap();
+        let dt = 1.0 / 44.0;
+        let mut live = Vec::new();
+        // Bars 1 to 19.
+        for k in 0..(18.0 * bar_s / dt) as usize {
+            let pos = bar_s + k as f64 * dt;
+            let now = Instant::now();
+            let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
+            let lock = crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now };
+            rb.lock().unwrap().lock = Some(lock.clone());
+            e.track_lock = Some(lock);
+            let full = !held_back(pos / bar_s);
+            let mut a = lumen_core::AudioBands::default();
+            a.raw[B::Sub.index()] = if full { 0.1 } else { 0.012 };
+            a.raw[B::Bass.index()] = if full { 0.1 } else { 0.012 };
+            a.raw[B::Level.index()] = 0.15;
+            a.values[B::Level.index()] = 0.8;
+            a.values[B::Sub.index()] = 0.8;
+            a.values[B::Bass.index()] = 0.6;
+            a.values[B::High.index()] = 0.75;
+            e.bands_for_test = Some(a);
+            e.step(dt, false, now);
+            live.push((pos / bar_s, e.comp.sections.current()));
+        }
+        e.stop_set_recording().unwrap().unwrap();
+        let s = SetFile::read(&path).unwrap();
+        assert_eq!(s.frames.len(), live.len());
+        let at = |bar: f64| live.iter().position(|l| l.0 >= bar).unwrap();
+        // Not believed in the first second; believed from a few seconds in, to the end.
+        assert_eq!((s.get(at(1.2), "place_ok"), s.get(at(1.2), "part_by_track")), (Some(0.0), Some(0.0)));
+        assert_eq!((s.get(at(6.0), "place_ok"), s.get(at(14.0), "place_ok"), s.get(at(18.0), "place_ok")), (Some(1.0), Some(1.0), Some(1.0)));
+        // The part the track gave: its drop, its build-up (3), its drop (5).
+        assert_eq!((s.get(at(6.0), "part_by_track"), s.get(at(14.0), "part_by_track"), s.get(at(18.0), "part_by_track")), (Some(5.0), Some(3.0), Some(5.0)));
+        // The replay follows the same parts and shows what the lights showed.
+        let r = s.to_recording();
+        assert_eq!((r.frames[at(1.2)].map, r.frames[at(14.0)].map, r.frames[at(18.0)].map), (None, Some(Section::BuildUp), Some(Section::Drop)));
+        let replayed = r.replay(lumen_core::Genre::HardDance.profile());
+        for bar in [6.0, 10.0, 14.0, 15.9, 16.1, 18.0] {
+            assert_eq!(replayed[at(bar)], live[at(bar)].1, "at bar {bar}");
+        }
+        assert_eq!((replayed[at(14.0)], replayed[at(16.1)]), (Section::BuildUp, Section::Drop));
+        // A recording from before these were kept: nothing to follow.
+        let mut old = SetFile { fields: FIELDS.iter().filter(|f| !["place_ok", "part_by_track"].contains(f)).map(|f| f.to_string()).collect(), ..Default::default() };
+        old.frames.push(vec![0.0; old.fields.len()]);
+        assert_eq!(old.to_recording().frames[0].map, None);
+    }
+
     /// From a recorded set: for four seconds the mark flipped between two
     /// parts ten times a second (two keys at once). Marks that brief say
     /// nothing about the music, so they aren't judged.
@@ -595,6 +675,19 @@ mod tests {
         assert!(unnamed.map.get().unwrap().is_err());
         assert_eq!(good.map_status(), "measured: 40 beats");
         assert!(gone.map_status().starts_with("not measured: "), "{}", gone.map_status());
+        // What the measurements say of the track comes with them: its parts
+        // bar by bar (five bars of kick lead into five with the bassline)...
+        use lumen_core::Section::{BuildUp, Drop};
+        let parts = good.parts.get().expect("parts");
+        assert_eq!((parts.at(1.0), parts.at(9.0), parts.at(11.0), parts.at(19.0)), (Some(BuildUp), Some(BuildUp), Some(Drop), Some(Drop)));
+        assert_eq!(good.parts_summary(), "Build-up 0:00, Drop 0:10");
+        assert_eq!((gone.parts.get(), gone.parts_summary().as_str()), (None, "none"));
+        // ...and how full it is beat by beat, for checking the place claimed
+        // in it (rekordbox made no low band for this one).
+        assert!(good.fullness.is_none());
+        let (kick_alone, full) = (good.full_before(8.0, 1.0).unwrap(), good.full_before(18.0, 1.0).unwrap());
+        assert!(full > 0.9 && kick_alone < 0.6 * full, "{kick_alone} {full}");
+        assert_eq!(gone.full_before(8.0, 1.0), None);
 
         let p = crate::stage::example_show();
         let mut e = Engine::new(p.composition, p.output);
@@ -700,22 +793,33 @@ mod tests {
     /// A recorded set through the drop watch and the song-part rules, the way
     /// the engine runs them: when the watch fires, when an impact starts (a
     /// drop entered, or a hit with none running), and the part shown each frame.
-    fn impacts(s: &SetFile) -> (Vec<f64>, Vec<f64>, Vec<lumen_core::Section>) {
+    fn impacts(s: &SetFile, with_parts: bool) -> (Vec<f64>, Vec<f64>, Vec<lumen_core::Section>) {
         let cues: Vec<_> = s.tracks.iter().map(cues_of).collect();
+        let ahead: Vec<_> = s.tracks.iter().map(|t| parts_of(s, t)).collect();
+        let full: Vec<_> = s.tracks.iter().map(fullness_from_waveform).collect();
+        let titles: Vec<(f64, &str)> = s.events.iter().filter(|e| e["e"] == "track").filter_map(|e| Some((e["t"].as_f64()?, e["title"].as_str()?))).collect();
         let r = s.to_recording();
         let mut d = lumen_core::SectionDetector::default();
         d.set_profile(lumen_core::Genre::HardDance.profile());
         let mut watch = lumen_core::impact::ImpactWatch::default();
+        let mut check = lumen_core::trackparts::PlaceCheck::default();
         let (mut hits, mut starts, mut parts) = (Vec::new(), Vec::new(), Vec::new());
-        let mut busy_until = 0.0;
+        let (mut busy_until, mut last_t) = (0.0, 0.0);
         for (i, f) in r.frames.iter().enumerate() {
             let (pos, pitch) = (s.get(i, "lock_pos_s").unwrap_or(-1.0), s.get(i, "lock_pitch").unwrap_or(-1.0));
-            let locked = s.active_track[i].filter(|_| s.get(i, "lock_level") == Some(3.0) && pos >= 0.0 && pitch > 0.0).and_then(|id| Some((id, cues.get(id)?.as_ref()?)));
+            let placed = s.active_track[i].filter(|_| s.get(i, "lock_level") == Some(3.0) && pos >= 0.0 && pitch > 0.0);
+            let locked = placed.and_then(|id| Some((id, cues.get(id)?.as_ref()?)));
             let place = locked.map(|(id, c)| lumen_core::impact::Place { track: id as u64, pos, pitch, cues: &c.0, in_bars: c.1.at(pos * 1000.0).is_some() });
             let raw = |b: lumen_core::AudioBand| f.bands.raw[b.index()] as f64;
             let was = d.current();
             let hit = watch.tick(f.t, f.tempo, raw(lumen_core::AudioBand::Sub), raw(lumen_core::AudioBand::Bass), raw(lumen_core::AudioBand::Level), place, was == lumen_core::Section::Pause);
             d.follow_track(locked.and_then(|(_, c)| c.1.at(pos * 1000.0)));
+            // The track's own parts, while its place is believed (as `Engine::part_by_the_track`).
+            let newest = titles.iter().rev().find(|e| e.0 <= f.t).map(|e| e.1);
+            let claim = placed.and_then(|id| Some(lumen_core::trackparts::Claim { track: id as u64, pos_s: pos, full: full.get(id)?.as_ref()?.before(pos, pitch)?, newest: s.tracks[id]["title"].as_str() == newest }));
+            let believed = check.tick((f.t - last_t).clamp(0.0, 0.2), raw(lumen_core::AudioBand::Sub) + raw(lumen_core::AudioBand::Bass), claim);
+            last_t = f.t;
+            d.follow_map(placed.filter(|_| with_parts && believed).and_then(|id| ahead.get(id)?.as_ref()?.at(pos)));
             d.update(&f.bands, f.beat);
             if hit {
                 hits.push(f.t);
@@ -742,8 +846,8 @@ mod tests {
         let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
         for p in paths.split(',') {
             let s = SetFile::read(Path::new(p.trim())).unwrap();
-            let (hits, starts, parts) = impacts(&s);
-            println!("IMPACTS {:?}", hits);
+            let (_, starts, parts) = impacts(&s, false);
+            let (_, starts_ahead, parts_ahead) = impacts(&s, true);
             let r = s.to_recording();
             let before = r.replay(lumen_core::Genre::HardDance.profile());
             let entries: Vec<f64> = (1..before.len()).filter(|&i| before[i] == lumen_core::Section::Drop && before[i - 1] != lumen_core::Section::Drop).map(|i| r.frames[i].t).collect();
@@ -777,9 +881,77 @@ mod tests {
                 100.0 * ok / f64::max(all, 1e-9)
             };
             println!("{}: {} marked drops", r.created, targets.len());
-            println!("  before: {} impacts, {} within a beat, {} within four, {} nowhere near a marked drop; parts right {:.1}%", entries.len(), within(&entries, 1.0), within(&entries, 4.0), far(&entries), right(&before));
-            println!("  now:    {} impacts, {} within a beat, {} within four, {} nowhere near a marked drop; parts right {:.1}%", starts.len(), within(&starts, 1.0), within(&starts, 4.0), far(&starts), right(&parts));
+            // Groove and breakdown as one (rekordbox's waveform, standing in for the file, can't tell them apart).
+            let calm = |p: lumen_core::Section| if p == lumen_core::Section::Melodic { lumen_core::Section::Groove } else { p };
+            let right_calm = |parts: &[lumen_core::Section]| {
+                let (mut ok, mut all) = (0.0, 0.0);
+                for (w, part) in r.frames.windows(2).zip(parts) {
+                    if let Some(m) = lumen_core::recording::section_for_mark(w[0].mark) {
+                        let dt = (w[1].t - w[0].t).max(0.0);
+                        all += dt;
+                        ok += if calm(m) == calm(*part) { dt } else { 0.0 };
+                    }
+                }
+                100.0 * ok / f64::max(all, 1e-9)
+            };
+            for (name, at, shown) in [("listening only", &entries, &before), ("with the drop watch", &starts, &parts), ("following the track's parts", &starts_ahead, &parts_ahead)] {
+                // How long each part shown lasted.
+                let mut lengths = Vec::new();
+                let mut from = 0;
+                for i in 1..=shown.len() {
+                    if i == shown.len() || shown[i] != shown[from] {
+                        lengths.push(r.frames[i.min(shown.len() - 1)].t - r.frames[from].t);
+                        from = i;
+                    }
+                }
+                let short = |s: f64| lengths.iter().filter(|l| **l < s).count();
+                // There and back: a part left and returned to within 6 s.
+                let mut kinds = Vec::new();
+                let mut from = 0;
+                for i in 1..=shown.len() {
+                    if i == shown.len() || shown[i] != shown[from] {
+                        kinds.push(shown[from]);
+                        from = i;
+                    }
+                }
+                let back = (1..kinds.len().saturating_sub(1)).filter(|&k| kinds[k - 1] == kinds[k + 1] && lengths[k] < 6.0).count();
+                print!("  [{back} there-and-back]");
+                println!("  {name:28} {:3} impacts, {:2} within a beat, {:2} within four, {:2} nowhere near a marked drop; parts right {:.1}% ({:.1}% with groove and breakdown as one); {} parts, {} under 3 s, {} under 6 s", at.len(), within(at, 1.0), within(at, 4.0), far(at), right(shown), right_calm(shown), lengths.len(), short(3.0), short(6.0));
+            }
+            // Each marked drop: how far (in beats, + is late) the nearest move to
+            // the drop was, each way. "-" where none came within eight beats.
+            let moves = |shown: &[lumen_core::Section]| -> Vec<f64> { (1..shown.len()).filter(|&i| shown[i] == lumen_core::Section::Drop && shown[i - 1] != lumen_core::Section::Drop).map(|i| r.frames[i].t).collect() };
+            let nearest = |events: &[f64], t: f64, beat: f64| events.iter().map(|e| (e - t) / beat).filter(|d| d.abs() <= 8.0).min_by(|a, b| a.abs().total_cmp(&b.abs())).map_or("    -".to_string(), |d| format!("{d:+5.1}"));
+            let (m_watch, m_parts) = (moves(&parts), moves(&parts_ahead));
+            for &(t, beat) in &targets {
+                println!("    drop marked at {t:6.1} s: the part turned to the drop {} beats off with the drop watch, {} following the track's parts; an impact {} / {}", nearest(&m_watch, t, beat), nearest(&m_parts, t, beat), nearest(&starts, t, beat), nearest(&starts_ahead, t, beat));
+            }
+            // By part: the seconds you marked each, and the seconds of them shown as the same.
+            for (name, shown) in [("with the drop watch", &parts), ("following the track's parts", &parts_ahead)] {
+                let mut by = [[0.0f64; 2]; 5];
+                for (w, part) in r.frames.windows(2).zip(shown.iter()) {
+                    if let Some(m) = lumen_core::recording::section_for_mark(w[0].mark) {
+                        let dt = (w[1].t - w[0].t).max(0.0);
+                        by[m.index()][0] += dt;
+                        by[m.index()][1] += if m == *part { dt } else { 0.0 };
+                    }
+                }
+                println!("  {name:28} {}", lumen_core::Section::ALL.iter().map(|p| format!("{} {:.0}/{:.0} s", p.name(), by[p.index()][1], by[p.index()][0])).collect::<Vec<_>>().join(", "));
+            }
         }
+    }
+
+    /// A recorded track's parts: from Kickline's own measurements of its file
+    /// where the recording has them, else from rekordbox's waveform.
+    fn parts_of(s: &SetFile, t: &serde_json::Value) -> Option<lumen_core::trackparts::TrackParts> {
+        let nums = |v: &serde_json::Value| -> Vec<f32> { v.as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default() };
+        let measured = s.trackmaps.iter().find(|m| m["content_id"] == t["content_id"]).and_then(|m| {
+            let grid: Vec<(f64, u16)> = t["grid"].as_array()?.iter().filter_map(|b| Some((b[0].as_f64()? / 1000.0, b[1].as_u64()? as u16))).collect();
+            let (kick, bass, mid, high, level) = (nums(&m["kick"]), nums(&m["bass"]), nums(&m["mid"]), nums(&m["high"]), nums(&m["level"]));
+            let levels: Vec<lumen_core::trackparts::BeatLevels> = (0..kick.len().min(bass.len()).min(mid.len()).min(high.len()).min(level.len())).map(|i| lumen_core::trackparts::BeatLevels { kick: kick[i], bass: bass[i], mid: mid[i], high: high[i], level: level[i] }).collect();
+            lumen_core::trackparts::TrackParts::new(&grid, &levels)
+        });
+        measured.or_else(|| parts_from_waveform(t))
     }
 
     /// A recorded track's parts from rekordbox's own waveform, standing in
@@ -818,15 +990,7 @@ mod tests {
     fn fullness_from_waveform(t: &serde_json::Value) -> Option<lumen_core::trackparts::Fullness> {
         let times: Vec<f64> = t["grid"].as_array()?.iter().filter_map(|b| Some(b[0].as_f64()? / 1000.0)).collect();
         let low: Vec<u8> = serde_json::from_value(t["low"].clone()).ok()?;
-        let rate = lumen_core::anlz::WAVE_RATE as f64;
-        let per_beat: Vec<f32> = (0..times.len())
-            .map(|i| {
-                let d = if i + 1 < times.len() { times[i + 1] - times[i] } else { times[i] - times[i - 1] };
-                let (a, b) = (((times[i] * rate) as usize).min(low.len()), (((times[i] + d) * rate) as usize).min(low.len()));
-                if b > a { low[a..b].iter().map(|&x| x as f32).sum::<f32>() / (b - a) as f32 } else { 0.0 }
-            })
-            .collect();
-        lumen_core::trackparts::Fullness::new(&times, &per_beat)
+        lumen_core::trackparts::Fullness::from_waveform(&times, &low, lumen_core::anlz::WAVE_RATE as f64)
     }
 
     /// How well a track's parts worked out ahead of time match the DJ's
@@ -852,7 +1016,7 @@ mod tests {
         let mut dump = std::env::var("KICKLINE_DUMP").ok().and_then(|p| std::fs::File::create(p).ok()).map(std::io::BufWriter::new);
         for p in paths.split(',') {
             let s = SetFile::read(Path::new(p.trim())).unwrap();
-            let parts: Vec<_> = s.tracks.iter().map(parts_from_waveform).collect();
+            let parts: Vec<_> = s.tracks.iter().map(|t| parts_of(&s, t)).collect();
             let full: Vec<_> = s.tracks.iter().map(fullness_from_waveform).collect();
             let r = s.to_recording();
             let live = r.replay(lumen_core::Genre::HardDance.profile());

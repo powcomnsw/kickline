@@ -34,6 +34,38 @@ and motion it's running on each group.
 | **Change every** | How many bars between changes |
 | **Lock colours** | Keep the palette you picked instead of letting Auto change it |
 
+## How Auto knows the part of the song
+
+Mostly by listening: the kick, the bass and the highs say whether it's a
+breakdown, a build-up or a drop.
+
+With rekordbox running, Kickline does better for **hard dance** (hardstyle,
+hard techno). It reads the music file of each track rekordbox plays and works
+out the track's parts ahead of time, bar by bar. Where the bass and the level
+are both full is a drop. The eight bars leading into a drop are its build-up.
+The rest is groove or breakdown. Once Kickline has found your place in the
+track, and what it hears is as full as the track is at that place, the lights
+follow those parts: the build-up starts on its bar and the drop lands on its bar.
+
+The **rekordbox** line on the Play screen says which is deciding:
+
+| It says | Meaning |
+|---|---|
+| **parts from the track: Build-up** | The lights are following the track's own parts |
+| **checking the place against the sound** | Kickline has a place in the track but isn't sure of it yet. Listening decides meanwhile |
+| **place confirmed** | Sure of the place, but this style's parts come from listening |
+| **measuring the music file** | The track has just loaded. This takes a few seconds |
+| **music file not read** | The file couldn't be opened (it has moved, or macOS wasn't allowed). Hover over the line to see why |
+| **no parts found in the music file** | The file is too short or silent |
+| Nothing about parts | No place in the track yet: listening decides |
+
+Kickline can only follow a track once rekordbox has logged it and the place
+in it is found, and it needs to have heard one full part to judge the place
+by. So the first build-up of a night is usually still judged by ear.
+
+macOS may ask once whether Kickline may read files in the folder your music
+is in. Nothing is copied, and nothing leaves your Mac.
+
 ## Pick Auto's looks
 
 Click **Pick looks…** (or go to **Set up › Auto mode**). Every look plays live

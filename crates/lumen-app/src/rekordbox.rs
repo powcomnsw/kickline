@@ -174,6 +174,21 @@ impl Loaded {
         self
     }
 
+    /// The track's parts as worked out from its file, each with when it
+    /// starts ("none" when they weren't): for the report.
+    pub fn parts_summary(&self) -> String {
+        let Some(p) = self.parts.get() else { return "none".into() };
+        let mut out: Vec<String> = Vec::new();
+        let mut last = None;
+        for &(t, part) in &p.bars {
+            if last != Some(part) {
+                out.push(format!("{} {}:{:02}", part.name(), (t / 60.0) as u32, (t % 60.0) as u32));
+                last = Some(part);
+            }
+        }
+        out.join(", ")
+    }
+
     /// Where the measuring of the music file stands, in words.
     pub fn map_status(&self) -> String {
         match self.map.get() {
