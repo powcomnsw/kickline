@@ -603,8 +603,18 @@ impl Composition {
                 continue;
             }
             let Some(Some(clip)) = layer.active.and_then(|i| layer.clips.get(i)) else { continue };
-            let Generator::Strip(sc) = clip.generator else { continue };
+            if !clip.generator.is_strip() {
+                continue;
+            }
             let Some((local, fade)) = layer.playing(self.beat) else { continue };
+            let source = match &clip.generator {
+                Generator::Strip(sc) => StripSource::Built(*sc),
+                Generator::Library(c) => match c.player(local, &self.audio, &palette) {
+                    Some(p) => StripSource::Library(Box::new(p)),
+                    None => continue,
+                },
+                _ => continue,
+            };
             let mut opacity = layer.opacity * fade * layer.deck_gain(self.crossfade);
             if let Some(link) = layer.audio_opacity {
                 opacity *= link.factor(&self.audio);
@@ -613,7 +623,7 @@ impl Composition {
                 continue;
             }
             passes.push(StripPass {
-                clip: sc,
+                source,
                 beat: local,
                 opacity,
                 blend: layer.blend,
@@ -654,7 +664,11 @@ impl Composition {
             };
             let Some((local_beat, fade)) = layer.playing(self.beat) else { continue };
             scratch.pixels.fill(Default::default());
+            let started = std::time::Instant::now();
             clip.generator.render(&mut scratch, local_beat, &self.audio, &palette);
+            if let Generator::Library(c) = &clip.generator {
+                crate::fx::registry::note_time(&c.id, started.elapsed().as_secs_f32() * 1000.0);
+            }
             for e in &layer.effects {
                 e.apply(&mut scratch, local_beat, &self.audio);
             }
@@ -674,10 +688,17 @@ impl Composition {
     }
 }
 
+/// What draws a strip layer.
+#[derive(Clone, Debug)]
+pub enum StripSource {
+    Built(crate::strip::StripClip),
+    Library(Box<crate::fx::Player>),
+}
+
 /// One active strip clip with its layer's settings.
 #[derive(Clone, Debug)]
 pub struct StripPass {
-    pub clip: crate::strip::StripClip,
+    pub source: StripSource,
     pub beat: f64,
     pub opacity: f32,
     pub blend: BlendMode,
@@ -698,6 +719,16 @@ pub struct StripStage {
 impl StripStage {
     pub fn is_empty(&self) -> bool {
         self.passes.is_empty()
+    }
+
+    /// Time the effects that came as files, for a rig of this many lights, so
+    /// one that is too slow gets switched off.
+    pub fn note_times(&self, lights: usize) {
+        for p in &self.passes {
+            if let StripSource::Library(player) = &p.source {
+                crate::fx::registry::note_time(&player.effect.id, player.time_ms(lights));
+            }
+        }
     }
 
     /// Lay the strip layers over a pixel's mapped colour (fixtures outside
@@ -723,7 +754,10 @@ impl StripStage {
                     None => continue,
                 },
             };
-            let mut c = pass.clip.shade(p, pass.beat, &self.audio, &self.palette);
+            let mut c = match &pass.source {
+                StripSource::Built(clip) => clip.shade(p, pass.beat, &self.audio, &self.palette),
+                StripSource::Library(player) => player.shade(p),
+            };
             c.r *= self.master;
             c.g *= self.master;
             c.b *= self.master;

@@ -233,6 +233,7 @@ pub fn scale_speed(g: &Generator, f: f32) -> Generator {
         Generator::Strobe { per_beat, .. } | Generator::BeatPulse { per_beat, .. } | Generator::Twinkle { per_beat, .. } | Generator::Burst { per_beat, .. } => *per_beat *= f,
         Generator::Breathe { beats, .. } | Generator::Checker { beats, .. } => *beats /= f,
         Generator::Plasma { speed, .. } => *speed *= f,
+        Generator::Library(c) => c.rate *= f,
         Generator::Strip(sc) => match &mut sc.effect {
             StripEffect::Meteor { beats, .. } | StripEffect::Fill { beats, .. } | StripEffect::Dashes { beats, .. } => *beats /= f,
             _ => {}

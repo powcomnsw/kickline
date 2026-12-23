@@ -56,6 +56,7 @@ pub fn name(g: &Generator) -> String {
     match g {
         Generator::Strip(sc) => StripClip::presets().into_iter().find(|(_, p)| p == sc).map(|(n, _)| n.to_string()).unwrap_or_else(|| g.kind_name().to_string()),
         Generator::AudioFlash { band, .. } => format!("{} flash", band.name()),
+        Generator::Library(c) => c.name.clone(),
         _ => g.kind_name().to_string(),
     }
 }

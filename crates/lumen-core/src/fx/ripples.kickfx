@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "id": "ripples",
+  "version": 1,
+  "name": "Ripples",
+  "about": "Rings leave the middle on every beat",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "motion",
+  "energy": [0.4, 1.0],
+  "suits": ["groove", "drop"],
+  "shapes": ["panel", "loop"],
+  "strobe": false,
+  "settings": [{ "id": "rings", "name": "Rings", "min": 1, "max": 6, "default": 3 }],
+  "let": [["d", "len(u - 0.5, v - 0.5)"]],
+  "brightness": "smooth(0.2, 1, sin((d * rings - beat) * 2 * pi)) * (1 - d)",
+  "colour": { "palette": "d" }
+}

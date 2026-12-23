@@ -52,10 +52,12 @@ pub enum Generator {
     Burst { color: Paint, per_beat: f32 },
     /// A checkerboard whose two colours swap every `beats` beats.
     Checker { color: Paint, beats: f32 },
+    /// An effect that came as a file (see `fx`).
+    Library(crate::fx::LibraryClip),
 }
 
 /// A small, fast hash for random-looking but repeatable patterns.
-fn hash(a: u32, b: u32) -> f32 {
+pub(crate) fn hash(a: u32, b: u32) -> f32 {
     let mut h = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA77);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
@@ -112,6 +114,7 @@ impl Generator {
             Generator::Grow { .. } => "Bass bloom",
             Generator::Burst { .. } => "Burst",
             Generator::Checker { .. } => "Checker swap",
+            Generator::Library(_) => "Library effect",
         }
     }
 
@@ -136,17 +139,27 @@ impl Generator {
             | Generator::Burst { color, .. }
             | Generator::Checker { color, .. } => Some(color),
             Generator::Strip(sc) => Some(sc.effect.paint_mut()),
+            // Unless the effect brings its own colours.
+            Generator::Library(c) => match crate::fx::registry::get(&c.id) {
+                crate::fx::State::Ready(e) if e.colour != crate::fx::Colour::Clip => None,
+                _ => Some(&mut c.color),
+            },
             Generator::Rainbow { .. } | Generator::Plasma { .. } | Generator::PaletteWash { .. } | Generator::Bands => None,
         }
     }
 
     pub fn is_strip(&self) -> bool {
-        matches!(self, Generator::Strip(_))
+        matches!(self, Generator::Strip(_) | Generator::Library(crate::fx::LibraryClip { strip: true, .. }))
     }
 
     pub fn render(&self, frame: &mut Frame, beat: f64, audio: &AudioBands, palette: &[Rgb; 4]) {
         match *self {
             Generator::Strip(_) => {}
+            Generator::Library(ref c) => {
+                if let Some(p) = Some(c).filter(|c| !c.strip).and_then(|c| c.player(beat, audio, palette)) {
+                    p.draw(frame);
+                }
+            }
             Generator::PaletteWash { beats_per_cycle } => {
                 let shift = (beat / beats_per_cycle.max(0.001) as f64).fract() as f32;
                 frame.fill_with(|u, _| {
