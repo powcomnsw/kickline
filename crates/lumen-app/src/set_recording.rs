@@ -1043,6 +1043,50 @@ pub(crate) mod tests {
         measured.or_else(|| parts_from_waveform(t))
     }
 
+    /// The looks Auto would pick over a recorded set, with nobody pressing
+    /// anything: how many, and every one that came less than four bars after
+    /// the last within one part. What the recording has there too was the
+    /// engine's doing; what only the recording has was asked for by hand.
+    /// KICKLINE_SET as below.
+    #[test]
+    #[ignore]
+    fn replay_looks() {
+        let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
+        for p in paths.split(',') {
+            let s = SetFile::read(Path::new(p.trim())).unwrap();
+            let settings: lumen_core::DirectorSettings = serde_json::from_value(s.header["settings"]["director"].clone()).unwrap();
+            let early = s.header["settings"]["fire_early_ms"].as_f64().unwrap_or(0.0) / 1000.0;
+            let (mut d, mut auto, mut pal, mut phrase) = (lumen_core::Director::default(), Vec::new(), lumen_core::Palettes::default(), lumen_core::Phrase::default());
+            let (roles, audio) = (Default::default(), lumen_core::AudioBands::default());
+            let (mut part, mut began, mut look, mut at, mut in_part, mut bars) = (None, 0.0, String::new(), 0.0, 0, 0);
+            let (mut looks, mut quick) = (0, Vec::new());
+            for i in 0..s.frames.len() {
+                let g = |k: &str| s.get(i, k).unwrap_or(-1.0);
+                let Some(section) = lumen_core::recording::section_for_mark(g("section").max(0.0) as u8) else { continue };
+                let beat = g("beat") - early * g("tempo") / 60.0;
+                phrase.update(beat, Some(g("bar_pos")).filter(|b| *b >= 0.0), 4);
+                bars += phrase.new_bar as u32;
+                if part != Some(section) {
+                    if section == lumen_core::Section::Drop {
+                        phrase.anchor();
+                    }
+                    (part, began, in_part) = (Some(section), beat, 0);
+                }
+                let inp = lumen_core::director::Input { audio: &audio, beat: g("beat"), section, beats_in: (beat - began).max(0.0) as u32, groups: &[], user_playing: false, phrase, steady: g("steady") > 0.5, drops: 0, roles: &roles, idle: false, shapes: &[] };
+                d.step(&settings, &inp, &mut auto, &mut pal);
+                if d.look_name != look {
+                    let t = g("t");
+                    if in_part > 0 && (t - at) * g("tempo") / 60.0 < 15.5 {
+                        quick.push(format!("{t:.1}"));
+                    }
+                    (look, at) = (d.look_name.clone(), t);
+                    (looks, in_part) = (looks + 1, in_part + 1);
+                }
+            }
+            println!("{p}: {looks} looks, {bars} bars counted, {} within four bars of the last in the same part: {}", quick.len(), quick.join(" "));
+        }
+    }
+
     /// Every frame of the recordings as a row, for working out rules away from
     /// the code: what was heard, what the lights showed, what listening alone
     /// would show now, and (where the lock claimed a place) the part and the

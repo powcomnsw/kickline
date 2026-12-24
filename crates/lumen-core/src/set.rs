@@ -14,6 +14,8 @@ pub const PHRASE_BARS: u32 = 16;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Phrase {
     anchor_bar: i64,
+    /// How far the bars lie off the count of beats, in bars.
+    off: f64,
     /// The bar now, counted from the start of the clock.
     pub bar: i64,
     /// Bars since the last phrase line (0..PHRASE_BARS).
@@ -32,7 +34,16 @@ impl Phrase {
     pub fn update(&mut self, beat: f64, bar_pos: Option<f64>, beats_per_bar: u32) {
         let k = beats_per_bar.clamp(2, 12) as f64;
         let start = beat - bar_pos.unwrap_or(beat.rem_euclid(k));
-        let bar = (start / k).round() as i64;
+        // The bars needn't start where the count of beats says: a track's grid
+        // can begin on any beat of a bar. How far off they are is kept, and
+        // only a real move (a quarter of a bar: one beat in four) changes it.
+        // Rounding afresh each time, bars exactly half a bar off flickered
+        // between two numbers, with a "new bar" every few frames.
+        let place = start / k;
+        if (place - self.off - (place - self.off).round()).abs() > 0.2 {
+            self.off = place - place.round();
+        }
+        let bar = (place - self.off).round() as i64;
         let prev = self.bar;
         self.new_bar = bar != prev;
         self.bar = bar;
@@ -138,6 +149,49 @@ mod tests {
         p.update(10.5, Some(2.5), 4);
         assert_eq!(p.bar, 2);
         assert!((p.in_bar - 0.625).abs() < 1e-6);
+    }
+
+    /// Awake Me in the set of 24 December: its beat grid starts on the third
+    /// beat of a bar, so the bars began exactly half a bar off the count of
+    /// beats. Which bar that is hung on the last digit of a sum, and it went
+    /// to and fro 4,100 times in under four minutes, each a "new bar".
+    #[test]
+    fn bars_that_start_half_a_bar_off_the_beat_count_are_counted_once_each() {
+        let mut p = Phrase::default();
+        let (mut news, mut frames_at_line) = (0, 0);
+        // 16 bars, 44 frames a second at 160 BPM; the sum a hair over or under by turns.
+        for i in 0..1056 {
+            let beat = 58.0 + i as f64 * (160.0 / 60.0 / 44.0);
+            let hair = if i % 3 == 0 { 1e-9 } else { -1e-9 };
+            p.update(beat, Some((beat - 2.0).rem_euclid(4.0) + hair), 4);
+            news += p.new_bar as u32;
+            frames_at_line += (p.new_bar && p.bar_in_phrase % 8 == 0) as u32;
+        }
+        assert_eq!(news, 16, "sixteen bars played, the first of them new too");
+        assert!(frames_at_line <= 3, "an eight-bar line is crossed once each time, not {frames_at_line} times in all");
+    }
+
+    /// A bar put somewhere else (the "1" was found, or the next track's grid
+    /// took over) is followed at once, and the count goes on from there.
+    #[test]
+    fn a_bar_line_that_moves_is_followed() {
+        let mut p = Phrase::default();
+        for i in 0..160 {
+            p.update(i as f64 * 0.1, Some((i as f64 * 0.1).rem_euclid(4.0)), 4);
+        }
+        assert_eq!(p.bar, 3);
+        for shift in [1.0, 2.0, 3.0, 0.0] {
+            let mut lines = Vec::new();
+            for i in 160..320 {
+                let beat = i as f64 * 0.1;
+                p.update(beat, Some((beat - shift).rem_euclid(4.0)), 4);
+                if p.new_bar && i > 160 {
+                    lines.push((beat - shift).rem_euclid(4.0));
+                }
+            }
+            assert_eq!(lines.len(), if shift == 0.0 { 3 } else { 4 }, "the bars moved by {shift}");
+            assert!(lines.iter().all(|at| *at < 0.11 || *at > 3.99), "on the 1: {lines:?}");
+        }
     }
 
     #[test]

@@ -1956,6 +1956,30 @@ mod tests {
         assert_eq!(r.d.look_name, was);
     }
 
+    /// From the set of 24 December: five looks in 1.3 seconds at 0:19, and
+    /// six in 1.8 at 1:30, with nobody touching anything as far as the engine
+    /// goes. The track's bars lay half a bar off the count of beats, "a new
+    /// bar" came every few frames, and on an eight-bar line a look had had its
+    /// time again within a third of a second.
+    #[test]
+    fn a_look_has_its_time_when_the_bars_lie_half_a_bar_off_the_beat_count() {
+        let mut r = Rig::new();
+        r.s.genre = Genre::HardDance;
+        let (mut last, mut changes) = (String::new(), Vec::new());
+        for i in 0..(16 * 4 * 16) {
+            let beat = 58.0 + i as f64 / 16.0;
+            let hair = if i % 3 == 0 { 1e-9 } else { -1e-9 };
+            r.phrase.update(beat, Some((beat - 2.0).rem_euclid(4.0) + hair), 4);
+            let inp = Input { audio: &r.audio, beat, section: Section::BuildUp, beats_in: (i / 16) as u32, groups: &r.groups, user_playing: false, phrase: r.phrase, steady: true, drops: 0, roles: &r.roles, idle: false, shapes: &r.shapes };
+            r.d.step(&r.s, &inp, &mut r.auto, &mut r.pal);
+            if r.d.look_name != last {
+                last = r.d.look_name.clone();
+                changes.push(beat);
+            }
+        }
+        assert!(changes.windows(2).all(|w| w[1] - w[0] >= 4.0 * r.s.min_bars() as f64), "looks changed at beats {changes:?}");
+    }
+
     /// The Play screen says how many bars until the look changes: a look
     /// stays its time and then changes on the next eight-bar line.
     #[test]
