@@ -26,7 +26,13 @@ jobs:
         # (All of the history: the build number is the count of commits.)
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
+      # (One compiler version, moved on by hand. "stable" took a new compiler the
+      # day it came out, and every cached library with it: 604 s to build
+      # instead of 70, and again on each new branch, which can only read its
+      # own cache and main's.)
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
       # (rekordbox's library is encrypted: reading it needs OpenSSL, built here with NASM.)
       - uses: ilammy/setup-nasm@v1
