@@ -280,6 +280,8 @@ pub struct Input<'a> {
     pub roles: &'a crate::roles::RoleMap,
     /// The music has gone quiet for good (the feed stalled or stopped): play a calm idle look.
     pub idle: bool,
+    /// Bars until the song's part changes, where the track's own parts say so.
+    pub part_ahead: Option<f32>,
     /// The shape each group makes on the stage.
     pub shapes: &'a [(String, crate::shape::Shape)],
 }
@@ -306,6 +308,11 @@ impl Slot {
         Slot { role, group, cur: 0, fade: 1.0, fade_beats: 1.0, last_pick: -1e9, name: String::new(), base: None, ramp: Ramp::NONE, move_level: 1.0, speed: 1.0 }
     }
 }
+
+/// Bars before the song's next part in which a look whose time is up waits
+/// for it. (In the sets of 25 December the needless changes came one and two
+/// bars before the part, a look's worth of four being the least worth seeing.)
+const PART_SOON_BARS: f32 = 4.0;
 
 /// Beats a groove or a breakdown lasts before its look shows.
 const CALM_SETTLE_BEATS: u32 = 2;
@@ -996,7 +1003,9 @@ impl Director {
         if self.hold {
             self.held_over = self.shown != Some(inp.section);
         }
-        let want_new = (idle_changed && !inp.idle) || (!inp.idle && (self.look.is_none() || stale || part_due || skip || (!self.hold && line && self.bars_in_look >= min_bars && long_section)));
+        // Another part is about to start and brings its own look: not two changes running.
+        let part_soon = inp.part_ahead.is_some_and(|bars| bars < PART_SOON_BARS);
+        let want_new = (idle_changed && !inp.idle) || (!inp.idle && (self.look.is_none() || stale || part_due || skip || (!self.hold && line && self.bars_in_look >= min_bars && long_section && !part_soon)));
         // How long until the look changes by itself: its time, then the next eight-bar line.
         self.next_in_bars = (!self.hold && !inp.idle && !matches!(inp.section, Section::Pause)).then(|| {
             let mut to_line = LINE_BARS - inp.phrase.bar_in_phrase % LINE_BARS;
@@ -1008,6 +1017,8 @@ impl Director {
             }
             to_line
         });
+        // (Never by itself, if the next part comes first or right after.)
+        self.next_in_bars = self.next_in_bars.filter(|n| inp.part_ahead.is_none_or(|part| part - (*n as f32 - inp.phrase.in_bar) >= PART_SOON_BARS));
         let mut look_changed = false;
         if want_new {
             // Back to a part left under `BACK_BEATS` ago (a short pause, a
@@ -1155,6 +1166,7 @@ mod tests {
         drops: u32,
         roles: crate::roles::RoleMap,
         idle: bool,
+        part_ahead: Option<f32>,
         shapes: Vec<(String, crate::shape::Shape)>,
     }
 
@@ -1162,7 +1174,7 @@ mod tests {
         fn new() -> Self {
             let mut d = Director::default();
             d.seed(7);
-            Rig { d, s: DirectorSettings { on: true, ..Default::default() }, auto: Vec::new(), pal: Palettes::default(), audio: AudioBands::default(), beat: 0.0, groups: Vec::new(), user: false, phrase: Default::default(), steady: true, drops: 0, roles: Default::default(), idle: false, shapes: Vec::new() }
+            Rig { d, s: DirectorSettings { on: true, ..Default::default() }, auto: Vec::new(), pal: Palettes::default(), audio: AudioBands::default(), beat: 0.0, groups: Vec::new(), user: false, phrase: Default::default(), steady: true, drops: 0, roles: Default::default(), idle: false, part_ahead: None, shapes: Vec::new() }
         }
 
         /// Play `beats` beats of a section (20 steps a beat). Returns the effect names seen.
@@ -1176,7 +1188,7 @@ mod tests {
             for b in 0..beats * 20 {
                 self.audio.set(AudioBand::Level, 0.7);
                 self.phrase.update(self.beat, None, 4);
-                let inp = Input { audio: &self.audio, beat: self.beat, section, beats_in: from + b / 20, groups: &self.groups, user_playing: self.user, phrase: self.phrase, steady: self.steady, drops: self.drops, roles: &self.roles, idle: self.idle, shapes: &self.shapes };
+                let inp = Input { audio: &self.audio, beat: self.beat, section, beats_in: from + b / 20, groups: &self.groups, user_playing: self.user, phrase: self.phrase, steady: self.steady, drops: self.drops, roles: &self.roles, idle: self.idle, part_ahead: self.part_ahead, shapes: &self.shapes };
                 self.d.step(&self.s, &inp, &mut self.auto, &mut self.pal);
                 for (_, n) in &self.d.now {
                     if !n.is_empty() && !seen.contains(n) {
@@ -1184,6 +1196,9 @@ mod tests {
                     }
                 }
                 self.beat += 0.05;
+                if let Some(b) = &mut self.part_ahead {
+                    *b -= 0.05 / 4.0;
+                }
             }
             seen
         }
@@ -1569,7 +1584,7 @@ mod tests {
     fn self_step(r: &mut Rig, section: Section, beats_in: u32) {
         r.audio.set(AudioBand::Level, 0.7);
         r.phrase.update(r.beat, None, 4);
-        let inp = Input { audio: &r.audio, beat: r.beat, section, beats_in, groups: &r.groups, user_playing: r.user, phrase: r.phrase, steady: r.steady, drops: r.drops, roles: &r.roles, idle: r.idle, shapes: &r.shapes };
+        let inp = Input { audio: &r.audio, beat: r.beat, section, beats_in, groups: &r.groups, user_playing: r.user, phrase: r.phrase, steady: r.steady, drops: r.drops, roles: &r.roles, idle: r.idle, part_ahead: None, shapes: &r.shapes };
         r.d.step(&r.s, &inp, &mut r.auto, &mut r.pal);
         r.beat += 0.05;
     }
@@ -2051,7 +2066,7 @@ mod tests {
             let beat = 58.0 + i as f64 / 16.0;
             let hair = if i % 3 == 0 { 1e-9 } else { -1e-9 };
             r.phrase.update(beat, Some((beat - 2.0).rem_euclid(4.0) + hair), 4);
-            let inp = Input { audio: &r.audio, beat, section: Section::BuildUp, beats_in: (i / 16) as u32, groups: &r.groups, user_playing: false, phrase: r.phrase, steady: true, drops: 0, roles: &r.roles, idle: false, shapes: &r.shapes };
+            let inp = Input { audio: &r.audio, beat, section: Section::BuildUp, beats_in: (i / 16) as u32, groups: &r.groups, user_playing: false, phrase: r.phrase, steady: true, drops: 0, roles: &r.roles, idle: false, part_ahead: None, shapes: &r.shapes };
             r.d.step(&r.s, &inp, &mut r.auto, &mut r.pal);
             if r.d.look_name != last {
                 last = r.d.look_name.clone();
@@ -2080,6 +2095,35 @@ mod tests {
         r.d.hold = true;
         r.play_from(Section::Groove, 200, 1);
         assert_eq!(r.d.next_in_bars, None, "held: it doesn't change");
+    }
+
+    /// From the sets of 25 December: 14 times a look's time was up exactly one
+    /// bar before the part changed (Life Beyond Earth, It Goes Like That,
+    /// Awake Me), and the lights changed twice running. The next part was
+    /// known all along, from the track's own file: the look waits for it.
+    #[test]
+    fn a_look_does_not_change_just_before_the_part_does() {
+        for (bars_left, waits) in [(1.0, true), (2.1, true), (3.9, true), (6.0, false)] {
+            let mut r = Rig::new();
+            // A look of its own, up to a bar before its time runs out on a line.
+            r.play(Section::Groove, 4);
+            while r.d.next_in_bars != Some(1) {
+                r.play_from(Section::Groove, 40, 1);
+            }
+            let look = r.d.look_name.clone();
+            // The line is at most a bar away, and the next part `bars_left` after it.
+            let to_line = 1.0 - r.phrase.in_bar;
+            r.part_ahead = Some(to_line + bars_left);
+            r.play_from(Section::Groove, 41, 1);
+            assert_eq!(r.d.next_in_bars.is_none(), waits, "{bars_left} bars before the part: it says {:?}", r.d.next_in_bars);
+            r.play_from(Section::Groove, 42, 4);
+            assert_eq!(r.d.look_name == look, waits, "a part {bars_left} bars after the line");
+            if waits {
+                r.part_ahead = None;
+                r.play(Section::Drop, 1);
+                assert_eq!(r.d.why, "part change", "one change, with the part");
+            }
+        }
     }
 
     /// "Change every 4 bars" really gave eight: a look only changes on an

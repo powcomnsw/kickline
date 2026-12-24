@@ -1129,7 +1129,7 @@ pub(crate) mod tests {
                     }
                     (part, began, in_part) = (Some(section), beat, 0);
                 }
-                let inp = lumen_core::director::Input { audio: &audio, beat: g("beat"), section, beats_in: (beat - began).max(0.0) as u32, groups: &[], user_playing: false, phrase, steady: g("steady") > 0.5, drops: 0, roles: &roles, idle: false, shapes: &[] };
+                let inp = lumen_core::director::Input { audio: &audio, beat: g("beat"), section, beats_in: (beat - began).max(0.0) as u32, groups: &[], user_playing: false, phrase, steady: g("steady") > 0.5, drops: 0, roles: &roles, idle: false, part_ahead: None, shapes: &[] };
                 d.step(&settings, &inp, &mut auto, &mut pal);
                 if d.look_name != look {
                     let t = g("t");

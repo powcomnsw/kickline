@@ -21,6 +21,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Where the audio analysis comes from.
+/// A track as far as its style goes: its name, tempo and genre tag.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Heard {
+    label: String,
+    bpm: Option<f64>,
+    genre: String,
+}
+
 pub enum AudioSource {
     Off,
     /// Built-in drum machine, for trying things out without music.
@@ -170,6 +178,10 @@ pub struct Engine {
     /// The track the evidence is about, and the track the style was set for.
     style_listening: Option<String>,
     style_decided: Option<String>,
+    /// The track last known by its sound, and the one rekordbox had logged then.
+    heard_track: Option<(Heard, String)>,
+    /// The track whose tempo the style has been held against.
+    style_held_against: Option<String>,
     style_settled: lumen_core::style::Settled,
     style_seen: (f64, u64),
     pub style_why: Option<String>,
@@ -203,6 +215,8 @@ pub struct Engine {
     pub place_ok: bool,
     /// The part playing by the track's own parts, while they are followed.
     pub part_by_track: Option<lumen_core::Section>,
+    /// Seconds until the track's parts say another one starts.
+    part_in_s: Option<f64>,
     /// Where in the playing track Kickline found the DJ (set by the screen from the rekordbox matcher).
     pub track_lock: Option<crate::rekordbox::Lock>,
     /// Which rule recognised the track by its sound, and whether it is sure yet: its id, for a recording's events.
@@ -257,6 +271,8 @@ impl Engine {
             style_ev: Default::default(),
             style_listening: None,
             style_decided: None,
+            heard_track: None,
+            style_held_against: None,
             style_settled: Default::default(),
             style_seen: (0.0, 0),
             style_why: None,
@@ -278,6 +294,7 @@ impl Engine {
             place_check: Default::default(),
             place_ok: false,
             part_by_track: None,
+            part_in_s: None,
             impacts: 0,
             track_lock: None,
             named_by: None,
@@ -706,6 +723,9 @@ impl Engine {
         self.part_by_track = part.filter(|_| self.comp.sections.following_map());
         let lookahead = (self.sync.lookahead_ms / 1000.0) as f64;
         let out = self.clock.step(dt, audio_clock.as_ref(), link_clock.as_ref(), self.manual_bpm, lookahead);
+        // How far off the next part is, in bars at the tempo playing.
+        let bar_beats = self.comp.director.genre.profile().beats_per_bar.clamp(2, 12) as f64;
+        self.comp.part_ahead = self.part_by_track.and(self.part_in_s).map(|s| (s * out.tempo / 60.0 / bar_beats) as f32);
         self.comp.set_clock_out(&out);
         self.wrote_bpm = self.comp.bpm;
         self.clock_out = out;
@@ -771,6 +791,23 @@ impl Engine {
         self.listen_to_the_sound(real);
     }
 
+    /// The track known by its sound just now, if any is, for the style to go by.
+    fn heard_track(&mut self, known: Option<Heard>) {
+        if let Some(k) = known {
+            self.heard_track = Some((k, self.rekordbox_track.clone()));
+        }
+    }
+
+    /// The track that is playing: the one last known by its sound, until
+    /// rekordbox logs another with nothing recognised since. (It logs a track
+    /// about a minute after it starts.)
+    fn track_playing(&self) -> Heard {
+        match &self.heard_track {
+            Some((k, logged)) if *logged == self.rekordbox_track => k.clone(),
+            _ => Heard { label: self.rekordbox_track.clone(), bpm: self.track_bpm, genre: self.track_genre.clone() },
+        }
+    }
+
     /// Style auto-detect: listen to each track's grooves and drops (and read
     /// its genre tag), and set the style once per track, when the clues have
     /// agreed on it for a while. With no track from rekordbox, look again
@@ -782,10 +819,10 @@ impl Engine {
             self.style_settled = Default::default();
             return;
         }
-        let track = self.rekordbox_track.clone();
+        let Heard { label: track, bpm: track_bpm, genre: track_genre } = self.track_playing();
         if self.style_listening.as_deref() != Some(track.as_str()) {
             self.style_ev = style::Evidence {
-                tag: (!self.track_genre.is_empty()).then(|| self.track_genre.clone()),
+                tag: (!track_genre.is_empty()).then_some(track_genre),
                 title: (!track.is_empty()).then(|| track.clone()),
                 ..Default::default()
             };
@@ -797,7 +834,7 @@ impl Engine {
         let step = beat - last_beat;
         // (A tempo that can't be the logged track's says nothing of its style: it is
         // the next track already, or a stretch where this one slows down.)
-        let own = style::own_tempo(self.clock_out.tempo, self.track_bpm);
+        let own = style::own_tempo(self.clock_out.tempo, track_bpm);
         if own && (0.0..1.0).contains(&step) && self.clock_out.steady && matches!(self.comp.sections.current(), Section::Groove | Section::Drop) {
             self.style_ev.beats += step as f32;
             let new_kicks = kicks.saturating_sub(last_kicks);
@@ -815,6 +852,16 @@ impl Engine {
             }
         }
         self.style_ev.tempo = self.clock_out.tempo;
+        // A track that has just started, and is never played in the style that is on.
+        if own && track_bpm.is_some() && self.clock_out.steady && self.style_held_against.as_deref() != Some(track.as_str()) {
+            self.style_held_against = Some(track.clone());
+            if let Some((g, why)) = style::at_once(self.comp.director.genre, &self.style_ev) {
+                log::info("auto", format!("style: {} ({why})", g.name()));
+                self.comp.director.genre = g;
+                self.style_why = Some(why);
+                self.style_settled = Default::default();
+            }
+        }
         // Once per track; without a track from rekordbox, every 64 bars.
         let again = track.is_empty() && self.style_ev.beats >= 256.0;
         if self.style_decided.as_deref() == Some(track.as_str()) && !again {
@@ -977,6 +1024,11 @@ impl Engine {
             self.track_genre = tag;
         }
         self.track_lock = rb.lock.clone();
+        let known = rb.sound.as_ref().filter(|r| r.sure()).and_then(|r| {
+            let of = |p: &crate::rekordbox::Played| Heard { label: p.label(), bpm: Some(p.bpm as f64).filter(|b| *b > 20.0), genre: p.genre.clone() };
+            rb.recent.iter().find(|p| p.content_id == r.id).map(of).or_else(|| rb.library.lock().ok()?.tracks.get(&r.id).map(of))
+        });
+        self.heard_track(known);
         self.named_by = rb.sound.as_ref().map(|r| (r.id.clone(), r.how.name(), r.sure()));
         if let Some(r) = &mut self.set_rec {
             // What the sound says is playing (to check later against what rekordbox logged), and the library.
@@ -1084,8 +1136,11 @@ impl Engine {
             let claim = lumen_core::trackparts::Claim { track: track_number(&l.track.content_id), pos_s, full: l.track.full_before(pos_s, pitch)?, newest: l.by_sound || l.track.label == self.rekordbox_track, by_sound: l.by_sound };
             // The lights fire early to make up for the output's delay: the part is the one due by then.
             let fire_early_s = (self.sync.lookahead_ms.max(0.0) / 1000.0) as f64 * pitch;
-            Some((claim, l.track.parts.get().and_then(|p| p.at(pos_s + fire_early_s))))
+            let parts = l.track.parts.get();
+            let ahead = parts.and_then(|p| p.until_change(pos_s + fire_early_s)).map(|s| s / pitch.max(0.1));
+            Some((claim, parts.and_then(|p| p.at(pos_s + fire_early_s)), ahead))
         });
+        self.part_in_s = claimed.and_then(|c| c.2);
         let low = (self.bands.raw[B::Sub.index()] + self.bands.raw[B::Bass.index()]) as f64;
         let playing = self.bands.raw[B::Level.index()] > MUSIC_LEVEL;
         self.place_ok = self.place_check.tick(dt, low, playing, claimed.map(|c| c.0));
@@ -1413,6 +1468,7 @@ impl Engine {
             drops: self.comp.memory.drops,
             roles: &self.output.roles,
             idle: false,
+            part_ahead: None,
             shapes: &shapes,
         };
         let mut show = Composition::new(self.comp.width, self.comp.height, 1);
@@ -1944,18 +2000,27 @@ mod tests {
     #[ignore]
     fn replay_styles() {
         let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
+        let read = |p: &str| crate::set_recording::SetFile::read(std::path::Path::new(p.trim())).unwrap();
+        let tempos: Vec<(String, f64)> = paths.split(',').flat_map(|p| read(p).events).filter(|e| e["e"] == "track").filter_map(|e| Some((e["title"].as_str()?.to_string(), e["bpm"].as_f64()?))).collect();
         for p in paths.split(',') {
-            let s = crate::set_recording::SetFile::read(std::path::Path::new(p.trim())).unwrap();
+            let s = read(p);
             println!("{p}");
             let show = crate::stage::example_show();
             let mut e = Engine::new(show.composition, show.output);
             e.comp.director.auto_style = true;
             e.comp.director.genre = lumen_core::Genre::HardDance;
-            let mut events = s.events.iter().filter(|e| e["e"] == "track").peekable();
+            let mut events = s.events.iter().filter(|e| e["e"] == "track" || e["e"] == "sound").peekable();
+            // (The recognised tracks' tempos, from those logged in any of the sets.)
+            let bpm_of = |title: &str| tempos.iter().find(|(t, _)| t == title).map(|t| t.1);
             let mut said = None;
             for i in 0..s.frames.len() {
                 let g = |k: &str| s.get(i, k).unwrap_or(0.0);
                 while let Some(ev) = events.next_if(|ev| ev["t"].as_f64().unwrap_or(0.0) <= g("t")) {
+                    if ev["e"] == "sound" {
+                        let known = ev["track"].as_str().filter(|_| ev["sure"] == true);
+                        e.heard_track(known.map(|t| Heard { label: t.into(), bpm: bpm_of(t), genre: String::new() }));
+                        continue;
+                    }
                     e.rekordbox_track = ev["title"].as_str().unwrap_or("").into();
                     e.track_genre = ev["genre"].as_str().unwrap_or("").into();
                     e.track_bpm = ev["bpm"].as_f64().filter(|b| *b > 20.0);
@@ -2919,6 +2984,47 @@ mod hearing_tests {
             e.tap_at(false, t + std::time::Duration::from_millis(400 * k));
         }
         assert!((e.comp.bpm - 150.0).abs() < 0.2, "{}", e.comp.bpm);
+    }
+
+    /// From the set of 25 December: rekordbox logs a track about a minute
+    /// after it starts, and the style went by the logged one. TNT - 2005 was
+    /// playing, known by its sound, and its 160 BPM were held against the 136
+    /// of the track before and thrown out: it stayed on Trance to the end.
+    #[test]
+    fn the_style_goes_by_the_track_that_is_heard_not_the_one_rekordbox_logged() {
+        use lumen_core::{Genre, Section};
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        e.comp.director.auto_style = true;
+        e.comp.director.genre = Genre::Trance;
+        e.comp.sections.force(Section::Melodic, 64);
+        (e.rekordbox_track, e.track_bpm) = ("Chaah - The Funkiness of You".into(), Some(136.0));
+        let mut beat = 0.0;
+        let mut listen = |e: &mut Engine, tempo: f64, beats: f64| {
+            let to = beat + beats;
+            while beat < to {
+                beat += 0.05;
+                (e.clock_out.tempo, e.clock_out.steady, e.clock_out.analysis_beat) = (tempo, true, beat);
+                e.watch_style();
+            }
+        };
+        listen(&mut e, 136.0, 8.0);
+        assert_eq!(e.comp.director.genre, Genre::Trance);
+        // The next one is recognised; rekordbox still names the last.
+        e.heard_track(Some(Heard { label: "TNT - 2005 (Official Hardstyle Video)".into(), bpm: Some(160.0), genre: String::new() }));
+        listen(&mut e, 160.0, 4.0);
+        assert_eq!(e.comp.director.genre, Genre::HardDance);
+        // Its place lost for a moment (a jump, a blend): still that track.
+        e.heard_track(None);
+        listen(&mut e, 160.0, 8.0);
+        assert_eq!(e.comp.director.genre, Genre::HardDance);
+        // A stretch where it slows down is no other style.
+        listen(&mut e, 111.0, 100.0);
+        assert_eq!(e.comp.director.genre, Genre::HardDance);
+        // Nothing recognised any more, and rekordbox logs another: that one.
+        (e.rekordbox_track, e.track_bpm) = ("Sunny Side".into(), Some(122.0));
+        listen(&mut e, 122.0, 4.0);
+        assert_eq!(e.comp.director.genre, Genre::House);
     }
 
     /// The live status file, for anything else on the computer to read.

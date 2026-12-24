@@ -220,6 +220,13 @@ impl TrackParts {
         let i = self.bars.partition_point(|b| b.0 <= pos_s).checked_sub(1)?;
         Some(self.bars[i].1)
     }
+
+    /// Seconds from this place until another part starts (None: not before the end).
+    pub fn until_change(&self, pos_s: f64) -> Option<f64> {
+        let now = self.at(pos_s)?;
+        let i = self.bars.partition_point(|b| b.0 <= pos_s);
+        self.bars[i..].iter().find(|b| b.1 != now).map(|b| b.0 - pos_s)
+    }
 }
 
 /// How closely `v` follows a straight line (its correlation with one: 1 for
@@ -871,6 +878,18 @@ mod tests {
         assert!(p.bars.chunk_by(|a, b| a.1 == b.1).all(|run| run.len() >= 2), "{runs:?}");
         assert_eq!(p.at(-1.0), None);
         assert_eq!(p.at(1000.0), None, "past the end of what was measured");
+    }
+
+    /// Auto waits with a new look when another part is about to start: how far
+    /// off that is, in seconds of the track.
+    #[test]
+    fn how_long_until_the_part_changes_is_known() {
+        use Section::*;
+        let p = TrackParts { bars: vec![(0.0, Groove), (2.0, Groove), (4.0, BuildUp), (6.0, Drop), (8.0, Drop)], end_s: 10.0 };
+        assert_eq!(p.until_change(1.0), Some(3.0), "the bar line between two bars of groove is no change");
+        assert_eq!(p.until_change(5.5), Some(0.5));
+        assert_eq!(p.until_change(7.0), None, "the drop goes on to the end");
+        assert_eq!(p.until_change(12.0), None);
     }
 
     /// Ran-D's Zombie, as its DJ hears it: from 0:38 to 1:48 a groove (a hard

@@ -110,7 +110,7 @@ pub fn from_title(title: &str) -> Option<Genre> {
 
 fn from_words(found: impl Fn(&str) -> bool) -> Option<Genre> {
     let has = |words: &[&str]| words.iter().any(|w| found(w));
-    if has(&["hardstyle", "hard dance", "harddance", "hardcore", "hard techno", "hardtechno", "hypertechno", "hyper techno", "hardtek", "hard tek", "tekno", "frenchcore", "gabber", "rawstyle", "rave", "jumpstyle", "hard trance"]) {
+    if has(&["hardstyle", "uptempo", "hard dance", "harddance", "hardcore", "hard techno", "hardtechno", "hypertechno", "hyper techno", "hardtek", "hard tek", "tekno", "frenchcore", "gabber", "rawstyle", "rave", "jumpstyle", "hard trance"]) {
         Some(Genre::HardDance)
     } else if has(&["drum", "dnb", "d&b", "jungle", "neurofunk", "liquid funk"]) {
         Some(Genre::DrumAndBass)
@@ -139,13 +139,16 @@ pub fn guess(e: &Evidence) -> Option<(Genre, String)> {
         // "Techno" in a title at hard dance speeds is hard techno.
         Some(Genre::Techno) if e.tempo >= 145.0 => return Some((Genre::HardDance, format!("the title, at {:.0} BPM", e.tempo))),
         // (Drum & bass shares its tempos with hard dance: there the kick has a say first, below.)
+        // (Hardcore is often written down at half its tempo.)
+        Some(Genre::HardDance) if could_be(Genre::HardDance, e.tempo * 2.0) && e.tempo < 110.0 => return Some((Genre::HardDance, "the title".to_string())),
         Some(g) if g != Genre::DrumAndBass && could_be(g, e.tempo) => return Some((g, "the title".to_string())),
         _ => {}
     }
     if e.beats < ENOUGH_BEATS || e.tempo <= 0.0 {
         return None;
     }
-    let (t, k) = (e.tempo, e.kicks_per_beat());
+    // (A tempo is followed to a few tenths: 144.7 is a track at 145.)
+    let (t, k) = (e.tempo.round(), e.kicks_per_beat());
     // Four to the floor: a kick on most beats, or (when some kicks are
     // missed, as on loud fast tracks) the kicks that are heard all land on
     // a beat. Drum & bass puts kicks between the beats.
@@ -181,6 +184,20 @@ pub fn guess(e: &Evidence) -> Option<(Genre, String)> {
         Genre::Edm
     };
     Some((g, why))
+}
+
+/// The style for a track that has just started, when the one that is on is
+/// never played at its tempo: no need to hear it out first. (`e`: its title,
+/// its tag and its tempo.) None when the style that is on could be right.
+pub fn at_once(now: Genre, e: &Evidence) -> Option<(Genre, String)> {
+    // (Nor when it could at twice the tempo: that may be written down at half.)
+    if e.tempo <= 20.0 || could_be(now, e.tempo) || e.tempo < 110.0 && could_be(now, e.tempo * 2.0) && now == Genre::HardDance {
+        return None;
+    }
+    // (As if heard with a kick on every beat, which most of it has. What it
+    // really has is still listened for, and has the last word.)
+    let (g, _) = guess(&Evidence { beats: ENOUGH_BEATS, kicks: ENOUGH_BEATS, on_beat: ENOUGH_BEATS, off_beat: 0.0, ..e.clone() })?;
+    (g != now).then(|| (g, format!("a track at {:.0} BPM", e.tempo)))
 }
 
 #[cfg(test)]
@@ -267,6 +284,49 @@ mod tests {
         assert_eq!(guess(&remix).unwrap().0, Genre::HardDance);
         let slow = Evidence { title: Some("Night (Techno Mix)".into()), tempo: 128.0, ..Default::default() };
         assert_eq!(guess(&slow).unwrap().0, Genre::Techno);
+    }
+
+    /// From three sets: "Hip-hop" for Not For Me (Uptempo), hardcore at 200
+    /// BPM that rekordbox has written down at 100. Half a hard dance tempo is
+    /// no reason to leave hard dance, and the title says what it is.
+    #[test]
+    fn uptempo_written_down_at_half_its_tempo_is_not_hip_hop() {
+        let e = |title: &str, beats: f32| Evidence { title: Some(title.into()), tempo: 100.0, beats, kicks: beats * 0.9, ..Default::default() };
+        let track = "Unicorn On Ketamine - Not For Me (Uptempo)";
+        assert_eq!(guess(&e(track, 80.0)).unwrap().0, Genre::HardDance);
+        assert_eq!(at_once(Genre::HardDance, &e(track, 0.0)), None, "it stays");
+        assert_eq!(at_once(Genre::House, &e(track, 0.0)).unwrap().0, Genre::HardDance);
+        assert_eq!(at_once(Genre::HardDance, &e("No Name", 0.0)), None, "nothing says it isn't at 200: hear it out");
+        assert_eq!(guess(&e("No Name", 80.0)).unwrap().0, Genre::HipHop, "as it is heard");
+    }
+
+    /// From two sets: Just Fine and Eravamo 3 Ragazzi, both at 145 BPM, came
+    /// out as hard dance or festival EDM by a tenth of a beat a minute.
+    #[test]
+    fn a_hair_under_145_is_145() {
+        let e = |tempo: f64| Evidence { tempo, beats: 80.0, kicks: 80.0 * 0.6, ..Default::default() };
+        assert_eq!(guess(&e(144.7)).unwrap().0, Genre::HardDance);
+        assert_eq!(guess(&e(145.1)).unwrap().0, Genre::HardDance);
+        assert_eq!(guess(&e(143.0)).unwrap().0, Genre::Edm);
+    }
+
+    /// From the set of 25 December: TNT - 2005, hardstyle at 160 BPM, came in
+    /// after a track at 136 and still had the lights on Trance 50 seconds
+    /// later. No trance is played at 160: that needs no listening to.
+    #[test]
+    fn a_track_too_fast_for_the_style_that_is_on_changes_it_at_once() {
+        let t = |title: &str, tempo: f64| Evidence { title: Some(title.into()), tempo, ..Default::default() };
+        let (g, why) = at_once(Genre::Trance, &t("TNT - 2005 (Official Hardstyle Video)", 160.0)).unwrap();
+        assert_eq!(g, Genre::HardDance);
+        assert!(why.contains("160 BPM"), "{why}");
+        assert_eq!(at_once(Genre::Edm, &t("Awake Me (Intents Festival Anthem)", 160.0)).unwrap().0, Genre::HardDance);
+        // Down again just as soon.
+        assert_eq!(at_once(Genre::HardDance, &t("Rap Das Armas", 128.0)).unwrap().0, Genre::Edm);
+        // Where the style that is on could be right, it is left to be heard out.
+        assert_eq!(at_once(Genre::HardDance, &t("Just Fine", 145.0)), None);
+        assert_eq!(at_once(Genre::HardDance, &t("The Funkiness of You", 136.0)), None);
+        assert_eq!(at_once(Genre::DrumAndBass, &t("Any", 174.0)), None);
+        assert_eq!(at_once(Genre::Trance, &t("Any", 0.0)), None, "no tempo yet");
     }
 
     /// The user's titles say the style when the genre tag is empty.

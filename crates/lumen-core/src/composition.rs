@@ -252,6 +252,9 @@ pub struct Composition {
     /// The clock can be trusted (a locked tracker or Link).
     #[serde(skip)]
     pub steady: bool,
+    /// Bars until the song's part changes, where the track's own parts say so (set by the engine).
+    #[serde(skip)]
+    pub part_ahead: Option<f32>,
     /// Seconds since the engine started (advanced by the engine).
     #[serde(skip)]
     pub time_s: f64,
@@ -292,6 +295,7 @@ impl Composition {
             analysis_beat: 0.0,
             bar_pos: None,
             steady: false,
+            part_ahead: None,
             time_s: 0.0,
             phrase: Default::default(),
             memory: Default::default(),
@@ -514,6 +518,7 @@ impl Composition {
             roles: &self.auto_roles,
             shapes: &self.auto_shapes,
             idle: self.idle,
+            part_ahead: self.part_ahead,
         };
         self.director_rt.step(&self.director, &input, &mut self.auto, &mut self.palettes);
     }
