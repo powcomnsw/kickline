@@ -18,6 +18,8 @@
 //!   says `why` it came: `Director::why`, or "colours" when only those changed);
 //! - `{"e":"press", "what":"skip"|"hold"|"hold released"|"scene"|"never use"|…}`
 //!   what the user pressed, what it was `on`, and the look showing at the time;
+//! - `{"e":"freeze", "s":1.33, "held_up_by":"the window"|"the controllers"|"the lights' own work"|"the computer"}`
+//!   the lights stood still that long, and why;
 //! - `{"track":{…}}` a track's analysis, the first time it's loaded;
 //! - `{"trackmap":{…}}` Kickline's own measurements of a track's music file, per beat of its grid;
 //! - `{"s":"…","t":…}` a picture of the whole spectrum at that time, every

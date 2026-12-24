@@ -200,10 +200,14 @@ pub struct Analyzer {
     buf_len: usize,
     /// Tests: keep base_ratio as set instead of taking it from kick_response.
     kick_ratio_locked: bool,
-    /// The newest samples (after gain), for the spectrum picture in set recordings.
+    /// The newest samples (after gain), for pictures of the spectrum: `KEPT_S` more than one takes.
     ring: Vec<f32>,
     ring_at: usize,
 }
+
+/// Seconds of sound kept, to catch up with after a freeze. (The longest in
+/// the recorded sets was 1.3 s.)
+const KEPT_S: f32 = 4.0;
 
 impl Analyzer {
     pub fn new(sample_rate: f32) -> Self {
@@ -241,7 +245,7 @@ impl Analyzer {
             buf_left: 0,
             buf_len: 0,
             kick_ratio_locked: false,
-            ring: vec![0.0; SPECTRUM_WINDOW],
+            ring: vec![0.0; SPECTRUM_WINDOW + (KEPT_S * fs) as usize],
             ring_at: 0,
         }
     }
@@ -258,9 +262,18 @@ impl Analyzer {
     /// is quick, the picture is not, and whoever asks may be holding the
     /// analyzer back from the audio thread.
     pub fn newest_sound(&self) -> (Vec<f32>, f32) {
-        let mut newest = Vec::with_capacity(SPECTRUM_WINDOW);
-        newest.extend_from_slice(&self.ring[self.ring_at..]);
-        newest.extend_from_slice(&self.ring[..self.ring_at]);
+        self.sound_since(0.0)
+    }
+
+    /// The same, with the `back_s` seconds before it too (`KEPT_S` at most):
+    /// for whoever could not look for that long.
+    pub fn sound_since(&self, back_s: f32) -> (Vec<f32>, f32) {
+        let n = (SPECTRUM_WINDOW + (back_s.max(0.0) * self.fs) as usize).min(self.ring.len());
+        let from = (self.ring_at + self.ring.len() - n) % self.ring.len();
+        let first = n.min(self.ring.len() - from);
+        let mut newest = Vec::with_capacity(n);
+        newest.extend_from_slice(&self.ring[from..from + first]);
+        newest.extend_from_slice(&self.ring[..n - first]);
         (newest, self.fs)
     }
 
@@ -306,7 +319,7 @@ impl Analyzer {
         for (i, &s) in samples.iter().enumerate() {
             let x = s * g;
             self.ring[self.ring_at] = x;
-            self.ring_at = (self.ring_at + 1) % SPECTRUM_WINDOW;
+            self.ring_at = (self.ring_at + 1) % self.ring.len();
             for b in &mut self.bands {
                 let y = match &mut b.filter {
                     Some(f) => f.process(x),

@@ -121,6 +121,13 @@ pub struct Engine {
     pub metrics: Metrics,
     pub wake: Arc<Wake>,
     last_tick: Instant,
+    /// Time that went by before this tick beyond the longest a tick may be: a freeze.
+    missed_s: f64,
+    /// Seconds since the last tick spent waiting for the window to let go of
+    /// the engine and on the controllers, and how long that tick took.
+    held_up: (f64, f64, f64),
+    /// The slowest the window was with the engine since then, and what it was showing.
+    pub window_held: (f64, String),
     last_send: Instant,
     last_hit_seen: Option<Instant>,
     pub shutdown: bool,
@@ -293,6 +300,9 @@ impl Engine {
             metrics: Metrics::default(),
             wake: Arc::new(Wake::default()),
             last_tick: Instant::now(),
+            missed_s: 0.0,
+            held_up: Default::default(),
+            window_held: Default::default(),
             last_send: Instant::now(),
             last_hit_seen: None,
             shutdown: false,
@@ -547,12 +557,28 @@ impl Engine {
     /// Advance the clock, read audio, render, map and send.
     pub fn tick(&mut self, woke_by_hit: bool) {
         let now = Instant::now();
-        let dt = now
-            .duration_since(self.last_tick)
-            .as_secs_f64()
-            .clamp(0.0, 0.2);
+        let real = now.duration_since(self.last_tick).as_secs_f64();
+        let dt = real.min(LONGEST_TICK_S);
+        self.missed_s = real - dt;
         self.last_tick = now;
+        let (window, controllers, tick) = std::mem::take(&mut self.held_up);
+        let showing = std::mem::take(&mut self.window_held);
+        if real >= FREEZE_S {
+            self.note_freeze(real, what_froze(real, window, controllers, tick), showing);
+        }
         self.step(dt, woke_by_hit, now);
+        self.held_up.2 = now.elapsed().as_secs_f64();
+    }
+
+    /// The lights stood still for `gap` seconds: into the log and the set
+    /// recording, with what held them up and how much sound came in meanwhile
+    /// (none: the whole computer stood still).
+    fn note_freeze(&mut self, gap: f64, what: &str, showing: (f64, String)) {
+        log::warn("engine", format!("The lights stood still for {gap:.2} s, held up by {what}{}", if showing.0 > 0.1 { format!(" (the window: {:.2} s on {})", showing.0, showing.1) } else { String::new() }));
+        if let Some(r) = &mut self.set_rec {
+            let window = (showing.0 > 0.1).then(|| serde_json::json!({ "s": (showing.0 * 1000.0).round() / 1000.0, "showing": showing.1 }));
+            r.event("freeze", "", serde_json::json!({ "s": (gap * 1000.0).round() / 1000.0, "held_up_by": what, "window": window }));
+        }
     }
 
     /// Show mode: keep the night going. Output and Auto stay on, and it says
@@ -591,6 +617,8 @@ impl Engine {
 
     /// One tick of `dt` seconds (the real one, or a made-up one in tests).
     pub(crate) fn step(&mut self, dt: f64, woke_by_hit: bool, now: Instant) {
+        // (What is heard is kept by the clock on the wall, freeze or not.)
+        let real = dt + std::mem::take(&mut self.missed_s);
         self.time_s += dt;
         self.comp.time_s = self.time_s;
 
@@ -661,7 +689,7 @@ impl Engine {
             bar_len: self.tracker.beats_per_bar.clamp(2, 12) as f64,
         });
         // What was heard, for matching against rekordbox's waveform.
-        self.listen_for_match(dt, now);
+        self.listen_for_match(real, now);
         self.sync_rekordbox();
         // The place in the playing track, when rekordbox's waveform matched (Link still comes first).
         // Always handed over: Link still comes first, but the matched track's tempo
@@ -740,7 +768,7 @@ impl Engine {
                 );
             }
         }
-        self.listen_to_the_sound(dt);
+        self.listen_to_the_sound(real);
     }
 
     /// Style auto-detect: listen to each track's grooves and drops (and read
@@ -831,15 +859,27 @@ impl Engine {
         if self.heard_sound_age < every {
             return;
         }
-        // (After a long gap, one picture: the gap can't be filled in.)
-        self.heard_sound_age = if self.heard_sound_age >= 2.0 * every { 0.0 } else { self.heard_sound_age - every };
-        let newest = match &self.audio {
-            AudioSource::Demo { analyzer, .. } => Some(analyzer.newest_sound()),
-            AudioSource::Live(feed) => feed.analyzer.lock().ok().map(|a| a.newest_sound()),
+        // One picture as a rule. After a freeze, all those of the time that
+        // went by: the place in the track is counted in them.
+        let due = (self.heard_sound_age / every) as usize;
+        self.heard_sound_age -= due as f64 * every;
+        let due = due.min(MOST_CAUGHT_UP);
+        let back_s = (due - 1) as f64 * every;
+        let kept = match &self.audio {
+            AudioSource::Demo { analyzer, .. } => Some(analyzer.sound_since(back_s as f32)),
+            AudioSource::Live(feed) => feed.analyzer.lock().ok().map(|a| a.sound_since(back_s as f32)),
             AudioSource::Off => None,
         };
-        if let Some((samples, fs)) = newest {
-            self.heard_sound.push(&lumen_audio::spectrum::spectrum_of(&samples, fs));
+        let Some((samples, fs)) = kept else { return };
+        let one = lumen_audio::SPECTRUM_WINDOW;
+        let mut last = (usize::MAX, [0; lumen_audio::SPECTRUM_BANDS]);
+        for k in (0..due).rev() {
+            // (Longer ago than is kept: the oldest there is stands in.)
+            let end = samples.len().saturating_sub((k as f64 * every * fs as f64) as usize).max(one);
+            if end != last.0 {
+                last = (end, lumen_audio::spectrum::spectrum_of(&samples[end - one..end], fs));
+            }
+            self.heard_sound.push(&last.1);
         }
     }
 
@@ -850,7 +890,8 @@ impl Engine {
         let bass = self.bands.raw[AudioBand::Sub.index()] + self.bands.raw[AudioBand::Bass.index()];
         let step = 1.0 / lumen_core::tracklock::RATE as f64;
         let (t, sum, n) = &mut self.heard_bin;
-        *t += dt;
+        // (Asleep for an hour, it need not be made up for.)
+        *t += dt.min(30.0);
         *sum += level;
         self.heard_bass_sum += bass;
         *n += 1;
@@ -1130,13 +1171,20 @@ impl Engine {
                 let tail: Vec<_> = recent.iter().rev().take(60).rev().collect();
                 let looks: Vec<_> = self.set_log.iter().rev().take(30).rev().map(|e| serde_json::json!({ "t": e.t, "section": e.section.name(), "look": e.look })).collect();
                 let evidence = serde_json::json!({ "status": self.status_json(), "trace": tail, "looks": looks });
-                if let Err(e) = crate::monitor::save_evidence(dir, &a, &evidence, 30) {
-                    log::warn("monitor", format!("couldn't save the alert's evidence: {e}"));
-                }
+                let (dir, a) = (dir.clone(), a.clone());
+                crate::monitor::write_later(move || {
+                    if let Err(e) = crate::monitor::save_evidence(&dir, &a, &evidence, 30) {
+                        log::warn("monitor", format!("couldn't save the alert's evidence: {e}"));
+                    }
+                });
             }
         }
         if let Some(p) = &self.status_path {
-            let _ = crate::monitor::write_atomic(p, &self.status_json());
+            // (Not here: this is the thread that sends to the lights, and the disk may take a second.)
+            let (p, status) = (p.clone(), self.status_json());
+            crate::monitor::write_later(move || {
+                let _ = crate::monitor::write_atomic(&p, &status);
+            });
         }
     }
 
@@ -1741,6 +1789,29 @@ fn raise_thread_priority() {
     }
 }
 
+/// Pictures of the sound made up for after a freeze, at most: half a minute's,
+/// more than is ever compared with a track. (After an hour's sleep the place is gone anyway.)
+const MOST_CAUGHT_UP: usize = 30 * lumen_audio::soundprint::RATE as usize;
+
+/// The longest step the show takes at once: after a freeze it goes on from
+/// where it was, rather than jump.
+const LONGEST_TICK_S: f64 = 0.2;
+/// A gap between two ticks that is written down as a freeze.
+const FREEZE_S: f64 = 0.25;
+
+/// What held the lights up for `gap` seconds, of which this many went on
+/// waiting for the window to let go of the engine, on the controllers, and in
+/// the tick before.
+fn what_froze(gap: f64, window: f64, controllers: f64, tick: f64) -> &'static str {
+    let most = window.max(controllers).max(tick);
+    match most {
+        m if m < gap * 0.5 => "the computer",
+        m if m == window => "the window",
+        m if m == controllers => "the controllers",
+        _ => "the lights' own work",
+    }
+}
+
 /// Run the engine until `shutdown` is set.
 pub fn spawn(engine: Arc<Mutex<Engine>>) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
@@ -1753,9 +1824,17 @@ pub fn spawn(engine: Arc<Mutex<Engine>>) -> std::thread::JoinHandle<()> {
 }
 
 fn run(engine: Arc<Mutex<Engine>>) {
+    // The engine, and how long the window kept it.
+    let mut waited = 0.0f64;
+    let take = |waited: &mut f64| {
+        let t = Instant::now();
+        let e = engine.lock().ok()?;
+        *waited += t.elapsed().as_secs_f64();
+        Some(e)
+    };
     loop {
         let (wake, timeout, send_on_hit) = {
-            let Ok(e) = engine.lock() else { return };
+            let Some(e) = take(&mut waited) else { return };
             if e.shutdown {
                 return;
             }
@@ -1771,19 +1850,18 @@ fn run(engine: Arc<Mutex<Engine>>) {
             // Not sending early: wait out the rest of the period.
             woke = false;
             let left = {
-                let Ok(e) = engine.lock() else { return };
+                let Some(e) = take(&mut waited) else { return };
                 (e.last_send + e.period()).saturating_duration_since(Instant::now())
             };
             std::thread::sleep(left);
         }
         // Controllers and OSC: poll the ports without holding the engine (a
         // MIDI rescan can take a moment), then act on what came in.
-        let (io, map) = match engine.lock() {
-            Ok(e) => (e.controls_io.clone(), e.comp.controls.clone()),
-            Err(_) => return,
-        };
+        let Some((io, map)) = take(&mut waited).map(|e| (e.controls_io.clone(), e.comp.controls.clone())) else { return };
+        let polled = Instant::now();
         let msgs = io.as_ref().and_then(|io| io.lock().ok().map(|mut io| io.poll(&map))).unwrap_or_default();
-        let Ok(mut e) = engine.lock() else { return };
+        let polled = polled.elapsed().as_secs_f64();
+        let Some(mut e) = take(&mut waited) else { return };
         e.apply_controls(msgs);
         if let Some(io) = &io {
             if let Ok(mut g) = io.lock() {
@@ -1795,10 +1873,11 @@ fn run(engine: Arc<Mutex<Engine>>) {
             if since < MIN_GAP {
                 drop(e);
                 std::thread::sleep(MIN_GAP - since);
-                let Ok(e2) = engine.lock() else { return };
+                let Some(e2) = take(&mut waited) else { return };
                 e = e2;
             }
         }
+        (e.held_up.0, e.held_up.1) = (std::mem::take(&mut waited), polled);
         e.tick_guarded(woke);
     }
 }
@@ -2858,7 +2937,10 @@ mod hearing_tests {
         for _ in 0..(44 * 3) {
             e.step(1.0 / 44.0, false, t0);
         }
-        let read = || -> serde_json::Value { serde_json::from_slice(&std::fs::read(dir.join("status.json")).unwrap()).unwrap() };
+        let read = || -> serde_json::Value {
+            crate::monitor::finish_writing();
+            serde_json::from_slice(&std::fs::read(dir.join("status.json")).unwrap()).unwrap()
+        };
         let st = read();
         assert_eq!(st["kickline"], env!("CARGO_PKG_VERSION"));
         // Two installers of one version are told apart by the build: here, the commit at least.
@@ -2881,6 +2963,79 @@ mod hearing_tests {
         let saved: Vec<_> = std::fs::read_dir(dir.join("alerts")).unwrap().collect();
         assert_eq!(saved.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// From two recorded sets (25 December 2026): Kickline stood still for 1.3 s
+    /// during Timeless and 1.0 s during Her Voice while the music played on.
+    /// Only one picture of the sound was kept for all that time, so the place
+    /// in the track, which counts them, fell behind by as much, and the next
+    /// drop came a bar late on the lights. The sound itself had been heard:
+    /// it is caught up with.
+    #[test]
+    fn after_a_freeze_what_was_heard_is_as_long_as_the_music_that_played() {
+        // Twelve seconds of notes that change every 100 ms, so any slip shows.
+        let fs = 48_000.0f32;
+        let sound: Vec<f32> = (0..(12.0 * fs) as usize)
+            .map(|i| {
+                let t = i as f32 / fs;
+                let note = ((t * 10.0) as u32).wrapping_mul(2_654_435_761) >> 27;
+                0.4 * (2.0 * std::f32::consts::PI * (120.0 * 1.2f32.powi(note as i32)) * t).sin()
+            })
+            .collect();
+        let heard = |freeze: Option<(f64, f64)>| {
+            let mut e = Engine::new(lumen_core::Composition::demo(), lumen_fixtures::AdvancedOutput::demo());
+            let feed = lumen_audio::AudioFeed::manual("test", fs as u32, None);
+            e.set_audio(AudioSource::Live(feed.clone()));
+            let tick = 1.0 / 44.0;
+            let (mut t, mut fed) = (0.0f64, 0usize);
+            let now = Instant::now();
+            while t < 11.9 {
+                let real = match freeze {
+                    Some((at, long)) if t <= at && at < t + tick => long,
+                    _ => tick,
+                };
+                t += real;
+                // (The sound card doesn't wait: its thread goes on hearing.)
+                let to = ((t * fs as f64) as usize).min(sound.len());
+                for part in sound[fed..to].chunks(480) {
+                    feed.push(part);
+                }
+                fed = to;
+                let dt = real.min(LONGEST_TICK_S);
+                e.missed_s = real - dt;
+                e.step(dt, false, now);
+            }
+            (e.heard_sound.clone(), e.heard_total)
+        };
+        let (steady, steady_slots) = heard(None);
+        for long in [0.3, 1.33] {
+            let (frozen, slots) = heard(Some((6.0, long)));
+            assert!(frozen.total().abs_diff(steady.total()) <= 1, "a {long} s freeze: {} pictures of the sound, not {}", frozen.total(), steady.total());
+            assert!(slots.abs_diff(steady_slots) <= 2, "a {long} s freeze: {slots} levels kept, not {steady_slots}");
+            // And they are of what played meanwhile, not of one moment.
+            let newest = steady.total().min(frozen.total());
+            let (a, b) = (steady.window(newest).unwrap(), frozen.window(newest).unwrap());
+            let dot = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(p, q)| p * q).sum::<f32>();
+            let alike = dot(&a, &b) / (dot(&a, &a) * dot(&b, &b)).sqrt();
+            assert!(alike > 0.8, "a {long} s freeze: only {alike:.2} like the music that played");
+        }
+        // Asleep for an hour: no hour of pictures to make up.
+        let mut e = Engine::new(lumen_core::Composition::demo(), lumen_fixtures::AdvancedOutput::demo());
+        e.set_audio(AudioSource::Live(lumen_audio::AudioFeed::manual("test", fs as u32, None)));
+        e.missed_s = 3600.0;
+        let t0 = Instant::now();
+        e.step(LONGEST_TICK_S, false, t0);
+        assert!(t0.elapsed().as_secs_f32() < 2.0, "{:?}", t0.elapsed());
+    }
+
+    /// What froze it could not be told from the recordings: they show the gap
+    /// and nothing of who was holding things up.
+    #[test]
+    fn a_freeze_is_written_down_with_what_held_the_lights_up() {
+        assert_eq!(what_froze(1.3, 1.25, 0.0, 0.01), "the window");
+        assert_eq!(what_froze(1.3, 0.0, 1.28, 0.01), "the controllers");
+        assert_eq!(what_froze(1.3, 0.0, 0.0, 1.2), "the lights' own work");
+        assert_eq!(what_froze(1.3, 0.02, 0.0, 0.03), "the computer", "nothing of ours was running");
     }
 
     /// From a review of a live report: the engine ticks at 44 Hz but keeps

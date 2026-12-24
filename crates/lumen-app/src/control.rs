@@ -8,6 +8,7 @@ use lumen_core::controls::{ControlMap, Event, Message, Target};
 use lumen_core::Section;
 use std::net::UdpSocket;
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Open ports and the queue of what has arrived.
@@ -18,6 +19,10 @@ pub struct Io {
     /// MIDI inputs seen at the last scan.
     pub ports: Vec<String>,
     scanned: Option<Instant>,
+    /// How the system is asked for them (a test's own way).
+    list: fn() -> Vec<String>,
+    /// Where the thread asking the system for them leaves its answers.
+    listed: Option<Arc<Mutex<Option<Vec<String>>>>>,
     osc_in: Option<(u16, UdpSocket)>,
     osc_out: Option<(String, UdpSocket)>,
     sent: Vec<(String, f32)>,
@@ -30,13 +35,35 @@ pub struct Io {
 impl Default for Io {
     fn default() -> Self {
         let (tx, rx) = channel();
-        Io { tx, rx, midi: None, ports: Vec::new(), scanned: None, osc_in: None, osc_out: None, sent: Vec::new(), sent_at: None, error: None, last: None }
+        Io { tx, rx, midi: None, ports: Vec::new(), scanned: None, list: list_ports, listed: None, osc_in: None, osc_out: None, sent: Vec::new(), sent_at: None, error: None, last: None }
     }
 }
 
 fn list_ports() -> Vec<String> {
     let Ok(input) = midir::MidiInput::new("Kickline scan") else { return Vec::new() };
     input.ports().iter().filter_map(|p| input.port_name(p).ok()).collect()
+}
+
+/// How often the system is asked which controllers are plugged in.
+const SCAN_EVERY: Duration = Duration::from_millis(1500);
+
+/// Ask for the controllers every so often on a thread of its own, for as long
+/// as someone wants to know. (The system may take a second to answer.)
+fn keep_listing(list: fn() -> Vec<String>) -> Arc<Mutex<Option<Vec<String>>>> {
+    let listed = Arc::new(Mutex::new(None));
+    let to = Arc::downgrade(&listed);
+    let _ = std::thread::Builder::new().name("midi-ports".into()).spawn(move || {
+        while to.strong_count() > 0 {
+            let ports = list();
+            if let Some(l) = to.upgrade() {
+                if let Ok(mut l) = l.lock() {
+                    *l = Some(ports);
+                }
+            }
+            std::thread::sleep(SCAN_EVERY);
+        }
+    });
+    listed
 }
 
 fn open_midi(name: &str, tx: Sender<Message>) -> Result<midir::MidiInputConnection<()>, String> {
@@ -88,9 +115,10 @@ impl Io {
         let now = Instant::now();
         // MIDI: look for the chosen controller about once a second, so
         // unplugging and replugging it just works.
-        if self.scanned.is_none_or(|t| now.duration_since(t) > Duration::from_millis(1500)) {
-            self.scanned = Some(now);
-            self.ports = list_ports();
+        let listed = self.listed.get_or_insert_with(|| keep_listing(self.list)).clone();
+        let new = listed.lock().ok().and_then(|mut l| l.take());
+        if let Some(ports) = new {
+            self.ports = ports;
             match &map.midi_port {
                 Some(want) if self.midi.as_ref().is_none_or(|(n, _)| n != want) => {
                     self.midi = None;
@@ -111,6 +139,9 @@ impl Io {
                     }
                 }
             }
+        }
+        if self.scanned.is_none_or(|t| now.duration_since(t) > SCAN_EVERY) {
+            self.scanned = Some(now);
             // OSC in.
             if self.osc_in.as_ref().map(|(p, _)| *p) != map.osc_in {
                 self.osc_in = None;
@@ -348,6 +379,28 @@ mod tests {
     fn engine() -> Engine {
         let p = crate::stage::example_show();
         Engine::new(p.composition, p.output)
+    }
+
+    /// The list of controllers is asked of the system every second and a half,
+    /// and on Windows that can take as long as it likes. It was asked by the
+    /// thread that sends to the lights.
+    #[test]
+    fn a_slow_list_of_controllers_does_not_hold_the_lights_up() {
+        let mut io = Io::default();
+        io.list = || {
+            std::thread::sleep(Duration::from_millis(400));
+            vec!["Pads".into()]
+        };
+        let map = ControlMap::default();
+        let t = Instant::now();
+        io.poll(&map);
+        io.poll(&map);
+        assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
+        while io.ports.is_empty() && t.elapsed() < Duration::from_secs(5) {
+            io.poll(&map);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(io.ports, ["Pads"], "and they are known once it has answered");
     }
 
     #[test]

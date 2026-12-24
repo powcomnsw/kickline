@@ -846,6 +846,9 @@ impl eframe::App for LumenApp {
             return;
         };
         guard.metrics.frame(dt * 1000.0);
+        // (The lights wait while the window has the engine: if it is ever long, say on what.)
+        let since = std::time::Instant::now();
+        let showing = format!("{:?} / {:?}", self.mode, self.page);
         let mut v = View {
             e: &mut guard,
             s: self,
@@ -993,6 +996,10 @@ impl eframe::App for LumenApp {
         guide::ui(&mut v, &ctx);
         recent_card(&mut v, &ctx);
         v.route_windows();
+        let held = since.elapsed().as_secs_f64();
+        if held > guard.window_held.0 {
+            guard.window_held = (held, showing);
+        }
         drop(guard);
         // Comparing and saving the show happens with the engine free.
         project::finish(&mut self.session, deferred);

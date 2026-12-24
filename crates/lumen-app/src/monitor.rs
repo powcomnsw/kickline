@@ -121,6 +121,31 @@ pub fn write_atomic(path: &Path, value: &serde_json::Value) -> std::io::Result<(
     std::fs::rename(&tmp, path)
 }
 
+type Job = Box<dyn FnOnce() + Send>;
+
+/// Do `job` (writing a file) on a thread of its own, after those asked for before it.
+pub fn write_later(job: impl FnOnce() + Send + 'static) {
+    static DESK: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<Job>>> = std::sync::OnceLock::new();
+    let desk = DESK.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let _ = std::thread::Builder::new().name("status-files".into()).spawn(move || rx.into_iter().for_each(|job| job()));
+        std::sync::Mutex::new(tx)
+    });
+    if let Ok(tx) = desk.lock() {
+        let _ = tx.send(Box::new(job));
+    }
+}
+
+/// Wait until all that was asked for is written.
+#[cfg(test)]
+pub fn finish_writing() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    write_later(move || {
+        let _ = tx.send(());
+    });
+    let _ = rx.recv();
+}
+
 /// Save the evidence for an alert that just started, keeping the newest `keep`.
 pub fn save_evidence(dir: &Path, alert: &Alert, evidence: &serde_json::Value, keep: usize) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
@@ -279,6 +304,25 @@ mod tests {
         let back: serde_json::Value = serde_json::from_slice(&std::fs::read(&status).unwrap()).unwrap();
         assert_eq!(back["ok"], true);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The live status file is written every second, by the thread that sends
+    /// to the lights: a disk that took a second over it stopped the lights for
+    /// a second. Whoever asks for a write no longer waits for it.
+    #[test]
+    fn a_slow_disk_holds_nobody_up() {
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let t = std::time::Instant::now();
+        for _ in 0..3 {
+            let done = done.clone();
+            write_later(move || {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                done.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            });
+        }
+        assert!(t.elapsed().as_millis() < 60, "{:?}", t.elapsed());
+        finish_writing();
+        assert_eq!(done.load(std::sync::atomic::Ordering::SeqCst), 3, "all written, in the end");
     }
 
     #[test]
