@@ -88,6 +88,12 @@ fn lights_box(o: &AdvancedOutput) -> [f32; 4] {
     [lo[0] / aspect, lo[1], hi[0] / aspect, hi[1]]
 }
 
+/// The shape of the part of the stage that has lights on it: width over height.
+pub fn lights_shape(v: &View) -> f32 {
+    let b = lights_box(&v.e.output);
+    ((b[2] - b[0]) * v.e.output.aspect.max(0.1) / (b[3] - b[1]).max(0.001)).max(0.01)
+}
+
 fn paint_part_of(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2, part: [f32; 4], outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
     let t = theme::current();
     let aspect = v.e.output.aspect.max(0.1);

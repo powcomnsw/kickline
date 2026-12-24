@@ -68,7 +68,7 @@ pub fn strip(v: &mut View, ui: &mut egui::Ui) {
 
     let bpm = v.e.comp.bpm.max(20.0);
     let span = (BARS * 4.0 * 60.0 / bpm).min(KEEP - 1.0);
-    let height = 118.0;
+    let height = 88.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, t.radius + 2, t.panel);
