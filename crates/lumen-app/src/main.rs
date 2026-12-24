@@ -23,6 +23,14 @@ mod library;
 mod log;
 mod looks;
 mod paths;
+/// Which build this is: "742 · parts2 · df1e037" (see build.rs).
+pub const BUILD: &str = env!("KICKLINE_BUILD");
+
+/// The version and the build, as shown: "0.14.3 (build 742 · parts2 · df1e037)".
+pub fn version_and_build() -> String {
+    format!("{} (build {BUILD})", env!("CARGO_PKG_VERSION"))
+}
+
 mod perform;
 mod play;
 mod project;
@@ -1062,7 +1070,7 @@ fn main() -> eframe::Result {
         "app",
         format!(
             "Kickline {} starting on {}/{}",
-            env!("CARGO_PKG_VERSION"),
+            version_and_build(),
             std::env::consts::OS,
             std::env::consts::ARCH
         ),
@@ -1083,7 +1091,8 @@ fn main() -> eframe::Result {
             .with_inner_size([1280.0, 800.0])
             // (Smaller than this the pages have no room for their buttons.)
             .with_min_inner_size([1060.0, 660.0])
-            .with_title("Kickline"),
+            // (The build in the title: two installers of one version look the same otherwise.)
+            .with_title(format!("Kickline {}", version_and_build())),
         // The window's size and place, panel widths, open sections: all back next launch.
         persistence_path: Some(layout::saved_file()),
         ..Default::default()

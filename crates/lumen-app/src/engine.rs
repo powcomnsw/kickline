@@ -425,6 +425,8 @@ impl Engine {
     pub fn start_set_recording(&mut self, path: std::path::PathBuf) -> Result<(), String> {
         let header = serde_json::json!({
             "app_version": env!("CARGO_PKG_VERSION"),
+            // Which build made this recording: two installers of one version differ.
+            "build": crate::BUILD,
             "created": crate::paths::timestamp().0,
             "source": self.audio.label(),
             "genre": self.comp.director.genre.name(),
@@ -1187,6 +1189,7 @@ impl Engine {
         let last = self.trace.recent(1).pop();
         serde_json::json!({
             "kickline": env!("CARGO_PKG_VERSION"),
+            "build": crate::BUILD,
             "updated_unix": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()),
             "uptime_s": self.time_s,
             "tempo": (c.tempo * 100.0).round() / 100.0,
@@ -2858,6 +2861,9 @@ mod hearing_tests {
         let read = || -> serde_json::Value { serde_json::from_slice(&std::fs::read(dir.join("status.json")).unwrap()).unwrap() };
         let st = read();
         assert_eq!(st["kickline"], env!("CARGO_PKG_VERSION"));
+        // Two installers of one version are told apart by the build: here, the commit at least.
+        let build = st["build"].as_str().unwrap();
+        assert!(build != "unknown" && build.split(" · ").last().is_some_and(|c| c.len() == 7 && c.chars().all(|c| c.is_ascii_hexdigit())), "{build}");
         assert!(st["tempo"].as_f64().unwrap() > 0.0);
         for key in ["clock", "steady", "section", "look", "style", "auto", "link", "track", "lock", "output", "level", "alerts", "control"] {
             assert!(st.get(key).is_some(), "status lacks {key}: {st}");

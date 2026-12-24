@@ -23,6 +23,9 @@ jobs:
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v5
+        # (All of the history: the build number is the count of commits.)
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # (rekordbox's library is encrypted: reading it needs OpenSSL, built here with NASM.)

@@ -305,7 +305,7 @@ fn system_checks(app: &View) -> Vec<Check> {
             "System",
             "Kickline",
             Status::Info,
-            format!("version {}", env!("CARGO_PKG_VERSION")),
+            format!("version {}", crate::version_and_build()),
         ),
         check(
             "System",
