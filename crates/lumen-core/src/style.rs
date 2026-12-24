@@ -1,11 +1,14 @@
 //! Working out the style of music (Auto-detect in the style menu), so the
 //! song's parts are judged and the looks paced the way that music moves.
 //!
-//! Three clues, best first: the genre tag rekordbox has for the track; the
+//! The clues, best first: the genre tag rekordbox has for the track; the
 //! tempo it's playing at; and how often the kick lands (on every beat for
 //! house, techno, trance and hard dance; about every other beat for drum &
-//! bass and hip-hop). The kick is counted only in grooves and drops, so a
-//! long breakdown doesn't make a four-to-the-floor track look sparse.
+//! bass and hip-hop). A word in the title helps where the tempo could be that
+//! style's, and never against it. The kick is counted only in grooves and
+//! drops, so a long breakdown doesn't make a four-to-the-floor track look
+//! sparse. And a style changes only once the clues have agreed on another for
+//! sixteen bars (see `Settled`).
 
 use crate::director::Genre;
 
@@ -28,6 +31,62 @@ pub struct Evidence {
 
 /// Beats of groove or drop to hear before deciding from the sound.
 pub const ENOUGH_BEATS: f32 = 64.0;
+
+/// Beats the same other style has to be the guess before the style changes:
+/// sixteen bars. (A hardstyle track that slows down for a stretch had a house
+/// track's tempo for 47 beats.)
+pub const AGREED_BEATS: f32 = 64.0;
+
+/// How far a deck may have sped a track up or slowed it down, and still be
+/// heard as that track's own tempo (a deck's usual reach is 8%).
+const PITCHED: f64 = 0.12;
+
+/// Whether the tempo heard can be the logged track's own (its tempo may be
+/// written down at half or double). With no track logged there is nothing to
+/// hold it against.
+pub fn own_tempo(heard: f64, logged: Option<f64>) -> bool {
+    logged.is_none_or(|own| [0.5, 1.0, 2.0].iter().any(|m| (heard * m / own - 1.0).abs() <= PITCHED))
+}
+
+/// The tempos at which a word in a title may name this style. Wider than the
+/// style is usually played at (a deck pitches), and up to where another begins.
+fn could_be(g: Genre, tempo: f64) -> bool {
+    let (from, to) = match g {
+        Genre::House => (105.0, 135.0),
+        Genre::Techno => (115.0, 145.0),
+        Genre::Edm => (105.0, 145.0),
+        Genre::Trance => (120.0, 145.0),
+        Genre::HardDance => (135.0, 260.0),
+        Genre::DrumAndBass => (155.0, 190.0),
+        Genre::HipHop => (50.0, 110.0),
+    };
+    (from..to).contains(&tempo)
+}
+
+/// Whether to go over to another style: only when the guess has been that one
+/// for `AGREED_BEATS`. In the set of 24 December one word put the style wrong
+/// at once and for four minutes; in the one before it a slow stretch did.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Settled {
+    /// The other style the guess is leaning to, and the beats it has been.
+    leaning: Option<(Genre, f32)>,
+}
+
+impl Settled {
+    /// The guess now, `beats` on from the last, and the style that is on.
+    /// True once it is settled: it is the one that is on already, or another
+    /// that has been the guess for long enough. (While there is no guess the
+    /// lean stays as it is: no opinion is neither agreement nor disagreement.)
+    pub fn hear(&mut self, now: Genre, guess: Genre, beats: f32) -> bool {
+        if guess == now {
+            self.leaning = None;
+            return true;
+        }
+        let so_far = self.leaning.filter(|l| l.0 == guess).map_or(0.0, |l| l.1) + beats;
+        self.leaning = Some((guess, so_far));
+        so_far >= AGREED_BEATS
+    }
+}
 
 impl Evidence {
     pub fn kicks_per_beat(&self) -> f32 {
@@ -70,17 +129,18 @@ fn from_words(found: impl Fn(&str) -> bool) -> Option<Genre> {
     }
 }
 
-/// The style, and the reason in words. None until there's enough to go by.
+/// The style the clues point to, and the reason in words. None until there's enough to go by.
 pub fn guess(e: &Evidence) -> Option<(Genre, String)> {
     if let Some(g) = e.tag.as_deref().and_then(from_tag) {
         return Some((g, format!("rekordbox's genre tag \"{}\"", e.tag.as_deref().unwrap_or(""))));
     }
-    if let Some(g) = e.title.as_deref().and_then(from_title) {
+    let title = e.title.as_deref().and_then(from_title);
+    match title {
         // "Techno" in a title at hard dance speeds is hard techno.
-        if g == Genre::Techno && e.tempo >= 145.0 {
-            return Some((Genre::HardDance, format!("the title, at {:.0} BPM", e.tempo)));
-        }
-        return Some((g, "the title".to_string()));
+        Some(Genre::Techno) if e.tempo >= 145.0 => return Some((Genre::HardDance, format!("the title, at {:.0} BPM", e.tempo))),
+        // (Drum & bass shares its tempos with hard dance: there the kick has a say first, below.)
+        Some(g) if g != Genre::DrumAndBass && could_be(g, e.tempo) => return Some((g, "the title".to_string())),
+        _ => {}
     }
     if e.beats < ENOUGH_BEATS || e.tempo <= 0.0 {
         return None;
@@ -97,6 +157,9 @@ pub fn guess(e: &Evidence) -> Option<(Genre, String)> {
     // kicks plainly between the beats. Few kicks heard is no proof at any
     // speed (hard dance was heard at 0.2 a beat at 163 and at 180 BPM).
     let drum_and_bass_shown = off_share >= 0.3;
+    if title == Some(Genre::DrumAndBass) && could_be(Genre::DrumAndBass, t) && !steady {
+        return Some((Genre::DrumAndBass, format!("the title, and {k:.1} kicks a beat")));
+    }
     let why = if on_the_beat && k < 0.7 {
         format!("{t:.0} BPM, kicks on the beat ({k:.1} heard a beat)")
     } else {
@@ -186,7 +249,7 @@ mod tests {
         // From a third recording: at 180 BPM only 0.2 kicks a beat were heard
         // in a hard dance track. Few kicks alone isn't proof any more.
         assert_eq!(guess(&e(0.2, 0.0, 0.0)).unwrap().0, Genre::HardDance, "very few kicks heard");
-        let title = Evidence { title: Some("this_is_the_life_(Hypertechno)_320k".into()), ..Default::default() };
+        let title = Evidence { title: Some("this_is_the_life_(Hypertechno)_320k".into()), tempo: 190.0, ..Default::default() };
         assert_eq!(guess(&title).unwrap().0, Genre::HardDance);
         assert_eq!(from_title("Hyper Techno Anthem"), Some(Genre::HardDance));
     }
@@ -209,7 +272,7 @@ mod tests {
     /// The user's titles say the style when the genre tag is empty.
     #[test]
     fn the_title_decides_when_there_is_no_tag() {
-        let e = |title: &str| Evidence { title: Some(title.into()), ..Default::default() };
+        let e = |title: &str| Evidence { title: Some(title.into()), tempo: 140.0, ..Default::default() };
         assert_eq!(guess(&e("Te_Voy_A_Hacer_Bailar_Toda_La_Noche_(Hardtechno,_Hardtek)_320k")).unwrap().0, Genre::HardDance);
         assert_eq!(guess(&e("A.S.H_-_Morgen_kommt_Nie!_(Techno)_320k")).unwrap().0, Genre::Techno);
         assert!(guess(&e("Gybz - Something (Techno Remix)")).unwrap().1.contains("title"));
@@ -221,6 +284,70 @@ mod tests {
         assert_eq!(guess(&both).unwrap().0, Genre::DrumAndBass);
         assert_eq!(from_tag("Hardtechno"), Some(Genre::HardDance));
         assert_eq!(from_tag("Hardtek"), Some(Genre::HardDance));
+    }
+
+    /// From the set of 24 December: "EDM / Festival", from the title, for a
+    /// hardstyle track at 160 BPM that is the anthem of a festival. It was
+    /// held for four minutes. A title's word counts only where the tempo
+    /// could be that style's.
+    #[test]
+    fn the_intents_festival_anthem_at_160_bpm_is_not_festival_edm() {
+        let title = "Vertile & The Saints - Awake Me (Official Intents Festival 2026 Anthem)";
+        let e = |tempo: f64, beats: f32| Evidence { title: Some(title.into()), tempo, beats, kicks: beats * 0.6, ..Default::default() };
+        assert_eq!(guess(&e(160.0, 0.0)), None, "nothing heard yet: the title alone says nothing here");
+        assert_eq!(guess(&e(160.0, 80.0)).unwrap().0, Genre::HardDance);
+        assert_eq!(guess(&e(150.0, 80.0)).unwrap().0, Genre::HardDance);
+        // The same word at a tempo such music has is worth having.
+        assert_eq!(guess(&e(128.0, 0.0)).unwrap().0, Genre::Edm);
+        assert_eq!(guess(&e(0.0, 0.0)), None, "no tempo yet: nothing to hold the word against");
+    }
+
+    /// From two sets: "Hip-hop" for Rap Das Armas, a club track at 128 BPM.
+    #[test]
+    fn rap_das_armas_at_128_bpm_is_not_hip_hop() {
+        let title = "Cidinho & Doca - Rap Das Armas (Parapapapa) Official Video HD";
+        let e = |tempo: f64, beats: f32| Evidence { title: Some(title.into()), tempo, beats, kicks: beats * 0.6, ..Default::default() };
+        assert_eq!(guess(&e(128.0, 0.0)), None);
+        assert_eq!(guess(&e(128.0, 80.0)).unwrap().0, Genre::Edm, "by what is heard");
+        assert_eq!(guess(&e(155.0, 80.0)).unwrap().0, Genre::HardDance, "and a hard edit of it is hard dance");
+        assert_eq!(guess(&e(90.0, 0.0)).unwrap().0, Genre::HipHop, "at 90 BPM the word is right");
+    }
+
+    /// Two fast styles share their tempos: at 160 BPM and up, "Drum" in a
+    /// title waits for what is heard, and a kick on every beat speaks against it.
+    #[test]
+    fn a_drum_in_the_title_of_a_four_to_the_floor_track_is_not_drum_and_bass() {
+        let e = |beats: f32, k: f32| Evidence { title: Some("The Drum (Extended Mix)".into()), tempo: 165.0, beats, kicks: beats * k, ..Default::default() };
+        assert_eq!(guess(&e(0.0, 0.0)), None);
+        assert_eq!(guess(&e(80.0, 0.9)).unwrap().0, Genre::HardDance);
+        assert_eq!(guess(&e(80.0, 0.45)).unwrap().0, Genre::DrumAndBass);
+    }
+
+    /// From the set before it: Fight For Something, a hardstyle track at 150
+    /// BPM, slows to 111 for its second half-minute, and was "House" from
+    /// there to the end of the next track. The tempo was a house track's for
+    /// 47 beats.
+    #[test]
+    fn a_style_changes_only_when_the_guess_holds_for_sixteen_bars() {
+        let mut s = Settled::default();
+        let mut play = |guess: Genre, beats: u32| (0..beats * 20).filter(|_| s.hear(Genre::HardDance, guess, 0.05)).count() > 0;
+        assert!(!play(Genre::House, 47), "a slow stretch of 47 beats");
+        assert!(play(Genre::HardDance, 4), "back at its own tempo: the style that is on, at once");
+        assert!(!play(Genre::House, 47), "the second time starts from nothing");
+        assert!(!play(Genre::Trance, 47), "and so does another style");
+        assert!(play(Genre::Trance, 20), "sixteen bars of agreement in all");
+    }
+
+    /// The tempo heard has to be the logged track's, sped up or slowed down
+    /// within a deck's reach: Fight For Something is logged at 148.5, and at
+    /// 111 something else is being heard (its slow stretch, or a track that
+    /// rekordbox hasn't logged yet). Neither is evidence of its style.
+    #[test]
+    fn a_tempo_that_is_not_the_logged_tracks_says_nothing_of_its_style() {
+        assert!(!own_tempo(111.0, Some(148.51)) && !own_tempo(128.0, Some(159.15)));
+        assert!(own_tempo(150.3, Some(148.51)) && own_tempo(160.0, Some(148.51)), "pitched up by eight percent");
+        assert!(own_tempo(150.0, Some(75.0)) && own_tempo(87.5, Some(175.0)), "logged at half or double");
+        assert!(own_tempo(111.0, None), "nothing logged: the sound is all there is");
     }
 
     #[test]

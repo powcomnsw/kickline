@@ -163,6 +163,7 @@ pub struct Engine {
     /// The track the evidence is about, and the track the style was set for.
     style_listening: Option<String>,
     style_decided: Option<String>,
+    style_settled: lumen_core::style::Settled,
     style_seen: (f64, u64),
     pub style_why: Option<String>,
     /// Kickline watching itself: alerts, and the live status file (None: not written).
@@ -249,6 +250,7 @@ impl Engine {
             style_ev: Default::default(),
             style_listening: None,
             style_decided: None,
+            style_settled: Default::default(),
             style_seen: (0.0, 0),
             style_why: None,
             monitor: Default::default(),
@@ -740,12 +742,14 @@ impl Engine {
     }
 
     /// Style auto-detect: listen to each track's grooves and drops (and read
-    /// its genre tag), and set the style once per track. With no track from
-    /// rekordbox, look again every 64 bars.
+    /// its genre tag), and set the style once per track, when the clues have
+    /// agreed on it for a while. With no track from rekordbox, look again
+    /// every 64 bars.
     fn watch_style(&mut self) {
         use lumen_core::{style, Section};
         if !self.comp.director.auto_style {
             self.style_why = None;
+            self.style_settled = Default::default();
             return;
         }
         let track = self.rekordbox_track.clone();
@@ -761,7 +765,10 @@ impl Engine {
         let (beat, kicks) = (self.clock_out.analysis_beat, self.bands.hits[0]);
         self.style_seen = (beat, kicks);
         let step = beat - last_beat;
-        if (0.0..1.0).contains(&step) && self.clock_out.steady && matches!(self.comp.sections.current(), Section::Groove | Section::Drop) {
+        // (A tempo that can't be the logged track's says nothing of its style: it is
+        // the next track already, or a stretch where this one slows down.)
+        let own = style::own_tempo(self.clock_out.tempo, self.track_bpm);
+        if own && (0.0..1.0).contains(&step) && self.clock_out.steady && matches!(self.comp.sections.current(), Section::Groove | Section::Drop) {
             self.style_ev.beats += step as f32;
             let new_kicks = kicks.saturating_sub(last_kicks);
             self.style_ev.kicks += new_kicks as f32;
@@ -783,19 +790,22 @@ impl Engine {
         if self.style_decided.as_deref() == Some(track.as_str()) && !again {
             return;
         }
-        if let Some((g, why)) = style::guess(&self.style_ev) {
-            if self.comp.director.genre != g {
-                log::info("auto", format!("style: {} ({why})", g.name()));
-            }
-            self.comp.director.genre = g;
-            self.style_why = Some(why);
-            self.style_decided = Some(track);
-            if again {
-                self.style_ev.beats = 0.0;
-                self.style_ev.kicks = 0.0;
-                self.style_ev.on_beat = 0.0;
-                self.style_ev.off_beat = 0.0;
-            }
+        // The DJ's own genre tag is taken at its word; anything worked out has to hold for a while.
+        let tagged = self.style_ev.tag.as_deref().is_some_and(|t| style::from_tag(t).is_some());
+        let Some((g, why)) = style::guess(&self.style_ev).filter(|_| own || tagged) else { return };
+        let beats = if (0.0..1.0).contains(&step) && self.clock_out.steady { step as f32 } else { 0.0 };
+        if !tagged && !self.style_settled.hear(self.comp.director.genre, g, beats) {
+            return;
+        }
+        if self.comp.director.genre != g {
+            log::info("auto", format!("style: {} ({why})", g.name()));
+        }
+        self.comp.director.genre = g;
+        self.style_why = Some(why);
+        self.style_decided = Some(track);
+        self.style_settled = Default::default();
+        if again {
+            self.style_ev = style::Evidence::default();
         }
     }
 
@@ -1842,6 +1852,44 @@ mod tests {
             true
         } else {
             false
+        }
+    }
+
+    /// The style auto-detect sets over recorded sets, change by change, from
+    /// the tempo, the kicks, the parts and the logged tracks they hold.
+    /// KICKLINE_SET: the recordings, comma-separated.
+    #[test]
+    #[ignore]
+    fn replay_styles() {
+        let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
+        for p in paths.split(',') {
+            let s = crate::set_recording::SetFile::read(std::path::Path::new(p.trim())).unwrap();
+            println!("{p}");
+            let show = crate::stage::example_show();
+            let mut e = Engine::new(show.composition, show.output);
+            e.comp.director.auto_style = true;
+            e.comp.director.genre = lumen_core::Genre::HardDance;
+            let mut events = s.events.iter().filter(|e| e["e"] == "track").peekable();
+            let mut said = None;
+            for i in 0..s.frames.len() {
+                let g = |k: &str| s.get(i, k).unwrap_or(0.0);
+                while let Some(ev) = events.next_if(|ev| ev["t"].as_f64().unwrap_or(0.0) <= g("t")) {
+                    e.rekordbox_track = ev["title"].as_str().unwrap_or("").into();
+                    e.track_genre = ev["genre"].as_str().unwrap_or("").into();
+                    e.track_bpm = ev["bpm"].as_f64().filter(|b| *b > 20.0);
+                }
+                (e.clock_out.tempo, e.clock_out.steady, e.clock_out.analysis_beat) = (g("tempo"), g("steady") > 0.5, g("beat"));
+                e.bands.hits[0] = g("hits_kick") as u64;
+                if let Some(part) = lumen_core::recording::section_for_mark(g("section") as u8) {
+                    e.comp.sections.force(part, 64);
+                }
+                e.watch_style();
+                let now = (e.comp.director.genre, e.style_why.clone());
+                if said.as_ref() != Some(&now) {
+                    println!("  {:7.1} s at {:3.0} BPM: {} ({}) | {}", g("t"), g("tempo"), now.0.name(), now.1.as_deref().unwrap_or("nothing yet"), e.rekordbox_track);
+                    said = Some(now);
+                }
+            }
         }
     }
 

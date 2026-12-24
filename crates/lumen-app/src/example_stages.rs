@@ -483,6 +483,21 @@ mod tests {
         // A genre tag decides straight away.
         let (g, why) = run(156.0, "Drum & Bass", true, 2);
         assert_eq!(g, Genre::DrumAndBass, "{why:?}");
+        // From the set of 24 December: a festival's hardstyle anthem at 160 BPM
+        // was "EDM / Festival" by its title the moment it was logged.
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        e.comp.bpm = 160.0;
+        e.comp.director.genre = Genre::HardDance;
+        e.comp.director.auto_style = true;
+        e.rekordbox_track = "Vertile & The Saints - Awake Me (Official Intents Festival 2026 Anthem)".into();
+        e.start_demo_audio();
+        let t0 = Instant::now();
+        for k in 0..(44 * 90) {
+            e.step(1.0 / 44.0, false, t0);
+            assert_eq!(e.comp.director.genre, Genre::HardDance, "{} s in: {:?}", k / 44, e.style_why);
+        }
+        assert!(e.style_why.as_ref().is_some_and(|w| w.contains("BPM")), "decided by what is heard: {:?}", e.style_why);
         // Auto-detect off: the style stays as chosen.
         assert_eq!(run(156.0, "Drum & Bass", false, 30).0, Genre::House);
     }
