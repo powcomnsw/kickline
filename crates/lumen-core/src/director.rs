@@ -829,6 +829,8 @@ impl Director {
         auto.clear();
         self.slots.clear();
         self.now.clear();
+        // Nothing is showing any more: the next step picks a look afresh.
+        (self.look, self.shown) = (None, None);
     }
 
     /// A drop has just landed, confirmed by the sound: fire the one-bar impact
@@ -1300,6 +1302,22 @@ mod tests {
             (v, r.pal.active)
         };
         assert_eq!(run(), run());
+    }
+
+    /// Auto switched off and on again in the same part of a song left the
+    /// lights dark until the next change: the layers were emptied but the
+    /// look was still counted as showing, so none was picked.
+    #[test]
+    fn switched_off_and_on_again_auto_plays_at_once() {
+        let mut r = Rig::new();
+        r.play(Section::Groove, 4);
+        r.s.on = false;
+        r.play(Section::Groove, 1);
+        r.s.on = true;
+        r.play_from(Section::Groove, 5, 1);
+        let playing = r.d.slots.iter().filter(|s| s.name != "—").count();
+        assert!(playing > 0, "dark after switching Auto back on");
+        assert!(r.auto.iter().any(|l| l.active.is_some()));
     }
 
     #[test]
