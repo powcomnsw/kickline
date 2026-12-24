@@ -1286,111 +1286,79 @@ impl Engine {
         out.into_inner()
     }
 
+    /// What every light would show if Auto played this look (by its id) or
+    /// effect file ("fx:<id>") by itself in this part of a song: the same
+    /// layers, groups and mapping as the real thing, at full brightness.
+    /// `since` is the beat it started on. Nothing is sent, and nothing that is
+    /// playing changes.
+    pub fn lights_of(&self, what: &str, section: lumen_core::Section, since: f64) -> Vec<Vec<[u8; 3]>> {
+        let (groups, shapes) = (self.output.group_names(), group_shapes(&self.output));
+        let input = lumen_core::director::Input {
+            audio: &self.comp.audio,
+            beat: self.comp.beat,
+            section,
+            // Half way through: a build-up is seen on its way up.
+            beats_in: 16,
+            groups: &groups,
+            user_playing: false,
+            phrase: Default::default(),
+            steady: true,
+            drops: self.comp.memory.drops,
+            roles: &self.output.roles,
+            idle: false,
+            shapes: &shapes,
+        };
+        let mut show = Composition::new(self.comp.width, self.comp.height, 1);
+        show.auto = lumen_core::Director::picture(&self.comp.director, what, &input, since).unwrap_or_default();
+        show.palettes = self.comp.palettes.clone();
+        show.audio = self.comp.audio;
+        show.beat = self.comp.beat;
+        // Not timed: a picture mustn't get an effect switched off as too slow.
+        let mut drawn = lumen_core::Drawn::default();
+        let main = show.render_drawn(&|_| None, &mut drawn);
+        onto_the_lights(&self.output, &show, &main, &show.strip_stage(), &mut drawn, &|_| None).1
+    }
+
     fn send_dmx(&mut self, drawn: &mut lumen_core::Drawn) {
         self.output.aspect = self.comp.width as f32 / self.comp.height as f32;
         let t = Instant::now();
         // Strip clips are laid over the mapped canvas per pixel; the fixture
         // test overrides everything.
         let stage = self.comp.strip_stage();
-        let test = self.test.filter(|t| t.fixture < self.output.fixtures.len()).map(|t| (t.fixture, t.step(), t.phase()));
-        // Layers aimed at groups: every distinct set of targeted groups a
-        // fixture is in gets its own picture.
-        let targeted = self.comp.targeted_groups();
-        let n_fix = self.output.fixtures.len();
-        let mut frames: Vec<Frame> = Vec::new();
-        let mut frame_of = vec![usize::MAX; n_fix];
-        let mut members: std::collections::HashMap<String, Vec<usize>> = Default::default();
-        if !targeted.is_empty() {
-            let areas: Vec<Option<[f32; 4]>> = targeted.iter().map(|g| self.output.group_area(g)).collect();
-            for g in &targeted {
-                members.insert(g.clone(), self.output.group_members(g));
-            }
-            let mut keys: Vec<Vec<usize>> = Vec::new();
-            for (fi, fx) in self.output.fixtures.iter().enumerate() {
-                let key: Vec<usize> = (0..targeted.len()).filter(|&k| fx.groups.contains(&targeted[k])).collect();
-                if key.is_empty() {
-                    continue;
-                }
-                let idx = match keys.iter().position(|k| *k == key) {
-                    Some(i) => i,
-                    None => {
-                        let frame = self.comp.render_drawn(&|g| targeted.iter().position(|t| t == g).filter(|k| key.contains(k)).and_then(|k| areas[k]), drawn);
-                        keys.push(key);
-                        frames.push(frame);
-                        keys.len() - 1
-                    }
-                };
-                frame_of[fi] = idx;
-            }
-        }
-        let lights = std::cell::RefCell::new(
-            self.output
-                .fixtures
-                .iter()
-                .map(|f| vec![[0u8; 3]; self.output.types.get(f.type_id).map(|t| t.pixel_count()).unwrap_or(0)])
-                .collect::<Vec<_>>(),
-        );
         let count = |group: Option<&str>| {
-            let l = lights.borrow();
-            self.output.fixtures.iter().zip(l.iter()).filter(|(f, _)| group.is_none_or(|g| f.groups.iter().any(|x| x == g))).map(|(_, l)| l.len()).sum()
+            self.output.fixtures.iter().filter(|f| group.is_none_or(|g| f.groups.iter().any(|x| x == g))).map(|f| self.output.types.get(f.type_id).map_or(0, |t| t.pixel_count())).sum()
         };
         stage.time(&count, drawn);
+        let test = self.test.filter(|t| t.fixture < self.output.fixtures.len()).map(|t| (t.fixture, t.step(), t.phase()));
         let blackout = self.blackout;
-        let fixtures = &self.output.fixtures;
-        // Left, centre and right faders, per fixture, from the roles of its groups.
-        let role_gain: Vec<f32> = fixtures.iter().map(|f| self.comp.gains.for_roles(f.groups.iter().filter_map(|g| self.output.roles.get(g)))).collect();
-        let main = &self.frame;
-        self.dmx = self.output.render_dmx_each(&|fi| frames.get(frame_of[fi]).unwrap_or(main), &|p, sampled| {
-            let c = match test {
-                None if blackout => Rgba::BLACK,
-                None if stage.is_empty() => sampled,
-                None => {
-                    let groups = &fixtures[p.fixture].groups;
-                    // A fixture that runs backwards along its path sees the effect flipped.
-                    let p = if fixtures[p.fixture].path_reverse { StripPixel { x: 1.0 - p.x, ..p } } else { p };
-                    stage.shade_in(sampled, p, &|g| {
-                        if !groups.iter().any(|x| x == g) {
-                            return None;
-                        }
-                        let m = members.get(g)?;
-                        Some((m.iter().position(|&i| i == p.fixture)?, m.len()))
-                    })
-                }
-                Some((fixture, step, k)) => {
-                    let (fi, i, n) = (p.fixture, p.index, p.count);
-                    if fi != fixture {
-                        Rgba::BLACK
-                    } else {
-                        match step {
-                            TestStep::Red => Rgba::rgb(1.0, 0.0, 0.0),
-                            TestStep::Green => Rgba::rgb(0.0, 1.0, 0.0),
-                            TestStep::Blue => Rgba::rgb(0.0, 0.0, 1.0),
-                            TestStep::White => Rgba::rgb(1.0, 1.0, 1.0),
-                            TestStep::Run => {
-                                // A short white dot travelling in wiring order, first pixel stays red.
-                                let pos = (k * n as f32) as usize;
-                                if i == 0 {
-                                    Rgba::rgb(1.0, 0.0, 0.0)
-                                } else if i.abs_diff(pos) <= (n / 40).max(1) {
-                                    Rgba::rgb(1.0, 1.0, 1.0)
-                                } else {
-                                    Rgba::BLACK
-                                }
+        let instead = |p: &StripPixel| match test {
+            None => blackout.then_some(Rgba::BLACK),
+            Some((fixture, step, k)) => {
+                let (fi, i, n) = (p.fixture, p.index, p.count);
+                Some(if fi != fixture {
+                    Rgba::BLACK
+                } else {
+                    match step {
+                        TestStep::Red => Rgba::rgb(1.0, 0.0, 0.0),
+                        TestStep::Green => Rgba::rgb(0.0, 1.0, 0.0),
+                        TestStep::Blue => Rgba::rgb(0.0, 0.0, 1.0),
+                        TestStep::White => Rgba::rgb(1.0, 1.0, 1.0),
+                        TestStep::Run => {
+                            // A short white dot travelling in wiring order, first pixel stays red.
+                            let pos = (k * n as f32) as usize;
+                            if i == 0 {
+                                Rgba::rgb(1.0, 0.0, 0.0)
+                            } else if i.abs_diff(pos) <= (n / 40).max(1) {
+                                Rgba::rgb(1.0, 1.0, 1.0)
+                            } else {
+                                Rgba::BLACK
                             }
                         }
                     }
-                }
-            };
-            let c = match (test, role_gain.get(p.fixture)) {
-                (None, Some(&g)) if g < 1.0 => Rgba { r: c.r * g, g: c.g * g, b: c.b * g, a: c.a },
-                _ => c,
-            };
-            if let Some(px) = lights.borrow_mut().get_mut(p.fixture).and_then(|l| l.get_mut(p.index)) {
-                *px = c.to_u8();
+                })
             }
-            c
-        });
-        self.lights = lights.into_inner();
+        };
+        (self.dmx, self.lights) = onto_the_lights(&self.output, &self.comp, &self.frame, &stage, drawn, &instead);
         if let Some(sw) = &self.sweep {
             if let Some(l) = self.output.lumiverses.get(sw.lumiverse) {
                 let base = l.universe;
@@ -1831,6 +1799,47 @@ mod tests {
         }
     }
 
+    /// The large picture on the Looks page used to lay every effect across the
+    /// stage, so a chase that runs along each strip looked like a bar moving
+    /// over the face. It has to be what the lights would get: compared here,
+    /// look by look, with the lights themselves while Auto plays it.
+    #[test]
+    fn the_large_picture_of_a_look_is_what_the_lights_get() {
+        let p = crate::example_stages::face_show();
+        let mut e = Engine::new(p.composition, p.output);
+        e.comp.director.on = true;
+        e.comp.director.palettes = false;
+        e.start_demo_audio();
+        let t0 = Instant::now();
+        for _ in 0..30 {
+            e.step(1.0 / 44.0, false, t0);
+        }
+        for id in ["groove-meteors", "groove-dashes", "groove-sweep", "melodic-breath", "drop-chase"] {
+            let look = lumen_core::playbook::find(id).unwrap();
+            e.comp.director_rt.preview = Some(id.into());
+            // Long enough for the crossfade, not for the next look.
+            for _ in 0..100 {
+                e.step(1.0 / 44.0, false, t0);
+            }
+            assert_eq!(e.comp.director_rt.look_name, id);
+            let since = e.comp.auto.iter().filter(|l| l.active.is_some()).map(|l| l.trigger_beat).fold(f64::MIN, f64::max);
+            let was = e.lights.clone();
+            let picture = e.lights_of(id, look.section, since);
+            assert_eq!(e.lights, was);
+            // The same pattern, whatever the brightness: 1 is alike in every light.
+            let (mut ab, mut aa, mut bb) = (0.0f64, 0.0, 0.0);
+            for (a, b) in was.iter().flatten().flatten().zip(picture.iter().flatten().flatten()) {
+                let (a, b) = (*a as f64, *b as f64);
+                ab += a * b;
+                aa += a * a;
+                bb += b * b;
+            }
+            let alike = ab / (aa * bb).sqrt().max(1.0);
+            assert!(alike > 0.95, "{id}: {alike}");
+            assert!(bb >= aa * 0.9, "{id}: and no dimmer");
+        }
+    }
+
     /// Auto mode inside the real engine: it finds the show's groups, gives
     /// each its own motion, and the lights really get lit by it.
     #[test]
@@ -2191,6 +2200,75 @@ mod tests {
             assert!(worst < 5.0, "99% of ticks should take under 5 ms, but the 99th percentile is {worst:.2} ms");
         }
     }
+}
+
+type Dmx = BTreeMap<(usize, u16), [u8; UNIVERSE_SIZE]>;
+
+/// Lay a show over the lights: `main` is its picture for fixtures outside
+/// every group and `stage` its strip clips. `instead` can give a light another
+/// colour altogether (the fixture test, blackout). Returns the DMX, and what
+/// each light of each fixture shows.
+fn onto_the_lights(output: &AdvancedOutput, comp: &Composition, main: &Frame, stage: &lumen_core::composition::StripStage, drawn: &mut lumen_core::Drawn, instead: &dyn Fn(&StripPixel) -> Option<Rgba>) -> (Dmx, Vec<Vec<[u8; 3]>>) {
+    let fixtures = &output.fixtures;
+    // Layers aimed at groups: every distinct set of targeted groups a
+    // fixture is in gets its own picture.
+    let targeted = comp.targeted_groups();
+    let mut frames: Vec<Frame> = Vec::new();
+    let mut frame_of = vec![usize::MAX; fixtures.len()];
+    let mut members: std::collections::HashMap<String, Vec<usize>> = Default::default();
+    if !targeted.is_empty() {
+        let areas: Vec<Option<[f32; 4]>> = targeted.iter().map(|g| output.group_area(g)).collect();
+        for g in &targeted {
+            members.insert(g.clone(), output.group_members(g));
+        }
+        let mut keys: Vec<Vec<usize>> = Vec::new();
+        for (fi, fx) in fixtures.iter().enumerate() {
+            let key: Vec<usize> = (0..targeted.len()).filter(|&k| fx.groups.contains(&targeted[k])).collect();
+            if key.is_empty() {
+                continue;
+            }
+            let idx = match keys.iter().position(|k| *k == key) {
+                Some(i) => i,
+                None => {
+                    let frame = comp.render_drawn(&|g| targeted.iter().position(|t| t == g).filter(|k| key.contains(k)).and_then(|k| areas[k]), drawn);
+                    keys.push(key);
+                    frames.push(frame);
+                    keys.len() - 1
+                }
+            };
+            frame_of[fi] = idx;
+        }
+    }
+    let lights = std::cell::RefCell::new(fixtures.iter().map(|f| vec![[0u8; 3]; output.types.get(f.type_id).map_or(0, |t| t.pixel_count())]).collect::<Vec<_>>());
+    // Left, centre and right faders, per fixture, from the roles of its groups.
+    let role_gain: Vec<f32> = fixtures.iter().map(|f| comp.gains.for_roles(f.groups.iter().filter_map(|g| output.roles.get(g)))).collect();
+    let dmx = output.render_dmx_each(&|fi| frames.get(frame_of[fi]).unwrap_or(main), &|p, sampled| {
+        let c = instead(&p).unwrap_or_else(|| {
+            let c = if stage.is_empty() {
+                sampled
+            } else {
+                let groups = &fixtures[p.fixture].groups;
+                // A fixture that runs backwards along its path sees the effect flipped.
+                let p = if fixtures[p.fixture].path_reverse { StripPixel { x: 1.0 - p.x, ..p } } else { p };
+                stage.shade_in(sampled, p, &|g| {
+                    if !groups.iter().any(|x| x == g) {
+                        return None;
+                    }
+                    let m = members.get(g)?;
+                    Some((m.iter().position(|&i| i == p.fixture)?, m.len()))
+                })
+            };
+            match role_gain.get(p.fixture) {
+                Some(&g) if g < 1.0 => Rgba { r: c.r * g, g: c.g * g, b: c.b * g, a: c.a },
+                _ => c,
+            }
+        });
+        if let Some(px) = lights.borrow_mut().get_mut(p.fixture).and_then(|l| l.get_mut(p.index)) {
+            *px = c.to_u8();
+        }
+        c
+    });
+    (dmx, lights.into_inner())
 }
 
 /// The shape each group makes on the stage, from where its fixtures sit.

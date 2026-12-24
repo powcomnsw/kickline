@@ -826,24 +826,14 @@ impl Director {
         self.now.clear();
     }
 
-    /// Run one frame of the director.
     /// A drop has just landed, confirmed by the sound: fire the one-bar impact
     /// now, whatever part is showing (unless one is already running).
     pub fn hit(&mut self) {
         self.hit = true;
     }
 
-    pub fn step(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut Vec<Layer>, palettes: &mut Palettes) {
-        let beat = inp.beat;
-        let hit = std::mem::take(&mut self.hit);
-        if !s.on {
-            if !auto.is_empty() || !self.slots.is_empty() {
-                self.clear(auto);
-            }
-            self.last_beat = beat;
-            self.last_section = None;
-            return;
-        }
+    /// The layers this stage needs, a pair for each slot; kept as they are while the groups stay the same.
+    fn set_up(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut Vec<Layer>) {
         // Which layers Auto needs: a wash and accents over everything, and
         // motion per group (or over everything when there are no groups).
         let mut wanted: Vec<(Role, Option<String>)> = vec![(Role::Wash, None), (Role::Accent, None)];
@@ -877,6 +867,47 @@ impl Director {
                 }
             }
         }
+    }
+
+    /// The layers Auto would play this with, for a picture of it on the stage:
+    /// a look (by its id) or an effect file ("fx:<id>") that has been playing
+    /// since the beat `since`, settled, at full energy, whether or not it is
+    /// switched on. Nothing that is playing is touched. `inp.section` is the
+    /// part it is shown for. `None` when there is no such thing.
+    pub fn picture(s: &DirectorSettings, what: &str, inp: &Input, since: f64) -> Option<Vec<Layer>> {
+        let (mut d, mut auto) = (Director::default(), Vec::new());
+        d.set_up(s, inp, &mut auto);
+        match what.strip_prefix("fx:") {
+            Some(file) => d.apply_file(s, registry::ready(file)?, inp, &mut auto, true, since),
+            None => {
+                d.as_written = true;
+                d.apply_look(s, playbook::find_any(what)?, inp, &mut auto, true, false, since);
+            }
+        }
+        let progress = (inp.beats_in as f32 / 32.0).clamp(0.0, 1.0);
+        for (si, sl) in d.slots.iter().enumerate() {
+            let l = &mut auto[si * 2 + sl.cur];
+            l.opacity = role_gain(sl.role) * sl.move_level * sl.ramp.level_at(progress) * d.support_gain(sl, inp);
+            if let (Some(base), Some(c), false) = (&sl.base, l.clips[0].as_mut(), sl.ramp.is_none()) {
+                c.generator = playbook::scale_speed(base, Self::at_most(s, base, sl.ramp.speed_at(progress)));
+            }
+        }
+        Some(auto)
+    }
+
+    /// Run one frame of the director.
+    pub fn step(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut Vec<Layer>, palettes: &mut Palettes) {
+        let beat = inp.beat;
+        let hit = std::mem::take(&mut self.hit);
+        if !s.on {
+            if !auto.is_empty() || !self.slots.is_empty() {
+                self.clear(auto);
+            }
+            self.last_beat = beat;
+            self.last_section = None;
+            return;
+        }
+        self.set_up(s, inp, auto);
 
         let dbeat = if beat >= self.last_beat { (beat - self.last_beat).min(1.0) } else { 0.0 };
         let bar = s.genre.profile().bar_beats() as f64;
