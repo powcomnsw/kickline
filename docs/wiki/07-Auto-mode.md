@@ -53,7 +53,7 @@ prints.
 
 - **Tracks in your rekordbox library** are read once, in the background (a
   second or two a track; the Play screen's Music card shows how far it has
-  got). A track is then recognised about 16 seconds in, before rekordbox has
+  got). A track is then recognised about 14 seconds in, before rekordbox has
   logged it. The **rekordbox** line says **locked to** the track's name,
   **which rekordbox hasn't logged yet (place, by its sound)**. Read the
   library before your set: the first time takes ten minutes or so for a few
