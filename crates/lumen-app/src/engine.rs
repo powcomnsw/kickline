@@ -624,6 +624,8 @@ impl Engine {
         self.comp.sections.follow_phrase(place.and_then(|(_, phrase, _)| phrase));
         self.comp.sections.follow_track(place.and_then(|(_, _, bar)| bar));
         let part = self.part_by_the_track(dt, now);
+        // (A style auto-detect guessed doesn't overrule the playing track's own parts.)
+        self.comp.sections.follow_map_in_every_style(self.comp.director.auto_style);
         self.comp.sections.follow_map(part);
         // (Kept only where it is followed: not every style goes by the track's parts.)
         self.part_by_track = part.filter(|_| self.comp.sections.following_map());
@@ -980,7 +982,7 @@ impl Engine {
         let latency = self.metrics.input_latency_ms / 1000.0;
         let claimed = self.track_lock.as_ref().filter(|l| l.place_known && now.saturating_duration_since(l.confirmed).as_secs_f32() <= crate::rekordbox::LOCK_CARRY_S).and_then(|l| {
             let (pos_s, pitch) = (l.pos_s(now, latency) as f64, l.pitch as f64);
-            let claim = lumen_core::trackparts::Claim { track: track_number(&l.track.content_id), pos_s, full: l.track.full_before(pos_s, pitch)?, newest: l.by_sound || l.track.label == self.rekordbox_track };
+            let claim = lumen_core::trackparts::Claim { track: track_number(&l.track.content_id), pos_s, full: l.track.full_before(pos_s, pitch)?, newest: l.by_sound || l.track.label == self.rekordbox_track, by_sound: l.by_sound };
             // The lights fire early to make up for the output's delay: the part is the one due by then.
             let fire_early_s = (self.sync.lookahead_ms.max(0.0) / 1000.0) as f64 * pitch;
             Some((claim, l.track.parts.get().and_then(|p| p.at(pos_s + fire_early_s))))
@@ -2539,6 +2541,7 @@ mod hearing_tests {
         };
         assert!(!believed_after(false, 5.0), "the beat matcher's place in a track rekordbox doesn't show: not in five seconds");
         assert!(believed_after(true, 5.0), "the sound's place");
+        assert!(believed_after(true, 0.1), "the sound's place needs no proving");
     }
 
     /// The matcher is handed the sound as well as the beat: a sound-print

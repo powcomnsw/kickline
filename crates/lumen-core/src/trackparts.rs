@@ -285,6 +285,8 @@ pub struct Claim {
     pub full: f32,
     /// On the track rekordbox logged last (the one most likely playing), not the one before it.
     pub newest: bool,
+    /// The place was found by the track's sound (`soundprint`), which doesn't go by loudness.
+    pub by_sound: bool,
 }
 
 /// Whether what is heard agrees with the place in a track that the track
@@ -348,6 +350,12 @@ impl PlaceCheck {
         }
         let heard_full = if full > 1e-9 { (heard / full).min(1.0) as f32 } else { 0.0 };
         self.reading = Some((heard_full, claim.full));
+        // The track's sound found this place, and goes on finding it every
+        // two seconds: that match doesn't go by loudness, and this check does.
+        if claim.by_sound {
+            (self.apart_for, self.agree_for, self.believed, self.doubted) = (0.0, 0.0, true, false);
+            return true;
+        }
         if (heard_full - claim.full).abs() > CHECK_APART {
             self.apart_for += dt;
             self.agree_for = 0.0;
@@ -450,7 +458,7 @@ mod tests {
         let mut out = Vec::new();
         for k in 0..secs * 44 {
             let t = k as f64 / 44.0;
-            let claim = claim(t).and_then(|pos_s| Some(Claim { track: 7, pos_s, full: f.before(pos_s, 1.0)?, newest }));
+            let claim = claim(t).and_then(|pos_s| Some(Claim { track: 7, pos_s, full: f.before(pos_s, 1.0)?, newest, by_sound: false }));
             let believed = c.tick(1.0 / 44.0, heard(t), true, claim);
             if k % 44 == 43 {
                 out.push(believed);
@@ -500,6 +508,32 @@ mod tests {
         assert!(!c.believed());
     }
 
+    /// From a recording on Windows: the volume went up tenfold for two
+    /// minutes, and for two minutes after it every track sounded a fifth as
+    /// full as it is, so places the sound itself had found were thrown out.
+    /// The sound's match doesn't go by loudness: its place needs no second opinion.
+    #[test]
+    fn a_place_found_by_the_tracks_sound_is_believed_however_loud_it_plays() {
+        let mut c = PlaceCheck::default();
+        let dt = 1.0 / 44.0;
+        // Two minutes of loud music, nothing claimed.
+        for _ in 0..(120 * 44) {
+            c.tick(dt, 1.0, true, None);
+        }
+        // Then a track at a fifth of that, at a place where it is at its fullest.
+        for _ in 0..(10 * 44) {
+            c.tick(dt, 0.2, true, None);
+        }
+        let claim = |k: usize, by_sound| Some(Claim { track: 3, pos_s: 60.0 + k as f64 * dt, full: 0.9, newest: true, by_sound });
+        let mut beat = c.clone();
+        let by_beat: Vec<bool> = (0..(30 * 44)).map(|k| beat.tick(dt, 0.2, true, claim(k, false))).collect();
+        assert!(by_beat.iter().all(|b| !b), "a place the beat matcher claims still has to sound as full as the track");
+        let by_sound: Vec<bool> = (0..(30 * 44)).map(|k| c.tick(dt, 0.2, true, claim(k, true))).collect();
+        assert!(by_sound.iter().all(|b| *b), "believed for {} of {} frames", by_sound.iter().filter(|b| **b).count(), by_sound.len());
+        // Let go of, it is believed no longer.
+        assert!(!c.tick(dt, 0.2, true, None));
+    }
+
     /// From the same set, second by second: the wrong claim was always on the
     /// track before the newest one rekordbox had logged, it kept coming back
     /// at one spot (a full stretch running into a quiet one), and each time
@@ -536,7 +570,7 @@ mod tests {
         let seen = run_claims(&mut c, &f, 14, |_| 0.03, |t| Some(80.0 + t), false);
         assert!(!seen[0] && !seen[7] && seen[12], "{seen:?}");
         // Another track at the very same place likewise.
-        assert!(!c.tick(1.0 / 44.0, 0.03, true, Some(Claim { track: 8, pos_s: 94.0, full: 1.0, newest: false })));
+        assert!(!c.tick(1.0 / 44.0, 0.03, true, Some(Claim { track: 8, pos_s: 94.0, full: 1.0, newest: false, by_sound: false })));
         // The lock's small corrections (a tenth of a second here) are not jumps.
         let mut c = PlaceCheck::default();
         let seen = run_claims(&mut c, &f, 10, |_| 0.03, |t| Some(5.0 + t + if (t * 2.0) as u32 % 2 == 0 { 0.1 } else { 0.0 }), true);
