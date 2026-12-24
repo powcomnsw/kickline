@@ -632,8 +632,8 @@ pub const SURE_SCORE: f32 = 0.7;
 /// track and every other place in itself. (BLEND EVIDENCE)
 pub const UNDER_WINDOW_S: f32 = 10.0;
 pub const UNDER_SCORE: f32 = 0.3;
-pub const UNDER_LEAD: f32 = 0.08;
-pub const UNDER_OWN: f32 = 0.08;
+pub const UNDER_LEAD: f32 = 0.1;
+pub const UNDER_OWN: f32 = 0.1;
 /// The least alike it may be where it leads to be followed on under the held one.
 pub const UNDER_FOLLOW: f32 = 0.25;
 /// Nothing else is playing when the held track alone is this much of the sound.

@@ -119,16 +119,33 @@ pub fn speeds_for(heard_tempo: f64, beat_clear: bool, bpm: f32) -> Vec<f32> {
     if !beat_clear || heard_tempo <= 20.0 || bpm <= 20.0 {
         return soundprint::speeds();
     }
+    let near = speed_for(heard_tempo, bpm);
+    (near - TEMPO_SLACK..=near + TEMPO_SLACK).filter(|v| (92..=108).contains(v)).map(|v| v as f32 / 100.0).collect()
+}
+
+/// The playing speed (in hundredths) that makes a track of `bpm` sound at `tempo`.
+fn speed_for(tempo: f64, bpm: f32) -> i32 {
     // (A grid at half or double time is the same beat.)
-    let mut speed = heard_tempo / bpm as f64;
+    let mut speed = tempo / bpm as f64;
     while speed > 1.4 {
         speed /= 2.0;
     }
     while speed < 0.7 {
         speed *= 2.0;
     }
-    let near = (speed * 100.0).round() as i32;
-    (near - TEMPO_SLACK..=near + TEMPO_SLACK).filter(|v| (92..=108).contains(v)).map(|v| v as f32 / 100.0).collect()
+    (speed * 100.0).round() as i32
+}
+
+/// The playing speeds worth trying for a track of `bpm` coming in under one
+/// that sounds at `tempo`: a blend has both at one tempo, so a hundredth
+/// either side of that is enough (this is searched all the while a track
+/// plays, so it must be cheap); every other hundredth when either tempo isn't known.
+fn blend_speeds(tempo: f64, bpm: f32) -> Vec<f32> {
+    if tempo <= 20.0 || bpm <= 20.0 {
+        return soundprint::speeds().into_iter().step_by(2).collect();
+    }
+    let near = speed_for(tempo, bpm);
+    [near - 1, near + 1].iter().filter(|v| (92..=108).contains(*v)).map(|v| *v as f32 / 100.0).collect()
 }
 
 /// A music file's sound print: read from `dir` if this very file's print is
@@ -371,9 +388,8 @@ impl Finder {
         let tracks: Vec<Candidate> = {
             let l = lib.lock().ok()?;
             let bpm = |id: &str| l.tracks.get(id).map_or(0.0, |t| t.bpm);
-            let tempo = bpm(&was.id) * place.speed;
-            let speeds = |id: &str| speeds_for(tempo as f64, true, bpm(id)).into_iter().step_by(2).collect::<Vec<f32>>();
-            l.shapes.iter().filter(|(id, _)| **id != was.id && Some(*id) != gone.as_ref()).map(|(id, s)| (id.clone(), s.clone(), speeds(id))).filter(|c| !c.2.is_empty()).collect()
+            let tempo = (bpm(&was.id) * place.speed) as f64;
+            l.shapes.iter().filter(|(id, _)| **id != was.id && Some(*id) != gone.as_ref()).map(|(id, s)| (id.clone(), s.clone(), blend_speeds(tempo, bpm(id)))).filter(|c| !c.2.is_empty()).collect()
         };
         if tracks.len() < FEWEST_TRACKS {
             return None;
@@ -534,6 +550,11 @@ mod tests {
         // No clear beat, or a track with no tempo: every speed.
         assert_eq!(speeds_for(153.0, false, 150.0).len(), soundprint::speeds().len());
         assert_eq!(speeds_for(153.0, true, 0.0).len(), soundprint::speeds().len());
+        // Under a track that sounds at 153: at the same tempo, or not at all.
+        let s = blend_speeds(153.0, 150.0);
+        assert!(s.len() == 2 && near(&s, 1.01) && near(&s, 1.03), "{s:?}");
+        assert!(blend_speeds(180.0, 150.0).is_empty());
+        assert_eq!(blend_speeds(0.0, 150.0).len(), 9);
     }
 
     #[test]
@@ -769,7 +790,7 @@ mod tests {
         // The same for one window (six seconds, every speed two hundredths apart), and for a
         // track under the held one (ten seconds, the speeds that would match its tempo).
         let shapes = Print::from_pictures(&music(1, 9000), 0.0).shapes().rough().to_bytes();
-        for (what, seconds, speeds) in [("one window", soundprint::ONE_WINDOW_S, (-4..=4).map(|i| 1.0 + i as f32 * 0.02).collect::<Vec<f32>>()), ("under the held track", soundprint::UNDER_WINDOW_S, by_tempo.iter().copied().step_by(2).collect())] {
+        for (what, seconds, speeds) in [("one window", soundprint::ONE_WINDOW_S, (-4..=4).map(|i| 1.0 + i as f32 * 0.02).collect::<Vec<f32>>()), ("under the held track", soundprint::UNDER_WINDOW_S, blend_speeds(152.0, 150.0))] {
             let w = rough_window(&l.shapes(l.total(), (seconds * soundprint::RATE) as usize).unwrap());
             let tracks: Vec<Candidate> = (0..500).map(|k| (format!("t{k}"), Arc::new(shapes.clone()), speeds.clone())).collect();
             let t = Instant::now();
