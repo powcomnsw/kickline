@@ -116,7 +116,8 @@ pub fn stage_area(v: &mut View, ui: &mut egui::Ui) {
                     ui.label(RichText::new(if showing { "Stage" } else { "Stage preview" }).font(theme::bold(t.text_size + 2.0)));
                     if v.e.blackout {
                         ui.colored_label(t.err, "Blackout");
-                    } else if !v.e.output_enabled {
+                    } else if !v.e.output_enabled && !(showing && !lead) {
+                        // (Beside the open scenes there is no room: the top bar says DMX is off.)
                         ui.label(RichText::new("Preview only").font(theme::bold(t.text_size)).color(t.accent)).on_hover_text("DMX is off: only this screen shows the lights");
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
