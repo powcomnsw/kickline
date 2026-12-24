@@ -197,6 +197,8 @@ pub struct Engine {
     pub part_by_track: Option<lumen_core::Section>,
     /// Where in the playing track Kickline found the DJ (set by the screen from the rekordbox matcher).
     pub track_lock: Option<crate::rekordbox::Lock>,
+    /// Which rule recognised the track by its sound, and whether it is sure yet: its id, for a recording's events.
+    named_by: Option<(String, &'static str, bool)>,
     /// Loudness at `tracklock::RATE` for the last 20 s, for matching against the track.
     heard_env: std::collections::VecDeque<f32>,
     heard_bin: (f64, f32, u32),
@@ -269,6 +271,7 @@ impl Engine {
             part_by_track: None,
             impacts: 0,
             track_lock: None,
+            named_by: None,
             heard_env: std::collections::VecDeque::new(),
             heard_bin: (0.0, 0.0, 0),
             heard_bass: std::collections::VecDeque::new(),
@@ -478,8 +481,9 @@ impl Engine {
         let rt = &self.comp.director_rt;
         r.event("look", &format!("{}|{}", rt.look_name, rt.palette_name), serde_json::json!({ "section": self.comp.sections.current().name(), "look": rt.look_name, "palette": rt.palette_name }));
         r.event("track", &self.rekordbox_track, serde_json::json!({ "title": self.rekordbox_track, "bpm": self.track_bpm, "genre": self.track_genre }));
-        let lock_key = lock.map(|l| format!("{} {}", l.words(), l.track.content_id)).unwrap_or_default();
-        r.event("lock", &lock_key, serde_json::json!({ "level": lock.map(|l| l.level()), "track": lock.map(|l| l.track.label.clone()), "content_id": lock.map(|l| l.track.content_id.clone()), "score": lock.map(|l| l.fit.score), "pitch": lock.map(|l| l.pitch), "by_sound": lock.map(|l| l.by_sound) }));
+        let named = lock.filter(|l| l.by_sound).and_then(|l| self.named_by.as_ref().filter(|n| n.0 == l.track.content_id));
+        let lock_key = lock.map(|l| format!("{} {} {:?}", l.words(), l.track.content_id, named)).unwrap_or_default();
+        r.event("lock", &lock_key, serde_json::json!({ "level": lock.map(|l| l.level()), "track": lock.map(|l| l.track.label.clone()), "content_id": lock.map(|l| l.track.content_id.clone()), "score": lock.map(|l| l.fit.score), "pitch": lock.map(|l| l.pitch), "by_sound": lock.map(|l| l.by_sound), "how": named.map(|n| n.1), "sure": named.map(|n| n.2) }));
         let d = &self.comp.director;
         r.event("style", &format!("{}|{}", d.genre.name(), d.auto_style), serde_json::json!({ "style": d.genre.name(), "auto_detect": d.auto_style, "why": self.style_why }));
     }
@@ -881,6 +885,7 @@ impl Engine {
             self.track_genre = tag;
         }
         self.track_lock = rb.lock.clone();
+        self.named_by = rb.sound.as_ref().map(|r| (r.id.clone(), r.how.name(), r.sure()));
         if let Some(r) = &mut self.set_rec {
             // What the sound says is playing (to check later against what rekordbox logged), and the library.
             let title = |id: &str| rb.loaded.iter().find(|l| l.content_id == id).map(|l| l.label.clone()).or_else(|| rb.library.lock().ok()?.tracks.get(id).map(|t| t.label()));

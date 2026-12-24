@@ -828,6 +828,11 @@ impl Recogniser {
         self.next_missed = 0;
     }
 
+    /// Forget the track under the held one.
+    pub fn forget_under(&mut self) {
+        self.next = None;
+    }
+
     /// Follow the track under the held one, and go over to it when it takes
     /// over. `rest`: the window ending at `mark` with the held track taken
     /// out. `was`: where the held track was, or would be by now if it has
@@ -854,7 +859,9 @@ impl Recogniser {
         let place = n.found.end_s + (mark - n.mark) as f32 / RATE * n.found.speed;
         let Some(theirs) = find_fresh(&tail, next, &[n.found.speed], Some((place, IN_STEP_S))) else { return false };
         let ours = find_fresh(&tail, was.0, &[was.1.speed], Some((was.1.end_s, IN_STEP_S))).map_or(0.0, |f| f.score);
-        if theirs.score < OVER_SCORE || theirs.score < ours + OVER_LEAD {
+        // (With the held one already let go there is nothing to stay with: less will do.)
+        let (least, lead) = if self.held.is_some() { (OVER_SCORE, OVER_LEAD) } else { (TAIL_SCORE, 0.0) };
+        if theirs.score < least || theirs.score < ours + lead {
             return false;
         }
         let gone = self.held.as_ref().map(|h| h.id.clone());
@@ -1437,6 +1444,32 @@ mod tests {
         a[600..900].iter().for_each(|p| l.push(p));
         let (rest, fit) = without(&l.shapes(300, 250).unwrap(), &sa, held).unwrap();
         assert!(fit > 0.98 && dot(&rest, &rest) < 0.05 * dot(&w, &w), "{fit}");
+    }
+
+    /// In a blend the old track can stop being made out before the new one is
+    /// clearly the louder. While the old one is held the lights stay with it;
+    /// once it has been let go, the known next one takes over with less.
+    #[test]
+    fn the_next_track_takes_over_with_less_once_the_old_one_is_let_go() {
+        let (a, b, noise) = (music(91, 1500), music(92, 1500), music(93, 1500));
+        let (sa, sb) = (Print::from_pictures(&a, 0.0).shapes(), Print::from_pictures(&b, 0.0).shapes());
+        // The next track heard through half as much again of something else.
+        let mut l = Listening::default();
+        for i in 0..400 {
+            l.push(&std::array::from_fn(|k| ((b[100 + i][k] as f32 * 0.38) + noise[i][k] as f32 * 0.62) as u8));
+        }
+        let at = |mark: u64, from: f32| Found { end_s: (from + mark as f32 - 1.0) / RATE, speed: 1.0, score: 0.9, rival: 0.0 };
+        let w = l.shapes(400, 250).unwrap();
+        let fit = find_fresh(&w[150 * BANDS..], &sb, &[1.0], Some((at(400, 100.0).end_s, 0.1))).unwrap().score;
+        assert!((TAIL_SCORE..OVER_SCORE).contains(&fit), "made to lie between the two rules: {fit}");
+        let known = Recognised { id: "b".into(), found: at(350, 100.0), mark: 350, how: How::Blend, from: 350, borne_out: 1 };
+        let held = Recognised { id: "a".into(), found: at(400, 700.0), mark: 400, how: How::InARow, from: 0, borne_out: 0 };
+        let mut r = Recogniser { held: Some(held.clone()), next: Some(known), ..Default::default() };
+        assert!(!r.step_under(&l, &w, 400, (&sa, held.found), &sb));
+        assert_eq!(r.held().map(|h| h.id.as_str()), Some("a"));
+        r.held = None;
+        assert!(r.step_under(&l, &w, 400, (&sa, held.found), &sb));
+        assert_eq!(r.held().map(|h| (h.id.as_str(), h.how, h.sure())), Some(("b", How::Blend, true)));
     }
 
     /// A track taken from one window is provisional until two more fit it.

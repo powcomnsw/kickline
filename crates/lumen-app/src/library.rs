@@ -285,6 +285,7 @@ impl Finder {
         }
         // A track just let go of: what plays now is looked for at once, not a look later.
         if was.is_some() && got.is_none() {
+            self.recogniser.forget_under();
             got = self.look(h, logged, lib);
         }
         self.look_ms = started.elapsed().as_secs_f32() * 1000.0;
