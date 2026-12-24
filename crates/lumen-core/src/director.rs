@@ -1102,7 +1102,7 @@ impl Director {
             }
         }
 
-        if s.palettes && !self.hold && (look_changed && inp.section != Section::Pause || (bar_crossed && beat - self.last_palette >= 64.0)) {
+        if s.palettes && !self.hold && (look_changed && inp.section != Section::Pause || (bar_crossed && !part_soon && beat - self.last_palette >= 64.0)) {
             self.last_palette = beat;
             self.pick_palette(s, palettes, beat);
         }
@@ -2123,6 +2123,25 @@ mod tests {
                 r.play(Section::Drop, 1);
                 assert_eq!(r.d.why, "part change", "one change, with the part");
             }
+        }
+    }
+
+    /// From the set recorded at 9:11 on 25 December: five times the colours
+    /// changed by themselves in the last bar before a part, which then brought
+    /// colours of its own. They wait for it, as the look does.
+    #[test]
+    fn colours_do_not_change_just_before_the_part_does() {
+        for (part_ahead, waits) in [(Some(3.0), true), (Some(20.0), false), (None, false)] {
+            let mut r = Rig::new();
+            r.s.palettes = true;
+            r.play(Section::Groove, 60);
+            let was = r.d.last_palette;
+            // Their sixteen bars are up now.
+            r.d.last_palette = r.beat - 64.0;
+            let due = r.d.last_palette;
+            r.part_ahead = part_ahead;
+            r.play_from(Section::Groove, 60, 8);
+            assert_eq!(r.d.last_palette == due, waits, "part in {part_ahead:?} bars (last changed at beat {was})");
         }
     }
 
