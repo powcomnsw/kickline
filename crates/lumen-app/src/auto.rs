@@ -332,7 +332,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
 }
 
 /// "groove-bass-wash" as "Bass wash".
-fn look_title(id: &str) -> String {
+pub fn look_title(id: &str) -> String {
     let rest = id.split_once('-').map_or(id, |(_, r)| r).replace('-', " ");
     let mut c = rest.chars();
     c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
@@ -363,6 +363,18 @@ fn section_box(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) 
         add(ui);
     });
     ui.add_space(8.0);
+}
+
+/// The look itself, small, as it is at this beat.
+pub fn look_frame(l: &playbook::Look, beat: f64, audio: &lumen_core::AudioBands, pal: &[[f32; 3]; 4]) -> lumen_core::Frame {
+    let mut f = lumen_core::Frame::black(32, 18);
+    for m in l.moves() {
+        if let Some(g) = playbook::generator_for(m, 0, l.section) {
+            let one = crate::clips::thumb(&g, beat, audio, pal);
+            lumen_core::blend::composite(&mut f, &one, lumen_core::BlendMode::Add, m.level.clamp(0.3, 1.0));
+        }
+    }
+    f
 }
 
 /// Off/on for one look.
@@ -420,13 +432,7 @@ pub fn look_picker(v: &mut View, ui: &mut egui::Ui) {
             // The look itself, playing.
             let pic = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), 88.0));
             p.rect_filled(pic, t.radius, Color32::BLACK);
-            let mut f = lumen_core::Frame::black(32, 18);
-            for m in l.moves() {
-                if let Some(g) = playbook::generator_for(m, 0, sec) {
-                    let one = crate::clips::thumb(&g, beat, &audio, &pal);
-                    lumen_core::blend::composite(&mut f, &one, lumen_core::BlendMode::Add, m.level.clamp(0.3, 1.0));
-                }
-            }
+            let f = look_frame(l, beat, &audio, &pal);
             crate::clips::paint_thumb(&p, pic, &f);
             if !on {
                 p.rect_filled(pic, t.radius, Color32::from_black_alpha(170));
