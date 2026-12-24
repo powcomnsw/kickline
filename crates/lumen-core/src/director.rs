@@ -345,6 +345,12 @@ pub struct Director {
     hit: bool,
     /// The beat the current section started on, for ramps.
     pub look_name: String,
+    /// Why the look that is showing came on, in words (set recordings keep it).
+    pub why: &'static str,
+    /// Looks put on so far, the same one again included.
+    pub picked: u32,
+    /// The part changed while the look was held.
+    held_over: bool,
     /// Play this now: a look's id, or "fx:<id>" for an effect file (a button asks for it).
     pub preview: Option<String>,
     /// What is showing was asked for by hand: it stays, on or off, until the next change.
@@ -394,6 +400,9 @@ impl Default for Director {
             impact_until: -1.0,
             hit: false,
             look_name: String::new(),
+            why: "",
+            picked: 0,
+            held_over: false,
             preview: None,
             tried: false,
             idle: false,
@@ -638,6 +647,7 @@ impl Director {
         let stand_ins = self.stand_ins(s, look, inp, back);
         self.look = Some(look);
         self.look_name = look.id.to_string();
+        self.picked += 1;
         self.tried = false;
         self.bars_in_look = 0;
         for si in 0..self.slots.len() {
@@ -756,6 +766,7 @@ impl Director {
             self.apply_look(s, l, inp, auto, true, false, beat);
             self.as_written = false;
         }
+        self.why = "asked for by hand";
         self.tried = true;
         self.shown = Some(inp.section);
         self.calm_at = beat;
@@ -815,6 +826,7 @@ impl Director {
             Some(e) => self.apply_file(s, e, inp, auto, false, beat),
             None => self.apply_look(s, playbook::find_any(id).unwrap_or(&playbook::IDLE), inp, auto, false, false, beat),
         }
+        self.why = if starting { "between tracks" } else if gone { "switched off" } else { "its bars were up" };
         if !starting {
             for sl in &mut self.slots {
                 sl.fade_beats = CALM_FADE_BEATS;
@@ -981,6 +993,9 @@ impl Director {
         let settling = calm && inp.beats_in < CALM_SETTLE_BEATS && self.shown.is_some_and(|p| p != Section::Pause);
         let part_due = self.shown != Some(inp.section) && !settling && !self.hold;
         let skip = std::mem::take(&mut self.skip) && !self.hold && !inp.idle;
+        if self.hold {
+            self.held_over = self.shown != Some(inp.section);
+        }
         let want_new = (idle_changed && !inp.idle) || (!inp.idle && (self.look.is_none() || stale || part_due || skip || (!self.hold && line && self.bars_in_look >= min_bars && long_section)));
         // How long until the look changes by itself: its time, then the next eight-bar line.
         self.next_in_bars = (!self.hold && !inp.idle && !matches!(inp.section, Section::Pause)).then(|| {
@@ -998,6 +1013,25 @@ impl Director {
             // Back to a part left under `BACK_BEATS` ago (a short pause, a
             // drop that was given up): the look it had, not a new one.
             let back = self.left.clone().filter(|l| part_due && l.0 == inp.section && beat - l.3 < BACK_BEATS && self.look_ok(s, l.1, inp.steady));
+            self.why = if idle_changed {
+                "the music is back"
+            } else if self.look.is_none() {
+                "first look"
+            } else if part_due && self.held_over {
+                "hold released"
+            } else if back.is_some() {
+                "back to the part before"
+            } else if part_due {
+                "part change"
+            } else if skip {
+                "skip"
+            } else if stale {
+                // (Allowed but for the beat it needs, or not allowed any more.)
+                if !gone && !flashes && !inp.steady && self.look.is_some_and(|l| self.look_ok(s, l, true)) { "the beat is unsure" } else { "switched off" }
+            } else {
+                "its bars were up"
+            };
+            self.held_over = false;
             let back_file = back.as_ref().and_then(|l| l.2.as_deref()).and_then(registry::ready).filter(|e| Self::file_ok(s, e));
             let back = back.filter(|l| l.2.is_none()).map(|l| l.1);
             if let (Some(part), Some(old)) = (self.shown.filter(|p| *p != inp.section), self.look) {
@@ -1954,6 +1988,53 @@ mod tests {
         r.d.skip = true;
         r.play(Section::Groove, 1);
         assert_eq!(r.d.look_name, was);
+    }
+
+    /// A recording has to say what changed the look: in the set of 24 December
+    /// two bursts of changes could have been the DJ on Skip or the engine, and
+    /// nothing in the file told which.
+    #[test]
+    fn every_change_of_look_says_why_it_came() {
+        let mut r = Rig::new();
+        r.s.flash_safe = false;
+        r.play(Section::Groove, 4);
+        assert_eq!((r.d.why, r.d.picked), ("first look", 1));
+        r.d.skip = true;
+        r.play_from(Section::Groove, 4, 1);
+        assert_eq!((r.d.why, r.d.picked), ("skip", 2));
+        r.play(Section::Drop, 1);
+        assert_eq!((r.d.why, r.d.picked), ("part change", 3));
+        r.d.preview = Some("drop-chase".into());
+        r.play_from(Section::Drop, 1, 1);
+        assert_eq!((r.d.why, r.d.picked), ("asked for by hand", 4));
+        r.d.let_go();
+        r.s.off_looks.push("drop-chase".into());
+        r.play_from(Section::Drop, 2, 1);
+        assert_eq!((r.d.why, r.d.picked), ("switched off", 5));
+        // Held through a change of part: the look comes when the hold goes.
+        r.d.hold = true;
+        r.play(Section::Melodic, 8);
+        assert_eq!(r.d.picked, 5);
+        r.d.hold = false;
+        r.play_from(Section::Melodic, 8, 1);
+        assert_eq!((r.d.why, r.d.picked), ("hold released", 6));
+        // Left alone in one long part, its bars run out.
+        r.play_from(Section::Melodic, 9, 64);
+        assert_eq!(r.d.why, "its bars were up");
+        assert!(r.d.picked > 6);
+        // A part left for under two bars and come back to.
+        let was = r.d.look_name.clone();
+        r.play(Section::Pause, 3);
+        assert_eq!(r.d.why, "part change");
+        r.play(Section::Melodic, 1);
+        assert_eq!((r.d.why, r.d.look_name.clone()), ("back to the part before", was));
+        // The music stops for good, and starts again.
+        r.idle = true;
+        r.play_from(Section::Melodic, 1, 1);
+        assert_eq!(r.d.why, "between tracks");
+        r.idle = false;
+        r.play_from(Section::Melodic, 2, 1);
+        assert_eq!(r.d.why, "the music is back");
     }
 
     /// From the set of 24 December: five looks in 1.3 seconds at 0:19, and

@@ -282,8 +282,9 @@ pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
     refresh_tiles(v, ui.input(|i| i.time), sec, &seen);
     if let Some(l) = pick {
         if on {
-            v.e.comp.director_rt.preview = Some(l.id.to_string());
+            v.e.play_scene(l.id);
         } else {
+            v.e.pressed("scene", l.id);
             let before = v.e.comp.layers.len();
             look_into_layers(&mut v.e.comp, l);
             if v.e.comp.layers.len() != before {

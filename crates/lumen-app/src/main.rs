@@ -912,7 +912,7 @@ impl eframe::App for LumenApp {
                 auto::toggle_auto(&mut v);
             }
             if ctx.input(|i| i.key_pressed(egui::Key::H) && !i.modifiers.command) {
-                v.e.comp.director_rt.hold = !v.e.comp.director_rt.hold;
+                v.e.set_hold(!v.e.comp.director_rt.hold);
             }
             // While recording, 1 to 5 mark which part of the song is playing.
             if v.e.recorder.is_some() || v.e.set_rec.is_some() {

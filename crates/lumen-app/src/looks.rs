@@ -228,6 +228,7 @@ pub fn live(v: &View) -> Option<(String, String)> {
 /// "Never use this": switched off for good, and Auto moves on at once. Undo brings it back.
 pub fn never_use_live(v: &mut View) {
     if let Some((id, title)) = live(v) {
+        v.e.pressed("never use", &id);
         allow(&mut v.e.comp.director, &id, false);
         v.e.comp.director_rt.let_go();
         v.s.looks.removed = Some((id, title));
@@ -236,6 +237,7 @@ pub fn never_use_live(v: &mut View) {
 
 pub fn undo_never(v: &mut View) {
     if let Some((id, _)) = v.s.looks.removed.take() {
+        v.e.pressed("undo never use", &id);
         allow(&mut v.e.comp.director, &id, true);
     }
 }
@@ -319,10 +321,10 @@ pub fn live_bar(v: &mut View, ui: &mut egui::Ui) {
         let buttons = |v: &mut View, ui: &mut egui::Ui| {
             let can = on && now.is_some() && !idle;
             if ui.add_enabled(on, egui::Button::new(if held { "Release hold" } else { "Hold" })).on_hover_text("Keep this look until you release it (H)").clicked() {
-                v.e.comp.director_rt.hold = !held;
+                v.e.set_hold(!held);
             }
             if ui.add_enabled(can && !held, egui::Button::new("Skip")).on_hover_text("Move on to another look for this part now").clicked() {
-                v.e.comp.director_rt.skip = true;
+                v.e.skip_look();
             }
             if ui.add_enabled(can, egui::Button::new("Never use")).on_hover_text("Switch this off for good: Auto moves on now and never picks it again. Undo brings it back.").clicked() {
                 never_use_live(v);
@@ -481,6 +483,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         if v.s.looks.removed.as_ref().is_some_and(|r| r.0 == id) {
             v.s.looks.removed = None;
         }
+        v.e.pressed(if on { "allow" } else { "never use" }, &id);
         allow(&mut v.e.comp.director, &id, on);
     }
     if let Some((id, on)) = clicked.star {
@@ -495,7 +498,7 @@ fn try_on_the_lights(v: &mut View, id: &str) {
     if !v.e.comp.director.on {
         auto::toggle_auto(v);
     }
-    v.e.comp.director_rt.preview = Some(engine_id(id).to_string());
+    v.e.play_scene(engine_id(id));
 }
 
 /// The cards of `shown` in a grid, and the one picked (or live, or the first) large beside them.

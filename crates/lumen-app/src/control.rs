@@ -229,13 +229,12 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
         Event::Press(t) => match t {
             Target::Blackout => e.blackout = !e.blackout,
             Target::Auto => {
-                e.comp.director.on = !e.comp.director.on;
-                e.comp.director_rt.hold = false;
+                e.set_auto(!e.comp.director.on);
             }
             Target::Drop => e.comp.sections.force(Section::BuildUp, 64),
             Target::Column(c) => e.comp.trigger_column(c as usize),
             Target::Tap => return true,
-            Target::Hold => e.comp.director_rt.hold = !e.comp.director_rt.hold && e.comp.director.on,
+            Target::Hold => e.set_hold(!e.comp.director_rt.hold && e.comp.director.on),
             Target::Style(0) => e.comp.director.auto_style = true,
             Target::Style(i) => {
                 if let Some(g) = lumen_core::Genre::ALL.get(i as usize - 1) {

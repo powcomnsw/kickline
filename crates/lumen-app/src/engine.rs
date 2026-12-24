@@ -370,6 +370,41 @@ impl Engine {
         }
     }
 
+    /// Something the user pressed, for the set recording: what it was, what it
+    /// was on (a scene, a look) if anything, and what was showing. Without it
+    /// a burst of looks can't be told from the engine's own doing afterwards.
+    pub fn pressed(&mut self, what: &str, on: &str) {
+        let (section, look) = (self.comp.sections.current().name(), &self.comp.director_rt.look_name);
+        if let Some(r) = &mut self.set_rec {
+            r.event("press", "", serde_json::json!({ "what": what, "on": (!on.is_empty()).then_some(on), "section": section, "look": look }));
+        }
+    }
+
+    /// Skip: another look for this part, now.
+    pub fn skip_look(&mut self) {
+        self.pressed("skip", "");
+        self.comp.director_rt.skip = true;
+    }
+
+    /// Hold the look, or let it go.
+    pub fn set_hold(&mut self, hold: bool) {
+        self.pressed(if hold { "hold" } else { "hold released" }, "");
+        self.comp.director_rt.hold = hold;
+    }
+
+    /// Auto on or off, by hand. Either way nothing is held.
+    pub fn set_auto(&mut self, on: bool) {
+        self.pressed(if on { "auto on" } else { "auto off" }, "");
+        self.comp.director.on = on;
+        self.comp.director_rt.hold = false;
+    }
+
+    /// Play this look (by its id) or effect file ("fx:<id>") now.
+    pub fn play_scene(&mut self, id: &str) {
+        self.pressed("scene", id);
+        self.comp.director_rt.preview = Some(id.to_string());
+    }
+
     pub fn mark_section(&mut self, mark: u8) {
         if let Some(r) = &mut self.recorder {
             r.mark = mark;
@@ -479,7 +514,11 @@ impl Engine {
         }
         let r = self.set_rec.as_mut().unwrap();
         let rt = &self.comp.director_rt;
-        r.event("look", &format!("{}|{}", rt.look_name, rt.palette_name), serde_json::json!({ "section": self.comp.sections.current().name(), "look": rt.look_name, "palette": rt.palette_name }));
+        // (New colours for the look that is on already are written down too, as what they are.)
+        let why = if r.looks_seen == rt.picked { "colours" } else { rt.why };
+        if r.event("look", &format!("{}|{}", rt.look_name, rt.palette_name), serde_json::json!({ "section": self.comp.sections.current().name(), "look": rt.look_name, "palette": rt.palette_name, "why": why })) {
+            r.looks_seen = rt.picked;
+        }
         r.event("track", &self.rekordbox_track, serde_json::json!({ "title": self.rekordbox_track, "bpm": self.track_bpm, "genre": self.track_genre }));
         let named = lock.filter(|l| l.by_sound).and_then(|l| self.named_by.as_ref().filter(|n| n.0 == l.track.content_id));
         let lock_key = lock.map(|l| format!("{} {} {:?}", l.words(), l.track.content_id, named)).unwrap_or_default();

@@ -75,8 +75,7 @@ pub fn bars_combo(v: &mut View, ui: &mut egui::Ui, salt: &str) {
 }
 
 pub fn toggle_auto(v: &mut View) {
-    v.e.comp.director.on = !v.e.comp.director.on;
-    v.e.comp.director_rt.hold = false;
+    v.e.set_auto(!v.e.comp.director.on);
 }
 
 /// The Auto card on the Play screen.
@@ -114,7 +113,10 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
             ui.label(RichText::new("Kickline runs a wash, some motion and accents of its own, chosen from the effects and colours you allow below. It changes on the bar, crossfades, and follows the song: calm in a breakdown, building up, then full power on the drop. Choose below whether your own layers play too.").color(t.weak).size(t.text_size - 1.0));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.checkbox(&mut v.e.comp.director.on, "Auto on");
+                let mut on = v.e.comp.director.on;
+                if ui.checkbox(&mut on, "Auto on").changed() {
+                    v.e.set_auto(on);
+                }
                 ui.label(RichText::new("(A on the keyboard)").color(t.weak).size(t.text_size - 2.0));
             });
         });

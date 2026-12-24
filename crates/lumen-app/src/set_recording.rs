@@ -14,7 +14,10 @@
 //! - the first line is the header (`kickline_set`, the frame field names,
 //!   the project and settings);
 //! - `{"f":[...]}` a frame, in the header's field order;
-//! - `{"e":"track"|"look"|"lock"|"style"|"alert", "t":…, …}` an event;
+//! - `{"e":"track"|"look"|"lock"|"style"|"alert", "t":…, …}` an event (a look
+//!   says `why` it came: `Director::why`, or "colours" when only those changed);
+//! - `{"e":"press", "what":"skip"|"hold"|"hold released"|"scene"|"never use"|…}`
+//!   what the user pressed, what it was `on`, and the look showing at the time;
 //! - `{"track":{…}}` a track's analysis, the first time it's loaded;
 //! - `{"trackmap":{…}}` Kickline's own measurements of a track's music file, per beat of its grid;
 //! - `{"s":"…","t":…}` a picture of the whole spectrum at that time, every
@@ -55,6 +58,8 @@ pub struct SetRecorder {
     pub frames: u64,
     /// What has been written already, so each change is written once.
     last_look: String,
+    /// `Director::picked` at the last look written.
+    pub looks_seen: u32,
     last_track: String,
     last_lock: String,
     last_style: String,
@@ -114,6 +119,7 @@ impl SetRecorder {
             mark: 0,
             frames: 0,
             last_look: String::new(),
+            looks_seen: u32::MAX,
             last_track: String::new(),
             last_lock: String::new(),
             last_style: String::new(),
@@ -153,8 +159,9 @@ impl SetRecorder {
         self.send(serde_json::json!({ "s": hex, "t": round(self.seconds()) }));
     }
 
-    /// An event, if it changed since the last one of its kind (`key` decides "changed").
-    pub fn event(&mut self, kind: &str, key: &str, mut data: serde_json::Value) {
+    /// An event, if it changed since the last one of its kind (`key` decides
+    /// "changed"). Whether it was written.
+    pub fn event(&mut self, kind: &str, key: &str, mut data: serde_json::Value) -> bool {
         let t = self.seconds();
         let last = match kind {
             "look" => &mut self.last_look,
@@ -168,16 +175,17 @@ impl SetRecorder {
                 data["e"] = kind.into();
                 data["t"] = round(t);
                 self.send(data);
-                return;
+                return true;
             }
         };
         if last == key {
-            return;
+            return false;
         }
         *last = key.to_string();
         data["e"] = kind.into();
         data["t"] = round(t);
         self.send(data);
+        true
     }
 
     /// A track's analysis, once per track.
@@ -466,6 +474,53 @@ pub(crate) mod tests {
         assert_eq!(r.frames.len(), s.frames.len());
         let parts = r.replay(lumen_core::Genre::HardDance.profile());
         assert_eq!(parts.len(), r.frames.len());
+    }
+
+    /// From the set of 24 December: five looks in a second and a half, and no
+    /// telling whether the DJ was on Skip. What is pressed is written down,
+    /// and so is what each look came from.
+    #[test]
+    fn what_was_pressed_is_in_the_recording_and_so_is_why_each_look_came() {
+        use crate::control::apply;
+        use lumen_core::controls::{Event, Target};
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        e.comp.director.on = true;
+        e.start_demo_audio();
+        let path = temp("presses");
+        e.start_set_recording(path.clone()).unwrap();
+        let t0 = Instant::now();
+        let run = |e: &mut Engine, secs: f64| (0..(44.0 * secs) as usize).for_each(|_| e.step(1.0 / 44.0, false, t0));
+        run(&mut e, 3.0);
+        e.skip_look();
+        run(&mut e, 0.2);
+        e.set_hold(true);
+        e.set_hold(false);
+        let look = lumen_core::playbook::looks_for(e.comp.sections.current()).find(|l| l.id != e.comp.director_rt.look_name && !l.strobe()).unwrap().id;
+        e.play_scene(look);
+        run(&mut e, 0.2);
+        // From a controller too.
+        apply(&mut e, Event::Press(Target::Hold));
+        apply(&mut e, Event::Press(Target::Auto));
+        apply(&mut e, Event::Press(Target::Auto));
+        e.pressed("never use", "look:groove-bloom");
+        e.stop_set_recording().unwrap().unwrap();
+        let s = SetFile::read(&path).unwrap();
+        let presses: Vec<(&str, &str)> = s.events.iter().filter(|e| e["e"] == "press").map(|e| (e["what"].as_str().unwrap(), e["on"].as_str().unwrap_or(""))).collect();
+        assert_eq!(presses, [("skip", ""), ("hold", ""), ("hold released", ""), ("scene", look), ("hold", ""), ("auto off", ""), ("auto on", ""), ("never use", "look:groove-bloom")]);
+        // Each says what was showing when it was pressed.
+        assert!(s.events.iter().filter(|e| e["e"] == "press").all(|e| e["look"].as_str().is_some_and(|l| !l.is_empty()) && e["section"].is_string() && e["t"].is_number()));
+        let looks: Vec<_> = s.events.iter().filter(|e| e["e"] == "look" && e["look"] != "").collect();
+        assert!(looks.iter().all(|e| e["why"].as_str().is_some_and(|w| !w.is_empty())), "{looks:?}");
+        assert!(looks.iter().any(|e| e["why"] == "skip"), "{looks:?}");
+        assert!(looks.iter().any(|e| e["why"] == "asked for by hand" && e["look"] == look), "{looks:?}");
+        // The colours changed under the same look: not a look of its own.
+        let mut last = "";
+        for e in &looks {
+            let now = e["look"].as_str().unwrap();
+            assert_eq!(e["why"] == "colours", now == last, "{looks:?}");
+            last = now;
+        }
     }
 
     /// With the place in a track known, the engine tells the song-part

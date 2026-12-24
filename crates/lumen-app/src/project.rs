@@ -247,6 +247,7 @@ pub fn undo_step(v: &mut View) {
     v.s.session.committed = Some((prev.clone(), key(&prev)));
     apply(v, prev);
     v.s.session.dirty_since.get_or_insert_with(Instant::now);
+    v.e.pressed("undo", "");
     v.e.status = "Undone".into();
 }
 
@@ -259,6 +260,7 @@ pub fn redo_step(v: &mut View) {
     v.s.session.committed = Some((next.clone(), key(&next)));
     apply(v, next);
     v.s.session.dirty_since.get_or_insert_with(Instant::now);
+    v.e.pressed("redo", "");
     v.e.status = "Redone".into();
 }
 

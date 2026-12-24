@@ -628,10 +628,10 @@ fn three_buttons(v: &mut View, ui: &mut egui::Ui, height: f32, never: bool) {
             (false, false) => "Hold  H",
         };
         if button(ui, on, word, "H", held).on_hover_text("Keep this look until you release it (H)").clicked() {
-            v.e.comp.director_rt.hold = !held;
+            v.e.set_hold(!held);
         }
         if button(ui, can && !held, "Skip", if height > 60.0 { "another look now" } else { "" }, false).on_hover_text("Move on to another look for this part now").clicked() {
-            v.e.comp.director_rt.skip = true;
+            v.e.skip_look();
         }
         if never && button(ui, can, "Never use", "", false).on_hover_text("Switch this off for good: Auto moves on now and never picks it again. Undo brings it back.").clicked() {
             looks::never_use_live(v);
