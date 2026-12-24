@@ -429,6 +429,8 @@ pub struct SectionDetector {
     phrase: Option<Section>,
     /// The part playing by the track's own parts (`trackparts`), while they are known and believed.
     map: Option<Section>,
+    /// The track's parts are followed in every style (`follow_map_in_every_style`).
+    map_any_style: bool,
     /// The beat at which the music went near-silent, while it stays that way.
     quiet_from: Option<f64>,
     /// The bar of the track that is playing, while the place is known.
@@ -495,6 +497,7 @@ impl Default for SectionDetector {
             forced: None,
             phrase: None,
             map: None,
+            map_any_style: false,
             quiet_from: None,
             track: None,
             track_bar_seen: None,
@@ -528,7 +531,7 @@ impl SectionDetector {
     /// phrase (in hard dance its phrases matched a DJ's own marks less often
     /// than the sound did).
     fn known_part(&self) -> Option<Section> {
-        self.map.filter(|_| self.profile.full_low > 0.0).or(self.phrase.filter(|_| self.profile.drop_high <= 0.0))
+        self.map.filter(|_| self.profile.full_low > 0.0 || self.map_any_style).or(self.phrase.filter(|_| self.profile.drop_high <= 0.0))
     }
 
     /// Judge music the way this genre profile says (deterministic: the same
@@ -581,8 +584,15 @@ impl SectionDetector {
     }
 
     /// Following the track's own parts now.
+    /// Follow the track's own parts whatever the style (`follow_map` alone
+    /// does in the styles that go by the low end). For a style that was
+    /// guessed: a guess doesn't overrule the track that is playing.
+    pub fn follow_map_in_every_style(&mut self, on: bool) {
+        self.map_any_style = on;
+    }
+
     pub fn following_map(&self) -> bool {
-        self.map.is_some() && self.profile.full_low > 0.0
+        self.map.is_some() && (self.profile.full_low > 0.0 || self.map_any_style)
     }
 
     /// A drop has just landed, confirmed by the sound (`impact`). After a
@@ -1768,6 +1778,23 @@ mod tests {
         assert!(!d.following_map());
         let ch = play(&mut d, &mut a, &mut beat, 16, drop);
         assert!(ch.is_empty(), "{ch:?}");
+    }
+
+    /// From a recording: style auto-detect took a 128 BPM track for EDM and
+    /// stayed there for two more hard dance tracks, whose parts then went
+    /// unfollowed though each was recognised. A style Kickline guessed
+    /// doesn't overrule the playing track's own parts.
+    #[test]
+    fn a_guessed_style_still_follows_the_tracks_own_parts() {
+        let mut d = SectionDetector::default();
+        let (mut a, mut beat) = (AudioBands::default(), 0.0);
+        let drop = |a: &mut AudioBands, _| beat_bands(1, 0, 1.0, 0.5, 1.0)(a);
+        play(&mut d, &mut a, &mut beat, 32, drop);
+        d.follow_map_in_every_style(true);
+        d.follow_map(Some(Section::Melodic));
+        assert!(d.following_map());
+        let ch = play(&mut d, &mut a, &mut beat, 4, drop);
+        assert_eq!(ch.iter().map(|c| c.1).collect::<Vec<_>>(), [Section::Melodic], "{ch:?}");
     }
 
     /// A drop the sound confirmed ends a build-up or a pause at once (that is

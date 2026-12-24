@@ -870,6 +870,8 @@ pub(crate) mod tests {
         let ahead: Vec<_> = s.tracks.iter().map(|t| parts_of(s, t)).collect();
         let full: Vec<_> = s.tracks.iter().map(fullness_from_waveform).collect();
         let titles: Vec<(f64, &str)> = s.events.iter().filter(|e| e["e"] == "track").filter_map(|e| Some((e["t"].as_f64()?, e["title"].as_str()?))).collect();
+        let by_sound_at: Vec<(f64, bool)> = s.events.iter().filter(|e| e["e"] == "lock").filter_map(|e| Some((e["t"].as_f64()?, e["by_sound"].as_bool().unwrap_or(false)))).collect();
+        let by_sound = |t: f64| by_sound_at.iter().rev().find(|e| e.0 <= t).is_some_and(|e| e.1);
         let r = s.to_recording();
         let mut d = lumen_core::SectionDetector::default();
         d.set_profile(lumen_core::Genre::HardDance.profile());
@@ -891,7 +893,7 @@ pub(crate) mod tests {
             d.follow_track(locked.and_then(|(_, c)| c.1.at(pos * 1000.0)));
             // The track's own parts, while its place is believed (as `Engine::part_by_the_track`).
             let newest = titles.iter().rev().find(|e| e.0 <= f.t).map(|e| e.1);
-            let claim = placed.and_then(|id| Some(lumen_core::trackparts::Claim { track: id as u64, pos_s: pos, full: full.get(id)?.as_ref()?.before(pos, pitch)?, newest: s.tracks[id]["title"].as_str() == newest }));
+            let claim = placed.and_then(|id| Some(lumen_core::trackparts::Claim { track: id as u64, pos_s: pos, full: full.get(id)?.as_ref()?.before(pos, pitch)?, newest: s.tracks[id]["title"].as_str() == newest, by_sound: by_sound(f.t) }));
             let believed = check.tick((f.t - last_t).clamp(0.0, 0.2), raw(lumen_core::AudioBand::Sub) + raw(lumen_core::AudioBand::Bass), raw(lumen_core::AudioBand::Level) > crate::engine::MUSIC_LEVEL as f64, claim);
             last_t = f.t;
             d.follow_map(placed.filter(|_| with_parts && believed).and_then(|id| ahead.get(id)?.as_ref()?.at(pos)));
@@ -1052,6 +1054,8 @@ pub(crate) mod tests {
             let measured: Vec<bool> = s.tracks.iter().map(|t| s.trackmaps.iter().any(|m| m["content_id"] == t["content_id"])).collect();
             let full: Vec<_> = s.tracks.iter().map(fullness_from_waveform).collect();
             let titles: Vec<(f64, &str)> = s.events.iter().filter(|e| e["e"] == "track").filter_map(|e| Some((e["t"].as_f64()?, e["title"].as_str()?))).collect();
+            let by_sound_at: Vec<(f64, bool)> = s.events.iter().filter(|e| e["e"] == "lock").filter_map(|e| Some((e["t"].as_f64()?, e["by_sound"].as_bool().unwrap_or(false)))).collect();
+            let by_sound = |t: f64| by_sound_at.iter().rev().find(|e| e.0 <= t).is_some_and(|e| e.1);
             let r = s.to_recording();
             // Listening alone: nothing of the track, its bars or its parts.
             // And the hits the listening lands between beats.
@@ -1076,7 +1080,7 @@ pub(crate) mod tests {
                 let newest = title.is_some() && title == newest_title;
                 let track_full = id.and_then(|id| full.get(id)?.as_ref()?.before(pos, pitch));
                 let raw = |b: lumen_core::AudioBand| f.bands.raw[b.index()] as f64;
-                let claim = id.and_then(|id| Some(lumen_core::trackparts::Claim { track: id as u64, pos_s: pos, full: track_full?, newest }));
+                let claim = id.and_then(|id| Some(lumen_core::trackparts::Claim { track: id as u64, pos_s: pos, full: track_full?, newest, by_sound: by_sound(f.t) }));
                 let believed = check.tick((f.t - last_t).clamp(0.0, 0.2), raw(lumen_core::AudioBand::Sub) + raw(lumen_core::AudioBand::Bass), raw(lumen_core::AudioBand::Level) > crate::engine::MUSIC_LEVEL as f64, claim);
                 last_t = f.t;
                 let label = id.and_then(|id| parts.get(id)?.as_ref()?.at(pos));
@@ -1700,6 +1704,8 @@ pub(crate) mod tests {
             let live = r.replay(lumen_core::Genre::HardDance.profile());
             let mut check = lumen_core::trackparts::PlaceCheck::default();
             let titles: Vec<(f64, &str)> = s.events.iter().filter(|e| e["e"] == "track").filter_map(|e| Some((e["t"].as_f64()?, e["title"].as_str()?))).collect();
+            let by_sound_at: Vec<(f64, bool)> = s.events.iter().filter(|e| e["e"] == "lock").filter_map(|e| Some((e["t"].as_f64()?, e["by_sound"].as_bool().unwrap_or(false)))).collect();
+            let by_sound = |t: f64| by_sound_at.iter().rev().find(|e| e.0 <= t).is_some_and(|e| e.1);
             let mut next_title = 0;
             let mut m = [[[0.0f64; 4]; 4]; 4];
             // Per track: seconds marked while believed, and of those the seconds each way got right.
@@ -1716,7 +1722,7 @@ pub(crate) mod tests {
                     next_title += 1;
                 }
                 let newest = next_title.checked_sub(1).map(|k| titles[k].1);
-                let claim = id.and_then(|id| Some(lumen_core::trackparts::Claim { track: id as u64, pos_s: pos, full: full.get(id)?.as_ref()?.before(pos, pitch)?, newest: s.tracks[id]["title"].as_str() == newest }));
+                let claim = id.and_then(|id| Some(lumen_core::trackparts::Claim { track: id as u64, pos_s: pos, full: full.get(id)?.as_ref()?.before(pos, pitch)?, newest: s.tracks[id]["title"].as_str() == newest, by_sound: by_sound(w[0].t) }));
                 let believed = check.tick(dt, raw(lumen_core::AudioBand::Sub) + raw(lumen_core::AudioBand::Bass), raw(lumen_core::AudioBand::Level) > crate::engine::MUSIC_LEVEL as f64, claim);
                 // KICKLINE_DUMP: four rows a second to a file, for looking into the place check.
                 if let (Some(out), true) = (dump.as_mut(), i % 11 == 0) {
