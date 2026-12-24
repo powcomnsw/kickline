@@ -14,9 +14,8 @@
   <b><a href="https://github.com/powcomnsw/kickline/releases/latest">Download for Mac or Windows</a></b>
   &nbsp;·&nbsp; <a href="docs/wiki/README.md">User guide</a>
   &nbsp;·&nbsp; <a href="#quick-start">Quick start</a>
+  &nbsp;·&nbsp; <a href="#a-look-around">A look around</a>
   &nbsp;·&nbsp; <a href="#features">Features</a>
-  &nbsp;·&nbsp; <a href="#saving-your-show">Saving</a>
-  &nbsp;·&nbsp; <a href="ROADMAP.md">Roadmap</a>
   &nbsp;·&nbsp; <a href="#reporting-problems">Report a problem</a>
 </p>
 
@@ -34,8 +33,211 @@ rig.
 > asks for its permissions (microphone, Local Network, audio recording) once more.
 
 <p align="center">
-  <img src="docs/screenshots/main.png" alt="Kickline main window: palette strip, layers and clip grid" width="100%">
+  <img src="docs/screenshots/watch.png" alt="Kickline showing a rig of two LED panels, a matrix, a triangle and a square lit in time with the music" width="100%">
 </p>
+
+## Quick start
+
+1. **Install.** Download the `.dmg` from [Releases](https://github.com/powcomnsw/kickline/releases/latest),
+   drag the app into Applications, then right-click it and choose **Open** the first time
+   (it isn't signed by Apple yet; see [first launch](packaging/macos/INSTALL.txt)).
+   On Windows, download `Kickline-<version>-Setup.exe` and run it. It isn't signed
+   either, so Windows shows "Windows protected your PC": choose **More info**, then
+   **Run anyway**. The Windows build is new and has had less use than the Mac one.
+2. **Setup guide.** It opens the first time: it finds your controller, asks what
+   lights you have (strips, panels or anything from the library), then lets you
+   **test each light** for colour order and wiring direction. About five minutes.
+3. **Sound.** In **Set up → Music**, click **Use rekordbox (direct)**. With no music
+   playing, **Demo beat** works too (it plays a little track with a build-up and a drop).
+4. **Play.** Click clips and palettes; **+** in an empty slot opens the effect browser,
+   **⋯** on a layer opens its settings. Your show **saves by itself**, and **⌘Z** undoes anything.
+
+Three screens: **Play** for the show, **Set up** for your lights and music, and **Watch** to
+see just the lights. To try everything at once: **Set up → Stage → Start a show from the
+example stage**. The **[user guide](docs/wiki/README.md)** walks through it all step by step.
+
+## A look around
+
+The blue numbers on each picture match the table under it.
+
+**Play the show:** [Play](#1-the-play-screen) · [Auto](#2-auto-mode) · [Watch](#3-watch)<br>
+**Effects:** [Add one](#4-add-an-effect) · [Library](#5-effects-library) · [Make your own](#6-make-your-own-effect)<br>
+**Set up:** [Lights](#7-your-lights) · [Groups](#8-groups-and-song-parts) · [Auto's looks](#9-what-auto-may-play) · [Music](#10-music)
+
+### 1. The Play screen
+
+**This is where you spend the show.** Everything you touch during a set is here.
+
+![The Play screen with numbered parts](docs/wiki/images/tour-play.png)
+
+| # | Part | What it's for |
+|:-:|---|---|
+| 1 | **Tempo** | The BPM. **Link** locks it to rekordbox, **TAP** sets it by hand. The four dots count the beat |
+| 2 | **Output** | **Master** dims everything, **Blackout** kills it. **DMX** must be on before real lights change; the box beside it says whether they're being reached |
+| 3 | **Screens** | Switch between **Watch**, **Play** and **Set up** |
+| 4 | **The music** | A waveform of the last few bars, and the part of the song Kickline hears (**GROOVE** here) with how sure it is |
+| 5 | **Colours** | Click a palette and the whole show recolours. **Change** can move it on by itself |
+| 6 | **Layers and clips** | Each row is a layer, each box an effect. Click to play, right-click to change, **+** to add |
+| 7 | **Scenes** | Ready-made looks, sorted by part of the song. One click plays it |
+| 8 | **State line** | Tells you in plain words what's wrong. Here: DMX is off |
+| 9 | **Auto** | Lets Kickline run the lights for you |
+| 10 | **Mix** | Faders for left, centre and right, an A ↔ B crossfader and the build-and-drop button |
+| 11 | **What the lights get** | A live picture of exactly what your rig is showing |
+
+→ [Find your way around](docs/wiki/04-Find-your-way-around.md) · [Clips and layers](docs/wiki/05-Clips-and-layers.md) · [Colours](docs/wiki/06-Colours.md) · [Performing live](docs/wiki/08-Performing-live.md)
+
+<br>
+
+### 2. Auto mode
+
+**Press AUTO (or the A key) and Kickline runs the lights itself,** staying calm
+in a breakdown and going full power on the drop.
+
+![The Play screen with Auto on](docs/wiki/images/tour-auto.png)
+
+| # | Part | What it's for |
+|:-:|---|---|
+| 1 | **Song part** | What Auto is reacting to right now (**MELODIC**) |
+| 2 | **AUTO ON / HOLD** | Switch Auto off, or freeze the look you like |
+| 3 | **How it behaves** | Style of music, **Flash-safe**, **Calm ↔ Wild**, whether your own layers play too, how often it changes, **Lock colours** |
+| 4 | **What it's doing** | The look, wash, accent, motion for each group and palette it has chosen |
+
+→ [Auto mode](docs/wiki/07-Auto-mode.md)
+
+<br>
+
+### 3. Watch
+
+**Your rig, full screen, and nothing else**, as in the picture at the top of this page. Press **W**.
+It's handy on a second monitor, or for trying a show with no lights plugged in. **W** or **Esc** takes you back.
+
+<br>
+
+### 4. Add an effect
+
+**Click + in an empty slot** and this panel opens on the right.
+
+![The effect browser](docs/wiki/images/tour-browser.png)
+
+| # | Part | What it's for |
+|:-:|---|---|
+| 1 | **Effects library** | Opens the page of new effects you can get. The badge counts the ones you haven't |
+| 2 | **+ Make your own** | Opens the effect maker |
+| 3 | **Colour** | Follow a palette colour, or use a fixed one |
+| 4 | **Kinds** | **Movement**, **On the beat**, **Along strips** and **Washes**. The tiles below move so you can see each one |
+
+→ [Clips, layers and effects](docs/wiki/05-Clips-and-layers.md)
+
+<br>
+
+### 5. Effects library
+
+**New effects without updating the app.** Nothing is added until you press **Get**.
+
+![The effects library with effect cards](docs/wiki/images/tour-library.png)
+
+| # | Part | What it's for |
+|:-:|---|---|
+| 1 | **Search and filters** | Find by name, by what you already have, or by the part of the song it suits. **No strobing effects** hides the flashy ones |
+| 2 | **Effect cards** | A moving preview, what it does, and the song parts it suits. A **Strobes** tag warns you |
+| 3 | **Get** | Adds the effect to your effect browser |
+| 4 | **+ Make your own** | Jump to the effect maker |
+
+→ [Get more effects](docs/wiki/05-Clips-and-layers.md#get-more-effects)
+
+<br>
+
+### 6. Make your own effect
+
+**Pick a shape, how it moves and its colours.** No code. It plays to your music
+while you build it.
+
+![The effect maker building a spiral](docs/wiki/images/tour-maker.png)
+
+| # | Part | What it's for |
+|:-:|---|---|
+| 1 | **Preview** | The effect, playing to your music. Your rig is drawn underneath |
+| 2 | **Shape** | Rings, stripes, columns, flames, sparkles, spiral, frames or wash, with sliders to tune it |
+| 3 | **Movement** | Which way it goes and how fast, in beats |
+| 4 | **Reacts to** | Kick, snare, hi-hats, bass, the beat, or nothing |
+| 5 | **Colour** | The clip's colour, your palette, rainbow or fire |
+| 6 | **Checks** | **Try it on my lights**, a strobing check, and how heavy it is to run |
+
+→ [Make your own effects](docs/wiki/05-Clips-and-layers.md#make-your-own-effects)
+
+You don't start from a blank page. Pick the closest starting point, then change anything.
+
+![Starting points for a new effect: shapes across your lights and along each strip](docs/screenshots/effect-maker-start.png)
+
+<br>
+
+### 7. Your lights
+
+**Tell Kickline where your lights are.** The list down the left is how you reach
+every setup page.
+
+![Set up, Output page](docs/wiki/images/tour-output.png)
+
+| # | Part | What it's for |
+|:-:|---|---|
+| 1 | **Setup pages** | Output, Stage, Auto mode, fixtures, effects, music, controllers and more. **Theme** is at the bottom |
+| 2 | **Controllers and fixtures** | **Find nodes** searches the network. Below it, every light and the universes it uses |
+| 3 | **Canvas** | Where each light sits. Drag to move, corner to resize, round handle to rotate |
+| 4 | **Settings** | For the controller or light you've selected: protocol, universe, IP address |
+
+→ [Setting up your lights](docs/wiki/09-Setting-up-your-lights.md)
+
+<br>
+
+### 8. Groups and song parts
+
+**Split your rig into groups,** so a sweep can run across just the triangle while
+a wash fills the panels.
+
+![Set up, Stage page](docs/wiki/images/tour-stage.png)
+
+| # | Part | What it's for |
+|:-:|---|---|
+| 1 | **Groups and roles** | Name a group and give it a role (Fill, Left, Centre, Outline…) so Auto and the faders know what it is |
+| 2 | **Stage picture** | Click lights to add them to the chosen group |
+| 3 | **Song sections** | Click one to try its look on the lights |
+| 4 | **Looks** | The colours and brightness for each part of a song |
+| 5 | **Layers in each section** | Which clip each layer plays when the song changes |
+
+→ [Groups and song sections](docs/wiki/10-Groups-and-sections.md)
+
+<br>
+
+### 9. What Auto may play
+
+**Choose what Auto is allowed to play.** Every look moves in its own card.
+
+![Choosing the looks Auto may use](docs/wiki/images/tour-auto-looks.png)
+
+| # | Part | What it's for |
+|:-:|---|---|
+| 1 | **Song part** | Choose which part of the song you're picking for. The numbers show how many looks are on |
+| 2 | **Quick picks** | All on, all off, calm only, or no strobes |
+| 3 | **Looks** | Click to switch one on or off. Right-click to see it on your lights now |
+
+→ [Pick Auto's looks](docs/wiki/07-Auto-mode.md#pick-autos-looks)
+
+<br>
+
+### 10. Music
+
+**Check Kickline can hear you.** If the bars move, you're connected.
+
+![Set up, Music page](docs/wiki/images/tour-music.png)
+
+| # | Part | What it's for |
+|:-:|---|---|
+| 1 | **Song sections** | The part Kickline hears now, and a timeline of the set so far |
+| 2 | **Source** | Where the sound comes from. On a Mac, use rekordbox directly; **Demo beat** works with no music |
+| 3 | **Track recognition** | Recognises tracks from your rekordbox library by their sound |
+| 4 | **Levels** | **Input gain** and a bar for each part of the sound. Drum hit counters are just below |
+
+→ [Connect your music](docs/wiki/03-Connect-music.md)
 
 ## Features
 
@@ -73,9 +275,7 @@ rig.
 <tr>
 <td valign="top">
 <h3>Auto mode: a lighting director</h3>
-<p>Press <b>AUTO</b> (or <b>A</b>) and Kickline runs a wash, motion for each group and accents on the drums by itself: calm in a breakdown, rising through a build-up, everything on the drop. Tell it the style of music (house, techno, EDM, trance, drum &amp; bass, hip-hop), choose which effects and colours it may use, and it changes on the bar and crossfades. Choose <b>Auto only</b> (your own layers stay quiet while Auto is on, and come back when you switch it off) or <b>With my layers</b> (Auto steps back while you play). Energy, how often it changes and locking the colours are on the Play screen's Auto card, and <b>HOLD</b> (<b>H</b>) freezes the look. Pick its looks by sight under Set up → Auto: each look plays in its own card; click to switch it on or off, right-click to see it on the lights. Kickline also reads the shape each group makes (a line, a loop like a triangle, a panel, a small spot) and gives it effects that show on that shape.</p>
-<p><b>rekordbox's own analysis.</b> Kickline reads rekordbox's library (read-only) to see which track it's playing, and loads rekordbox's beat grid and phrase analysis for it. The Play screen shows the track, and Diagnostics shows what was found. For phrases, turn on phrase analysis in rekordbox. (How to find and open the library follows unbox and pyrekordbox; the analysis file layout is Deep Symmetry's crate-digger.)</p>
-<p><b>Watch</b> (or <b>W</b>) shows just the lights, as big as the window. Drag the edge of any side panel to make it wider or narrower; Kickline remembers. On the Output page, pinch or ⌘-scroll to zoom into the stage, and scroll or hold space and drag to move around.</p>
+<p>Press <b>AUTO</b> (or <b>A</b>) and Kickline runs a wash, motion for each group and accents on the drums by itself: calm in a breakdown, rising through a build-up, everything on the drop. Tell it the style of music, pick by sight which looks it may use, and <b>HOLD</b> (<b>H</b>) freezes one you like. It reads rekordbox's library (read-only) to use the track's own beat grid and phrase analysis.</p>
 </td>
 <td valign="top">
 <h3>See the music</h3>
@@ -94,46 +294,12 @@ rig.
 </tr>
 </table>
 
-### See it
-
-| | |
-|---|---|
-| ![Play](docs/screenshots/play.png) | ![Effect browser](docs/screenshots/effect-browser.png) |
-| **Play**: layers aimed at groups, what the lights get, the song section and the song so far | **Effect browser**: live tiles by kind, colour picked on its own |
-| ![Layer settings](docs/screenshots/layer-settings.png) | ![Stage](docs/screenshots/stage.png) |
-| **Layer settings**: which group it lights, and its clip in each part of the song | **Set up → Stage**: groups, looks per section, stage profiles |
-| ![Auto mode](docs/screenshots/auto-play.png) | ![Auto settings](docs/screenshots/auto-settings.png) |
-| **Auto mode**: the waveform strip, section and what Auto is showing | **Set up → Auto**: style of music, mood, and what Auto may use |
-| ![Controller](docs/screenshots/controller.png) | ![Song sections](docs/screenshots/music-sections.png) |
-| **Add a controller**: an H807SA with LEDs per output, addressed for you | **Set up → Music**: the sections Kickline heard in the demo track |
-| ![Effects library](docs/screenshots/effects-library.png) | ![Effect maker](docs/screenshots/effect-maker.png) |
-| **Set up → Effects library**: new effects to get, with no app update | **Make your own effect**: a shape, how it moves, what it reacts to and its colours |
-| ![Effect maker: where to start](docs/screenshots/effect-maker-start.png) | ![Music settings](docs/screenshots/music-library.png) |
-| **Make your own effect**: pick something to start from | **Set up → Music**: tracks from your rekordbox library, recognised by their sound |
-
-## Quick start
-
-1. **Install.** Download the `.dmg` from [Releases](https://github.com/powcomnsw/kickline/releases/latest),
-   drag the app into Applications, then right-click it and choose **Open** the first time
-   (it isn't signed by Apple yet; see [first launch](packaging/macos/INSTALL.txt)).
-   On Windows, download `Kickline-<version>-Setup.exe` and run it. It isn't signed
-   either, so Windows shows "Windows protected your PC": choose **More info**, then
-   **Run anyway**. The Windows build is new and has had less use than the Mac one.
-2. **Setup guide.** It opens the first time: it finds your controller, asks what
-   lights you have (strips, panels or anything from the library), then lets you
-   **test each light** for colour order and wiring direction. About five minutes.
-3. **Sound.** In **Set up → Music**, click **Use rekordbox (direct)**. With no music
-   playing, **Demo beat** works too (it plays a little track with a build-up and a drop).
-4. **Play.** Click clips and palettes; **+** in an empty slot opens the effect browser,
-   **⋯** on a layer opens its settings. Your show **saves by itself**, and **⌘Z** undoes anything.
-
-Two screens: **Play** for the show, **Set up** for outputs, the stage (groups,
-looks, stage profiles), the fixture library, music, DMX values and diagnostics.
-To try everything at once: **Set up → Stage → Start a show from the example stage**.
-
-New to Kickline? The **[user guide](docs/wiki/README.md)** walks through everything step by step, with screenshots.
-
 ## Saving your show
+
+**It saves by itself**, keeps the last 10 versions as backups, and reopens your last show next time.
+
+<details>
+<summary><b>How saving, backups and undo work</b></summary>
 
 Everything is one **show file**: the clips on every layer, palettes, your
 lumiverses (IP, universe, network port), every fixture and where it sits on the
@@ -161,10 +327,14 @@ Shows live in `~/Documents/Kickline` as `.json` files, so they're easy to back
 up, copy to another Mac, or send with a problem report. A show saved by an older
 version opens in a newer one.
 
+</details>
+
+## More detail
+
 <details>
 <summary><b>Other ways to get rekordbox audio in</b></summary>
 
-- **macOS 14.2+:** Audio › **Use rekordbox (direct)**. No BlackHole needed.
+- **macOS 14.2+:** Set up › Music › **Use rekordbox (direct)**. No BlackHole needed.
 - **Older macOS:** set rekordbox's master output to [BlackHole](https://existential.audio/blackhole/) (free) or Loopback and pick it as the input.
 - **Windows:** pick the device rekordbox plays through, listed as "(loopback)".
 - **Any computer:** cable the controller's booth or master out into an audio interface.
@@ -174,7 +344,7 @@ version opens in a newer one.
 <details>
 <summary><b>Checking your hardware first</b></summary>
 
-Before adding fixtures, select a lumiverse in Advanced Output and click
+Before adding fixtures, select a lumiverse under Set up › Output and click
 **Sweep universes**. Kickline lights every channel of one universe at a time
 (a short chase across each universe, 1.5 s each, or step with ◀ ▶) and shows which universe is on,
 with its Art-Net Net:Sub-Net:Universe. Whatever lights up is listening to that
@@ -190,13 +360,13 @@ cable shows up straight away, not mid-set.
 <details>
 <summary><b>Adding your fixtures</b></summary>
 
-Fixture Editor › **Library**: search by brand, model, type or channel count:
+Set up › **Fixture library**: search by brand, model, type or channel count:
 "16 channel moving head", "par 7ch", "pixel bar", "chauvet slimpar". Each result
 shows its type, the channel count of every mode and a coloured pinout (dimmer,
 RGB, pan/tilt, gobo, strobe…); hover it for the breakdown. Pick the mode your
-fixture is set to, then **Add and place in Advanced Output**.
+fixture is set to, then **Add and place in Advanced Output** (the Output page).
 
-Select a fixture in Advanced Output to see its **live channel values** as they're
+Select a fixture under Set up › Output to see its **live channel values** as they're
 sent, and **Test this light** to check colour order and wiring.
 
 Not in the list? Download it from [open-fixture-library.org](https://open-fixture-library.org)
@@ -216,7 +386,7 @@ Each layer can react to a different part of the track:
 - **Audio flash** clips flash a colour on a band (white on kick, blue on hats).
 - **Audio brightness / Audio hue** effects change any clip with the music.
 
-The demo project shows one of each. The Audio window lists the current routing.
+The demo project shows one of each. Set up › Music lists the current routing.
 
 </details>
 
@@ -268,13 +438,16 @@ the show.
 
 ## Reporting problems
 
-Open **Diagnostics**. It checks everything Kickline depends on and explains each
+Open **Set up › Diagnostics**. It checks everything Kickline depends on and explains each
 problem in plain language (e.g. *"Host unreachable: allow Kickline under Local
 Network"*). Type what went wrong, click **Export report**, and send the
 `.json` file it saves to your Desktop. It holds the checks, the event log, any
 crash reports and (if you choose) your project. Nothing is uploaded.
 
 ## What's done
+
+<details>
+<summary><b>The full list</b></summary>
 
 | Area | |
 |---|---|
@@ -296,8 +469,9 @@ crash reports and (if you choose) your project. Nothing is uploaded.
 | Timing | Engine on its own thread at a fixed DMX rate (44 Hz default); hits sent about 1 ms after detection |
 | Diagnostics | System, audio, network, Art-Net node discovery, project and performance checks; crash capture; exportable report |
 
-Coming next: cue lists, MIDI controllers, moving heads, and video clips. See the
-[roadmap](ROADMAP.md).
+</details>
+
+Coming next: cue lists, moving heads and video clips. See the [roadmap](ROADMAP.md).
 
 ## For developers
 
