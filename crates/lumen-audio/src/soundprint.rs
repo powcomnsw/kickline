@@ -196,10 +196,135 @@ impl Print {
     }
 }
 
+/// A track's shapes: its spectrum pictures gathered into the broad bands,
+/// each less its own average, but not less the two seconds before as a
+/// print's rows are. A window of these is compared less its own average
+/// (`find_fresh`), so nothing before the window has a say in it. (After a cut
+/// a print's rows still carry the track before for two seconds: over 23
+/// tracks started in recorded sets, their first four seconds scored 0.71 as
+/// a rule by the rows and 0.87 this way.)
+#[derive(Clone, Debug, Default)]
+pub struct Shapes {
+    rows: Vec<f32>,
+    /// The rows summed up to each one, band by band, and their energy.
+    sums: Vec<f64>,
+    energy: Vec<f64>,
+    first_s: f32,
+    rate: f32,
+}
+
+/// What saved shapes start with.
+const SAVED_SHAPES: &[u8; 4] = b"KSH1";
+
+impl Shapes {
+    fn new(rows: Vec<f32>, first_s: f32, rate: f32) -> Shapes {
+        let n = rows.len() / BANDS;
+        let (mut sums, mut energy) = (vec![0.0f64; (n + 1) * BANDS], vec![0.0f64; n + 1]);
+        for k in 0..n {
+            let mut e = 0.0;
+            for b in 0..BANDS {
+                let v = rows[k * BANDS + b] as f64;
+                sums[(k + 1) * BANDS + b] = sums[k * BANDS + b] + v;
+                e += v * v;
+            }
+            energy[k + 1] = energy[k] + e;
+        }
+        Shapes { rows, sums, energy, first_s, rate }
+    }
+
+    pub fn len(&self) -> usize {
+        self.energy.len().saturating_sub(1)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The place in the track row `k`'s picture ends at.
+    pub fn end_s(&self, k: usize) -> f32 {
+        self.first_s + k as f32 / self.rate.max(1e-6)
+    }
+
+    /// The energy of the `m` rows from row `o` on, less their own average.
+    fn energy_of(&self, o: usize, m: usize) -> f64 {
+        let mut e = self.energy[o + m] - self.energy[o];
+        for b in 0..BANDS {
+            let d = self.sums[(o + m) * BANDS + b] - self.sums[o * BANDS + b];
+            e -= d * d / m as f64;
+        }
+        e
+    }
+
+    /// The shapes with their rows averaged in `ROUGH`s, for a quick first search.
+    pub fn rough(&self) -> Shapes {
+        Shapes::new(averaged(&self.rows), self.first_s + (ROUGH - 1) as f32 / self.rate.max(1e-6), self.rate / ROUGH as f32)
+    }
+
+    /// As bytes, a byte a value (a value is a mean of 0 to 255 levels less another: 127 is never passed by much).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(12 + self.rows.len());
+        out.extend_from_slice(SAVED_SHAPES);
+        out.extend_from_slice(&self.first_s.to_le_bytes());
+        out.extend_from_slice(&self.rate.to_le_bytes());
+        out.extend(self.rows.iter().map(|v| v.round().clamp(-127.0, 127.0) as i8 as u8));
+        out
+    }
+
+    /// Shapes read back from `to_bytes` (None: not some).
+    pub fn from_bytes(bytes: &[u8]) -> Option<Shapes> {
+        let num = |at: usize| Some(f32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+        if bytes.get(..4)? != SAVED_SHAPES {
+            return None;
+        }
+        let (first_s, rate) = (num(4)?, num(8)?);
+        let values = bytes.get(12..)?;
+        if values.len() % BANDS != 0 || !(rate > 0.0 && first_s.is_finite()) {
+            return None;
+        }
+        Some(Shapes::new(values.iter().map(|b| (*b as i8) as f32).collect(), first_s, rate))
+    }
+}
+
+impl Print {
+    /// The track's shapes, worked back from the rows: each row is its shape
+    /// less the average of the shapes in the two seconds up to it, so with
+    /// the ones before known it gives its own. (Each band is out by a steady
+    /// amount, the first picture's level, which a window less its own average
+    /// takes away; and prints already on disk need no making again.)
+    pub fn shapes(&self) -> Shapes {
+        let mut out = Vec::with_capacity(self.rows.len());
+        let (mut lately, mut sum): (VecDeque<[f64; BANDS]>, [f64; BANDS]) = (VecDeque::new(), [0.0; BANDS]);
+        for row in self.rows.chunks_exact(BANDS) {
+            if lately.len() > BEFORE {
+                let old = lately.pop_front().unwrap();
+                for b in 0..BANDS {
+                    sum[b] -= old[b];
+                }
+            }
+            // row = shape - (sum + shape) / n, with n pictures in the average.
+            let n = lately.len() as f64 + 1.0;
+            let mut g = [0.0f64; BANDS];
+            if n > 1.0 {
+                for b in 0..BANDS {
+                    g[b] = (row[b] as f64 * n + sum[b]) / (n - 1.0);
+                }
+            }
+            for b in 0..BANDS {
+                sum[b] += g[b];
+                out.push(g[b] as f32);
+            }
+            lately.push_back(g);
+        }
+        Shapes::new(out, self.first_s, self.rate)
+    }
+}
+
 /// What has been heard lately, as a print's rows.
 #[derive(Clone, Debug, Default)]
 pub struct Listening {
     rows: VecDeque<[f32; BANDS]>,
+    /// The same pictures' shapes, and whether each had any sound in it.
+    shapes: VecDeque<([f32; BANDS], bool)>,
     maker: Rows,
     total: u64,
 }
@@ -209,9 +334,11 @@ impl Listening {
     pub fn push(&mut self, picture: &[u8; SPECTRUM_BANDS]) {
         let row = self.maker.next(picture);
         self.rows.push_back(row);
+        self.shapes.push_back((shape(picture), picture.iter().map(|v| *v as u32).sum::<u32>() > QUIET));
         self.total += 1;
         while self.rows.len() > (KEEP_S * RATE) as usize {
             self.rows.pop_front();
+            self.shapes.pop_front();
         }
     }
 
@@ -232,6 +359,30 @@ impl Listening {
         Some(self.rows.iter().skip(from).take(n as usize).flatten().copied().collect())
     }
 }
+
+impl Listening {
+    /// The shapes of the `n` pictures ending with picture number `mark`, if
+    /// all of them are still kept and there was sound in nearly all of them.
+    /// (The music stopping is one big change that fits any track's end: over
+    /// 130,000 searches of a wrong track the best single window, 0.86, was
+    /// one with a second of silence in it.)
+    pub fn shapes(&self, mark: u64, n: usize) -> Option<Vec<f32>> {
+        let oldest = self.total - self.shapes.len() as u64;
+        if mark > self.total || mark < oldest + n as u64 {
+            return None;
+        }
+        let window = || self.shapes.iter().skip((mark - n as u64 - oldest) as usize).take(n);
+        if window().filter(|(_, sound)| !sound).count() > MOST_QUIET {
+            return None;
+        }
+        Some(window().flat_map(|(s, _)| *s).collect())
+    }
+}
+
+/// A picture whose bands add up to no more than this is silence (all of them
+/// 3 dB over the quietest level shown), and the most of them a window may hold (0.2 s).
+const QUIET: u32 = 8 * SPECTRUM_BANDS as u32;
+const MOST_QUIET: usize = 5;
 
 /// Rows of a print that make one row of its rough print.
 pub const ROUGH: usize = 3;
@@ -298,32 +449,12 @@ pub fn find(heard: &[f32], track: &Print, speeds: &[f32], near: Option<(f32, f32
         if m > track.len() {
             continue;
         }
-        stretched.clear();
-        for j in 0..m {
-            let x = (j as f32 / speed).min((n - 1) as f32);
-            let i = (x as usize).min(n - 2);
-            let a = x - i as f32;
-            for b in 0..BANDS {
-                stretched.push(heard[i * BANDS + b] * (1.0 - a) + heard[(i + 1) * BANDS + b] * a);
-            }
-        }
+        stretch(heard, speed, m, &mut stretched);
         let own: f64 = stretched.iter().map(|v| (*v as f64) * (*v as f64)).sum();
         if own < 1e-9 {
             continue;
         }
-        // The first rows the window may start at.
-        let last = track.len() - m;
-        let (from, to) = match near {
-            None => (0, last),
-            Some((at, within)) => {
-                let row = |s: f32| ((s - track.first_s) * track.rate).round() - (m - 1) as f32;
-                let (lo, hi) = (row(at - within), row(at + within));
-                if hi < 0.0 || lo > last as f32 {
-                    continue;
-                }
-                (lo.max(0.0) as usize, (hi as usize).min(last))
-            }
-        };
+        let Some((from, to)) = starts(near, m, track.len(), track.first_s, track.rate) else { continue };
         for o in from..=to {
             let theirs = track.energy[o + m] - track.energy[o];
             if theirs < 1e-9 {
@@ -337,9 +468,92 @@ pub fn find(heard: &[f32], track: &Print, speeds: &[f32], near: Option<(f32, f32
         }
     }
     let mut best = best?;
-    let (at, apart) = (((best.end_s - track.first_s) * track.rate).round() as usize, (RIVAL_S * track.rate) as usize);
-    best.rival = by_row.iter().enumerate().filter(|(k, _)| k.abs_diff(at) >= apart).map(|(_, v)| *v).fold(0.0, f32::max);
+    best.rival = rival(&by_row, ((best.end_s - track.first_s) * track.rate).round() as usize, track.rate);
     Some(best)
+}
+
+/// The least energy a row of a window must have on average to be compared
+/// (about half a dB in every band): less is a steady tone or near silence.
+const LEAST_ENERGY: f64 = 20.0;
+
+/// Find a window of shapes heard (`Listening::shapes`) in a track's, both
+/// less their own average over the window, at any of `speeds`; with `near` (a
+/// place in seconds and a distance) only that close to it.
+pub fn find_fresh(heard: &[f32], track: &Shapes, speeds: &[f32], near: Option<(f32, f32)>) -> Option<Found> {
+    let n = heard.len() / BANDS;
+    if n < 2 {
+        return None;
+    }
+    let mut best: Option<Found> = None;
+    let mut by_row = vec![0.0f32; track.len()];
+    let mut stretched: Vec<f32> = Vec::new();
+    for &speed in speeds {
+        let m = ((n - 1) as f32 * speed) as usize + 1;
+        if m > track.len() {
+            continue;
+        }
+        stretch(heard, speed, m, &mut stretched);
+        let mut mean = [0.0f32; BANDS];
+        for r in stretched.chunks_exact(BANDS) {
+            for b in 0..BANDS {
+                mean[b] += r[b] / m as f32;
+            }
+        }
+        for r in stretched.chunks_exact_mut(BANDS) {
+            for b in 0..BANDS {
+                r[b] -= mean[b];
+            }
+        }
+        let own: f64 = stretched.iter().map(|v| (*v as f64) * (*v as f64)).sum();
+        if own < LEAST_ENERGY * m as f64 {
+            continue;
+        }
+        let Some((from, to)) = starts(near, m, track.len(), track.first_s, track.rate) else { continue };
+        for o in from..=to {
+            let theirs = track.energy_of(o, m);
+            if theirs < LEAST_ENERGY * m as f64 {
+                continue;
+            }
+            // (What was heard has no average left, so the track's own drops out of the product.)
+            let score = (dot(&stretched, &track.rows[o * BANDS..(o + m) * BANDS]) as f64 / (own * theirs).sqrt()) as f32;
+            by_row[o + m - 1] = by_row[o + m - 1].max(score);
+            if best.is_none_or(|b| score > b.score) {
+                best = Some(Found { end_s: track.end_s(o + m - 1), speed, score, rival: 0.0 });
+            }
+        }
+    }
+    let mut best = best?;
+    best.rival = rival(&by_row, ((best.end_s - track.first_s) * track.rate).round() as usize, track.rate);
+    Some(best)
+}
+
+/// The best score away from row `at`.
+fn rival(by_row: &[f32], at: usize, rate: f32) -> f32 {
+    let apart = (RIVAL_S * rate) as usize;
+    by_row.iter().enumerate().filter(|(k, _)| k.abs_diff(at) >= apart).map(|(_, v)| *v).fold(0.0, f32::max)
+}
+
+/// What was heard, as it lies in the track: `speed` rows of the track to each row heard, `m` in all.
+fn stretch(heard: &[f32], speed: f32, m: usize, out: &mut Vec<f32>) {
+    let n = heard.len() / BANDS;
+    out.clear();
+    for j in 0..m {
+        let x = (j as f32 / speed).min((n - 1) as f32);
+        let i = (x as usize).min(n - 2);
+        let a = x - i as f32;
+        for b in 0..BANDS {
+            out.push(heard[i * BANDS + b] * (1.0 - a) + heard[(i + 1) * BANDS + b] * a);
+        }
+    }
+}
+
+/// The first and last rows a window of `m` rows may start at in a track of `rows`.
+fn starts(near: Option<(f32, f32)>, m: usize, rows: usize, first_s: f32, rate: f32) -> Option<(usize, usize)> {
+    let last = rows - m;
+    let Some((at, within)) = near else { return Some((0, last)) };
+    let row = |s: f32| ((s - first_s) * rate).round() - (m - 1) as f32;
+    let (lo, hi) = (row(at - within), row(at + within));
+    (hi >= 0.0 && lo <= last as f32).then(|| (lo.max(0.0) as usize, (hi as usize).min(last)))
 }
 
 /// The sum of the products, eight at a time (so the compiler can do them side by side).
@@ -690,6 +904,44 @@ mod tests {
         let f = find(&heard.window(heard.total()).unwrap(), &print, &speeds(), None).expect("found");
         assert!((f.end_s - last_end as f32 / fs).abs() < 0.03, "{f:?} for {}", last_end as f32 / fs);
         assert!(f.score > 0.7, "{f:?}");
+    }
+
+    /// A cut in a recorded set leaves the track before in a print's rows for
+    /// two seconds more; compared less its own average, a window that starts
+    /// with the new track is all that track's. The shapes come from the
+    /// print as saved, a byte a value, so prints on disk serve as they are.
+    #[test]
+    fn a_window_that_starts_at_a_cut_is_found_as_well_as_any_other() {
+        let (a, b) = (music(51, 1500), music(52, 6000));
+        let shapes = Print::from_bytes(&Print::from_pictures(&b, 0.0).to_bytes()).unwrap().shapes();
+        let mut l = Listening::default();
+        a[..500].iter().chain(&b[4000..4150]).for_each(|p| l.push(p));
+        let w = l.shapes(l.total(), 150).expect("six seconds");
+        let f = find_fresh(&w, &shapes, &speeds(), None).expect("found");
+        assert!((f.end_s - 4149.0 / RATE).abs() < 0.05 && f.speed == 1.0, "{f:?}");
+        assert!(f.score > 0.97 && f.rival < 0.6, "{f:?}");
+        // Another track is not found so.
+        assert!(find_fresh(&w, &Print::from_pictures(&a, 0.0).shapes(), &speeds(), None).unwrap().score < 0.6);
+        // Rough shapes, saved and read back, find the place a third as finely.
+        let rough = Shapes::from_bytes(&shapes.rough().to_bytes()).unwrap();
+        let f = find_fresh(&rough_window(&w), &rough, &speeds(), None).unwrap();
+        assert!((f.end_s - 4149.0 / RATE).abs() < 0.2 && f.score > 0.9, "{f:?}");
+        assert!(Shapes::from_bytes(b"KSH1 no").is_none());
+    }
+
+    /// From a recorded set: a track's end and the silence after it fitted
+    /// another track's end better than anything else wrong ever has (0.86).
+    #[test]
+    fn a_window_with_silence_in_it_is_not_handed_out() {
+        let a = music(53, 500);
+        let mut l = Listening::default();
+        a[..300].iter().for_each(|p| l.push(p));
+        assert!(l.shapes(300, 150).is_some());
+        (0..10).for_each(|_| l.push(&[0; SPECTRUM_BANDS]));
+        assert!(l.shapes(310, 150).is_none(), "0.4 s of nothing");
+        a[300..500].iter().for_each(|p| l.push(p));
+        assert!(l.shapes(510, 150).is_some(), "music again for six seconds");
+        assert!(l.shapes(511, 150).is_none(), "not heard yet");
     }
 
     /// Hear `pictures[from..to]`, looking again every two seconds as the app does.

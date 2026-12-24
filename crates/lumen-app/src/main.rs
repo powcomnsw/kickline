@@ -29,6 +29,8 @@ mod stage;
 mod theme;
 mod monitor;
 mod set_recording;
+#[cfg(test)]
+mod detect_study;
 mod trace;
 mod util;
 mod wave;
