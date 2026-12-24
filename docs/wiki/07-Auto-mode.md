@@ -48,13 +48,14 @@ track, and what it hears is as full as the track is at that place, the lights
 follow those parts: the build-up starts on its bar and the drop lands on its bar.
 
 Kickline finds your place **by the track's sound**. From each music file it
-makes a sound print, and it compares the last ten seconds it heard with the
-prints.
+makes a sound print, and it compares what it heard last with the prints.
 
 - **Tracks in your rekordbox library** are read once, in the background (a
   second or two a track; the Play screen's Music card shows how far it has
-  got). A track is then recognised about 14 seconds in, before rekordbox has
-  logged it. The **rekordbox** line says **locked to** the track's name,
+  got). A track is then recognised about 7 seconds after you start it, from
+  wherever in it you start, before rekordbox has logged it. Now and then it
+  takes up to a quarter of a minute: two tracks with the same kick can't be
+  told apart until something else plays. The **rekordbox** line says **locked to** the track's name,
   **which rekordbox hasn't logged yet (place, by its sound)**. Read the
   library before your set: the first time takes ten minutes or so for a few
   hundred tracks. Switch it off under **Set up › Music › Recognise tracks from
@@ -62,8 +63,11 @@ prints.
 - **With the switch off**, or for a track not read yet, Kickline recognises a
   track once rekordbox has logged it, about half a minute in.
 
-While two tracks are blended, and for the first quarter minute of a track,
-listening decides. A track whose music file couldn't be read is found by its
+For the first seconds of a track listening decides. In a blend the lights
+stay with the old track until the new one takes over; Kickline listens for the
+new one under it, and if it has made it out by then the lights go straight
+over, else the new one is recognised as after a cut. While neither can be made
+out, listening decides. A track whose music file couldn't be read is found by its
 beat alone, which is slower and less sure. A different version of a song
 (another edit or master) is not the same recording and isn't recognised.
 

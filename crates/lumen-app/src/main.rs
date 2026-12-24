@@ -520,7 +520,7 @@ impl View<'_> {
                 let lock = rb.lock.as_ref().map_or(String::new(), |l| format!("  ·  {}", l.on_which(&rb.recent)));
                 // Where the song's parts come from, while the place in the track is known.
                 let parts = self.e.parts_note().map_or(String::new(), |n| format!("  ·  {n}"));
-                let about_parts = "\nA track whose music file Kickline has read is recognised by its sound: about 14 seconds in when it is in your rekordbox library, else once rekordbox logs it. With the place in the track known, Kickline checks it against the sound; once confirmed, hard dance follows the parts worked out from the track's music file (build-up, drop, groove, breakdown), bar by bar. Otherwise the parts come from listening.";
+                let about_parts = "\nA track whose music file Kickline has read is recognised by its sound: about 7 seconds in when it is in your rekordbox library, else once rekordbox logs it. With the place in the track known, Kickline checks it against the sound; once confirmed, hard dance follows the parts worked out from the track's music file (build-up, drop, groove, breakdown), bar by bar. Otherwise the parts come from listening.";
                 // The file of the track the lock is on: measured, or why not.
                 let file = rb.lock.as_ref().map_or(String::new(), |l| format!("\nIts music file: {}.", l.track.map_status()));
                 ui.label(egui::RichText::new(format!("rekordbox: {}{lock}{parts}", p.label())).size(t.text_size - 1.0))
@@ -529,7 +529,7 @@ impl View<'_> {
             // How far reading the library has got, while it isn't all ready.
             if let Some(note) = rb.library.lock().ok().and_then(|l| crate::library::reading_note(&l)) {
                 ui.label(egui::RichText::new(note).size(t.text_size - 1.0).weak())
-                    .on_hover_text("Kickline reads each music file in your rekordbox library once, in the background, so it can recognise a track by its sound about 14 seconds in, before rekordbox logs it. Switch it off in Set up › Music.");
+                    .on_hover_text("Kickline reads each music file in your rekordbox library once, in the background, so it can recognise a track by its sound about 7 seconds in, before rekordbox logs it. Switch it off in Set up › Music.");
             }
         }
         ui.add_space(4.0);

@@ -1036,7 +1036,7 @@ fn track_lock_check(app: &View) -> Check {
             format!("{}: sure of the {}, at {:.0}:{:02.0}{}", l.track.label, l.words(), (l.end_s / 60.0).floor(), l.end_s % 60.0, tried.unwrap_or_default()),
         ),
         None => check("Sync", "Track lock", Status::Info, format!("not locked yet{}", tried.unwrap_or_default())).hint(
-            "A track whose music file Kickline has read is recognised by its sound: about 14 s in when it is in your rekordbox library (Set up › Music says how many tracks are ready), else once rekordbox has logged it, about half a minute in. Until then, and while two tracks are blended, the parts come from listening.",
+            "A track whose music file Kickline has read is recognised by its sound: about 7 s in when it is in your rekordbox library (Set up › Music says how many tracks are ready), else once rekordbox has logged it, about half a minute in. Until then the parts come from listening. In a blend the lights stay with the track that is loudest, and listening decides when neither can be made out.",
         ),
     }
 }

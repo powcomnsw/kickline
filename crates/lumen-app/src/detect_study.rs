@@ -277,9 +277,10 @@ fn save_pictures_for_study() {
 /// KICKLINE_JOBS: a file with a line a job, tab-separated: a name, the
 /// pictures' file, how many of them to skip first (so the looks fall
 /// elsewhere), the tracks to leave out of the library (their numbers in
-/// KICKLINE_FILES, comma-separated, or "-"), and the rules ("new", or "old"
-/// for three windows in a row only). KICKLINE_OUT: a line for every look at
-/// which the answer changed: job, seconds, track ("-": none), place, score, rule, sure.
+/// KICKLINE_FILES, comma-separated, or "-"), and the rules ("new"; "cuts"
+/// for new but nothing looked for under a held track; "old" for three windows in a row only). KICKLINE_OUT: a line for every look at
+/// which the answer changed: job, seconds, track ("-": none), place, speed, score, rule, sure;
+/// and "next" for the rule when a track is found under the held one.
 /// (Every playing speed is tried, as when no clear beat is heard.)
 #[test]
 #[ignore]
@@ -312,8 +313,9 @@ fn replay_the_finder() {
         let bytes = std::fs::read(&j[1]).unwrap();
         let skip: usize = j[2].parse().unwrap();
         let (mut heard, mut finder) = (Listening::default(), Finder::default());
-        let (mut was, mut lines) = (String::from("-"), String::new());
-        for (n, p) in bytes.chunks_exact(SPECTRUM_BANDS).enumerate().skip(skip) {
+        finder.never_under = j[4] != "new";
+        let (mut was, mut next, mut lines) = (String::from("-"), String::new(), String::new());
+        for (n1, p) in bytes.chunks_exact(SPECTRUM_BANDS).enumerate().skip(skip) {
             heard.push(p.try_into().unwrap());
             if heard.total() % 50 != 0 {
                 continue;
@@ -326,9 +328,14 @@ fn replay_the_finder() {
             // (Another place in the same track is a change too.)
             let key = got.as_ref().map_or("-".into(), |r| format!("{} {:.0} {}", r.id, (r.found.end_s - (r.mark + skip as u64) as f32 / RATE * r.found.speed) / 2.0, r.sure()));
             if key != was {
-                lines += &got.as_ref().map_or(format!("{}\t{:.2}\t-\n", j[0], (n + 1) as f32 / RATE), |r| format!("{}\t{:.2}\t{}\t{:.2}\t{:.2}\t{:.2}\t{}\t{}\n", j[0], (n + 1) as f32 / RATE, r.id, r.found.end_s, r.found.speed, r.found.score, r.how.name(), r.sure()));
+                lines += &got.as_ref().map_or(format!("{}\t{:.2}\t-\n", j[0], (n1 + 1) as f32 / RATE), |r| format!("{}\t{:.2}\t{}\t{:.2}\t{:.2}\t{:.2}\t{}\t{}\n", j[0], (n1 + 1) as f32 / RATE, r.id, r.found.end_s, r.found.speed, r.found.score, r.how.name(), r.sure()));
                 was = key;
             }
+            let under = finder.next().map_or(String::new(), |n| n.id.clone());
+            if let Some(n) = finder.next().filter(|_| under != next) {
+                lines += &format!("{}\t{:.2}\t{}\t{:.2}\t{:.2}\t{:.2}\tnext\t\n", j[0], (n1 + 1) as f32 / RATE, n.id, n.found.end_s, n.found.speed, n.found.score);
+            }
+            next = under;
         }
         lines
     });

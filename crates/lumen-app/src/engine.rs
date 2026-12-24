@@ -886,6 +886,8 @@ impl Engine {
             let title = |id: &str| rb.loaded.iter().find(|l| l.content_id == id).map(|l| l.label.clone()).or_else(|| rb.library.lock().ok()?.tracks.get(id).map(|t| t.label()));
             let sound = rb.sound.as_ref().map(|s| (s.id.clone(), title(&s.id), rb.recent.iter().any(|p| p.content_id == s.id)));
             r.event("sound", &rb.sound.as_ref().map_or("-".into(), |s| format!("{} {}", s.id, s.sure())), serde_json::json!({ "content_id": sound.as_ref().map(|s| &s.0), "track": sound.as_ref().and_then(|s| s.1.clone()), "logged": sound.as_ref().map(|s| s.2), "score": rb.sound.as_ref().map(|s| s.found.score), "end_s": rb.sound.as_ref().map(|s| s.found.end_s), "how": rb.sound.as_ref().map(|s| s.how.name()), "sure": rb.sound.as_ref().map(|s| s.sure()) }));
+            // And the one it hears coming in under that, before it takes over.
+            r.event("next", rb.sound_next.as_ref().map_or("-", |n| n.id.as_str()), serde_json::json!({ "content_id": rb.sound_next.as_ref().map(|n| &n.id), "track": rb.sound_next.as_ref().and_then(|n| title(&n.id)), "score": rb.sound_next.as_ref().map(|n| n.found.score), "end_s": rb.sound_next.as_ref().map(|n| n.found.end_s) }));
             if let Ok(l) = rb.library.lock() {
                 r.event("library", &l.status(), serde_json::json!({ "on": l.on, "status": l.status(), "look_ms": rb.sound_look_ms }));
             }
