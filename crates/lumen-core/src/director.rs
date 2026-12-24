@@ -182,6 +182,8 @@ pub struct DirectorSettings {
     pub library_effects: Vec<String>,
     /// Looks Auto must not play (by id).
     pub off_looks: Vec<String>,
+    /// Starred looks (by id): Auto plays them twice as often.
+    pub fav_looks: Vec<String>,
     /// Palettes Auto must not use.
     pub off_palettes: Vec<String>,
     /// Groups Auto leaves alone.
@@ -205,6 +207,7 @@ impl Default for DirectorSettings {
             off_effects: Vec::new(),
             library_effects: Vec::new(),
             off_looks: Vec::new(),
+            fav_looks: Vec::new(),
             off_palettes: Vec::new(),
             off_groups: Vec::new(),
             show_mode: false,
@@ -298,9 +301,17 @@ pub struct Director {
     pub look_name: String,
     /// Play this look now (a button in Set up asks for it).
     pub preview: Option<&'static str>,
+    /// Move on to another look of this part now (asked once, done once).
+    pub skip: bool,
+    /// Bars until the look changes by itself, while that is known.
+    pub next_in_bars: Option<u32>,
     idle: bool,
     /// Changes so far that an effect file could have stood in for, by role.
     turns: [u32; 3],
+    /// The effect file the next look applied is: it plays by itself.
+    alone: Option<Arc<EffectFile>>,
+    /// Which effect file plays by itself next, part by part.
+    alone_next: [usize; 5],
     /// A look is being shown by hand: no effect files in it.
     as_written: bool,
     /// Whose turn is next, by role.
@@ -335,6 +346,10 @@ impl Default for Director {
             preview: None,
             idle: false,
             turns: [0; 3],
+            alone: None,
+            alone_next: [0; 5],
+            skip: false,
+            next_in_bars: None,
             as_written: false,
             next: [0; 3],
             stood: Vec::new(),
@@ -420,12 +435,14 @@ impl Director {
                 && !l.moves().any(|m| s.off_effects.iter().any(|o| o == m.effect))
         };
         let mut bag = std::mem::take(&mut self.bags[section.index()]);
-        let mut look = bag.next(section, ok, || self.rand());
+        let starred = |l: &Look| s.fav_looks.iter().any(|f| f == l.id);
+        let mut look = bag.next_starred(section, ok, starred, || self.rand());
         if look.is_none() && !steady {
             // Never go dark for want of a beat-free look: play a beat look instead.
-            look = bag.next(
+            look = bag.next_starred(
                 section,
                 |l| !s.off_looks.iter().any(|o| o == l.id) && !(l.strobe() && s.flash_safe) && !l.moves().any(|m| s.off_effects.iter().any(|o| o == m.effect)),
+                starred,
                 || self.rand(),
             );
         }
@@ -472,6 +489,26 @@ impl Director {
         s.library_effects.contains(&e.id) && !(s.flash_safe && e.tags.strobe)
     }
 
+    /// The effect file to play by itself in this part, when no built-in look
+    /// may: the ticked ones that suit the part and read on the stage take
+    /// turns. (Wherever the files are ticked, "Auto plays what is on" has to hold.)
+    fn file_alone(&mut self, s: &DirectorSettings, inp: &Input) -> Option<Arc<EffectFile>> {
+        let shape = |sl: &Slot| sl.group.as_ref().and_then(|g| inp.shapes.iter().find(|(n, _)| n == g)).map_or(crate::shape::Shape::Mixed, |x| x.1);
+        let fits: Vec<Arc<EffectFile>> = s
+            .library_effects
+            .iter()
+            .filter_map(|id| registry::ready(id))
+            .filter(|e| Self::file_ok(s, e) && e.tags.suits(inp.section))
+            .filter(|e| self.slots.iter().any(|sl| sl.role == e.tags.role && e.fits(shape(sl))))
+            .collect();
+        if fits.is_empty() {
+            return None;
+        }
+        let n = &mut self.alone_next[inp.section.index()];
+        *n += 1;
+        Some(fits[(*n - 1) % fits.len()].clone())
+    }
+
     /// The effect files standing in for the look's own effects, slot by slot.
     /// The ones ticked take turns, one change in `ONE_IN` of each role, and one
     /// role at a time, so they never pile up and slow the lights. No
@@ -479,6 +516,16 @@ impl Director {
     fn stand_ins(&mut self, s: &DirectorSettings, look: &'static Look, inp: &Input, back: bool) -> Vec<Option<Arc<EffectFile>>> {
         const ONE_IN: u32 = 3;
         let mut out = vec![None; self.slots.len()];
+        let shape_of = |sl: &Slot| sl.group.as_ref().and_then(|g| inp.shapes.iter().find(|(n, _)| n == g)).map_or(crate::shape::Shape::Mixed, |x| x.1);
+        // An effect file playing by itself: on every slot of its role it reads on.
+        if let Some(e) = self.alone.take() {
+            for (o, sl) in out.iter_mut().zip(&self.slots) {
+                if sl.role == e.tags.role && e.fits(shape_of(sl)) {
+                    *o = Some(e.clone());
+                }
+            }
+            return out;
+        }
         if s.library_effects.is_empty() || inp.idle || self.as_written {
             return out;
         }
@@ -556,6 +603,8 @@ impl Director {
                     c.color = own.paint_mut().map_or(crate::palette::Paint::Slot(m.slot), |p| *p);
                     Some((m, Generator::Library(c), e.name.clone()))
                 }
+                // By itself: the look has nothing here.
+                (None, Some(e)) => Some((playbook::Move { effect: "", slot: 0, level: 1.0, ramp: Ramp::NONE }, Generator::Library(LibraryClip::new(e)), e.name.clone())),
                 (g, _) => g,
             };
             let l = &mut auto[si * 2 + new];
@@ -755,7 +804,16 @@ impl Director {
         let calm = matches!(inp.section, Section::Groove | Section::Melodic);
         let settling = calm && inp.beats_in < CALM_SETTLE_BEATS && self.shown.is_some_and(|p| p != Section::Pause);
         let part_due = self.shown != Some(inp.section) && !settling && !self.hold;
-        let want_new = (idle_changed && !inp.idle) || (!inp.idle && (self.look.is_none() || stale || part_due || (!self.hold && line && self.bars_in_look >= min_bars && long_section)));
+        let skip = std::mem::take(&mut self.skip) && !self.hold && !inp.idle;
+        let want_new = (idle_changed && !inp.idle) || (!inp.idle && (self.look.is_none() || stale || part_due || skip || (!self.hold && line && self.bars_in_look >= min_bars && long_section)));
+        // How long until the look changes by itself: its time, then the next eight-bar line.
+        self.next_in_bars = (!self.hold && !inp.idle && !matches!(inp.section, Section::Pause)).then(|| {
+            let mut to_line = 8 - inp.phrase.bar_in_phrase % 8;
+            while self.bars_in_look + to_line < min_bars {
+                to_line += 8;
+            }
+            to_line
+        });
         let mut look_changed = false;
         if want_new {
             // Back to a part left under `BACK_BEATS` ago (a short pause, a
@@ -768,6 +826,21 @@ impl Director {
                 self.apply_look(s, look, inp, auto, matches!(inp.section, Section::Pause | Section::Drop), back.is_some(), beat);
                 self.shown = Some(inp.section);
                 look_changed = part_due;
+            } else if let Some(e) = self.file_alone(s, inp) {
+                // No built-in look is allowed for this part: an effect file that is, by itself.
+                let name = format!("fx:{}", e.id);
+                self.alone = Some(e);
+                self.apply_look(s, &playbook::FILE_ONLY[inp.section.index()], inp, auto, matches!(inp.section, Section::Pause | Section::Drop), false, beat);
+                self.look_name = name;
+                self.shown = Some(inp.section);
+                look_changed = part_due;
+            } else if self.look.is_none_or(|l| l.id != playbook::IDLE.id) {
+                // Nothing at all is allowed for it: idle calmly, as when the music stops.
+                self.apply_look(s, &playbook::IDLE, inp, auto, false, false, beat);
+                self.shown = Some(inp.section);
+            } else {
+                self.shown = Some(inp.section);
+                self.bars_in_look = 0;
             }
         }
         if changed && inp.section == Section::Drop && !inp.idle && !self.hold && self.look.is_some() && beat >= self.impact_until {
@@ -1535,6 +1608,106 @@ mod tests {
         let share = (n("one") + n("two")) as f32 / changes.len() as f32;
         assert!((0.2..0.5).contains(&share), "{share}");
         assert_eq!(n("unticked"), 0);
+    }
+
+    /// The one page of Auto's effects promises that Auto plays what is on.
+    /// With every built-in look of a part off and effect files ticked, the
+    /// lights showed nothing in that part: a file could only stand in for
+    /// part of a look. Now the files play by themselves, taking turns.
+    #[test]
+    fn with_every_look_of_a_part_off_the_ticked_effect_files_play_by_themselves() {
+        let _t = files(&[("one", "motion", ANY, PANEL, false), ("two", "wash", ANY, PANEL, false), ("unticked", "motion", ANY, PANEL, false), ("drops", "motion", "[\"drop\"]", PANEL, false)]);
+        let mut r = Rig::new();
+        r.s.library_effects = vec!["one".into(), "two".into(), "drops".into()];
+        r.s.off_looks = playbook::looks_for(Section::Groove).map(|l| l.id.to_string()).collect();
+        let mut looks = Vec::new();
+        for _ in 0..6 {
+            r.play(Section::Melodic, 8);
+            assert!(r.d.look_name.starts_with("melodic"), "the other parts keep their looks: {}", r.d.look_name);
+            let seen = r.play(Section::Groove, 16);
+            looks.push(r.d.look_name.clone());
+            let playing: Vec<&str> = r.d.slots.iter().map(|s| s.name.as_str()).filter(|n| *n != "—").collect();
+            assert!(!playing.is_empty(), "the groove is dark");
+            assert!(playing.iter().all(|n| ["one", "two"].contains(n)), "{playing:?} (seen {seen:?})");
+        }
+        assert!(looks.contains(&"fx:one".to_string()) && looks.contains(&"fx:two".to_string()), "they take turns: {looks:?}");
+        assert!(looks.windows(2).all(|w| w[0] != w[1]), "{looks:?}");
+    }
+
+    /// With nothing at all allowed for a part, the lights idle calmly: they
+    /// used to stay on whatever the part before was showing.
+    #[test]
+    fn with_nothing_allowed_for_a_part_the_lights_idle() {
+        let _t = files(&[]);
+        let mut r = Rig::new();
+        r.s.off_looks = playbook::looks_for(Section::Groove).map(|l| l.id.to_string()).collect();
+        r.play(Section::Drop, 8);
+        r.play(Section::Groove, 16);
+        assert_eq!(r.d.look_name, "idle");
+        let playing: Vec<&str> = r.d.slots.iter().map(|s| s.name.as_str()).filter(|n| *n != "—").collect();
+        assert_eq!(playing, ["Breathe"]);
+        // And the next part has its own looks again.
+        r.play(Section::Drop, 8);
+        assert!(r.d.look_name.starts_with("drop"), "{}", r.d.look_name);
+    }
+
+    /// "Skip this look" on the Play screen: another look of the part, now.
+    #[test]
+    fn skip_moves_on_to_another_look_at_once() {
+        let mut r = Rig::new();
+        r.play(Section::Groove, 9);
+        let was = r.d.look_name.clone();
+        r.d.skip = true;
+        r.play(Section::Groove, 1);
+        assert!(r.d.look_name.starts_with("groove") && r.d.look_name != was, "{was} -> {}", r.d.look_name);
+        assert!(!r.d.skip, "asked once, done once");
+        // Not while held: the hold is what the DJ asked for last.
+        r.d.hold = true;
+        let was = r.d.look_name.clone();
+        r.d.skip = true;
+        r.play(Section::Groove, 1);
+        assert_eq!(r.d.look_name, was);
+    }
+
+    /// The Play screen says how many bars until the look changes: a look
+    /// stays its time and then changes on the next eight-bar line.
+    #[test]
+    fn the_bars_until_the_next_look_are_known() {
+        let mut r = Rig::new();
+        r.play(Section::Groove, 4);
+        let first = r.d.look_name.clone();
+        let said = r.d.next_in_bars.expect("a groove moves on");
+        assert!((1..=16).contains(&said), "{said}");
+        // Played on, the look changes that many bars later, give or take the bar under way.
+        let mut bars = 0;
+        while r.d.look_name == first && bars < 40 {
+            r.play_from(Section::Groove, 4 + bars * 4, 4);
+            bars += 1;
+        }
+        assert!(bars.abs_diff(said) <= 1, "said {said}, took {bars}");
+        r.d.hold = true;
+        r.play_from(Section::Groove, 200, 1);
+        assert_eq!(r.d.next_in_bars, None, "held: it doesn't change");
+    }
+
+    /// A starred look plays twice as often as the others of its part, and
+    /// still never twice running.
+    #[test]
+    fn a_starred_look_plays_twice_as_often() {
+        let mut r = Rig::new();
+        r.s.flash_safe = false;
+        r.s.fav_looks = vec!["groove-sweep".into()];
+        let n = playbook::looks_for(Section::Groove).count();
+        let mut grooves = Vec::new();
+        for _ in 0..(n + 1) * 6 {
+            r.play(Section::Drop, 8);
+            r.play(Section::Groove, 8);
+            grooves.push(r.d.look_name.clone());
+        }
+        let count = |id: &str| grooves.iter().filter(|g| *g == id).count();
+        assert_eq!(count("groove-sweep"), 12, "{grooves:?}");
+        assert_eq!(count("groove-meteors"), 6);
+        assert!(grooves.windows(2).all(|w| w[0] != w[1]), "{grooves:?}");
     }
 
     #[test]

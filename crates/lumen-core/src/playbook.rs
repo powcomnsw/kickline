@@ -139,6 +139,10 @@ use Section::{BuildUp, Drop, Groove, Melodic, Pause};
 /// never picked, only used by the fail-soft rule.
 pub const IDLE: Look = look("idle", Pause, Some(mv("Breathe", 0, 0.8)), None, None);
 
+/// A look with nothing of its own, one for each part: what shows while an
+/// effect file plays by itself (`Director::apply_file`).
+pub const FILE_ONLY: [Look; 5] = [look("fx", Groove, None, None, None), look("fx", Melodic, None, None, None), look("fx", BuildUp, None, None, None), look("fx", Pause, None, None, None), look("fx", Drop, None, None, None)];
+
 /// The built-in looks (compiled in; a show stores only what the user changed).
 pub const LOOKS: &[Look] = &[
     // ---- Groove: steady motion on the beat.
@@ -255,27 +259,31 @@ impl Bag {
     /// The next look. `ok` says which looks may play now (switched off,
     /// strobing with flash-safe on, needing a beat that isn't there). `rand`
     /// gives numbers in 0..1.
-    pub fn next(&mut self, section: Section, ok: impl Fn(&Look) -> bool, mut rand: impl FnMut() -> f32) -> Option<&'static Look> {
-        let allowed: Vec<&'static str> = looks_for(section).filter(|l| ok(l)).map(|l| l.id).collect();
+    pub fn next(&mut self, section: Section, ok: impl Fn(&Look) -> bool, rand: impl FnMut() -> f32) -> Option<&'static Look> {
+        self.next_starred(section, ok, |_| false, rand)
+    }
+
+    /// The same, with the starred looks in each round twice: they play twice
+    /// as often, and still never twice running.
+    pub fn next_starred(&mut self, section: Section, ok: impl Fn(&Look) -> bool, starred: impl Fn(&Look) -> bool, mut rand: impl FnMut() -> f32) -> Option<&'static Look> {
+        let allowed: Vec<&'static Look> = looks_for(section).filter(|l| ok(l)).collect();
         if allowed.is_empty() {
             return None;
         }
-        self.pending.retain(|id| allowed.contains(id));
+        self.pending.retain(|id| allowed.iter().any(|l| l.id == *id));
         if self.pending.is_empty() {
-            let mut round = allowed.clone();
+            let mut round: Vec<&'static str> = allowed.iter().map(|l| l.id).collect();
+            round.extend(allowed.iter().filter(|l| starred(l)).map(|l| l.id));
             // Fisher-Yates.
             for i in (1..round.len()).rev() {
                 let j = (rand() * (i + 1) as f32) as usize % (i + 1);
                 round.swap(i, j);
             }
-            // The next look is the last element: never the one just played.
-            if round.len() > 1 && round.last().copied() == self.last {
-                let n = round.len();
-                round.swap(n - 1, 0);
-            }
             self.pending = round;
         }
-        let id = self.pending.pop()?;
+        // The next look is the nearest the end that isn't the one just played.
+        let i = self.pending.iter().rposition(|id| Some(*id) != self.last).unwrap_or(self.pending.len() - 1);
+        let id = self.pending.remove(i);
         self.last = Some(id);
         find(id)
     }
