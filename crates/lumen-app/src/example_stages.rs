@@ -215,7 +215,7 @@ mod tests {
             e.step(1.0 / 44.0, false, t0);
         }
         for look in lumen_core::playbook::LOOKS.iter().filter(|l| l.section != lumen_core::Section::Pause) {
-            e.comp.director_rt.preview = Some(look.id);
+            e.comp.director_rt.preview = Some(look.id.to_string());
             let mut any = vec![false; e.output.fixtures.len()];
             for k in 0..30 {
                 e.comp.director_rt.energy = 0.85;

@@ -290,8 +290,8 @@ pub struct Director {
     look: Option<&'static Look>,
     /// The part the look that is showing was picked for.
     shown: Option<Section>,
-    /// The part last left, the look it had, and the beat it was left on.
-    left: Option<(Section, &'static Look, f64)>,
+    /// The part last left, the look it had (and the effect file, if one played by itself), and the beat it was left on.
+    left: Option<(Section, &'static Look, Option<String>, f64)>,
     /// Bars since the look was picked.
     bars_in_look: u32,
     impact_until: f64,
@@ -299,8 +299,10 @@ pub struct Director {
     hit: bool,
     /// The beat the current section started on, for ramps.
     pub look_name: String,
-    /// Play this look now (a button in Set up asks for it).
-    pub preview: Option<&'static str>,
+    /// Play this now: a look's id, or "fx:<id>" for an effect file (a button asks for it).
+    pub preview: Option<String>,
+    /// What is showing was asked for by hand: it stays, on or off, until the next change.
+    tried: bool,
     /// Move on to another look of this part now (asked once, done once).
     pub skip: bool,
     /// Bars until the look changes by itself, while that is known.
@@ -344,6 +346,7 @@ impl Default for Director {
             hit: false,
             look_name: String::new(),
             preview: None,
+            tried: false,
             idle: false,
             turns: [0; 3],
             alone: None,
@@ -517,10 +520,12 @@ impl Director {
         const ONE_IN: u32 = 3;
         let mut out = vec![None; self.slots.len()];
         let shape_of = |sl: &Slot| sl.group.as_ref().and_then(|g| inp.shapes.iter().find(|(n, _)| n == g)).map_or(crate::shape::Shape::Mixed, |x| x.1);
-        // An effect file playing by itself: on every slot of its role it reads on.
+        // An effect file playing by itself: on every slot of its role it reads on
+        // (or, tried by hand where it reads on none, on all of them: it was asked for).
         if let Some(e) = self.alone.take() {
+            let none_fit = !self.slots.iter().any(|sl| sl.role == e.tags.role && e.fits(shape_of(sl)));
             for (o, sl) in out.iter_mut().zip(&self.slots) {
-                if sl.role == e.tags.role && e.fits(shape_of(sl)) {
+                if sl.role == e.tags.role && (none_fit || e.fits(shape_of(sl))) {
                     *o = Some(e.clone());
                 }
             }
@@ -582,6 +587,7 @@ impl Director {
         let stand_ins = self.stand_ins(s, look, inp, back);
         self.look = Some(look);
         self.look_name = look.id.to_string();
+        self.tried = false;
         self.bars_in_look = 0;
         for si in 0..self.slots.len() {
             let role = self.slots[si].role;
@@ -684,6 +690,44 @@ impl Director {
         }
     }
 
+    /// Play this now, asked for by hand: a look (by its id) or an effect file
+    /// ("fx:<id>"), by itself, whether or not Auto may pick it. It stays until
+    /// the next change Auto would make anyway. False when it can't be shown:
+    /// it isn't there, or it strobes and Flash-safe is on.
+    fn try_now(&mut self, s: &DirectorSettings, id: &str, inp: &Input, auto: &mut [Layer], beat: f64) -> bool {
+        if let Some(file) = id.strip_prefix("fx:") {
+            let Some(e) = registry::ready(file).filter(|e| !(s.flash_safe && e.tags.strobe)) else { return false };
+            self.apply_file(s, e, inp, auto, true, beat);
+        } else {
+            let Some(l) = playbook::find(id).filter(|l| !(s.flash_safe && l.strobe())) else { return false };
+            // Just as it is, so the look that was asked for is the one seen.
+            self.as_written = true;
+            self.apply_look(s, l, inp, auto, true, false, beat);
+            self.as_written = false;
+        }
+        self.tried = true;
+        self.shown = Some(inp.section);
+        true
+    }
+
+    /// What is being tried is no longer wanted: it stays only if Auto may play it.
+    pub fn let_go(&mut self) {
+        self.tried = false;
+    }
+
+    /// Put an effect file on the slots by itself.
+    fn apply_file(&mut self, s: &DirectorSettings, e: Arc<EffectFile>, inp: &Input, auto: &mut [Layer], instant: bool, beat: f64) {
+        let name = format!("fx:{}", e.id);
+        self.alone = Some(e);
+        self.apply_look(s, &playbook::FILE_ONLY[inp.section.index()], inp, auto, instant, false, beat);
+        self.look_name = name;
+    }
+
+    /// The effect file playing by itself just now.
+    fn file_now(&self) -> Option<&str> {
+        self.look_name.strip_prefix("fx:")
+    }
+
     /// Drop everything Auto set up (it was switched off).
     fn clear(&mut self, auto: &mut Vec<Layer>) {
         auto.clear();
@@ -781,15 +825,15 @@ impl Director {
         // otherwise every pick is just as "stale" and the look would change
         // every frame.
         let beat_free_left = || playbook::looks_for(inp.section).any(|l| self.look_ok(s, l, false));
-        let stale = self.look.is_some_and(|l| !self.look_ok(s, l, inp.steady) && (inp.steady || !self.look_ok(s, l, true) || beat_free_left()));
+        // (One that is being tried only has to give way to Flash-safe.)
+        let stale = !self.tried && self.look.is_some_and(|l| !self.look_ok(s, l, inp.steady) && (inp.steady || !self.look_ok(s, l, true) || beat_free_left()));
         // An effect file that was taken away, unticked or switched off makes room at once.
-        let gone = self.slots.iter().any(|sl| matches!(&sl.base, Some(Generator::Library(c)) if registry::ready(&c.id).is_none_or(|e| !Self::file_ok(s, &e))));
-        let stale = stale || gone;
-        if let Some(l) = self.preview.take().and_then(playbook::find) {
-            // Just as it is, so the look that was asked for is the one seen.
-            self.as_written = true;
-            self.apply_look(s, l, inp, auto, true, false, beat);
-            self.as_written = false;
+        let may = |e: &EffectFile| if self.tried { !(s.flash_safe && e.tags.strobe) } else { Self::file_ok(s, e) };
+        let gone = self.slots.iter().any(|sl| matches!(&sl.base, Some(Generator::Library(c)) if registry::ready(&c.id).is_none_or(|e| !may(&e))));
+        let flashes = self.tried && s.flash_safe && self.look.is_some_and(|l| l.strobe());
+        let mut stale = stale || gone || flashes;
+        if let Some(id) = self.preview.take() {
+            stale &= !self.try_now(s, &id, inp, auto, beat);
         }
         // The music has stopped for good: idle calmly rather than go dark.
         let idle_changed = inp.idle != self.idle;
@@ -818,20 +862,24 @@ impl Director {
         if want_new {
             // Back to a part left under `BACK_BEATS` ago (a short pause, a
             // drop that was given up): the look it had, not a new one.
-            let back = self.left.filter(|l| part_due && l.0 == inp.section && beat - l.2 < BACK_BEATS && self.look_ok(s, l.1, inp.steady)).map(|l| l.1);
-            if let Some(look) = back.or_else(|| self.pick_look(s, inp.section, inp.steady)) {
-                if let (Some(part), Some(old)) = (self.shown.filter(|p| *p != inp.section), self.look) {
-                    self.left = Some((part, old, beat));
-                }
+            let back = self.left.clone().filter(|l| part_due && l.0 == inp.section && beat - l.3 < BACK_BEATS && self.look_ok(s, l.1, inp.steady));
+            let back_file = back.as_ref().and_then(|l| l.2.as_deref()).and_then(registry::ready).filter(|e| Self::file_ok(s, e));
+            let back = back.filter(|l| l.2.is_none()).map(|l| l.1);
+            if let (Some(part), Some(old)) = (self.shown.filter(|p| *p != inp.section), self.look) {
+                // (Not one that was only being tried: that isn't the part's own look.)
+                self.left = (!self.tried).then(|| (part, old, self.file_now().map(str::to_string), beat));
+            }
+            if let Some(e) = back_file {
+                self.apply_file(s, e, inp, auto, false, beat);
+                self.shown = Some(inp.section);
+                look_changed = part_due;
+            } else if let Some(look) = back.or_else(|| self.pick_look(s, inp.section, inp.steady)) {
                 self.apply_look(s, look, inp, auto, matches!(inp.section, Section::Pause | Section::Drop), back.is_some(), beat);
                 self.shown = Some(inp.section);
                 look_changed = part_due;
             } else if let Some(e) = self.file_alone(s, inp) {
                 // No built-in look is allowed for this part: an effect file that is, by itself.
-                let name = format!("fx:{}", e.id);
-                self.alone = Some(e);
-                self.apply_look(s, &playbook::FILE_ONLY[inp.section.index()], inp, auto, matches!(inp.section, Section::Pause | Section::Drop), false, beat);
-                self.look_name = name;
+                self.apply_file(s, e, inp, auto, matches!(inp.section, Section::Pause | Section::Drop), beat);
                 self.shown = Some(inp.section);
                 look_changed = part_due;
             } else if self.look.is_none_or(|l| l.id != playbook::IDLE.id) {
@@ -1708,6 +1756,113 @@ mod tests {
         assert_eq!(count("groove-sweep"), 12, "{grooves:?}");
         assert_eq!(count("groove-meteors"), 6);
         assert!(grooves.windows(2).all(|w| w[0] != w[1]), "{grooves:?}");
+    }
+
+    fn playing(r: &Rig) -> Vec<String> {
+        r.d.slots.iter().map(|s| s.name.clone()).filter(|n| n != "—").collect()
+    }
+
+    /// "Try it on the lights now" with a look that is switched off: Auto took
+    /// it away again on the very next frame, so the DJ saw a flicker and no
+    /// more. What is tried stays until the next change Auto would make anyway.
+    #[test]
+    fn a_tried_look_stays_until_the_next_change_even_when_it_is_switched_off() {
+        let mut r = Rig::new();
+        r.s.off_looks = vec!["groove-radar".into(), "drop-chase".into()];
+        r.play(Section::Groove, 12);
+        r.d.preview = Some("groove-radar".into());
+        // From bar 3 its eight bars are up at bar 11, and the next eight-bar line is bar 16.
+        r.play_from(Section::Groove, 12, 50);
+        assert_eq!(r.d.look_name, "groove-radar", "until its normal time is up");
+        r.play_from(Section::Groove, 62, 4);
+        assert!(r.d.look_name.starts_with("groove") && r.d.look_name != "groove-radar", "{}", r.d.look_name);
+        // One for another part, tried in this one: until the part changes.
+        r.d.preview = Some("drop-chase".into());
+        r.play_from(Section::Groove, 66, 8);
+        assert_eq!(r.d.look_name, "drop-chase");
+        r.play(Section::Melodic, 4);
+        assert!(r.d.look_name.starts_with("melodic"), "{}", r.d.look_name);
+    }
+
+    /// Flash-safe is a promise to the people in the room: trying a strobe
+    /// doesn't get round it, and switching it on ends a strobe being tried.
+    #[test]
+    fn a_strobe_cannot_be_tried_while_flash_safe_is_on() {
+        let _t = files(&[("flash", "motion", ANY, PANEL, true)]);
+        let mut r = Rig::new();
+        r.play(Section::Drop, 6);
+        let was = r.d.look_name.clone();
+        for id in ["drop-strobe", "fx:flash"] {
+            r.d.preview = Some(id.into());
+            let seen = r.play_from(Section::Drop, 6, 1);
+            assert_eq!(r.d.look_name, was);
+            assert!(!seen.iter().any(|n| n == "Strobe" || n == "flash"), "{seen:?}");
+        }
+        r.s.flash_safe = false;
+        for id in ["drop-strobe", "fx:flash"] {
+            r.d.preview = Some(id.into());
+            r.play_from(Section::Drop, 7, 2);
+            assert_eq!(r.d.look_name, id);
+            r.s.flash_safe = true;
+            r.play_from(Section::Drop, 9, 1);
+            assert_ne!(r.d.look_name, id);
+            r.s.flash_safe = false;
+        }
+    }
+
+    /// The same button for an effect file: it plays by itself, ticked or not,
+    /// and also when it was written for shapes this stage doesn't have.
+    #[test]
+    fn a_tried_effect_file_plays_by_itself_until_the_next_change() {
+        let _t = files(&[("one", "motion", ANY, PANEL, false), ("ticked", "wash", ANY, PANEL, false)]);
+        let mut r = Rig::new();
+        r.s.library_effects = vec!["ticked".into()];
+        r.play(Section::Groove, 12);
+        r.d.preview = Some("fx:one".into());
+        r.play_from(Section::Groove, 12, 50);
+        assert_eq!((r.d.look_name.as_str(), playing(&r)), ("fx:one", vec!["one".to_string()]));
+        r.play_from(Section::Groove, 62, 4);
+        assert!(r.d.look_name.starts_with("groove"), "{}", r.d.look_name);
+        r.groups = vec!["dot".into()];
+        r.shapes = vec![("dot".into(), crate::shape::Shape::Spot)];
+        r.play(Section::Groove, 4);
+        r.d.preview = Some("fx:one".into());
+        r.play_from(Section::Groove, 4, 2);
+        assert_eq!(playing(&r), ["one"]);
+        // One that isn't there changes nothing.
+        r.d.preview = Some("fx:gone".into());
+        r.play_from(Section::Groove, 6, 1);
+        assert_eq!(playing(&r), ["one"]);
+    }
+
+    /// "Never use" on something being tried: it goes at once, like any other.
+    #[test]
+    fn a_tried_look_can_be_let_go() {
+        let mut r = Rig::new();
+        r.s.off_looks = vec!["groove-radar".into()];
+        r.play(Section::Groove, 12);
+        r.d.preview = Some("groove-radar".into());
+        r.play_from(Section::Groove, 12, 2);
+        r.d.let_go();
+        r.play_from(Section::Groove, 14, 1);
+        assert_ne!(r.d.look_name, "groove-radar");
+    }
+
+    /// A short pause in a part where an effect file plays by itself: coming
+    /// back brought "its look" back, which has nothing of its own, and the
+    /// lights stayed dark until the next change.
+    #[test]
+    fn after_a_short_pause_the_effect_file_that_played_by_itself_is_back() {
+        let _t = files(&[("one", "motion", ANY, PANEL, false), ("two", "motion", ANY, PANEL, false)]);
+        let mut r = Rig::new();
+        r.s.library_effects = vec!["one".into(), "two".into()];
+        r.s.off_looks = playbook::looks_for(Section::Groove).map(|l| l.id.to_string()).collect();
+        r.play(Section::Groove, 16);
+        let was = (r.d.look_name.clone(), playing(&r));
+        assert!(was.0.starts_with("fx:"));
+        r.play(Section::Pause, 2);
+        r.play(Section::Groove, 2);
+        assert_eq!((r.d.look_name.clone(), playing(&r)), was);
     }
 
     #[test]

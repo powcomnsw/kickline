@@ -522,7 +522,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                         if !v.e.comp.director.on {
                             auto::toggle_auto(v);
                         }
-                        v.e.comp.director_rt.preview = Some(l.id);
+                        v.e.comp.director_rt.preview = Some(l.id.to_string());
                     }
                 }
                 ui.label(RichText::new("The picture shows it laid over your stage, near enough to judge it by.").color(t.weak).size(t.text_size - 4.0));

@@ -171,7 +171,7 @@ pub fn scene_cards(v: &mut View, ui: &mut egui::Ui) {
     });
     if let Some(idn) = pick {
         v.e.comp.director.on = true;
-        v.e.comp.director_rt.preview = Some(idn);
+        v.e.comp.director_rt.preview = Some(idn.to_string());
     }
 }
 
