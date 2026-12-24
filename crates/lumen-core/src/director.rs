@@ -184,6 +184,9 @@ pub struct DirectorSettings {
     pub off_looks: Vec<String>,
     /// Starred looks (by id): Auto plays them twice as often.
     pub fav_looks: Vec<String>,
+    /// What plays between tracks, in turn: ids of `playbook::calm_looks`, or
+    /// "fx:<id>" for an effect file. With none that can play, Slow breathe does.
+    pub calm_looks: Vec<String>,
     /// Palettes Auto must not use.
     pub off_palettes: Vec<String>,
     /// Groups Auto leaves alone.
@@ -208,12 +211,19 @@ impl Default for DirectorSettings {
             library_effects: Vec::new(),
             off_looks: Vec::new(),
             fav_looks: Vec::new(),
+            calm_looks: vec![playbook::IDLE.id.into()],
             off_palettes: Vec::new(),
             off_groups: Vec::new(),
             show_mode: false,
         }
     }
 }
+
+/// Between tracks, how long one calm look stays before the next has its turn:
+/// 32 bars at the tempo that was playing, about a minute.
+const CALM_BEATS: f64 = 128.0;
+/// Beats one calm look takes to melt into the next.
+const CALM_FADE_BEATS: f32 = 8.0;
 
 /// Looks change on a line this many bars apart.
 const LINE_BARS: u32 = 8;
@@ -344,6 +354,9 @@ pub struct Director {
     /// Bars until the look changes by itself, while that is known.
     pub next_in_bars: Option<u32>,
     idle: bool,
+    /// The calm look that last had its turn between tracks, and the beat it (or one being tried) came on.
+    calm_last: String,
+    calm_at: f64,
     /// Changes so far that an effect file could have stood in for, by role.
     turns: [u32; 3],
     /// The effect file the next look applied is: it plays by itself.
@@ -384,6 +397,8 @@ impl Default for Director {
             preview: None,
             tried: false,
             idle: false,
+            calm_last: String::new(),
+            calm_at: 0.0,
             turns: [0; 3],
             alone: None,
             alone_next: [0; 5],
@@ -557,7 +572,7 @@ impl Director {
         let mut out = vec![None; self.slots.len()];
         let shape_of = |sl: &Slot| sl.group.as_ref().and_then(|g| inp.shapes.iter().find(|(n, _)| n == g)).map_or(crate::shape::Shape::Mixed, |x| x.1);
         // An effect file playing by itself: on every slot of its role it reads on
-        // (or, tried by hand where it reads on none, on all of them: it was asked for).
+        // (or, chosen by hand where it reads on none, on all of them: it was asked for).
         if let Some(e) = self.alone.take() {
             let none_fit = !self.slots.iter().any(|sl| sl.role == e.tags.role && e.fits(shape_of(sl)));
             for (o, sl) in out.iter_mut().zip(&self.slots) {
@@ -735,7 +750,7 @@ impl Director {
             let Some(e) = registry::ready(file).filter(|e| !(s.flash_safe && e.tags.strobe)) else { return false };
             self.apply_file(s, e, inp, auto, true, beat);
         } else {
-            let Some(l) = playbook::find(id).filter(|l| !(s.flash_safe && l.strobe())) else { return false };
+            let Some(l) = playbook::find_any(id).filter(|l| !(s.flash_safe && l.strobe())) else { return false };
             // Just as it is, so the look that was asked for is the one seen.
             self.as_written = true;
             self.apply_look(s, l, inp, auto, true, false, beat);
@@ -743,6 +758,7 @@ impl Director {
         }
         self.tried = true;
         self.shown = Some(inp.section);
+        self.calm_at = beat;
         true
     }
 
@@ -762,6 +778,45 @@ impl Director {
     /// The effect file playing by itself just now.
     fn file_now(&self) -> Option<&str> {
         self.look_name.strip_prefix("fx:")
+    }
+
+    /// What may play between tracks just now, in turn. Never empty.
+    fn calm_now(s: &DirectorSettings) -> Vec<&str> {
+        let may = |id: &str| match id.strip_prefix("fx:") {
+            Some(file) => registry::ready(file).is_some_and(|e| playbook::calm_file(&e)),
+            None => playbook::calm_looks().any(|l| l.id == id),
+        };
+        let list: Vec<&str> = s.calm_looks.iter().map(String::as_str).filter(|id| may(id)).collect();
+        if list.is_empty() { vec![playbook::IDLE.id] } else { list }
+    }
+
+    /// Between tracks: a calm look, and when several are on, another every
+    /// `CALM_BEATS`. `starting`: the music has only just stopped.
+    fn step_calm(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut [Layer], starting: bool, beat: f64) {
+        let list = Self::calm_now(s);
+        if beat < self.calm_at {
+            self.calm_at = beat; // the clock was set back
+        }
+        let time_up = !self.hold && beat - self.calm_at >= CALM_BEATS && list.iter().any(|id| *id != self.look_name);
+        // Switched off, or taken away. (One that is being tried has its time first.)
+        let gone = !self.tried && !list.contains(&self.look_name.as_str());
+        if !(starting || time_up || gone) {
+            return;
+        }
+        // On from the one that had the last turn; the first when that isn't on any more.
+        let i = list.iter().position(|id| *id == self.calm_last).map_or(0, |i| (i + 1) % list.len());
+        let id = list[i];
+        match id.strip_prefix("fx:").and_then(registry::ready) {
+            Some(e) => self.apply_file(s, e, inp, auto, false, beat),
+            None => self.apply_look(s, playbook::find_any(id).unwrap_or(&playbook::IDLE), inp, auto, false, false, beat),
+        }
+        if !starting {
+            for sl in &mut self.slots {
+                sl.fade_beats = CALM_FADE_BEATS;
+            }
+        }
+        self.calm_last = id.to_string();
+        self.calm_at = beat;
     }
 
     /// Drop everything Auto set up (it was switched off).
@@ -868,14 +923,17 @@ impl Director {
         let gone = self.slots.iter().any(|sl| matches!(&sl.base, Some(Generator::Library(c)) if registry::ready(&c.id).is_none_or(|e| !may(&e))));
         let flashes = self.tried && s.flash_safe && self.look.is_some_and(|l| l.strobe());
         let mut stale = stale || gone || flashes;
+        if inp.idle && (gone || flashes) {
+            self.tried = false; // so the calm looks take over again
+        }
         if let Some(id) = self.preview.take() {
             stale &= !self.try_now(s, &id, inp, auto, beat);
         }
         // The music has stopped for good: idle calmly rather than go dark.
         let idle_changed = inp.idle != self.idle;
         self.idle = inp.idle;
-        if idle_changed && inp.idle {
-            self.apply_look(s, &playbook::IDLE, inp, auto, false, false, beat);
+        if inp.idle {
+            self.step_calm(s, inp, auto, idle_changed, beat);
         }
         // The look goes with the part. A groove or a breakdown gets its look
         // once it has lasted `CALM_SETTLE_BEATS` (by ear a part can flicker by
@@ -1623,6 +1681,94 @@ mod tests {
         r.play(Section::Pause, 8);
         assert_ne!(r.d.look_name, "idle");
         assert!(brightest(&r) < 0.12);
+    }
+
+    /// Library files as they are, for what plays between tracks.
+    fn library() -> std::sync::MutexGuard<'static, ()> {
+        let t = registry::test_turn();
+        registry::replace_all(vec![]);
+        registry::replace_all([include_str!("../../../effects/aurora.kickfx"), include_str!("../../../effects/fire.kickfx"), include_str!("../../../effects/lightning.kickfx")].iter().map(|x| EffectFile::read(x).unwrap()).collect());
+        t
+    }
+
+    /// What plays while the music is off for `beats` beats, change by change: (look, beats it lasted).
+    fn between(r: &mut Rig, beats: u32) -> Vec<(String, u32)> {
+        r.idle = true;
+        let mut seen: Vec<(String, u32)> = Vec::new();
+        for b in 0..beats {
+            r.play_from(Section::Pause, b, 1);
+            match seen.last_mut() {
+                Some(l) if l.0 == r.d.look_name => l.1 += 1,
+                _ => seen.push((r.d.look_name.clone(), 1)),
+            }
+        }
+        seen
+    }
+
+    /// A show saved before there was a choice plays what it always did
+    /// between tracks: Slow breathe, all the way through.
+    #[test]
+    fn between_tracks_an_old_show_still_only_breathes() {
+        let mut old = serde_json::to_value(DirectorSettings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("calm_looks").expect("saved with the show");
+        let s: DirectorSettings = serde_json::from_value(old).unwrap();
+        let mut r = Rig::new();
+        r.s = DirectorSettings { on: true, ..s };
+        r.play(Section::Groove, 8);
+        assert_eq!(between(&mut r, 600), [("idle".to_string(), 600)]);
+        assert_eq!(playing(&r), ["Breathe"]);
+    }
+
+    /// With several calm looks on, a long gap doesn't sit on one of them:
+    /// they take turns, slowly, and the next gap goes on with the next.
+    #[test]
+    fn calm_looks_take_turns_slowly_between_tracks() {
+        let _t = library();
+        let mut r = Rig::new();
+        r.s.calm_looks = vec!["idle".into(), "melodic-plasma".into(), "fx:aurora".into()];
+        r.play(Section::Groove, 8);
+        let seen = between(&mut r, 500);
+        let names: Vec<&str> = seen.iter().map(|s| s.0.as_str()).collect();
+        assert_eq!(names, ["idle", "melodic-plasma", "fx:aurora", "idle"]);
+        assert!(seen[..3].iter().all(|s| s.1.abs_diff(128) <= 1), "32 bars each: {seen:?}");
+        r.idle = false;
+        r.play(Section::Groove, 8);
+        assert!(r.d.look_name.starts_with("groove"), "{}", r.d.look_name);
+        assert_eq!(between(&mut r, 100)[0].0, "melodic-plasma");
+        // Held, it stays.
+        r.d.hold = true;
+        assert_eq!(between(&mut r, 400).len(), 1);
+    }
+
+    /// Whatever the setting says, nothing that flashes, needs a beat or is
+    /// dark without music plays between tracks, and it is never nothing.
+    #[test]
+    fn only_calm_things_play_between_tracks_and_never_nothing() {
+        let _t = library();
+        for off in [vec![], vec!["drop-strobe", "groove-sweep", "pause-dark", "melodic-bands", "fx:fire", "fx:lightning", "fx:gone", "rubbish"]] {
+            let mut r = Rig::new();
+            r.s.flash_safe = false;
+            r.s.calm_looks = off.iter().map(|s: &&str| s.to_string()).collect();
+            r.play(Section::Groove, 8);
+            assert_eq!(between(&mut r, 300), [("idle".to_string(), 300)], "{off:?}");
+        }
+    }
+
+    /// Switching off the one that is playing moves on at once; one being
+    /// tried stays its time.
+    #[test]
+    fn switching_off_the_calm_look_that_plays_moves_on_at_once() {
+        let _t = library();
+        let mut r = Rig::new();
+        r.s.calm_looks = vec!["melodic-plasma".into(), "fx:aurora".into()];
+        r.play(Section::Groove, 8);
+        assert_eq!(between(&mut r, 20)[0].0, "melodic-plasma");
+        r.s.calm_looks.remove(0);
+        assert_eq!(between(&mut r, 20), [("fx:aurora".to_string(), 20)]);
+        r.d.preview = Some("idle".into());
+        let seen = between(&mut r, 200);
+        assert_eq!(seen[0].0, "idle");
+        assert!(seen[0].1.abs_diff(128) <= 1 && seen[1].0 == "fx:aurora", "{seen:?}");
     }
 
     /// Effect files for Auto to use: `(id, role, parts, shapes, strobe)`.

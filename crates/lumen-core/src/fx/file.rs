@@ -70,7 +70,33 @@ pub struct EffectFile {
     pub colour: Colour,
     /// Outputs: brightness, then the colour formula if there is one.
     pub program: Program,
+    in_silence: bool,
     maker: Option<serde_json::Value>,
+}
+
+/// Drawn small at sixteen moments with every sound at nothing: is there some light at nearly all of them?
+fn glows_in_silence(program: &Program, kind: Kind, settings: &[Setting]) -> bool {
+    let own = COMMON.len() + if kind == Kind::Strip { STRIP.len() } else { CANVAS.len() };
+    let mut ins = [0.0; MAX_INPUTS];
+    for (i, s) in settings.iter().enumerate() {
+        ins[own + i] = s.default;
+    }
+    let mut out = [0.0; 2];
+    let lit = (0..16).filter(|k| {
+        ins[0] = *k as f32 * 1.75;
+        (0..4).any(|row| {
+            (0..16).any(|at| {
+                let (x, y) = ((at as f32 + 0.5) / 16.0, (row as f32 + 0.5) / 4.0);
+                match kind {
+                    Kind::Canvas => ins[COMMON.len()..own].copy_from_slice(&[x, y]),
+                    Kind::Strip => ins[COMMON.len()..own].copy_from_slice(&[x, 0.5, row as f32, 4.0, at as f32, 16.0]),
+                }
+                program.run(&ins, &mut out);
+                out[0] > 0.1
+            })
+        })
+    });
+    lit.count() >= 14
 }
 
 #[derive(Deserialize)]
@@ -234,6 +260,7 @@ impl EffectFile {
             kind: r.kind,
             tags: Tags { role, energy: (lo, hi), sections, strobe: r.strobe },
             shapes: r.shapes,
+            in_silence: glows_in_silence(&program, r.kind, &r.settings),
             settings: r.settings,
             colour,
             program,
@@ -261,6 +288,12 @@ impl EffectFile {
     /// The parts of a song it suits.
     pub fn parts(&self) -> Vec<Section> {
         Section::ALL.into_iter().filter(|s| self.tags.suits(*s)).collect()
+    }
+
+    /// Does it still show something with no music playing? (Many listen a
+    /// little, to swell on the kick, and are fine without.)
+    pub fn shows_in_silence(&self) -> bool {
+        self.in_silence
     }
 
     pub fn is_strip(&self) -> bool {

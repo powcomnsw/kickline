@@ -65,6 +65,9 @@ const fn ramped(effect: &'static str, slot: u8, level: f32, ramp: Ramp) -> Move 
     Move { effect, slot, level, ramp }
 }
 
+/// The most energy something calm has.
+const CALM_ENERGY: f32 = 0.55;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     /// Stable name, saved when a look is switched off.
@@ -102,7 +105,7 @@ impl Look {
 
     /// Gentle: no strobe and no more than middling energy.
     pub fn calm(&self) -> bool {
-        !self.strobe() && self.energy() <= 0.55
+        !self.strobe() && self.energy() <= CALM_ENERGY
     }
 
     pub fn uses(&self, effect: &str) -> bool {
@@ -114,6 +117,11 @@ impl Look {
 /// the drum-driven ones follow the music itself, not the beat grid.
 pub fn effect_needs_beat(effect: &str) -> bool {
     !matches!(effect, "Solid" | "Palette wash" | "Rainbow" | "Plasma" | "Twinkle" | "Bands" | "Bass meter" | "Breathe" | "Bass throb" | "Bass bloom" | "Hi-hat sparkle" | "Kick flash" | "Kick burst" | "Kick alternate" | "Snare segments")
+}
+
+/// Is this effect dark, or stuck, without any music?
+fn effect_needs_sound(effect: &str) -> bool {
+    matches!(effect, "Bands" | "Bass meter" | "Bass throb" | "Bass bloom" | "Hi-hat sparkle" | "Kick flash" | "Kick burst" | "Kick alternate" | "Snare segments")
 }
 
 /// Which stage role an effect was written for: travelling effects run on a
@@ -135,8 +143,8 @@ const fn look(id: &'static str, section: Section, wash: Option<Move>, motion: Op
 use Section::{BuildUp, Drop, Groove, Melodic, Pause};
 
 /// What plays when the music has stopped for good: a slow, dim breathing
-/// wash, so the room never goes dark and never freezes. Not in `LOOKS`: it is
-/// never picked, only used by the fail-soft rule.
+/// wash, so the room never goes dark and never freezes. Not in `LOOKS`: no part
+/// of a song picks it. Others can be chosen beside it (`calm_looks`).
 pub const IDLE: Look = look("idle", Pause, Some(mv("Breathe", 0, 0.8)), None, None);
 
 /// A look with nothing of its own, one for each part: what shows while an
@@ -212,6 +220,23 @@ pub fn looks_for(s: Section) -> impl Iterator<Item = &'static Look> {
 
 pub fn find(id: &str) -> Option<&'static Look> {
     LOOKS.iter().find(|l| l.id == id)
+}
+
+/// The same, and Slow breathe with them.
+pub fn find_any(id: &str) -> Option<&'static Look> {
+    if id == IDLE.id { Some(&IDLE) } else { find(id) }
+}
+
+/// The looks that may be chosen for between tracks: Slow breathe, and the
+/// calm ones that need neither a beat nor any sound to show.
+pub fn calm_looks() -> impl Iterator<Item = &'static Look> {
+    std::iter::once(&IDLE).chain(LOOKS.iter().filter(|l| l.moves().next().is_some() && l.calm() && !l.needs_beat() && !l.moves().any(|m| effect_needs_sound(m.effect))))
+}
+
+/// May this effect file be chosen for between tracks? It says it suits a
+/// quiet part and is calm, it doesn't strobe, and it shows without music.
+pub fn calm_file(e: &crate::fx::EffectFile) -> bool {
+    !e.tags.strobe && (e.tags.energy.0 + e.tags.energy.1) / 2.0 <= CALM_ENERGY && (e.tags.suits(Melodic) || e.tags.suits(Pause)) && e.shows_in_silence()
 }
 
 /// The effect for a move, painted with its colour slot.
@@ -488,5 +513,46 @@ mod tests {
                 assert!(seen > 0.05, "{}: {} draws nothing", l.id, m.effect);
             }
         }
+    }
+
+    /// Between tracks there is no music: whatever may play there has to show
+    /// something in silence, and none of it may flash.
+    #[test]
+    fn every_look_offered_between_tracks_glows_in_silence() {
+        use crate::audio::AudioBands;
+        use crate::frame::Frame;
+        let pal = [[1.0, 0.2, 0.2], [0.2, 1.0, 0.2], [0.2, 0.2, 1.0], [1.0, 1.0, 1.0]];
+        let offered: Vec<&Look> = calm_looks().collect();
+        assert_eq!(offered[0].id, "idle");
+        assert!(offered.len() >= 5, "{:?}", offered.iter().map(|l| l.id).collect::<Vec<_>>());
+        for l in offered {
+            assert!(l.calm() && !l.needs_beat(), "{}", l.id);
+            for m in l.moves() {
+                let g = generator_for(m, 0, l.section).unwrap();
+                let lit = (0..32).any(|k| {
+                    let mut f = Frame::transparent(16, 16);
+                    g.render(&mut f, k as f64 * 0.5, &AudioBands::default(), &pal);
+                    f.pixels.iter().any(|p| p.a > 0.05)
+                });
+                assert!(lit, "{}: {} is dark without music", l.id, m.effect);
+            }
+        }
+    }
+
+    /// The same for effect files, by what they say they suit and what they show without any sound.
+    #[test]
+    fn only_calm_effect_files_that_show_in_silence_are_offered_between_tracks() {
+        let read = |t: &str| crate::fx::EffectFile::read(t).unwrap();
+        let aurora = include_str!("../../../effects/aurora.kickfx");
+        assert!(calm_file(&read(aurora)));
+        assert!(!calm_file(&read(&aurora.replace("\"exp(-f * f) * folds\"", "\"exp(-f * f) * folds * bass\""))), "dark without bass");
+        assert!(calm_file(&read(&aurora.replace("\"exp(-f * f) * folds\"", "\"exp(-f * f) * folds + 0.1 * bass\""))), "a little more with it is fine");
+        assert!(!calm_file(&read(&aurora.replace("\"strobe\": false", "\"strobe\": true"))));
+        assert!(!calm_file(&read(&aurora.replace("[\"melodic\", \"pause\"]", "[\"drop\"]"))));
+        assert!(!calm_file(&read(include_str!("../../../effects/fire.kickfx"))));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../effects");
+        let calm: Vec<String> = std::fs::read_dir(dir).unwrap().filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok()).filter_map(|t| crate::fx::EffectFile::read(&t).ok()).filter(calm_file).map(|e| e.id).collect();
+        assert!(calm.len() >= 3, "{calm:?}");
+        println!("calm files: {calm:?}");
     }
 }
