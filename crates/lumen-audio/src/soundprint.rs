@@ -595,6 +595,19 @@ pub const MIN_SCORE: f32 = 0.7;
 /// library fit as well as each other.
 pub const IN_A_ROW_LEAD: f32 = 0.2;
 pub const IN_A_ROW_SCORE: f32 = 0.88;
+/// Windows that fit elsewhere in their own track to within this are a kick
+/// going round, which another track may share: they must be further ahead.
+/// (Heard through the app's own search, which compares the likeliest tracks
+/// only, Scrap Attack still passed for Timeless once at 0.2, fitting all over it.)
+pub const IN_A_ROW_OWN: f32 = 0.1;
+pub const IN_A_ROW_LOOP_LEAD: f32 = 0.3;
+
+/// Whether windows in a row are one track's and no other's: how alike they
+/// are, how far ahead of every other track, and of every other place in
+/// their own, on average.
+fn stands_out(score: f32, lead: f32, own: f32) -> bool {
+    score >= IN_A_ROW_SCORE || lead >= if own >= IN_A_ROW_OWN { IN_A_ROW_LEAD } else { IN_A_ROW_LOOP_LEAD }
+}
 /// How far (seconds) a window may be found from where the one before leads.
 pub const IN_STEP_S: f32 = 0.1;
 /// The least alike a window may be where a recognised track leads, for the
@@ -983,8 +996,9 @@ impl Recogniser {
             let in_step = found.windows(2).all(|w| ((w[1].1.end_s - w[0].1.end_s) - STEP_S * w[1].1.speed).abs() <= IN_STEP_S);
             let lead = found.iter().map(|(m, f)| ahead(t.id, *m, f)).sum::<f32>() / found.len() as f32;
             let score = found.iter().map(|(_, f)| f.score).sum::<f32>() / found.len() as f32;
+            let own_lead = found.iter().map(|(_, f)| f.score - f.rival).sum::<f32>() / found.len() as f32;
             let last = found[found.len() - 1].1;
-            if in_step && (lead >= IN_A_ROW_LEAD || score >= IN_A_ROW_SCORE) && best.as_ref().is_none_or(|b| last.score > b.found.score) {
+            if in_step && stands_out(score, lead, own_lead) && best.as_ref().is_none_or(|b| last.score > b.found.score) {
                 best = Some(Recognised { id: t.id.to_string(), found: last, mark: newest, how: How::InARow, from: newest - (window_rows() as u64 + (t.in_a_row as u64 - 1) * step), borne_out: 0 });
             }
         }
@@ -1279,6 +1293,16 @@ mod tests {
         }
         hear(&mut r, &mut l, &looped, (0, 1200), &[("a", &pa)]);
         assert_eq!(r.held(), None);
+    }
+
+    /// The numbers three windows running gave: Timeless while Scrap Attack
+    /// played (the same kick, fitting all over it), and right ones.
+    #[test]
+    fn a_shared_kick_going_round_does_not_stand_out() {
+        assert!(!stands_out(0.80, 0.21, 0.02) && !stands_out(0.82, 0.19, 0.06) && !stands_out(0.75, 0.13, 0.12));
+        assert!(stands_out(0.75, 0.45, 0.4), "Eravamo coming in");
+        assert!(stands_out(0.85, 0.33, 0.01), "Scrap Attack's own intro, a loop too, with nothing near it");
+        assert!(stands_out(0.92, 0.0, 0.3), "two edits of one recording");
     }
 
     /// Scrap Attack played with only Timeless in the library: the two share a
