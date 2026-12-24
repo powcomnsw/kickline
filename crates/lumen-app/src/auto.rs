@@ -24,11 +24,11 @@ fn style_label(v: &View) -> String {
     if d.auto_style { format!("Auto-detect ({})", d.genre.name()) } else { d.genre.name().to_string() }
 }
 
-fn genre_combo(v: &mut View, ui: &mut egui::Ui) {
+pub fn genre_combo(v: &mut View, ui: &mut egui::Ui, width: f32) {
     let label = style_label(v);
     let why = v.e.style_why.clone();
     let d = &mut v.e.comp.director;
-    egui::ComboBox::from_id_salt("auto_genre").selected_text(label).width(190.0).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt("auto_genre").selected_text(label).width(width).show_ui(ui, |ui| {
         if ui
             .selectable_label(d.auto_style, "Auto-detect")
             .on_hover_text(match &why {
@@ -50,7 +50,7 @@ fn genre_combo(v: &mut View, ui: &mut egui::Ui) {
 }
 
 /// How often looks change, in the bars it really comes to in this style.
-fn bars_combo(v: &mut View, ui: &mut egui::Ui, salt: &str) {
+pub fn bars_combo(v: &mut View, ui: &mut egui::Ui, salt: &str) {
     let d = &mut v.e.comp.director;
     let now = d.bars_between_looks();
     let why = format!(
@@ -81,104 +81,19 @@ pub fn toggle_auto(v: &mut View) {
 }
 
 /// The Auto card on the Play screen.
-pub fn card(v: &mut View, ui: &mut egui::Ui) {
+/// Where the parts come from, at a glance: it changes how far to trust them.
+/// The word, its colour, and whether the badge is filled in.
+pub fn trust(v: &View) -> (&'static str, Color32, bool) {
     let t = theme::current();
-    let on = v.e.comp.director.on;
-    ui.horizontal(|ui| {
-        let b = egui::Button::new(RichText::new(if on { "AUTO ON" } else { "AUTO OFF" }).font(theme::bold(t.text_size + 1.0)).color(if on { t.on_accent } else { t.weak }))
-            .fill(if on { t.accent } else { t.raised })
-            .min_size(Vec2::new(100.0, 30.0));
-        if ui.add(b).on_hover_text("Kickline picks effects, colours and changes by itself, following the music (A)").clicked() {
-            toggle_auto(v);
-        }
-        let hold = v.e.comp.director_rt.hold;
-        let b = egui::Button::new(RichText::new("HOLD").font(theme::bold(t.text_size)).color(if hold { Color32::BLACK } else { t.weak }))
-            .fill(if hold { t.warn } else { t.raised })
-            .min_size(Vec2::new(60.0, 30.0));
-        if ui.add_enabled(on, b).on_hover_text("Freeze the look Auto is showing now (H)").clicked() {
-            v.e.comp.director_rt.hold = !hold;
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Looks…").on_hover_text("Choose what Auto may play, each with its picture").clicked() {
-                v.s.mode = crate::Mode::Setup;
-                v.s.page = crate::Page::Looks;
-            }
-        });
-    });
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        genre_combo(v, ui);
-        ui.checkbox(&mut v.e.comp.director.flash_safe, "Flash-safe").on_hover_text("Never pick strobing effects");
-    });
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Calm").color(t.weak).size(t.text_size - 2.0));
-        ui.spacing_mut().slider_width = 150.0;
-        ui.add(egui::Slider::new(&mut v.e.comp.director.energy, 0.0..=1.0).show_value(false)).on_hover_text("How energetic Auto is overall");
-        ui.label(RichText::new("Wild").color(t.weak).size(t.text_size - 2.0));
-    });
-    ui.horizontal(|ui| {
-        for m in AutoMix::ALL {
-            let sel = v.e.comp.director.mix == m;
-            if ui.selectable_label(sel, m.name()).on_hover_text(m.note()).clicked() {
-                v.e.comp.director.mix = m;
-            }
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Looks change about every").color(t.weak).size(t.text_size - 2.0));
-        bars_combo(v, ui, "auto_bars");
-    });
-    ui.horizontal(|ui| {
-        let mut lock = !v.e.comp.director.palettes;
-        if ui.checkbox(&mut lock, "Lock colours").on_hover_text("Auto keeps the palette you picked instead of changing it").changed() {
-            v.e.comp.director.palettes = !lock;
-        }
-    });
-    if !on {
-        ui.label(RichText::new("Turn Auto on and Kickline follows the music. With Auto off, only your own layers play.").color(t.weak).size(t.text_size - 2.0));
-        return;
-    }
-    if v.e.comp.director.mix == AutoMix::Alone && v.e.comp.layers.iter().any(|l| !l.bypass && l.active.is_some()) {
-        ui.colored_label(t.warn, "Your layers are paused while Auto is on");
-    }
-    ui.add_space(6.0);
-    // Where the parts come from, at a glance: it changes how far to trust them.
-    let listening = v.e.comp.sections.listening();
-    let (word, colour, filled) = if v.e.comp.idle || !listening {
+    if v.e.comp.idle || !v.e.comp.sections.listening() {
         ("Between tracks", Color32::from_rgb(70, 200, 190), false)
     } else if v.e.part_by_track.is_some() {
         ("Following the track", t.ok, true)
+    } else if v.e.track_lock.as_ref().is_some_and(|l| l.place_known) {
+        ("Checking the track…", t.warn, false)
     } else {
         ("By ear", t.text, false)
-    };
-    let from = v.e.parts_note().unwrap_or_else(|| "place in the track not found yet".into());
-    let hover = v.e.track_lock.as_ref().map_or(String::new(), |l| format!("{}\nIts music file: {}", l.track.label, l.track.map_status()));
-    ui.horizontal(|ui| {
-        let text = RichText::new(word).font(theme::bold(t.text_size - 1.0)).color(if filled { Color32::BLACK } else { colour });
-        let badge = egui::Frame::new().fill(if filled { colour } else { Color32::TRANSPARENT }).stroke(egui::Stroke::new(1.0, colour)).corner_radius(t.radius).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| ui.label(text)).response;
-        if !hover.is_empty() {
-            badge.on_hover_text(hover);
-        }
-        ui.label(RichText::new(from).color(t.weak).size(t.text_size - 2.0));
-    });
-    ui.add_space(4.0);
-    crate::looks::live_bar(v, ui);
-    let d = &v.e.comp.director_rt;
-    egui::CollapsingHeader::new(RichText::new("What each part of the rig is doing").color(t.weak).size(t.text_size - 2.0)).id_salt("auto_details").show(ui, |ui| {
-        ui.label(RichText::new(format!("energy {:.0}% · sure {:.0}%", d.energy * 100.0, v.e.comp.sections.reading.confidence * 100.0)).color(t.weak).size(t.text_size - 2.0));
-        for (what, name) in &d.now {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(what).color(t.weak).size(t.text_size - 2.0));
-                ui.label(RichText::new(if name.is_empty() { "…" } else { name }).size(t.text_size - 1.0));
-            });
-        }
-        if !d.palette_name.is_empty() {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Palette").color(t.weak).size(t.text_size - 2.0));
-                ui.label(RichText::new(&d.palette_name).size(t.text_size - 1.0));
-            });
-        }
-    });
+    }
 }
 
 /// Set up → Auto.

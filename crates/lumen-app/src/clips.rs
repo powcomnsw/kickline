@@ -274,11 +274,13 @@ pub struct State {
     pub paint: Paint,
     /// Effect browser category.
     pub category: usize,
+    /// The scenes and layers are open beside the stage, in Auto only.
+    pub tray: bool,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { inspect: None, browsing: false, paint: Paint::Slot(0), category: 0 }
+        State { inspect: None, browsing: false, paint: Paint::Slot(0), category: 0, tray: false }
     }
 }
 
@@ -303,8 +305,6 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
     let audio = app.e.comp.audio;
     let palette = app.e.comp.palettes.current(beat);
     let selected = app.s.play.inspect;
-    palette_bar(app, ui);
-    ui.add_space(8.0);
     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.add_space(NAME_W + 12.0);
@@ -411,7 +411,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
 const CHANGE_LABEL: &str = "Change";
 
 /// One row: the palettes, Next, when it changes, and Edit.
-fn palette_bar(app: &mut View, ui: &mut egui::Ui) {
+pub fn palette_bar(app: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
     let beat = app.e.comp.beat;
     let pals = &mut app.e.comp.palettes;

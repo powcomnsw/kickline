@@ -18,7 +18,7 @@ const CARD: Vec2 = Vec2::new(168.0, 132.0);
 /// The least the large one gets: it takes whatever the cards leave.
 const DETAIL_W: f32 = 320.0;
 const GAP: f32 = 8.0;
-const SLOW_BREATHE: &str = "Slow breathe";
+pub const SLOW_BREATHE: &str = "Slow breathe";
 /// Bars one calm look stays between tracks.
 const CALM_BARS: u32 = (lumen_core::director::CALM_BEATS / 4.0) as u32;
 
@@ -285,6 +285,22 @@ fn switch(ui: &mut egui::Ui, rect: Rect, id: egui::Id, item: &Item, blocked: boo
     r.on_hover_text(says).clicked() && !item.stays_on
 }
 
+/// What comes next, in a line: when the look changes, or why it stays.
+pub fn next_words(v: &View) -> String {
+    let (idle, listening, held) = (v.e.comp.idle, v.e.comp.sections.listening(), v.e.comp.director_rt.hold);
+    let next = v.e.comp.director_rt.next_in_bars.filter(|_| !idle && listening);
+    match (held, next) {
+        (true, _) => "Held: this look stays until you release it".to_string(),
+        _ if idle && Director::calm_now(&v.e.comp.director).len() > 1 => format!("Another calm look about every {CALM_BARS} bars, until the music is back"),
+        _ if idle => "Until the music is back".to_string(),
+        _ if live(v).is_none() && listening => "Switch something on for this part under Set up › Looks".to_string(),
+        (_, Some(n)) if v.e.comp.director_rt.trying() => format!("Trying it: Auto goes on in {n} bar{}, or with the next part", if n == 1 { "" } else { "s" }),
+        (_, Some(1)) => "Next look in 1 bar".to_string(),
+        (_, Some(n)) => format!("Next look in {n} bars"),
+        _ => "The next look comes with the next part of the song".to_string(),
+    }
+}
+
 /// What is playing now, with Hold, Skip and Never use. The same on Play and
 /// here; its height never changes, so nothing under it moves about.
 pub fn live_bar(v: &mut View, ui: &mut egui::Ui) {
@@ -345,17 +361,7 @@ pub fn live_bar(v: &mut View, ui: &mut egui::Ui) {
                     undo_never(v);
                 }
             } else if on {
-                let next = v.e.comp.director_rt.next_in_bars.filter(|_| !idle && listening);
-                let words = match (held, next) {
-                    (true, _) => "Held: this look stays until you release it".to_string(),
-                    _ if idle && Director::calm_now(&v.e.comp.director).len() > 1 => format!("Another calm look about every {CALM_BARS} bars, until the music is back"),
-                    _ if idle => "Until the music is back".to_string(),
-                    _ if now.is_none() && listening => "Switch something on for this part under Set up › Looks".to_string(),
-                    (_, Some(n)) if v.e.comp.director_rt.trying() => format!("Trying it: Auto goes on in {n} bar{}, or with the next part", if n == 1 { "" } else { "s" }),
-                    (_, Some(1)) => "Next look in 1 bar".to_string(),
-                    (_, Some(n)) => format!("Next look in {n} bars"),
-                    _ => "The next look comes with the next part of the song".to_string(),
-                };
+                let words = next_words(v);
                 ui.label(RichText::new(words).color(t.weak).size(t.text_size - 2.0));
             } else {
                 ui.label(RichText::new(" ").size(t.text_size - 2.0));
@@ -364,7 +370,7 @@ pub fn live_bar(v: &mut View, ui: &mut egui::Ui) {
     });
 }
 
-const BETWEEN: Color32 = Color32::from_rgb(70, 200, 190);
+pub const BETWEEN: Color32 = Color32::from_rgb(70, 200, 190);
 
 /// One card's clicks, or the detail panel's.
 #[derive(Default)]

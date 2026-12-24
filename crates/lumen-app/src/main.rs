@@ -24,6 +24,7 @@ mod log;
 mod looks;
 mod paths;
 mod perform;
+mod play;
 mod project;
 mod rekordbox;
 mod stage;
@@ -49,6 +50,8 @@ use std::time::Duration;
 pub enum Mode {
     /// Just the lights, full size.
     Watch,
+    /// The show read from two metres: the part, the look, three big buttons.
+    Perform,
     Play,
     Setup,
 }
@@ -465,7 +468,7 @@ impl View<'_> {
     }
 
     /// Play screen, right side: the inspector when something is selected,
-    /// otherwise what the lights get, the music and the outputs.
+    /// otherwise Auto.
     fn play_side(&mut self, ui: &mut egui::Ui) {
         let groups = self.e.output.group_names();
         if self.s.play.inspect.is_some() {
@@ -475,26 +478,10 @@ impl View<'_> {
             }
             return;
         }
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.add_space(6.0);
-            perform::state_line(self, ui);
-            card(ui, "Auto", |ui| auto::card(self, ui));
-            card(ui, "What the lights get", |ui| {
-                let w = ui.available_width();
-                stage::paint_lights(ui, self, Vec2::new(w, w), &|_| None);
-                let t = theme::current();
-                let n = self.e.output.fixtures.len();
-                let px: usize = self.e.lights.iter().map(|l| l.len()).sum();
-                ui.label(egui::RichText::new(format!("{n} fixtures · {px} pixels · {} universes", self.e.dmx.len())).color(t.weak).size(t.text_size - 2.0));
-            });
-            card(ui, "Mix", |ui| perform::mix_card(self, ui));
-            card(ui, "Set so far", |ui| perform::set_strip(self, ui));
-            card(ui, "Music", |ui| self.music_card(ui));
-            card(ui, "Lights", |ui| self.lights_card(ui));
-        });
+        play::auto_column(self, ui);
     }
 
-    fn music_card(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn music_card(&mut self, ui: &mut egui::Ui) {
         let t = theme::current();
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(self.e.audio.label()).color(t.weak));
@@ -543,7 +530,7 @@ impl View<'_> {
         stage::timeline(self, ui);
     }
 
-    fn lights_card(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn lights_card(&mut self, ui: &mut egui::Ui) {
         let t = theme::current();
         if let Some(tst) = self.e.test {
             let name = self.e.output.fixtures.get(tst.fixture).map(|f| f.name.clone()).unwrap_or_default();
@@ -764,17 +751,6 @@ impl View<'_> {
 }
 
 /// A titled card on the Play screen's side.
-fn card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
-    let t = theme::current();
-    egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(egui::RichText::new(title).font(theme::bold(t.text_size)));
-        ui.add_space(4.0);
-        add(ui);
-    });
-    ui.add_space(8.0);
-}
-
 impl eframe::App for LumenApp {
     /// Called by eframe every 30 seconds and on quitting, along with its own
     /// saving of the window and what egui remembers.
@@ -852,9 +828,12 @@ impl eframe::App for LumenApp {
         if !ctx.egui_wants_keyboard_input() {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 v.s.play.inspect = None;
-                if v.s.mode == Mode::Watch {
+                if matches!(v.s.mode, Mode::Watch | Mode::Perform) {
                     v.s.mode = Mode::Play;
                 }
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::P) && !i.modifiers.command) {
+                v.s.mode = if v.s.mode == Mode::Perform { Mode::Play } else { Mode::Perform };
             }
             if ctx.input(|i| i.key_pressed(egui::Key::W) && !i.modifiers.command) {
                 v.s.mode = if v.s.mode == Mode::Watch { Mode::Play } else { Mode::Watch };
@@ -887,15 +866,23 @@ impl eframe::App for LumenApp {
             Mode::Play if v.s.maker.is_some() => {
                 egui::CentralPanel::default().show(ui, |ui| maker_ui::ui(&mut v, ui));
             }
+            Mode::Perform => {
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::from_rgb(4, 4, 4)).inner_margin(egui::Margin::same(16))).show(ui, |ui| play::perform_page(&mut v, ui));
+            }
             Mode::Play => {
-                // Drag the edge to make the settings wider or the clip grid wider.
-                let w = v.s.layout.width("play_side", 400.0);
-                let r = egui::Panel::right("play_side").default_size(w).min_size(300.0).max_size(900.0).resizable(true).show(ui, |ui| v.play_side(ui));
-                v.s.layout.seen("play_side", r.response.rect.width());
-                egui::CentralPanel::default().show(ui, |ui| {
+                egui::Panel::top("play_head").show_separator_line(false).show(ui, |ui| {
+                    play::track_row(&mut v, ui);
                     wave::strip(&mut v, ui);
-                    clips::ui(&mut v, ui)
                 });
+                // Drag the edge to make Auto's column wider or the stage wider.
+                let w = v.s.layout.width("play_auto", 340.0);
+                let r = egui::Panel::right("play_auto").default_size(w).min_size(300.0).max_size(900.0).resizable(true).show(ui, |ui| v.play_side(ui));
+                v.s.layout.seen("play_auto", r.response.rect.width());
+                egui::Panel::bottom("play_colours").show_separator_line(false).show(ui, |ui| {
+                    clips::palette_bar(&mut v, ui);
+                    ui.add_space(6.0);
+                });
+                egui::CentralPanel::default().show(ui, |ui| play::stage_area(&mut v, ui));
             }
             Mode::Setup => {
                 let w = v.s.layout.width("nav", 200.0);
@@ -1116,6 +1103,14 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
             project::new_show_from(&mut v, "DJ stage", stage::example_show());
         } else if arg == "--watch" {
             v.s.mode = Mode::Watch;
+        } else if arg == "--no-auto" {
+            v.e.comp.director.on = false;
+        } else if arg == "--perform" {
+            v.s.mode = Mode::Perform;
+        } else if arg == "--scenes" {
+            v.s.play.tray = true;
+        } else if arg == "--with-my-layers" {
+            v.e.comp.director.mix = lumen_core::director::AutoMix::Layered;
         } else if let Some(p) = arg.strip_prefix("--page=") {
             v.s.mode = Mode::Setup;
             v.s.page = match p {

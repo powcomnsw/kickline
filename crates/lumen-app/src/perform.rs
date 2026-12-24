@@ -176,7 +176,7 @@ pub fn scene_cards(v: &mut View, ui: &mut egui::Ui) {
 }
 
 /// Left, Centre and Right faders, the crossfader, and hold-to-drop.
-pub fn mix_card(v: &mut View, ui: &mut egui::Ui) {
+pub fn mix_faders(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
     ui.spacing_mut().slider_width = 200.0;
     for (label, which) in [("Left", 0), ("Centre", 1), ("Right", 2)] {
@@ -196,19 +196,21 @@ pub fn mix_card(v: &mut View, ui: &mut egui::Ui) {
         ui.add(egui::Slider::new(&mut v.e.comp.crossfade, 0.0..=1.0).show_value(false))
             .on_hover_text("Crossfade between layers set to deck A and deck B. In the middle both play. Layers on neither deck are unaffected.");
     });
-    ui.add_space(6.0);
-    drop_button(v, ui);
 }
 
 /// Hold to build, let go to drop.
 pub fn drop_button(v: &mut View, ui: &mut egui::Ui) {
+    drop_button_sized(v, ui, 44.0);
+}
+
+pub fn drop_button_sized(v: &mut View, ui: &mut egui::Ui, height: f32) {
     let t = theme::current();
     let id = ui.make_persistent_id("hold_to_drop");
     let was: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false);
-    let label = if was { "BUILDING… let go to drop" } else { "HOLD TO BUILD, RELEASE TO DROP" };
-    let b = egui::Button::new(RichText::new(label).font(theme::bold(t.text_size)).color(if was { Color32::BLACK } else { t.text }))
+    let label = if was { "Building… let go to drop" } else { "Hold to build · release to drop · Space" };
+    let b = egui::Button::new(RichText::new(label).font(theme::bold(if height > 60.0 { 22.0 } else { t.text_size })).color(if was { Color32::BLACK } else { t.text }))
         .fill(if was { t.warn } else { t.raised })
-        .min_size(Vec2::new(ui.available_width(), 34.0));
+        .min_size(Vec2::new(ui.available_width(), height));
     let r = ui.add(b).on_hover_text("Hold: the lights build up. Let go: the drop lands, for a few bars (Space).");
     let down = r.is_pointer_button_down_on() || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_down(egui::Key::Space)));
     set_drop(&mut v.e.comp.sections, was, down);

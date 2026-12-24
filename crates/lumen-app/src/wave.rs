@@ -140,13 +140,6 @@ pub fn strip(v: &mut View, ui: &mut egui::Ui) {
     let sub = if listening { format!("{} beats · {:.0}% sure", v.e.comp.sections.beats_in, v.e.comp.sections.reading.confidence * 100.0) } else { "waiting for music".to_string() };
     p.text(sec_box.min + Vec2::new(10.0, 42.0), egui::Align2::LEFT_TOP, sub, small, t.weak);
     resp.on_hover_text(format!("The last {BARS:.0} bars. Blue is bass, orange the mids, white the highs; the line underneath is the song section Kickline heard."));
-    // The track Kickline hears, under the waveform.
-    if let Some(track) = v.e.now_playing(std::time::Instant::now()) {
-        let heard = v.e.track_lock.is_some();
-        ui.add_space(2.0);
-        ui.add(egui::Label::new(RichText::new(track).color(if heard { t.text } else { t.weak }).size(t.text_size - 1.0)).truncate())
-            .on_hover_text("The track Kickline recognises in what it hears, and how far into it. While it shows, the lights can follow the track's own parts.");
-    }
     ui.add_space(8.0);
 }
 
