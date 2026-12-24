@@ -885,7 +885,7 @@ impl Engine {
             // What the sound says is playing (to check later against what rekordbox logged), and the library.
             let title = |id: &str| rb.loaded.iter().find(|l| l.content_id == id).map(|l| l.label.clone()).or_else(|| rb.library.lock().ok()?.tracks.get(id).map(|t| t.label()));
             let sound = rb.sound.as_ref().map(|s| (s.id.clone(), title(&s.id), rb.recent.iter().any(|p| p.content_id == s.id)));
-            r.event("sound", sound.as_ref().map_or("-", |s| s.0.as_str()), serde_json::json!({ "content_id": sound.as_ref().map(|s| &s.0), "track": sound.as_ref().and_then(|s| s.1.clone()), "logged": sound.as_ref().map(|s| s.2), "score": rb.sound.as_ref().map(|s| s.found.score), "end_s": rb.sound.as_ref().map(|s| s.found.end_s) }));
+            r.event("sound", &rb.sound.as_ref().map_or("-".into(), |s| format!("{} {}", s.id, s.sure())), serde_json::json!({ "content_id": sound.as_ref().map(|s| &s.0), "track": sound.as_ref().and_then(|s| s.1.clone()), "logged": sound.as_ref().map(|s| s.2), "score": rb.sound.as_ref().map(|s| s.found.score), "end_s": rb.sound.as_ref().map(|s| s.found.end_s), "how": rb.sound.as_ref().map(|s| s.how.name()), "sure": rb.sound.as_ref().map(|s| s.sure()) }));
             if let Ok(l) = rb.library.lock() {
                 r.event("library", &l.status(), serde_json::json!({ "on": l.on, "status": l.status(), "look_ms": rb.sound_look_ms }));
             }

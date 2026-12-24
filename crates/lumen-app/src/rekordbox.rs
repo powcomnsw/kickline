@@ -1077,7 +1077,7 @@ mod tests {
     }
 
     fn by_sound(id: &str, end_s: f32, speed: f32, mark: u64) -> Recognised {
-        Recognised { id: id.into(), found: lumen_audio::soundprint::Found { end_s, speed, score: 0.7, rival: 0.2 }, mark }
+        Recognised { id: id.into(), found: lumen_audio::soundprint::Found { end_s, speed, score: 0.7, rival: 0.2 }, mark, how: Default::default(), from: 0, borne_out: 0 }
     }
 
     /// The track and the place the sound gives are the lock, sure of the

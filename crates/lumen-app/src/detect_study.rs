@@ -271,3 +271,67 @@ fn save_pictures_for_study() {
     index += &lines.concat();
     std::fs::write(out.join("index.tsv"), index).unwrap();
 }
+
+/// The app's own search (`library::Finder`) heard through saved pictures
+/// (`save_pictures_for_study`), many times over. KICKLINE_FILES: the library;
+/// KICKLINE_JOBS: a file with a line a job, tab-separated: a name, the
+/// pictures' file, how many of them to skip first (so the looks fall
+/// elsewhere), the tracks to leave out of the library (their numbers in
+/// KICKLINE_FILES, comma-separated, or "-"), and the rules ("new", or "old"
+/// for three windows in a row only). KICKLINE_OUT: a line for every look at
+/// which the answer changed: job, seconds, track ("-": none), place, score, rule, sure.
+/// (Every playing speed is tried, as when no clear beat is heard.)
+#[test]
+#[ignore]
+fn replay_the_finder() {
+    use crate::library::{print_of, Finder, Library};
+    use crate::rekordbox::{Heard, Played};
+    use lumen_audio::soundprint::Listening;
+    use std::sync::Mutex;
+    let (Ok(jobs), Ok(out)) = (std::env::var("KICKLINE_JOBS"), std::env::var("KICKLINE_OUT")) else { return };
+    let kept = std::env::temp_dir().join("kickline-study-prints");
+    let files = files();
+    let prints = on_two_threads(files.len(), |k| print_of(&files[k], &format!("f{k}"), &kept).unwrap());
+    let jobs: Vec<Vec<String>> = std::fs::read_to_string(jobs).unwrap().lines().map(|l| l.split('\t').map(String::from).collect()).collect();
+    let started = std::time::Instant::now();
+    let slowest = Mutex::new(0.0f32);
+    let lines = on_two_threads(jobs.len(), |k| {
+        let j = &jobs[k];
+        let without: Vec<&str> = j[3].split(',').collect();
+        let mut lib = Library::default();
+        lib.on = true;
+        for (k, (print, at)) in prints.iter().enumerate().filter(|(k, _)| !without.contains(&k.to_string().as_str())) {
+            let id = format!("f{k}");
+            lib.tracks.insert(id.clone(), Played { content_id: id.clone(), ..Default::default() });
+            lib.add(&id, print, at.clone());
+        }
+        if j[4] == "old" {
+            lib.forget_shapes();
+        }
+        let lib = Mutex::new(lib);
+        let bytes = std::fs::read(&j[1]).unwrap();
+        let skip: usize = j[2].parse().unwrap();
+        let (mut heard, mut finder) = (Listening::default(), Finder::default());
+        let (mut was, mut lines) = (String::from("-"), String::new());
+        for (n, p) in bytes.chunks_exact(SPECTRUM_BANDS).enumerate().skip(skip) {
+            heard.push(p.try_into().unwrap());
+            if heard.total() % 50 != 0 {
+                continue;
+            }
+            let h = Heard { curve: Vec::new(), bass: Vec::new(), level_env: Vec::new(), bass_env: Vec::new(), at: std::time::Instant::now(), tracker_tempo: 0.0, beat_clear: false, tempo: 0.0, sound: heard.clone(), sound_age_s: 0.0 };
+            let got = finder.step(&h, &[], &lib);
+            let mut most = slowest.lock().unwrap();
+            *most = most.max(finder.look_ms);
+            drop(most);
+            // (Another place in the same track is a change too.)
+            let key = got.as_ref().map_or("-".into(), |r| format!("{} {:.0} {}", r.id, (r.found.end_s - (r.mark + skip as u64) as f32 / RATE * r.found.speed) / 2.0, r.sure()));
+            if key != was {
+                lines += &got.as_ref().map_or(format!("{}\t{:.2}\t-\n", j[0], (n + 1) as f32 / RATE), |r| format!("{}\t{:.2}\t{}\t{:.2}\t{:.2}\t{:.2}\t{}\t{}\n", j[0], (n + 1) as f32 / RATE, r.id, r.found.end_s, r.found.speed, r.found.score, r.how.name(), r.sure()));
+                was = key;
+            }
+        }
+        lines
+    });
+    println!("{} jobs in {:?}, the slowest look {:.0} ms", jobs.len(), started.elapsed(), slowest.into_inner().unwrap());
+    std::fs::write(out, lines.concat()).unwrap();
+}
