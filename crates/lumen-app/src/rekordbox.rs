@@ -414,7 +414,7 @@ fn run(status: Arc<Mutex<Status>>) {
         let looked_at = pictures_heard(&status);
         let wait = match poll(&status, &mut last_top, &mut by_sound) {
             Ok(()) => {
-                until_the_next_window(&status, looked_at, Duration::from_millis(2500));
+                until_the_next_window(&status, looked_at, by_sound.every(), Duration::from_millis(2500));
                 continue;
             }
             Err(None) => 15,
@@ -429,12 +429,12 @@ fn pictures_heard(status: &Mutex<Status>) -> u64 {
     status.lock().ok().and_then(|s| s.heard.as_ref().map(|h| h.sound.total())).unwrap_or(0)
 }
 
-/// Wait until two more seconds of sound make a new window to look at, `most`
-/// at most (with no sound coming in). Looks used to be two seconds and their
+/// Wait until `step` more pictures of sound (two seconds' as a rule, one
+/// second's while another track may be coming in) make a new window to look
+/// at, `most` at most (with no sound coming in). Looks used to be two seconds and their
 /// own length apart, whenever windows were ready: a track was known up to
 /// two seconds later than it could have been.
-fn until_the_next_window(status: &Mutex<Status>, looked_at: u64, most: Duration) {
-    let step = (lumen_audio::soundprint::STEP_S * lumen_audio::soundprint::RATE) as u64;
+fn until_the_next_window(status: &Mutex<Status>, looked_at: u64, step: u64, most: Duration) {
     let from = Instant::now();
     // (Never sooner than half a second: rekordbox's library is read at every look.)
     std::thread::sleep(Duration::from_millis(500));
@@ -1169,7 +1169,7 @@ mod tests {
         with(149);
         let (s, from) = (status.clone(), Instant::now());
         let waiting = std::thread::spawn(move || {
-            until_the_next_window(&s, 149, Duration::from_millis(5000));
+            until_the_next_window(&s, 149, 50, Duration::from_millis(5000));
             from.elapsed()
         });
         std::thread::sleep(Duration::from_millis(800));
@@ -1178,7 +1178,7 @@ mod tests {
         assert!((Duration::from_millis(790)..Duration::from_millis(2500)).contains(&waited), "{waited:?}");
         // Nothing new: only so long.
         let from = Instant::now();
-        until_the_next_window(&status, 151, Duration::from_millis(700));
+        until_the_next_window(&status, 151, 50, Duration::from_millis(700));
         assert!(from.elapsed() < Duration::from_millis(2000), "{:?}", from.elapsed());
     }
 

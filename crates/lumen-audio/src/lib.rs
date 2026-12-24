@@ -5,6 +5,7 @@
 
 pub mod analyzer;
 pub mod beat;
+pub mod blend;
 pub mod demo;
 pub mod filter;
 pub mod input;

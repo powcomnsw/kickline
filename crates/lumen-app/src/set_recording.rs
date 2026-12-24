@@ -1447,7 +1447,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore]
     fn recognise_from_library() {
-        use crate::library::{print_of, Finder, Library};
+        use crate::library::{kept_of, Finder, Library};
         use crate::rekordbox::{Heard, Loaded, Played};
         use lumen_audio::soundprint::{Listening, RATE};
         let (Ok(set), Ok(files), Ok(out)) = (std::env::var("KICKLINE_SET"), std::env::var("KICKLINE_FILES"), std::env::var("KICKLINE_OUT")) else { return };
@@ -1462,13 +1462,15 @@ pub(crate) mod tests {
         for (k, f) in files.split(',').enumerate() {
             let path = Path::new(f.trim());
             let name: String = path.file_name().unwrap().to_string_lossy().get(9..).unwrap_or("").chars().take(36).collect();
-            let (print, at) = print_of(path, &format!("f{k}"), &kept).unwrap();
+            let file = kept_of(path, &format!("f{k}"), &kept).unwrap();
+            let (print, at) = file.print;
             // Its tempo from the recording, when the recording has the track (else unknown: every speed is tried).
             let recorded = s.tracks.iter().find(|t| t["title"].as_str().is_some_and(|title| plain(title) == plain(&name)));
             let bpm = recorded.and_then(|t| t["grid"][0][2].as_f64()).unwrap_or(0.0) as f32;
             let mut l = lib.lock().unwrap();
             l.tracks.insert(format!("f{k}"), Played { content_id: format!("f{k}"), title: name.clone(), bpm, ..Default::default() });
             l.add(&format!("f{k}"), &print, at);
+            l.add_picture(&format!("f{k}"), &file.picture.0, file.picture.1);
             if let Some(t) = recorded {
                 let grid: Vec<lumen_core::anlz::GridBeat> = t["grid"].as_array().unwrap().iter().filter_map(|b| Some(lumen_core::anlz::GridBeat { ms: b[0].as_u64()? as u32, in_bar: b[1].as_u64()? as u16, bpm: b[2].as_f64()? as f32 })).collect();
                 let a = lumen_core::anlz::Analysis { grid, phrases: None, wave: serde_json::from_value(t["wave"].clone()).unwrap_or_default(), low: serde_json::from_value(t["low"].clone()).unwrap_or_default() };

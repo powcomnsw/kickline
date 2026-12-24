@@ -9,9 +9,10 @@
 //! track that stands out in one window (six seconds) is the one playing,
 //! logged or not, provisionally until two more windows fit; one that doesn't
 //! stand out so is when it is found three windows running (fourteen
-//! seconds). While a track plays, the next one is listened for under it.
+//! seconds). While a track plays, the next one is listened for under it (`under`).
 
 use crate::rekordbox::{Heard, Loaded, Played};
+use lumen_audio::blend::{Picture, Rough};
 use lumen_audio::soundprint::{self, find, find_fresh, rough_window, Found, Offered, Print, Recognised, Recogniser, Shapes};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -26,7 +27,7 @@ pub const SHORTLIST: usize = 10;
 pub const UNLOGGED_IN_A_ROW: usize = 3;
 /// The fewest tracks ready for one window to name one of them: its lead over
 /// the others means little when there are hardly any others.
-const FEWEST_TRACKS: usize = 8;
+pub(crate) const FEWEST_TRACKS: usize = 8;
 /// Hundredths of playing speed tried either side of the one the tempo heard gives.
 const TEMPO_SLACK: i32 = 3;
 /// The most tracks kept ready (the newest in the library): each costs
@@ -47,10 +48,20 @@ pub struct Library {
     shapes: HashMap<String, Arc<Vec<u8>>>,
     /// Where each track's full print is kept.
     files: HashMap<String, PathBuf>,
+    /// Each track's picture, for finding it under another (`under`): its
+    /// rough one, and where the full one is kept.
+    pub(crate) pictures: HashMap<String, Pictured>,
     /// Tracks whose music file couldn't be read.
     pub unread: usize,
     /// Why rekordbox's library couldn't be read, the last time it was tried.
     pub problem: Option<String>,
+}
+
+/// A track's picture: the rough one, and the file the full one is kept in.
+#[derive(Clone)]
+pub(crate) struct Pictured {
+    pub rough: Arc<Rough>,
+    pub file: PathBuf,
 }
 
 impl std::fmt::Debug for Library {
@@ -71,6 +82,11 @@ impl Library {
         self.rough.insert(id.to_string(), Arc::new(print.rough().to_bytes()));
         self.shapes.insert(id.to_string(), Arc::new(print.shapes().rough().to_bytes()));
         self.files.insert(id.to_string(), full);
+    }
+
+    /// A track's picture is ready, and kept at `file`.
+    pub fn add_picture(&mut self, id: &str, picture: &Picture, file: PathBuf) {
+        self.pictures.insert(id.to_string(), Pictured { rough: Arc::new(picture.rough()), file });
     }
 
     /// Without the rough shapes one window names nothing: three in a row only (for the studies).
@@ -124,7 +140,7 @@ pub fn speeds_for(heard_tempo: f64, beat_clear: bool, bpm: f32) -> Vec<f32> {
 }
 
 /// The playing speed (in hundredths) that makes a track of `bpm` sound at `tempo`.
-fn speed_for(tempo: f64, bpm: f32) -> i32 {
+pub(crate) fn speed_for(tempo: f64, bpm: f32) -> i32 {
     // (A grid at half or double time is the same beat.)
     let mut speed = tempo / bpm as f64;
     while speed > 1.4 {
@@ -136,46 +152,56 @@ fn speed_for(tempo: f64, bpm: f32) -> i32 {
     (speed * 100.0).round() as i32
 }
 
-/// The playing speeds worth trying for a track of `bpm` coming in under one
-/// that sounds at `tempo`: a blend has both at one tempo, so a hundredth
-/// either side of that is enough (this is searched all the while a track
-/// plays, so it must be cheap); every other hundredth when either tempo isn't known.
-fn blend_speeds(tempo: f64, bpm: f32) -> Vec<f32> {
-    if tempo <= 20.0 || bpm <= 20.0 {
-        return soundprint::speeds().into_iter().step_by(2).collect();
-    }
-    let near = speed_for(tempo, bpm);
-    [near - 1, near + 1].iter().filter(|v| (92..=108).contains(*v)).map(|v| *v as f32 / 100.0).collect()
+/// What is kept of a music file, and where: its sound print and its picture.
+pub struct Kept {
+    pub print: (Print, PathBuf),
+    pub picture: (Picture, PathBuf),
 }
 
-/// A music file's sound print: read from `dir` if this very file's print is
-/// kept there, else made from the file and kept. Also where it is kept.
-pub fn print_of(music: &Path, id: &str, dir: &Path) -> Result<(Print, PathBuf), String> {
+/// Where a music file's print is kept in `dir` (its picture is beside it, as
+/// `.kpi`). The name says which file it is of: the track, the file's size
+/// and when it last changed.
+fn kept_at(music: &Path, id: &str, dir: &Path) -> Result<PathBuf, String> {
     let meta = std::fs::metadata(music).map_err(|e| format!("{}: {e}", music.display()))?;
     let changed = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-    // The print's name says which file it is of: the track, the file's size and when it last changed.
     let track: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-    let at = dir.join(format!("{track}-{}-{changed}.kpr", meta.len()));
-    if let Some(p) = std::fs::read(&at).ok().and_then(|b| Print::from_bytes(&b)) {
-        return Ok((p, at));
+    Ok(dir.join(format!("{track}-{}-{changed}.kpr", meta.len())))
+}
+
+/// A music file's sound print, if this very file's is kept in `dir`.
+fn print_kept(at: &Path) -> Option<Print> {
+    std::fs::read(at).ok().and_then(|b| Print::from_bytes(&b))
+}
+
+/// A music file's sound print and picture: read from `dir` if this very
+/// file's are kept there, else made from the file and kept.
+pub fn kept_of(music: &Path, id: &str, dir: &Path) -> Result<Kept, String> {
+    let at = kept_at(music, id, dir)?;
+    let beside = at.with_extension("kpi");
+    if let (Some(p), Some(i)) = (print_kept(&at), std::fs::read(&beside).ok().and_then(|b| Picture::from_bytes(&b))) {
+        return Ok(Kept { print: (p, at), picture: (i, beside) });
     }
     let sound = lumen_audio::trackfile::decode_mono(music, soundprint::FILE_RATE)?;
-    let print = Print::from_samples(&sound, soundprint::FILE_RATE as f32);
+    let (pictures, first_s) = soundprint::pictures_of(&sound, soundprint::FILE_RATE as f32);
+    let (print, picture) = (Print::from_pictures(&pictures, first_s), Picture::from_pictures(&pictures, first_s));
     if print.len() <= soundprint::window_rows() {
         return Err(format!("{}: too short to recognise", music.display()));
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // Prints of the file as it was before are no use now.
+    let track = at.file_name().unwrap_or_default().to_string_lossy().split('-').next().unwrap_or_default().to_string();
     for old in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if old.file_name().to_string_lossy().starts_with(&format!("{track}-")) {
             let _ = std::fs::remove_file(old.path());
         }
     }
     let bytes = print.to_bytes();
-    let part = at.with_extension("part");
-    std::fs::write(&part, &bytes).and_then(|_| std::fs::rename(&part, &at)).map_err(|e| format!("{}: {e}", at.display()))?;
+    for (at, bytes) in [(&at, &bytes), (&beside, &picture.to_bytes())] {
+        let part = at.with_extension("part");
+        std::fs::write(&part, bytes).and_then(|_| std::fs::rename(&part, at)).map_err(|e| format!("{}: {e}", at.display()))?;
+    }
     // (As it reads back, so the first time is no different from the next.)
-    Ok((Print::from_bytes(&bytes).unwrap_or(print), at))
+    Ok(Kept { print: (Print::from_bytes(&bytes).unwrap_or(print), at), picture: (picture, beside) })
 }
 
 /// The likeliest tracks for a window of what was heard, by their rough
@@ -185,7 +211,7 @@ pub fn shortlist(window: &[f32], tracks: &[(String, Arc<Vec<u8>>, Vec<f32>)], ke
 }
 
 /// What `search` finds in each of `tracks`, the `keep` best scores first.
-fn likeliest<T: Sync>(tracks: &[T], keep: usize, search: impl Fn(&T) -> Option<(String, Found)> + Sync) -> Vec<(String, Found)> {
+pub(crate) fn likeliest<T: Sync>(tracks: &[T], keep: usize, search: impl Fn(&T) -> Option<(String, Found)> + Sync) -> Vec<(String, Found)> {
     // A few threads: with hundreds of tracks this is most of a look's work.
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 4);
     let each = tracks.len().div_ceil(threads).max(1);
@@ -215,20 +241,40 @@ pub fn scan_once(lib: &Mutex<Library>, tracks: Vec<Played>, in_rekordbox: usize,
         l.rough.retain(|id, _| l.tracks.contains_key(id));
         l.shapes.retain(|id, _| l.tracks.contains_key(id));
         l.files.retain(|id, _| l.tracks.contains_key(id));
+        l.pictures.retain(|id, _| l.tracks.contains_key(id));
         failed.retain(|id| l.tracks.contains_key(id));
         l.unread = failed.len();
+    }
+    // First the prints kept from before, so that every track can be
+    // recognised within seconds; then the files whose print or picture is
+    // still to be made. (Prints from before December 2026 have no picture beside them.)
+    for t in &tracks {
+        if !on(lib) {
+            return;
+        }
+        if lib.lock().is_ok_and(|l| l.has(&t.content_id)) {
+            continue;
+        }
+        let Some((print, at)) = crate::rekordbox::music_file(&t.path, None).and_then(|file| kept_at(&file, &t.content_id, dir)).ok().and_then(|at| Some((print_kept(&at)?, at))) else { continue };
+        let Ok(mut l) = lib.lock() else { return };
+        l.add(&t.content_id, &print, at);
     }
     for t in &tracks {
         if !on(lib) {
             return;
         }
-        if failed.contains(&t.content_id) || lib.lock().is_ok_and(|l| l.has(&t.content_id)) {
+        if failed.contains(&t.content_id) || lib.lock().is_ok_and(|l| l.pictures.contains_key(&t.content_id)) {
             continue;
         }
-        let made = crate::rekordbox::music_file(&t.path, None).and_then(|file| print_of(&file, &t.content_id, dir));
+        let made = crate::rekordbox::music_file(&t.path, None).and_then(|file| kept_of(&file, &t.content_id, dir));
         let Ok(mut l) = lib.lock() else { return };
         match made {
-            Ok((print, at)) => l.add(&t.content_id, &print, at),
+            Ok(Kept { print: (print, at), picture: (picture, beside) }) => {
+                if !l.has(&t.content_id) {
+                    l.add(&t.content_id, &print, at);
+                }
+                l.add_picture(&t.content_id, &picture, beside);
+            }
             Err(_) => {
                 failed.insert(t.content_id.clone());
                 l.unread = failed.len();
@@ -269,7 +315,7 @@ type Candidate = (String, Arc<Vec<u8>>, Vec<f32>);
 /// Says which track is playing, of the logged ones and the whole library.
 #[derive(Default)]
 pub struct Finder {
-    recogniser: Recogniser,
+    pub(crate) recogniser: Recogniser,
     /// The shortlist made for each of the newest windows: track and the speed it was found at.
     lists: VecDeque<(u64, Vec<(String, f32)>)>,
     /// Full prints read from disk, kept while their tracks are in the running.
@@ -278,8 +324,10 @@ pub struct Finder {
     pub look_ms: f32,
     /// The newest picture one window was last looked for at.
     one_at: u64,
-    /// The newest picture a track under the held one was last looked for at.
-    under_at: u64,
+    /// The track coming in under the held one, or the one before going out (`under`).
+    pub(crate) under: crate::under::Under,
+    /// Full pictures read from disk, kept while their tracks are in the running.
+    pub(crate) pictures: HashMap<String, Arc<Picture>>,
     /// Look for no track under the held one (for the studies).
     #[cfg(test)]
     pub never_under: bool,
@@ -288,7 +336,13 @@ pub struct Finder {
 impl Finder {
     /// The track found under the one playing, before it takes over.
     pub fn next(&self) -> Option<&Recognised> {
-        self.recogniser.next().filter(|n| n.borne_out > 0)
+        self.under.next()
+    }
+
+    /// Pictures from one look to the next that are worth it: a second's while
+    /// another track may be coming in, else two seconds'.
+    pub fn every(&self) -> u64 {
+        (if self.under.busy() { 1.0 } else { soundprint::STEP_S } * soundprint::RATE) as u64
     }
 
     /// Look again: `logged` are the tracks rekordbox logged last (found by
@@ -297,12 +351,15 @@ impl Finder {
         let started = std::time::Instant::now();
         let was = self.recogniser.held().cloned();
         let mut got = self.look(h, logged, lib);
-        if let Some(over) = was.as_ref().and_then(|was| self.under(h, was, got.as_ref(), lib)) {
-            got = Some(over);
+        #[cfg(test)]
+        let under = !self.never_under;
+        #[cfg(not(test))]
+        let under = true;
+        if under {
+            got = self.look_under(h, was.as_ref(), got.as_ref(), lib).or(got);
         }
         // A track just let go of: what plays now is looked for at once, not a look later.
         if was.is_some() && got.is_none() {
-            self.recogniser.forget_under();
             got = self.look(h, logged, lib);
         }
         self.look_ms = started.elapsed().as_secs_f32() * 1000.0;
@@ -340,61 +397,12 @@ impl Finder {
             found.extend(find_fresh(w, &print.shapes(), &around(&f), Some((f.end_s, 0.5))).map(|f| (id, f)));
         }
         // (Only the prints in the running are kept: a set is hours, a library hundreds of tracks.)
-        let running = [self.recogniser.held(), self.recogniser.next()].into_iter().flatten().map(|r| r.id.clone()).collect::<Vec<_>>();
-        self.prints.retain(|id, _| running.contains(id) || found.iter().any(|(f, _)| f == id));
+        let running = self.recogniser.held().map(|r| r.id.clone());
+        self.prints.retain(|id, _| running.as_ref() == Some(id) || found.iter().any(|(f, _)| f == id));
         let r = names(&found)?;
         let best = find_fresh(w, &self.print(&r.id, lib)?.shapes(), &around(&r.found), None)?;
         found.iter_mut().filter(|(id, _)| *id == r.id).for_each(|(_, f)| *f = best);
         names(&found)
-    }
-
-    /// During a blend: the next track, looked for in what is left of the
-    /// sound once the held one is taken out of it, then followed there until
-    /// it takes over. `was`: the held track a look ago; `now`: still held?
-    /// Returns the next track when it has just taken over.
-    fn under(&mut self, h: &Heard, was: &Recognised, now: Option<&Recognised>, lib: &Mutex<Library>) -> Option<Recognised> {
-        let step = (soundprint::STEP_S * soundprint::RATE) as u64;
-        let newest = h.sound.total() / step * step;
-        if newest <= was.mark || self.under_at == newest || !was.sure() || now.is_some_and(|n| n.id != was.id || n.mark < newest) || !lib.lock().is_ok_and(|l| l.on) {
-            return None;
-        }
-        self.under_at = newest;
-        #[cfg(test)]
-        if self.never_under {
-            return None;
-        }
-        // (Just let go: it would be here by now.)
-        let place = now.map_or(Found { end_s: was.found.end_s + (newest - was.mark) as f32 / soundprint::RATE * was.found.speed, ..was.found }, |n| n.found);
-        let held = self.print(&was.id, lib)?.shapes();
-        let w = h.sound.shapes(newest, (soundprint::UNDER_WINDOW_S * soundprint::RATE) as usize)?;
-        let (rest, alone) = soundprint::without(&w, &held, place)?;
-        if self.next().is_none() {
-            if now.is_none() || alone >= soundprint::ALONE {
-                return None;
-            }
-            let found = self.stands_out_under(&rest, was, place, newest, lib);
-            self.recogniser.found_under(found);
-        }
-        let next = self.next()?.id.clone();
-        let next = self.print(&next, lib)?.shapes();
-        self.recogniser.step_under(&h.sound, &rest, newest, (&held, place), &next).then(|| self.recogniser.held().cloned()).flatten()
-    }
-
-    /// The track that stands out in `rest`, what is left of the newest window
-    /// without the held one (`was`, now at `place`).
-    fn stands_out_under(&mut self, rest: &[f32], was: &Recognised, place: Found, newest: u64, lib: &Mutex<Library>) -> Option<Recognised> {
-        // Tracks that would be played at the held one's tempo, as a blend needs.
-        let gone = self.recogniser.gone().map(String::from);
-        let tracks: Vec<Candidate> = {
-            let l = lib.lock().ok()?;
-            let bpm = |id: &str| l.tracks.get(id).map_or(0.0, |t| t.bpm);
-            let tempo = (bpm(&was.id) * place.speed) as f64;
-            l.shapes.iter().filter(|(id, _)| **id != was.id && Some(*id) != gone.as_ref()).map(|(id, s)| (id.clone(), s.clone(), blend_speeds(tempo, bpm(id)))).filter(|c| !c.2.is_empty()).collect()
-        };
-        if tracks.len() < FEWEST_TRACKS {
-            return None;
-        }
-        self.best_of(rest, tracks, lib, |found| soundprint::one_under(found, newest))
     }
 
     /// The held track followed; or, with none held, the playing one looked
@@ -525,7 +533,10 @@ mod tests {
             let file = dir.join(format!("t{k}.kpr"));
             std::fs::write(&file, print.to_bytes()).unwrap();
             lib.tracks.insert(format!("t{k}"), Played { content_id: format!("t{k}"), title: format!("Track {k}"), bpm: 150.0, ..Default::default() });
-            lib.add(&format!("t{k}"), &print, file);
+            lib.add(&format!("t{k}"), &print, file.clone());
+            let picture = Picture::from_pictures(&pictures, 0.0);
+            std::fs::write(file.with_extension("kpi"), picture.to_bytes()).unwrap();
+            lib.add_picture(&format!("t{k}"), &picture, file.with_extension("kpi"));
             all.push(pictures);
         }
         (Mutex::new(lib), all)
@@ -552,11 +563,6 @@ mod tests {
         // No clear beat, or a track with no tempo: every speed.
         assert_eq!(speeds_for(153.0, false, 150.0).len(), soundprint::speeds().len());
         assert_eq!(speeds_for(153.0, true, 0.0).len(), soundprint::speeds().len());
-        // Under a track that sounds at 153: at the same tempo, or not at all.
-        let s = blend_speeds(153.0, 150.0);
-        assert!(s.len() == 2 && near(&s, 1.01) && near(&s, 1.03), "{s:?}");
-        assert!(blend_speeds(180.0, 150.0).is_empty());
-        assert_eq!(blend_speeds(0.0, 150.0).len(), 9);
     }
 
     #[test]
@@ -628,11 +634,12 @@ mod tests {
 
     /// From the DJ's own sets: he cuts from one track to the next, and the
     /// beat tracker stays on the old tempo for up to 18 s after. The new
-    /// track is known at the first look six seconds after the cut, from
-    /// wherever in it he starts, whatever tempo is heard; the old one is let
-    /// go and nothing else is named in between.
+    /// track is known at the look four seconds after the cut (it was six,
+    /// before the old one was taken out of what is heard), from wherever in
+    /// it he starts, whatever tempo is heard; the old one is let go and
+    /// nothing else is named in between.
     #[test]
-    fn after_a_cut_the_new_track_is_known_six_seconds_in_whatever_tempo_is_heard() {
+    fn after_a_cut_the_new_track_is_known_four_seconds_in_whatever_tempo_is_heard() {
         let dir = temp("cut");
         let (lib, pictures) = library(9, &dir);
         let (mut f, mut l) = (Finder::default(), Listening::default());
@@ -640,7 +647,7 @@ mod tests {
         // (150 BPM tracks, 180 heard: at that tempo none of them would be tried at all.)
         let got = hear(&mut f, &mut l, &pictures[7][800..1100], 180.0, &lib);
         let ids: Vec<_> = got.iter().map(|g| g.as_ref().map_or("-", |r| r.id.as_str())).collect();
-        assert_eq!(ids, ["t2", "-", "t7", "t7", "t7", "t7"]);
+        assert_eq!(ids, ["t2", "t7", "t7", "t7", "t7", "t7"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -674,6 +681,82 @@ mod tests {
         assert_eq!((r.how, r.sure()), (How::Blend, true));
         let last = got.last().unwrap().as_ref().unwrap();
         assert!((last.found.end_s - 999.0 / soundprint::RATE).abs() < 0.05, "{last:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two tracks at once as they add up in the air: each one's picture (dB)
+    /// at the levels given for each moment and band, their power summed.
+    fn both(n: usize, a: impl Fn(usize, usize) -> f32, b: impl Fn(usize, usize) -> f32) -> Vec<[u8; SPECTRUM_BANDS]> {
+        let step = lumen_audio::SPECTRUM_DB_STEP;
+        let power = |v: f32| 10f32.powf(v * step / 10.0);
+        (0..n).map(|i| std::array::from_fn(|k| (10.0 * (power(a(i, k)) + power(b(i, k))).log10() / step).clamp(0.0, 255.0) as u8)).collect()
+    }
+
+    /// Hear `pictures`, looking every second as the app does while two tracks
+    /// play: the track held and the next one known after each look.
+    fn hear_both(pictures: &[[u8; SPECTRUM_BANDS]], lib: &Mutex<Library>) -> Vec<(String, String)> {
+        let (mut f, mut l, mut got) = (Finder::default(), Listening::default(), Vec::new());
+        for p in pictures {
+            l.push(p);
+            if l.total() % 25 == 0 {
+                let held = f.step(&heard(&l, 150.0), &[], lib).map_or("-".into(), |r| r.id);
+                got.push((held, f.next().map_or("-".into(), |n| n.id.clone())));
+            }
+        }
+        got
+    }
+
+    /// From three recorded sets of 24 December 2026: every change was a
+    /// crossfade of 4 to 10 s with both tracks at their own tempo, and the
+    /// new one was named 9 to 18 s in. It was looked for only at the speed
+    /// that would have matched the old one's tempo (the right speed in 6
+    /// changes of 46), and only in ten-second windows, which don't fit in a
+    /// track that has played for less.
+    #[test]
+    fn a_track_crossfaded_in_at_its_own_tempo_is_held_by_the_end_of_the_fade() {
+        let dir = temp("crossfade");
+        let (lib, pictures) = library(10, &dir);
+        lib.lock().unwrap().tracks.get_mut("t8").unwrap().bpm = 163.0;
+        let (old, new) = (&pictures[1], &pictures[8]);
+        // Twenty seconds of the old one, then over eight seconds the one goes down as the other comes up.
+        let fade = |i: usize| ((i as f32 - 500.0) / 200.0).clamp(0.0, 1.0);
+        let down = |x: f32| 53.0 * (x.max(0.01)).log10();
+        let sound = both(1000, |i, k| old[i][k] as f32 + down(1.0 - fade(i)), |i, k| if i < 500 { 0.0 } else { new[i - 500][k] as f32 + down(fade(i)) });
+        let got = hear_both(&sound, &lib);
+        let held: Vec<&str> = got[7..].iter().map(|g| g.0.as_str()).collect();
+        let over = held.iter().position(|id| *id == "t8").expect("the next track") + 8;
+        assert!((23..=28).contains(&over), "held {over} s in: the fade is from 20 to 28 s; {got:?}");
+        assert!(held[over - 7..].iter().all(|id| *id == "t8"), "and not lost again: {held:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The blend a DJ makes with the equaliser: the next track comes in
+    /// without its bass, and on a phrase line the basses change places while
+    /// both play on. The lights belong to the track with the bass, from that moment.
+    #[test]
+    fn the_lights_go_over_when_the_basses_are_swapped() {
+        let dir = temp("swap");
+        let (lib, pictures) = library(10, &dir);
+        let (old, new) = (&pictures[2], &pictures[6]);
+        // Both from 20 s to 60 s; the basses (the lowest third) are swapped at 40 s.
+        let bass = |k: usize| if k < 20 { -80.0 } else { 0.0 };
+        let sound = both(1500, |i, k| old[i][k] as f32 + if i < 1000 { 0.0 } else { bass(k) - 8.0 }, |i, k| if i < 500 { 0.0 } else { new[i - 500][k] as f32 - 8.0 + if i < 1000 { bass(k) } else { 0.0 } });
+        let got = hear_both(&sound, &lib);
+        assert!(got[7..40].iter().all(|g| g.0 == "t2"), "the old one has the bass: {got:?}");
+        assert!(got[38].1 == "t6", "the next one is known before it takes over: {got:?}");
+        assert!(got[42..].iter().all(|g| g.0 == "t6"), "the new one has it: {got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The next track isn't in the library: nothing else is taken for it.
+    #[test]
+    fn an_unknown_track_blended_in_is_not_taken_for_another() {
+        let dir = temp("under-unknown");
+        let (lib, pictures) = library(10, &dir);
+        let (old, new) = (&pictures[1], music(998, 1500));
+        let sound = both(1500, |i, k| if i < 1000 { old[i][k] as f32 } else { 0.0 }, |i, k| if i < 500 { 0.0 } else { new[i - 500][k] as f32 - 10.0 });
+        let got = hear_both(&sound, &lib);
+        assert!(got.iter().all(|g| (g.0 == "t1" || g.0 == "-") && g.1 == "-"), "{got:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -716,6 +799,7 @@ mod tests {
         let song = dir.join("song.wav");
         crate::set_recording::tests::write_song(&song);
         let kept = dir.join("kept");
+        let print_of = |song: &Path, id: &str, dir: &Path| kept_of(song, id, dir).map(|k| k.print);
         let (made, at) = print_of(&song, "c7", &kept).unwrap();
         assert!(made.len() > 400, "{} rows of a 20 s song", made.len());
         assert!(at.starts_with(&kept) && at.is_file());
@@ -730,7 +814,8 @@ mod tests {
         std::fs::write(&song, bytes).unwrap();
         let (_, at3) = print_of(&song, "c7", &kept).unwrap();
         assert_ne!(at3, at);
-        assert_eq!(std::fs::read_dir(&kept).unwrap().count(), 1);
+        let names: Vec<_> = std::fs::read_dir(&kept).unwrap().map(|f| f.unwrap().path()).collect();
+        assert!(names.len() == 2 && names.contains(&at3) && names.contains(&at3.with_extension("kpi")), "the print and its picture: {names:?}");
         // A file that isn't there says so.
         assert!(print_of(&dir.join("gone.mp3"), "c8", &kept).is_err());
         let _ = std::fs::remove_dir_all(&dir);
@@ -789,10 +874,9 @@ mod tests {
             let picked = shortlist(&w, &tracks, SHORTLIST);
             println!("500 tracks at {what} ({}): {:?}, {} picked; a rough print is {} KB", speeds.len(), t.elapsed(), picked.len(), six_minutes.len() / 1024);
         }
-        // The same for one window (six seconds, every speed two hundredths apart), and for a
-        // track under the held one (ten seconds, the speeds that would match its tempo).
+        // The same for one window (six seconds, every speed two hundredths apart).
         let shapes = Print::from_pictures(&music(1, 9000), 0.0).shapes().rough().to_bytes();
-        for (what, seconds, speeds) in [("one window", soundprint::ONE_WINDOW_S, (-4..=4).map(|i| 1.0 + i as f32 * 0.02).collect::<Vec<f32>>()), ("under the held track", soundprint::UNDER_WINDOW_S, blend_speeds(152.0, 150.0))] {
+        for (what, seconds, speeds) in [("one window", soundprint::ONE_WINDOW_S, (-4..=4).map(|i| 1.0 + i as f32 * 0.02).collect::<Vec<f32>>())] {
             let w = rough_window(&l.shapes(l.total(), (seconds * soundprint::RATE) as usize).unwrap());
             let tracks: Vec<Candidate> = (0..500).map(|k| (format!("t{k}"), Arc::new(shapes.clone()), speeds.clone())).collect();
             let t = Instant::now();

@@ -35,6 +35,14 @@ pub fn window_rows() -> usize {
     (WINDOW_S * RATE) as usize
 }
 
+/// A track's spectrum pictures, `RATE` a second, and the place the first one
+/// ends at, from its sound (mono, `fs` samples a second).
+pub fn pictures_of(samples: &[f32], fs: f32) -> (Vec<[u8; SPECTRUM_BANDS]>, f32) {
+    let hop = fs as f64 / RATE as f64;
+    let ends = (0..).map(|i| SPECTRUM_WINDOW + (i as f64 * hop).round() as usize).take_while(|end| *end <= samples.len());
+    (ends.map(|end| spectrum_of(&samples[end - SPECTRUM_WINDOW..end], fs)).collect(), SPECTRUM_WINDOW as f32 / fs)
+}
+
 /// Pictures the shape is compared with: the two seconds before.
 const BEFORE: usize = 50;
 
@@ -110,18 +118,8 @@ impl Print {
 
     /// From a track's sound (mono, `fs` samples a second).
     pub fn from_samples(samples: &[f32], fs: f32) -> Print {
-        let hop = fs as f64 / RATE as f64;
-        let mut pictures = Vec::new();
-        let mut i = 0usize;
-        loop {
-            let end = SPECTRUM_WINDOW + (i as f64 * hop).round() as usize;
-            if end > samples.len() {
-                break;
-            }
-            pictures.push(spectrum_of(&samples[end - SPECTRUM_WINDOW..end], fs));
-            i += 1;
-        }
-        Print::from_pictures(&pictures, SPECTRUM_WINDOW as f32 / fs)
+        let (pictures, first_s) = pictures_of(samples, fs);
+        Print::from_pictures(&pictures, first_s)
     }
 
     /// A print from rows already worked out (`BANDS` values each), the
@@ -325,6 +323,8 @@ pub struct Listening {
     rows: VecDeque<[f32; BANDS]>,
     /// The same pictures' shapes, and whether each had any sound in it.
     shapes: VecDeque<([f32; BANDS], bool)>,
+    /// And the pictures themselves, loudness and all, for taking a track out of them (`blend`).
+    pictures: VecDeque<crate::blend::Row>,
     maker: Rows,
     total: u64,
 }
@@ -335,10 +335,12 @@ impl Listening {
         let row = self.maker.next(picture);
         self.rows.push_back(row);
         self.shapes.push_back((shape(picture), picture.iter().map(|v| *v as u32).sum::<u32>() > QUIET));
+        self.pictures.push_back(crate::blend::row_of(picture));
         self.total += 1;
         while self.rows.len() > (KEEP_S * RATE) as usize {
             self.rows.pop_front();
             self.shapes.pop_front();
+            self.pictures.pop_front();
         }
     }
 
@@ -371,6 +373,15 @@ impl Listening {
         let oldest = self.total - self.shapes.len() as u64;
         let quiet = self.shapes.iter().skip((mark - n as u64 - oldest) as usize).take(n).filter(|(_, sound)| !sound).count();
         (quiet <= MOST_QUIET).then_some(w)
+    }
+
+    /// The `n` pictures ending with picture number `mark`, if all of them are still kept.
+    pub fn pictures(&self, mark: u64, n: usize) -> Option<Vec<crate::blend::Row>> {
+        let oldest = self.total - self.pictures.len() as u64;
+        if mark > self.total || mark < oldest + n as u64 {
+            return None;
+        }
+        Some(self.pictures.iter().skip((mark - n as u64 - oldest) as usize).take(n).copied().collect())
     }
 
     /// The same, silences and all: for following a track that is already
@@ -644,28 +655,6 @@ pub const ONE_WINDOW_LOOP_LEAD: f32 = 0.3;
 pub const SURE_AFTER: u32 = 2;
 pub const SURE_SCORE: f32 = 0.7;
 
-/// Finding the next track under the held one: the seconds of sound looked
-/// at once the held track is taken out of them (`without`), the least alike
-/// they must be to the next track, and by how much it must beat every other
-/// track and every other place in itself. (312 blends made of 39 pairs of
-/// tracks, with the bass swapped or not and the next track 12 dB under to
-/// level: found before the old one had gone in 40 of a hundred, a wrong one
-/// never. With less asked, a lead of 0.08, one wrong track was known in 312
-/// blends whose next track was not in the library. Nothing was found under
-/// the tracks of six recorded sets, where nothing was: he cuts.)
-pub const UNDER_WINDOW_S: f32 = 10.0;
-pub const UNDER_SCORE: f32 = 0.3;
-pub const UNDER_LEAD: f32 = 0.1;
-pub const UNDER_OWN: f32 = 0.1;
-/// The least alike it may be where it leads to be followed on under the held one.
-pub const UNDER_FOLLOW: f32 = 0.25;
-/// Nothing else is playing when the held track alone is this much of the sound.
-pub const ALONE: f32 = 0.97;
-/// The lights go over to the next track when the newest `TAIL_S` seconds fit
-/// it at least this well, and this much better than the held one.
-pub const OVER_SCORE: f32 = 0.5;
-pub const OVER_LEAD: f32 = 0.1;
-
 /// Which rule recognised a track.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum How {
@@ -727,62 +716,6 @@ pub struct Offered<'a> {
     pub in_a_row: usize,
 }
 
-/// A window heard (shapes) with a held track taken out of it: what else is
-/// playing. Each band less the held track's own there, as strongly as fits
-/// best. Also how much of the window the held track was (0 to 1, as a score).
-/// `at`: where the held track is at the window's end.
-pub fn without(heard: &[f32], held: &Shapes, at: Found) -> Option<(Vec<f32>, f32)> {
-    let n = heard.len() / BANDS;
-    if n < 2 || held.len() < 2 {
-        return None;
-    }
-    let less_average = |v: &mut Vec<f32>| {
-        for b in 0..BANDS {
-            let mean = (0..n).map(|j| v[j * BANDS + b]).sum::<f32>() / n as f32;
-            (0..n).for_each(|j| v[j * BANDS + b] -= mean);
-        }
-    };
-    let mut h = heard.to_vec();
-    less_average(&mut h);
-    let own = dot(&h, &h);
-    // The held track's window, to a quarter of a row and half a hundredth of
-    // speed: found places are to the row, and what is taken out must lie exactly on it.
-    let end = (at.end_s - held.first_s) * held.rate;
-    let mut best: Option<(f32, Vec<f32>)> = None;
-    for ds in [-0.005, 0.0, 0.005] {
-        for d in -4..=4 {
-            let speed = at.speed + ds;
-            let (first, last) = (end + d as f32 * 0.25 - (n - 1) as f32 * speed, end + d as f32 * 0.25);
-            if first < 0.0 || last > (held.len() - 1) as f32 {
-                continue;
-            }
-            let mut t = Vec::with_capacity(h.len());
-            for j in 0..n {
-                let x = first + j as f32 * speed;
-                let i = (x as usize).min(held.len() - 2);
-                let a = x - i as f32;
-                t.extend((0..BANDS).map(|b| held.rows[i * BANDS + b] * (1.0 - a) + held.rows[(i + 1) * BANDS + b] * a));
-            }
-            less_average(&mut t);
-            let fit = dot(&h, &t) / (own * dot(&t, &t)).sqrt().max(1e-6);
-            if best.as_ref().is_none_or(|b| fit > b.0) {
-                best = Some((fit, t));
-            }
-        }
-    }
-    let (fit, t) = best?;
-    for b in 0..BANDS {
-        let (mut ht, mut tt) = (0.0f32, 1e-3f32);
-        for j in 0..n {
-            ht += h[j * BANDS + b] * t[j * BANDS + b];
-            tt += t[j * BANDS + b] * t[j * BANDS + b];
-        }
-        let part = (ht / tt).clamp(0.0, 1.2);
-        (0..n).for_each(|j| h[j * BANDS + b] -= part * t[j * BANDS + b]);
-    }
-    Some((h, fit))
-}
-
 /// The track one window names, of the likeliest ones and where each was found
 /// best: the best of them, if it is like enough and no other track comes near.
 /// (The same recording twice in a library is found at the same place in both:
@@ -795,15 +728,6 @@ pub fn one_window(found: &[(String, Found)], mark: u64) -> Option<Recognised> {
     (best.score >= ONE_WINDOW_SCORE && best.score - next >= lead).then(|| Recognised { id: id.clone(), found: *best, mark, how: How::OneWindow, from: mark - (ONE_WINDOW_S * RATE) as u64, borne_out: 0 })
 }
 
-/// The track found under the held one, of the likeliest ones for a window with
-/// the held track taken out (`without`), if one stands out.
-pub fn one_under(found: &[(String, Found)], mark: u64) -> Option<Recognised> {
-    let (id, best) = found.iter().max_by(|a, b| a.1.score.total_cmp(&b.1.score))?;
-    let same = |f: &Found| (f.end_s - best.end_s).abs() < 0.5 && (f.speed - best.speed).abs() < 0.015;
-    let next = found.iter().filter(|(i, f)| i != id && !same(f)).map(|(_, f)| f.score).fold(0.0, f32::max);
-    (best.score >= UNDER_SCORE && best.score - next >= UNDER_LEAD && best.score - best.rival >= UNDER_OWN).then(|| Recognised { id: id.clone(), found: *best, mark, how: How::Blend, from: mark, borne_out: 0 })
-}
-
 /// Tells which track is playing, and where, from what is heard: see `IN_A_ROW`.
 #[derive(Clone, Debug, Default)]
 pub struct Recogniser {
@@ -812,11 +736,6 @@ pub struct Recogniser {
     held: Option<Recognised>,
     /// Windows in a row not found where the held track leads.
     missed: u32,
-    /// The track found under the held one, not yet handed over to; and its windows missed.
-    next: Option<Recognised>,
-    next_missed: u32,
-    /// The track last handed over from: going out, not coming in.
-    gone: Option<String>,
 }
 
 impl Recogniser {
@@ -827,69 +746,9 @@ impl Recogniser {
 
     /// Take a track named by one window (see `one_window`), provisionally: it
     /// is followed from here, and dropped at the first window it doesn't fit.
+    /// Or one known from a blend (`crate::blend`).
     pub fn take(&mut self, r: Recognised) {
         *self = Recogniser { held: Some(r), ..Default::default() };
-    }
-
-    /// The track found under the held one.
-    pub fn next(&self) -> Option<&Recognised> {
-        self.next.as_ref()
-    }
-
-    /// The track last handed over from.
-    pub fn gone(&self) -> Option<&str> {
-        self.gone.as_deref()
-    }
-
-    /// A look found this track (or none) standing out under the held one.
-    /// Two looks running that find the same one, the second where the first
-    /// leads, and it is known: from there it is followed (`step_under`).
-    pub fn found_under(&mut self, r: Option<Recognised>) {
-        let step = (STEP_S * RATE) as u64;
-        let again = |r: &Recognised| self.next.as_ref().is_some_and(|n| n.id == r.id && n.mark + step == r.mark && (r.found.end_s - n.found.end_s - STEP_S * r.found.speed).abs() <= IN_STEP_S);
-        self.next = r.map(|r| Recognised { borne_out: again(&r) as u32, ..r });
-        self.next_missed = 0;
-    }
-
-    /// Forget the track under the held one.
-    pub fn forget_under(&mut self) {
-        self.next = None;
-    }
-
-    /// Follow the track under the held one, and go over to it when it takes
-    /// over. `rest`: the window ending at `mark` with the held track taken
-    /// out. `was`: where the held track was, or would be by now if it has
-    /// just been let go. True when the next track is the held one now.
-    pub fn step_under(&mut self, heard: &Listening, rest: &[f32], mark: u64, was: (&Shapes, Found), next: &Shapes) -> bool {
-        let Some(mut n) = self.next.clone().filter(|n| n.borne_out > 0 && n.mark <= mark) else { return false };
-        let leads = n.found.end_s + (mark - n.mark) as f32 / RATE * n.found.speed;
-        let around = [n.found.speed - 0.01, n.found.speed, n.found.speed + 0.01];
-        match find_fresh(rest, next, &around, Some((leads, IN_STEP_S))).filter(|f| f.score >= UNDER_FOLLOW) {
-            Some(found) => {
-                n = Recognised { found, mark, ..n };
-                self.next = Some(n.clone());
-                self.next_missed = 0;
-            }
-            None => {
-                self.next_missed += 1;
-                if self.next_missed >= LET_GO {
-                    self.next = None;
-                    return false;
-                }
-            }
-        }
-        let Some(tail) = heard.shapes_as_heard(mark, (TAIL_S * RATE) as usize) else { return false };
-        let place = n.found.end_s + (mark - n.mark) as f32 / RATE * n.found.speed;
-        let Some(theirs) = find_fresh(&tail, next, &[n.found.speed], Some((place, IN_STEP_S))) else { return false };
-        let ours = find_fresh(&tail, was.0, &[was.1.speed], Some((was.1.end_s, IN_STEP_S))).map_or(0.0, |f| f.score);
-        // (With the held one already let go there is nothing to stay with: less will do.)
-        let (least, lead) = if self.held.is_some() { (OVER_SCORE, OVER_LEAD) } else { (TAIL_SCORE, 0.0) };
-        if theirs.score < least || theirs.score < ours + lead {
-            return false;
-        }
-        let gone = self.held.as_ref().map(|h| h.id.clone());
-        *self = Recogniser { held: Some(Recognised { found: theirs, mark, how: How::Blend, from: mark - (TAIL_S * RATE) as u64, ..n }), gone, ..Default::default() };
-        true
     }
 
     /// Look again, with what has been heard since. `tracks`: each one's name
@@ -957,7 +816,6 @@ impl Recogniser {
                 self.seen.clear();
                 return self.held.as_ref();
             }
-            self.gone = None;
         }
         // Searching: each track's newest windows, wherever in it they are.
         self.missed = 0;
@@ -1449,61 +1307,6 @@ mod tests {
         // A window that fits all over its own track is only a kick: it needs the larger lead.
         let kick = |lead: f32| one_window(&[("a".into(), Found { rival: 0.85, ..f("a", 50.0, 0.86).1 }), f("b", 80.0, 0.86 - lead)], 500);
         assert!(kick(0.22).is_none() && kick(0.32).is_some());
-    }
-
-    /// Two tracks at once, as in a blend: heard whole, the quieter one is
-    /// nowhere near itself; with the louder one taken out it is.
-    #[test]
-    fn with_the_held_track_taken_out_the_one_under_it_is_found() {
-        let (a, b) = (music(71, 1500), music(72, 1500));
-        let (sa, sb) = (Print::from_pictures(&a, 0.0).shapes(), Print::from_pictures(&b, 0.0).shapes());
-        let mut l = Listening::default();
-        for i in 0..300 {
-            // (In each band the louder of the two is most of what is heard; the second is quieter by 40.)
-            let mut p = [0u8; SPECTRUM_BANDS];
-            for (k, v) in p.iter_mut().enumerate() {
-                *v = a[600 + i][k].max(b[200 + i][k].saturating_sub(40));
-            }
-            l.push(&p);
-        }
-        let w = l.shapes(300, 250).unwrap();
-        let held = Found { end_s: 899.0 / RATE, speed: 1.0, score: 0.9, rival: 0.0 };
-        let whole = find_fresh(&w, &sb, &speeds(), None).unwrap();
-        let (rest, fit) = without(&w, &sa, held).unwrap();
-        let f = find_fresh(&rest, &sb, &speeds(), None).unwrap();
-        assert!(fit > 0.6, "{fit}");
-        assert!((f.end_s - 499.0 / RATE).abs() < 0.05 && f.score > whole.score + 0.1, "{f:?}, whole {whole:?}");
-        // Nothing but the held track: hardly anything is left.
-        let mut l = Listening::default();
-        a[600..900].iter().for_each(|p| l.push(p));
-        let (rest, fit) = without(&l.shapes(300, 250).unwrap(), &sa, held).unwrap();
-        assert!(fit > 0.98 && dot(&rest, &rest) < 0.05 * dot(&w, &w), "{fit}");
-    }
-
-    /// In a blend the old track can stop being made out before the new one is
-    /// clearly the louder. While the old one is held the lights stay with it;
-    /// once it has been let go, the known next one takes over with less.
-    #[test]
-    fn the_next_track_takes_over_with_less_once_the_old_one_is_let_go() {
-        let (a, b, noise) = (music(91, 1500), music(92, 1500), music(93, 1500));
-        let (sa, sb) = (Print::from_pictures(&a, 0.0).shapes(), Print::from_pictures(&b, 0.0).shapes());
-        // The next track heard through half as much again of something else.
-        let mut l = Listening::default();
-        for i in 0..400 {
-            l.push(&std::array::from_fn(|k| ((b[100 + i][k] as f32 * 0.38) + noise[i][k] as f32 * 0.62) as u8));
-        }
-        let at = |mark: u64, from: f32| Found { end_s: (from + mark as f32 - 1.0) / RATE, speed: 1.0, score: 0.9, rival: 0.0 };
-        let w = l.shapes(400, 250).unwrap();
-        let fit = find_fresh(&w[150 * BANDS..], &sb, &[1.0], Some((at(400, 100.0).end_s, 0.1))).unwrap().score;
-        assert!((TAIL_SCORE..OVER_SCORE).contains(&fit), "made to lie between the two rules: {fit}");
-        let known = Recognised { id: "b".into(), found: at(350, 100.0), mark: 350, how: How::Blend, from: 350, borne_out: 1 };
-        let held = Recognised { id: "a".into(), found: at(400, 700.0), mark: 400, how: How::InARow, from: 0, borne_out: 0 };
-        let mut r = Recogniser { held: Some(held.clone()), next: Some(known), ..Default::default() };
-        assert!(!r.step_under(&l, &w, 400, (&sa, held.found), &sb));
-        assert_eq!(r.held().map(|h| h.id.as_str()), Some("a"));
-        r.held = None;
-        assert!(r.step_under(&l, &w, 400, (&sa, held.found), &sb));
-        assert_eq!(r.held().map(|h| (h.id.as_str(), h.how, h.sure())), Some(("b", How::Blend, true)));
     }
 
     /// A track taken from one window is provisional until two more fit it.
