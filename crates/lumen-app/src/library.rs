@@ -30,6 +30,8 @@ pub const UNLOGGED_IN_A_ROW: usize = 3;
 pub(crate) const FEWEST_TRACKS: usize = 8;
 /// Hundredths of playing speed tried either side of the one the tempo heard gives.
 const TEMPO_SLACK: i32 = 3;
+/// A look that takes longer than this (ms) is not worth taking every second.
+const SLOW_LOOK_MS: f32 = 500.0;
 /// The most tracks kept ready (the newest in the library): each costs
 /// memory and a little of every search.
 pub const MOST_TRACKS: usize = 1500;
@@ -340,9 +342,12 @@ impl Finder {
     }
 
     /// Pictures from one look to the next that are worth it: a second's while
-    /// another track may be coming in, else two seconds'.
+    /// another track may be coming in, else two seconds'. (Two as well when
+    /// looks are slow, as in a big library: the search under the held track
+    /// takes 1.5 ms a track and speed on one core, over a second for 500
+    /// tracks. Two looks that agree may be two seconds apart.)
     pub fn every(&self) -> u64 {
-        (if self.under.busy() { 1.0 } else { soundprint::STEP_S } * soundprint::RATE) as u64
+        (if self.under.busy() && self.look_ms < SLOW_LOOK_MS { 1.0 } else { soundprint::STEP_S } * soundprint::RATE) as u64
     }
 
     /// Look again: `logged` are the tracks rekordbox logged last (found by
