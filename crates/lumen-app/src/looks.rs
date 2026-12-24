@@ -11,11 +11,16 @@
 use crate::{auto, clips, stage, theme, View};
 use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::fx::registry;
-use lumen_core::{playbook, DirectorSettings, Paint, Section};
+use lumen_core::{playbook, Director, DirectorSettings, Paint, Section};
 use std::collections::BTreeMap;
 
 const CARD: Vec2 = Vec2::new(168.0, 132.0);
-const DETAIL_W: f32 = 400.0;
+/// The least the large one gets: it takes whatever the cards leave.
+const DETAIL_W: f32 = 320.0;
+const GAP: f32 = 8.0;
+const SLOW_BREATHE: &str = "Slow breathe";
+/// Bars one calm look stays between tracks.
+const CALM_BARS: u32 = (lumen_core::director::CALM_BEATS / 4.0) as u32;
 
 /// One card: a built-in look, or an effect file.
 #[derive(Clone, Debug)]
@@ -32,8 +37,33 @@ pub struct Item {
     pub on: bool,
     /// Starred: Auto plays it twice as often.
     pub fav: bool,
+    /// A card of the Between tracks tab.
+    pub calm: bool,
+    /// The only one on between tracks: it can't be switched off.
+    pub stays_on: bool,
     /// What it is made of, in a few words.
     pub inside: String,
+}
+
+impl Item {
+    /// "Groove, Drop".
+    fn parts(&self) -> String {
+        let parts: Vec<_> = Section::ALL.iter().zip(self.suits).filter(|(_, s)| *s).map(|(n, _)| n.name()).collect();
+        if parts.is_empty() { "Calm".into() } else { parts.join(", ") }
+    }
+
+    /// Built-in looks for a part of a song can be starred.
+    fn can_star(&self) -> bool {
+        !self.yours && !self.calm
+    }
+}
+
+/// The large picture as last worked out: when, of what, and every light's colour.
+#[derive(Clone, Debug, Default)]
+pub struct Rig {
+    at: f64,
+    of: String,
+    lights: Vec<Vec<[u8; 3]>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -55,6 +85,9 @@ pub struct State {
     pub show: Show,
     pub search: String,
     pub selected: Option<String>,
+    /// The one selected on the Between tracks tab.
+    pub calm_selected: Option<String>,
+    pub rig: Rig,
     /// The one last switched off with "Never use" (id, title), for Undo.
     pub removed: Option<(String, String)>,
 }
@@ -136,6 +169,14 @@ pub fn look_name(l: &playbook::Look) -> String {
     format!("{} · {}", l.section.name(), auto::look_title(l.id))
 }
 
+fn made_of(l: &playbook::Look) -> String {
+    l.moves().map(|m| m.effect).collect::<Vec<_>>().join(" + ")
+}
+
+fn file_inside(e: &lumen_core::fx::EffectFile) -> String {
+    format!("{} ({})", e.about, e.tags.role.name().to_lowercase())
+}
+
 fn items(v: &View) -> Vec<Item> {
     let d = &v.e.comp.director;
     let looks = playbook::LOOKS.iter().map(|l| Item {
@@ -146,7 +187,9 @@ fn items(v: &View) -> Vec<Item> {
         strobes: l.strobe(),
         on: look_on(d, l),
         fav: d.fav_looks.iter().any(|f| f == l.id),
-        inside: l.moves().map(|m| m.effect).collect::<Vec<_>>().join(" + "),
+        calm: false,
+        stays_on: false,
+        inside: made_of(l),
     });
     let files = registry::all();
     let files = files.iter().map(|e| Item {
@@ -157,7 +200,9 @@ fn items(v: &View) -> Vec<Item> {
         strobes: e.tags.strobe,
         on: d.library_effects.contains(&e.id),
         fav: false,
-        inside: format!("Effect file ({})", e.tags.role.name().to_lowercase()),
+        calm: false,
+        stays_on: false,
+        inside: file_inside(e),
     });
     looks.chain(files).collect()
 }
@@ -165,8 +210,12 @@ fn items(v: &View) -> Vec<Item> {
 /// What Auto is playing: its card's id and its name in full.
 pub fn live(v: &View) -> Option<(String, String)> {
     let name = &v.e.comp.director_rt.look_name;
-    if !v.e.comp.director.on || name.is_empty() || name == playbook::IDLE.id {
+    // (Slow breathe has a card on the Between tracks tab only. In a part of a song it means nothing is on.)
+    if !v.e.comp.director.on || name.is_empty() || (name == playbook::IDLE.id && !v.e.comp.idle && !v.e.comp.director_rt.trying()) {
         return None;
+    }
+    if name == playbook::IDLE.id {
+        return Some((format!("look:{name}"), SLOW_BREATHE.to_string()));
     }
     if let Some(l) = playbook::find(name) {
         return Some((format!("look:{}", l.id), look_name(l)));
@@ -180,6 +229,7 @@ pub fn live(v: &View) -> Option<(String, String)> {
 pub fn never_use_live(v: &mut View) {
     if let Some((id, title)) = live(v) {
         allow(&mut v.e.comp.director, &id, false);
+        v.e.comp.director_rt.let_go();
         v.s.looks.removed = Some((id, title));
     }
 }
@@ -192,36 +242,12 @@ pub fn undo_never(v: &mut View) {
 
 /// The moving picture of a card, small.
 fn frame_of(id: &str, beat: f64, audio: &lumen_core::AudioBands, pal: &[[f32; 3]; 4]) -> Option<lumen_core::Frame> {
-    if let Some(l) = id.strip_prefix("look:").and_then(playbook::find) {
+    if let Some(l) = id.strip_prefix("look:").and_then(playbook::find_any) {
         return Some(auto::look_frame(l, beat, audio, pal));
     }
     let file = id.strip_prefix("fx:")?;
     let e = registry::ready(file)?;
     Some(clips::thumb_effect(&e, &BTreeMap::new(), Paint::Slot(1), beat, audio, pal))
-}
-
-/// That picture laid over the stage: what each pixel of each fixture would
-/// show, near enough to judge it by (effects that run along strips are
-/// drawn across the stage here).
-fn on_the_stage(v: &View, f: &lumen_core::Frame) -> Vec<Vec<[u8; 3]>> {
-    let aspect = v.e.output.aspect.max(0.1);
-    v.e.output
-        .fixtures
-        .iter()
-        .map(|fx| {
-            let Some(ty) = v.e.output.types.get(fx.type_id) else { return Vec::new() };
-            fx.pixel_positions(aspect, ty)
-                .into_iter()
-                .map(|(u, vv)| {
-                    let x = ((u.clamp(0.0, 0.999)) * f.width as f32) as usize;
-                    let y = ((vv.clamp(0.0, 0.999)) * f.height as f32) as usize;
-                    let c = f.get(x, y);
-                    let a = c.a.clamp(0.0, 1.0);
-                    [(c.r * a).clamp(0.0, 1.0), (c.g * a).clamp(0.0, 1.0), (c.b * a).clamp(0.0, 1.0)].map(|x| (x * 255.0) as u8)
-                })
-                .collect()
-        })
-        .collect()
 }
 
 /// A five-pointed star, outlined or filled.
@@ -242,7 +268,8 @@ fn paint_star(p: &egui::Painter, c: egui::Pos2, r: f32, filled: bool, colour: Co
 }
 
 /// A small on/off switch. True when clicked.
-fn switch(ui: &mut egui::Ui, rect: Rect, id: egui::Id, on: bool, blocked: bool) -> bool {
+fn switch(ui: &mut egui::Ui, rect: Rect, id: egui::Id, item: &Item, blocked: bool) -> bool {
+    let on = item.on;
     let t = theme::current();
     let r = ui.interact(rect, id, Sense::click());
     let p = ui.painter();
@@ -250,7 +277,12 @@ fn switch(ui: &mut egui::Ui, rect: Rect, id: egui::Id, on: bool, blocked: bool) 
     p.rect_filled(rect, rect.height() / 2.0, fill);
     let knob = if on { rect.right() - rect.height() / 2.0 } else { rect.left() + rect.height() / 2.0 };
     p.circle_filled(egui::pos2(knob, rect.center().y), rect.height() / 2.0 - 2.5, if on { Color32::BLACK } else { t.weak });
-    r.on_hover_text(if on { "On: Auto may play it. Click to switch it off." } else { "Off: Auto never plays it. Click to switch it on." }).clicked()
+    let says = match (item.stays_on, on) {
+        (true, _) => STAYS_ON,
+        (_, true) => "On: Auto may play it. Click to switch it off.",
+        (_, false) => "Off: Auto never picks it. Click to switch it on.",
+    };
+    r.on_hover_text(says).clicked() && !item.stays_on
 }
 
 /// What is playing now, with Hold, Skip and Never use. The same on Play and
@@ -286,10 +318,13 @@ pub fn live_bar(v: &mut View, ui: &mut egui::Ui) {
                 ui.label(RichText::new("Auto is off. Press A to turn it on.").color(t.weak));
             } else if idle || !listening {
                 ui.label(RichText::new("Between tracks").color(BETWEEN));
-                ui.label(RichText::new("Slow breathe").color(t.text));
-            } else if let Some((_, title)) = &now {
+                ui.label(RichText::new(now.as_ref().map_or(SLOW_BREATHE, |n| &n.1)).color(t.text));
+            } else if let Some((id, title)) = &now {
                 ui.label(RichText::new("●").color(stage::section_color(sec)));
                 ui.label(RichText::new(title).font(theme::bold(t.text_size)));
+                if id.starts_with("fx:") {
+                    ui.label(RichText::new("effect file, by itself").color(t.weak).size(t.text_size - 2.0));
+                }
             } else {
                 ui.label(RichText::new("Nothing is on for this part: the lights idle.").color(t.warn));
             }
@@ -313,6 +348,10 @@ pub fn live_bar(v: &mut View, ui: &mut egui::Ui) {
                 let next = v.e.comp.director_rt.next_in_bars.filter(|_| !idle && listening);
                 let words = match (held, next) {
                     (true, _) => "Held: this look stays until you release it".to_string(),
+                    _ if idle && Director::calm_now(&v.e.comp.director).len() > 1 => format!("Another calm look about every {CALM_BARS} bars, until the music is back"),
+                    _ if idle => "Until the music is back".to_string(),
+                    _ if now.is_none() && listening => "Switch something on for this part under Set up › Looks".to_string(),
+                    (_, Some(n)) if v.e.comp.director_rt.trying() => format!("Trying it: Auto goes on in {n} bar{}, or with the next part", if n == 1 { "" } else { "s" }),
                     (_, Some(1)) => "Next look in 1 bar".to_string(),
                     (_, Some(n)) => format!("Next look in {n} bars"),
                     _ => "The next look comes with the next part of the song".to_string(),
@@ -326,6 +365,37 @@ pub fn live_bar(v: &mut View, ui: &mut egui::Ui) {
 }
 
 const BETWEEN: Color32 = Color32::from_rgb(70, 200, 190);
+
+/// One card's clicks, or the detail panel's.
+#[derive(Default)]
+struct Clicked {
+    select: Option<String>,
+    /// Switch it on or off.
+    flip: Option<(String, bool)>,
+    star: Option<(String, bool)>,
+    /// Play it on the lights now.
+    try_it: Option<String>,
+}
+
+/// The moment the pictures are drawn for.
+struct Moment {
+    beat: f64,
+    audio: lumen_core::AudioBands,
+    pal: [[f32; 3]; 4],
+    flash_safe: bool,
+    live: Option<String>,
+    selected: Option<String>,
+}
+
+/// Why something can't be tried on the lights just now, if it can't.
+fn not_to_try(item: &Item, flash_safe: bool) -> Option<&'static str> {
+    (flash_safe && item.strobes).then_some("It strobes, and Flash-safe is on. Switch Flash-safe off to try it.")
+}
+
+/// What the engine calls a card's look or effect.
+fn engine_id(id: &str) -> &str {
+    id.strip_prefix("look:").unwrap_or(id)
+}
 
 /// Set up › Looks.
 pub fn page(v: &mut View, ui: &mut egui::Ui) {
@@ -362,7 +432,10 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 (v.s.looks.part, v.s.looks.between) = (Some(p), false);
             }
         }
-        if ui.selectable_label(v.s.looks.between, RichText::new("Between tracks").color(BETWEEN)).on_hover_text("What plays when the music has stopped").clicked() {
+        // (Its own colour only while it isn't chosen: it can't be read on the chosen one's fill.)
+        let text = RichText::new("Between tracks");
+        let text = if v.s.looks.between { text } else { text.color(BETWEEN) };
+        if ui.selectable_label(v.s.looks.between, text).on_hover_text("What plays when the music has stopped").clicked() {
             v.s.looks.between = true;
         }
     });
@@ -393,13 +466,46 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
             allow(&mut v.e.comp.director, &i.id, on);
         }
     }
-    let live_id = live(v).map(|l| l.0);
-    let (beat, audio) = (v.e.comp.beat, v.e.bands);
-    let pal = v.e.comp.palettes.current(beat);
-    let selected = v.s.looks.selected.clone().filter(|s| items.iter().any(|i| &i.id == s)).or_else(|| live_id.clone()).or_else(|| shown.first().map(|i| i.id.clone()));
-    let (mut select, mut flip, mut flip_star) = (None, None, None);
+    let picked = v.s.looks.selected.clone();
+    let clicked = cards_and_detail(v, ui, &items, &shown, picked);
+    if let Some(id) = clicked.select {
+        v.s.looks.selected = Some(id);
+    }
+    if let Some((id, on)) = clicked.flip {
+        if v.s.looks.removed.as_ref().is_some_and(|r| r.0 == id) {
+            v.s.looks.removed = None;
+        }
+        allow(&mut v.e.comp.director, &id, on);
+    }
+    if let Some((id, on)) = clicked.star {
+        star(&mut v.e.comp.director, &id, on);
+    }
+    if let Some(id) = clicked.try_it {
+        try_on_the_lights(v, &id);
+    }
+}
+
+fn try_on_the_lights(v: &mut View, id: &str) {
+    if !v.e.comp.director.on {
+        auto::toggle_auto(v);
+    }
+    v.e.comp.director_rt.preview = Some(engine_id(id).to_string());
+}
+
+/// The cards of `shown` in a grid, and the one picked (or live, or the first) large beside them.
+fn cards_and_detail(v: &mut View, ui: &mut egui::Ui, all: &[Item], shown: &[&Item], picked: Option<String>) -> Clicked {
+    let t = theme::current();
+    let mut clicked = Clicked::default();
+    let live = live(v).map(|l| l.0);
+    let there = |id: &String| all.iter().any(|i| &i.id == id);
+    let selected = picked.filter(there).or_else(|| live.clone().filter(there)).or_else(|| shown.first().map(|i| i.id.clone()));
+    let beat = v.e.comp.beat;
+    let now = Moment { beat, audio: v.e.bands, pal: v.e.comp.palettes.current(beat), flash_safe: v.e.comp.director.flash_safe, live, selected };
     let height = ui.available_height();
-    let grid_w = (ui.available_width() - DETAIL_W - 12.0).max(CARD.x + 8.0);
+    // As many cards across as fit beside it (with room for the scroll bar), so no strip is left empty.
+    let across = ((ui.available_width() - DETAIL_W - 20.0) / (CARD.x + GAP)).floor().max(1.0);
+    let grid_w = across * (CARD.x + GAP) + 8.0;
+    let detail_w = (ui.available_width() - grid_w - 12.0).max(DETAIL_W);
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(Vec2::new(grid_w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
             if shown.is_empty() {
@@ -407,161 +513,209 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
             }
             egui::ScrollArea::vertical().id_salt("looks_grid").auto_shrink([false, false]).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::splat(8.0);
-                    for item in &shown {
-                        let (rect, r) = ui.allocate_exact_size(CARD, Sense::click());
-                        if !ui.is_rect_visible(rect) {
-                            continue;
-                        }
-                        let (is_live, is_sel) = (live_id.as_deref() == Some(item.id.as_str()), selected.as_deref() == Some(item.id.as_str()));
-                        let blocked = flash_safe && item.strobes;
-                        let p = ui.painter_at(rect);
-                        p.rect_filled(rect, t.radius, t.panel);
-                        let pic = Rect::from_min_size(rect.min + Vec2::splat(6.0), Vec2::new(CARD.x - 12.0, 66.0));
-                        p.rect_filled(pic, 3.0, Color32::BLACK);
-                        if let Some(f) = frame_of(&item.id, beat, &audio, &pal) {
-                            clips::paint_thumb(&p, pic, &f);
-                        }
-                        if !item.on || blocked {
-                            p.rect_filled(pic, 3.0, Color32::from_black_alpha(120));
-                        }
-                        if is_live {
-                            let tag = Rect::from_min_size(pic.right_top() + Vec2::new(-40.0, 4.0), Vec2::new(36.0, 17.0));
-                            p.rect_filled(tag, 3.0, t.accent);
-                            p.text(tag.center(), Align2::CENTER_CENTER, "LIVE", theme::bold(t.text_size - 4.0), t.on_accent);
-                        }
-                        if item.strobes {
-                            let b = Rect::from_min_size(pic.left_top() + Vec2::new(4.0, 4.0), Vec2::new(50.0, 17.0));
-                            p.rect_filled(b, 3.0, Color32::from_black_alpha(200));
-                            p.text(b.center(), Align2::CENTER_CENTER, "strobe", FontId::proportional(t.text_size - 4.0), t.warn);
-                        }
-                        let left = rect.left() + 8.0;
-                        let title = p.layout_no_wrap(item.title.clone(), theme::bold(t.text_size - 1.0), if item.on { t.text } else { t.weak });
-                        p.with_clip_rect(rect.shrink(6.0)).galley(egui::pos2(left, pic.bottom() + 4.0), title, t.text);
-                        let parts: Vec<_> = Section::ALL.iter().zip(item.suits).filter(|(_, s)| *s).map(|(n, _)| n.name()).collect();
-                        let under = if item.yours { format!("Library · {}", parts.join(", ")) } else { parts.join(", ") };
-                        let under = p.layout_no_wrap(under, FontId::proportional(t.text_size - 4.0), t.weak);
-                        p.with_clip_rect(Rect::from_min_max(rect.min, egui::pos2(rect.right() - 6.0, rect.bottom()))).galley(egui::pos2(left, pic.bottom() + 22.0), under, t.weak);
-                        // The switch and the star have their own clicks; the rest of the card selects.
-                        let sw = Rect::from_min_size(egui::pos2(left, rect.bottom() - 24.0), Vec2::new(34.0, 18.0));
-                        if switch(ui, sw, ui.scope_id().with(("switch", &item.id)), item.on, blocked) {
-                            flip = Some((item.id.clone(), !item.on));
-                        }
-                        let p = ui.painter_at(rect);
-                        let (word, colour) = match (item.on, blocked) {
-                            (true, true) => ("Flash-safe", t.warn),
-                            (true, false) => ("On", t.ok),
-                            (false, _) => ("Off", t.weak),
-                        };
-                        let word = p.layout_no_wrap(word.to_string(), FontId::proportional(t.text_size - 3.5), colour);
-                        p.with_clip_rect(Rect::from_min_max(rect.min, egui::pos2(rect.right() - 26.0, rect.bottom()))).galley(egui::pos2(sw.right() + 6.0, sw.center().y - 7.0), word, colour);
-                        if !item.yours {
-                            let st = Rect::from_center_size(egui::pos2(rect.right() - 16.0, sw.center().y), Vec2::splat(20.0));
-                            let sr = ui.interact(st, ui.scope_id().with(("star", &item.id)), Sense::click());
-                            paint_star(ui.painter(), st.center(), 8.0, item.fav, if item.fav { t.accent } else { t.weak });
-                            if sr.on_hover_text(if item.fav { "Starred: Auto plays it twice as often. Click to unstar." } else { "Star it and Auto plays it twice as often" }).clicked() {
-                                flip_star = Some((item.id.clone(), !item.fav));
-                            }
-                        }
-                        let edge = if is_sel { Stroke::new(2.0, t.accent) } else if is_live { Stroke::new(2.0, t.accent.gamma_multiply(0.6)) } else if r.hovered() { Stroke::new(1.0, t.line) } else { Stroke::NONE };
-                        ui.painter().rect_stroke(rect, t.radius, edge, StrokeKind::Inside);
-                        if r.clicked() {
-                            select = Some(item.id.clone());
-                        }
+                    ui.spacing_mut().item_spacing = Vec2::splat(GAP);
+                    for item in shown {
+                        card(ui, item, &now, &mut clicked);
                     }
                 });
             });
         });
         ui.add_space(4.0);
-        ui.allocate_ui_with_layout(Vec2::new(DETAIL_W, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-            let Some(item) = selected.as_ref().and_then(|s| items.iter().find(|i| &i.id == s)) else { return };
-            egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-                ui.set_width(DETAIL_W - 20.0);
-                // Large, on the stage itself.
-                let lights = frame_of(&item.id, beat, &audio, &pal).map(|f| on_the_stage(v, &f)).unwrap_or_default();
-                let w = ui.available_width();
-                stage::paint_these_lights(ui, v, &lights, Vec2::new(w, w), &|_| None);
-                ui.add_space(4.0);
-                let part = Section::ALL.iter().zip(item.suits).filter(|(_, s)| *s).map(|(n, _)| n.name()).collect::<Vec<_>>().join(", ");
-                ui.label(RichText::new(&item.title).font(theme::bold(t.text_size + 3.0)));
-                ui.label(RichText::new(if item.yours { format!("Effect file · suits {part}") } else { format!("{part} look") }).color(t.weak).size(t.text_size - 2.0));
-                ui.label(RichText::new(&item.inside).color(t.weak).size(t.text_size - 2.0));
-                ui.add_space(6.0);
-                let blocked = flash_safe && item.strobes;
-                ui.horizontal(|ui| {
-                    let text = RichText::new(if item.on { "On" } else { "Off" }).font(theme::bold(t.text_size)).color(if item.on { Color32::BLACK } else { t.weak });
-                    if ui.add(egui::Button::new(text).fill(if item.on { t.ok } else { t.raised }).min_size(Vec2::new(64.0, 28.0))).on_hover_text("Whether Auto may play it").clicked() {
-                        flip = Some((item.id.clone(), !item.on));
-                    }
-                    if !item.yours {
-                        // (The star is drawn: the app's font has no star in it on Windows.)
-                        let text = RichText::new(if item.fav { "      Starred" } else { "      Star" }).color(if item.fav { t.accent } else { t.text });
-                        let r = ui.add(egui::Button::new(text).min_size(Vec2::new(0.0, 28.0)));
-                        paint_star(ui.painter(), egui::pos2(r.rect.left() + 16.0, r.rect.center().y), 7.5, item.fav, if item.fav { t.accent } else { t.weak });
-                        if r.on_hover_text("A starred look plays twice as often").clicked() {
-                            flip_star = Some((item.id.clone(), !item.fav));
-                        }
-                    }
-                });
-                if item.on && blocked {
-                    ui.label(RichText::new("It strobes, and Flash-safe is on: Auto won't play it.").color(t.warn).size(t.text_size - 2.0));
-                }
-                ui.add_space(6.0);
-                let can_try = !item.yours && item.on && !blocked;
-                let why = if item.yours {
-                    "Effect files can't be tried from here yet: they play when Auto picks them"
-                } else if !item.on {
-                    "Switch it on first: Auto drops a look that is off straight away"
-                } else if blocked {
-                    "Flash-safe keeps it out"
-                } else {
-                    "Plays it on your lights now; Auto carries on from there"
-                };
-                if ui.add_enabled(can_try, egui::Button::new("Try it on the lights now").min_size(Vec2::new(ui.available_width(), 30.0))).on_hover_text(why).on_disabled_hover_text(why).clicked() {
-                    if let Some(l) = item.id.strip_prefix("look:").and_then(playbook::find) {
-                        if !v.e.comp.director.on {
-                            auto::toggle_auto(v);
-                        }
-                        v.e.comp.director_rt.preview = Some(l.id.to_string());
-                    }
-                }
-                ui.label(RichText::new("The picture shows it laid over your stage, near enough to judge it by.").color(t.weak).size(t.text_size - 4.0));
-            });
+        ui.allocate_ui_with_layout(Vec2::new(detail_w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
+            if let Some(item) = now.selected.as_ref().and_then(|s| all.iter().find(|i| &i.id == s)) {
+                detail(v, ui, item, &now, height, &mut clicked);
+            }
         });
     });
-    if let Some(id) = select {
-        v.s.looks.selected = Some(id);
+    clicked
+}
+
+fn card(ui: &mut egui::Ui, item: &Item, now: &Moment, clicked: &mut Clicked) {
+    let t = theme::current();
+    let (rect, r) = ui.allocate_exact_size(CARD, Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return;
     }
-    if let Some((id, on)) = flip {
-        if v.s.looks.removed.as_ref().is_some_and(|r| r.0 == id) {
-            v.s.looks.removed = None;
+    let is = |x: &Option<String>| x.as_deref() == Some(item.id.as_str());
+    let (is_live, is_sel) = (is(&now.live), is(&now.selected));
+    let blocked = now.flash_safe && item.strobes;
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, t.radius, t.panel);
+    let pic = Rect::from_min_size(rect.min + Vec2::splat(6.0), Vec2::new(CARD.x - 12.0, 66.0));
+    p.rect_filled(pic, 3.0, Color32::BLACK);
+    if let Some(f) = frame_of(&item.id, now.beat, &now.audio, &now.pal) {
+        clips::paint_thumb(&p, pic, &f);
+    }
+    if !item.on || blocked {
+        p.rect_filled(pic, 3.0, Color32::from_black_alpha(120));
+    }
+    if is_live {
+        let tag = Rect::from_min_size(pic.right_top() + Vec2::new(-40.0, 4.0), Vec2::new(36.0, 17.0));
+        p.rect_filled(tag, 3.0, t.accent);
+        p.text(tag.center(), Align2::CENTER_CENTER, "LIVE", theme::bold(t.text_size - 4.0), t.on_accent);
+    }
+    if item.strobes {
+        let b = Rect::from_min_size(pic.left_top() + Vec2::new(4.0, 4.0), Vec2::new(50.0, 17.0));
+        p.rect_filled(b, 3.0, Color32::from_black_alpha(200));
+        p.text(b.center(), Align2::CENTER_CENTER, "strobe", FontId::proportional(t.text_size - 4.0), t.warn);
+    }
+    let left = rect.left() + 8.0;
+    let title = p.layout_no_wrap(item.title.clone(), theme::bold(t.text_size - 1.0), if item.on { t.text } else { t.weak });
+    p.with_clip_rect(rect.shrink(6.0)).galley(egui::pos2(left, pic.bottom() + 4.0), title, t.text);
+    let under = match (item.yours, item.calm) {
+        (true, _) => format!("Library · {}", item.parts()),
+        (false, true) => item.inside.clone(),
+        (false, false) => item.parts(),
+    };
+    let under = p.layout_no_wrap(under, FontId::proportional(t.text_size - 4.0), t.weak);
+    p.with_clip_rect(Rect::from_min_max(rect.min, egui::pos2(rect.right() - 6.0, rect.bottom()))).galley(egui::pos2(left, pic.bottom() + 22.0), under, t.weak);
+    // The switch and the star have their own clicks; the rest of the card selects.
+    let sw = Rect::from_min_size(egui::pos2(left, rect.bottom() - 24.0), Vec2::new(34.0, 18.0));
+    if switch(ui, sw, ui.scope_id().with(("switch", &item.id)), item, blocked) {
+        clicked.flip = Some((item.id.clone(), !item.on));
+    }
+    let p = ui.painter_at(rect);
+    let (word, colour) = match (item.on, blocked) {
+        (true, true) => ("Flash-safe", t.warn),
+        (true, false) => ("On", t.ok),
+        (false, _) => ("Off", t.weak),
+    };
+    let word = p.layout_no_wrap(word.to_string(), FontId::proportional(t.text_size - 3.5), colour);
+    p.with_clip_rect(Rect::from_min_max(rect.min, egui::pos2(rect.right() - 26.0, rect.bottom()))).galley(egui::pos2(sw.right() + 6.0, sw.center().y - 7.0), word, colour);
+    if item.can_star() {
+        let st = Rect::from_center_size(egui::pos2(rect.right() - 16.0, sw.center().y), Vec2::splat(20.0));
+        let sr = ui.interact(st, ui.scope_id().with(("star", &item.id)), Sense::click());
+        paint_star(ui.painter(), st.center(), 8.0, item.fav, if item.fav { t.accent } else { t.weak });
+        if sr.on_hover_text(if item.fav { "Starred: Auto plays it twice as often. Click to unstar." } else { "Star it and Auto plays it twice as often" }).clicked() {
+            clicked.star = Some((item.id.clone(), !item.fav));
         }
-        allow(&mut v.e.comp.director, &id, on);
     }
-    if let Some((id, on)) = flip_star {
-        star(&mut v.e.comp.director, &id, on);
+    let edge = if is_sel { Stroke::new(2.0, t.accent) } else if is_live { Stroke::new(2.0, t.accent.gamma_multiply(0.6)) } else if r.hovered() { Stroke::new(1.0, t.line) } else { Stroke::NONE };
+    ui.painter().rect_stroke(rect, t.radius, edge, StrokeKind::Inside);
+    if r.clicked() {
+        clicked.select = Some(item.id.clone());
     }
 }
 
-/// What plays when the music stops. One calm look for now.
+/// The part of a song the large picture shows it in: the part picked above,
+/// else the part playing, where it suits it.
+fn shown_in(item: &Item, picked: Option<usize>, playing: Section) -> Section {
+    let suits = |s: &Section| Section::ALL.iter().position(|x| x == s).is_some_and(|p| item.suits[p]);
+    let picked = picked.map(|p| Section::ALL[p]);
+    picked.filter(suits).or(Some(playing).filter(suits)).or_else(|| Section::ALL.into_iter().find(suits)).unwrap_or(Section::Pause)
+}
+
+fn detail(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, height: f32, clicked: &mut Clicked) {
+    let t = theme::current();
+    egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        // Large, on the stage itself. Thirty times a second is plenty, and leaves the engine alone.
+        let section = shown_in(item, v.s.looks.part, v.e.comp.sections.current());
+        let time = ui.input(|i| i.time);
+        let rig = &v.s.looks.rig;
+        if time - rig.at > 0.032 || rig.of != item.id || rig.lights.len() != v.e.output.fixtures.len() {
+            let lights = v.e.lights_of(engine_id(&item.id), section, 0.0);
+            v.s.looks.rig = Rig { at: time, of: item.id.clone(), lights };
+        }
+        let w = ui.available_width();
+        // As tall as leaves the words and buttons under it on the page.
+        let size = Vec2::new(w, (height - 246.0).clamp(140.0, w));
+        stage::paint_close_up(ui, v, &v.s.looks.rig.lights, size);
+        ui.add_space(4.0);
+        ui.label(RichText::new(&item.title).font(theme::bold(t.text_size + 3.0)));
+        let what = match (item.yours, item.parts()) {
+            (true, parts) => format!("Effect file · suits {parts}"),
+            (false, parts) => format!("{parts} look"),
+        };
+        ui.label(RichText::new(what).color(t.weak).size(t.text_size - 2.0));
+        ui.label(RichText::new(&item.inside).color(t.weak).size(t.text_size - 2.0));
+        ui.add_space(6.0);
+        let blocked = now.flash_safe && item.strobes;
+        ui.horizontal(|ui| {
+            let text = RichText::new(if item.on { "On" } else { "Off" }).font(theme::bold(t.text_size)).color(if item.on { Color32::BLACK } else { t.weak });
+            let b = egui::Button::new(text).fill(if item.on { t.ok } else { t.raised }).min_size(Vec2::new(64.0, 28.0));
+            if ui.add_enabled(!item.stays_on, b).on_hover_text("Whether Auto may play it").on_disabled_hover_text(STAYS_ON).clicked() {
+                clicked.flip = Some((item.id.clone(), !item.on));
+            }
+            if item.can_star() {
+                // (The star is drawn: the app's font has no star in it on Windows.)
+                let text = RichText::new(if item.fav { "      Starred" } else { "      Star" }).color(if item.fav { t.accent } else { t.text });
+                let r = ui.add(egui::Button::new(text).min_size(Vec2::new(0.0, 28.0)));
+                paint_star(ui.painter(), egui::pos2(r.rect.left() + 16.0, r.rect.center().y), 7.5, item.fav, if item.fav { t.accent } else { t.weak });
+                if r.on_hover_text("A starred look plays twice as often").clicked() {
+                    clicked.star = Some((item.id.clone(), !item.fav));
+                }
+            }
+        });
+        ui.add_space(6.0);
+        let not = not_to_try(item, now.flash_safe);
+        let why = not.unwrap_or("Plays it by itself on your lights now, on or off, until Auto's next change");
+        if ui.add_enabled(not.is_none(), egui::Button::new("Try it on the lights now").min_size(Vec2::new(ui.available_width(), 30.0))).on_hover_text(why).on_disabled_hover_text(why).clicked() {
+            clicked.try_it = Some(item.id.clone());
+        }
+        let (note, colour) = if blocked { ("It strobes, and Flash-safe is on: it won't play.", t.warn) } else { ("What each of your lights gets when it plays, at full brightness. Auto plays it dimmer in quiet parts.", t.weak) };
+        ui.label(RichText::new(note).color(colour).size(t.text_size - 4.0));
+    });
+}
+
+const STAYS_ON: &str = "At least one calm look stays on, so the room never goes dark. Switch another on first.";
+
+/// Switch something on or off for between tracks. The last one on stays on.
+fn allow_calm(d: &mut DirectorSettings, id: &str, on: bool) {
+    let id = engine_id(id);
+    let playing: Vec<String> = Director::calm_now(d).into_iter().map(str::to_string).collect();
+    if on == playing.iter().any(|x| x == id) {
+        return;
+    }
+    if on {
+        // (Slow breathe plays when nothing in the list can: it says it is on, so it stays on.)
+        if !playing.iter().any(|x| d.calm_looks.contains(x)) {
+            d.calm_looks.extend(playing);
+        }
+        d.calm_looks.push(id.to_string());
+    } else if playing.len() > 1 {
+        d.calm_looks.retain(|x| x != id);
+    }
+}
+
+/// What can be chosen for between tracks.
+fn calm_items(v: &View) -> Vec<Item> {
+    let on = Director::calm_now(&v.e.comp.director);
+    let item = |id: String, title: String, suits: [bool; 5], yours: bool, inside: String| {
+        let is_on = on.contains(&engine_id(&id));
+        Item { title, yours, suits, strobes: false, on: is_on, fav: false, calm: true, stays_on: is_on && on.len() == 1, inside, id }
+    };
+    let looks = playbook::calm_looks().map(|l| {
+        let slow = l.id == playbook::IDLE.id;
+        let (title, inside) = if slow { (SLOW_BREATHE.to_string(), "A slow, dim wash".to_string()) } else { (look_name(l), made_of(l)) };
+        item(format!("look:{}", l.id), title, Section::ALL.map(|s| !slow && s == l.section), false, inside)
+    });
+    let files = registry::all();
+    let files = files.iter().filter(|e| playbook::calm_file(e)).map(|e| item(format!("fx:{}", e.id), e.name.clone(), Section::ALL.map(|s| e.tags.suits(s)), true, file_inside(e)));
+    looks.chain(files).collect()
+}
+
+/// What plays when the music stops.
 fn between_tracks(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
-    ui.add_space(8.0);
-    egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-        ui.set_width(ui.available_width().min(560.0));
-        ui.label(RichText::new("Between tracks").font(theme::bold(t.text_size + 2.0)).color(BETWEEN));
-        ui.label("When the music has stopped for 12 seconds, the lights go to a calm look by themselves and stay there until the music is back.");
-        ui.add_space(8.0);
-        let (beat, audio) = (v.e.comp.beat, v.e.bands);
-        let pal = v.e.comp.palettes.current(beat);
-        let f = auto::look_frame(&playbook::IDLE, beat, &audio, &pal);
-        let lights = on_the_stage(v, &f);
-        stage::paint_these_lights(ui, v, &lights, Vec2::new(280.0, 220.0), &|_| None);
-        ui.label(RichText::new("Slow breathe").font(theme::bold(t.text_size)));
-        ui.label(RichText::new("On. A slow, dim breathing wash in your palette's first colour.").color(t.weak).size(t.text_size - 2.0));
-        ui.add_space(6.0);
-        ui.label(RichText::new("More calm looks to choose from here are planned.").color(t.weak).size(t.text_size - 3.0));
-    });
+    let items = calm_items(v);
+    let n = items.iter().filter(|i| i.on).count();
+    let turns = if n > 1 { format!("The {n} that are on take turns, a new one about every {} bars.", CALM_BARS) } else { "Switch on more and they take turns.".to_string() };
+    ui.label(RichText::new(format!("When the music has stopped for 12 seconds, the lights go to a calm look until it is back. {turns}")).color(t.weak));
+    ui.label(RichText::new("Only calm ones that need no beat and no sound are here. These switches are separate from the other tabs'.").color(t.weak).size(t.text_size - 2.0));
+    ui.add_space(6.0);
+    let shown: Vec<&Item> = items.iter().collect();
+    let picked = v.s.looks.calm_selected.clone();
+    let clicked = cards_and_detail(v, ui, &items, &shown, picked);
+    if let Some(id) = clicked.select {
+        v.s.looks.calm_selected = Some(id);
+    }
+    if let Some((id, on)) = clicked.flip {
+        allow_calm(&mut v.e.comp.director, &id, on);
+    }
+    if let Some(id) = clicked.try_it {
+        try_on_the_lights(v, &id);
+    }
 }
 
 #[cfg(test)]
@@ -571,7 +725,7 @@ mod tests {
     fn item(id: &str, part: usize, on: bool, strobes: bool) -> Item {
         let mut suits = [false; 5];
         suits[part] = true;
-        Item { id: id.into(), title: id.into(), yours: false, suits, strobes, on, fav: false, inside: String::new() }
+        Item { id: id.into(), title: id.into(), yours: false, suits, strobes, on, fav: false, calm: false, stays_on: false, inside: String::new() }
     }
 
     #[test]
@@ -628,5 +782,40 @@ mod tests {
         assert_eq!(d.fav_looks, ["drop-chase"]);
         star(&mut d, "look:drop-chase", false);
         assert!(d.fav_looks.is_empty());
+    }
+
+    /// The lights must never have nothing to play between tracks.
+    #[test]
+    fn the_last_calm_look_on_stays_on() {
+        let mut d = DirectorSettings::default();
+        allow_calm(&mut d, "look:idle", false);
+        assert_eq!(d.calm_looks, ["idle"]);
+        allow_calm(&mut d, "look:melodic-plasma", true);
+        allow_calm(&mut d, "look:melodic-plasma", true);
+        assert_eq!(d.calm_looks, ["idle", "melodic-plasma"]);
+        allow_calm(&mut d, "look:idle", false);
+        allow_calm(&mut d, "look:melodic-plasma", false);
+        assert_eq!(d.calm_looks, ["melodic-plasma"]);
+        // An effect file that isn't there (another computer): Slow breathe
+        // plays and says it is on. Switching another on keeps both, and the
+        // missing one is remembered for when it is back.
+        d.calm_looks = vec!["fx:not-here".into()];
+        allow_calm(&mut d, "look:pause-breathe", true);
+        assert_eq!(d.calm_looks, ["fx:not-here", "idle", "pause-breathe"]);
+        assert_eq!(Director::calm_now(&d), ["idle", "pause-breathe"]);
+    }
+
+    /// Anything can be tried on the lights, on or off, library or built in,
+    /// but never a strobe while Flash-safe is on.
+    #[test]
+    fn only_flash_safe_keeps_a_look_from_being_tried() {
+        for on in [true, false] {
+            for yours in [true, false] {
+                assert!(not_to_try(&Item { yours, ..item("a", 0, on, false) }, true).is_none());
+                assert!(not_to_try(&Item { yours, ..item("a", 0, on, true) }, false).is_none());
+                assert!(not_to_try(&Item { yours, ..item("a", 0, on, true) }, true).is_some());
+            }
+        }
+        assert_eq!((engine_id("look:groove-sweep"), engine_id("fx:aurora")), ("groove-sweep", "fx:aurora"));
     }
 }

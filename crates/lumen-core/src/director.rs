@@ -221,7 +221,7 @@ impl Default for DirectorSettings {
 
 /// Between tracks, how long one calm look stays before the next has its turn:
 /// 32 bars at the tempo that was playing, about a minute.
-const CALM_BEATS: f64 = 128.0;
+pub const CALM_BEATS: f64 = 128.0;
 /// Beats one calm look takes to melt into the next.
 const CALM_FADE_BEATS: f32 = 8.0;
 
@@ -762,6 +762,11 @@ impl Director {
         true
     }
 
+    /// Something asked for by hand is showing.
+    pub fn trying(&self) -> bool {
+        self.tried
+    }
+
     /// What is being tried is no longer wanted: it stays only if Auto may play it.
     pub fn let_go(&mut self) {
         self.tried = false;
@@ -781,7 +786,7 @@ impl Director {
     }
 
     /// What may play between tracks just now, in turn. Never empty.
-    fn calm_now(s: &DirectorSettings) -> Vec<&str> {
+    pub fn calm_now(s: &DirectorSettings) -> Vec<&str> {
         let may = |id: &str| match id.strip_prefix("fx:") {
             Some(file) => registry::ready(file).is_some_and(|e| playbook::calm_file(&e)),
             None => playbook::calm_looks().any(|l| l.id == id),

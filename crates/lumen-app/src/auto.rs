@@ -54,7 +54,7 @@ fn bars_combo(v: &mut View, ui: &mut egui::Ui, salt: &str) {
     let d = &mut v.e.comp.director;
     let now = d.bars_between_looks();
     let why = format!(
-        "In a long part, a look moves on at the first eight-bar line after its time is up; a new part of the song brings a new look at once. These are the lengths {} can have: change the style and the number may change with it. The wash, the motion and the accents change together, the wash fading over the slowest.",
+        "In a long part, a look moves on at the first eight-bar line after its time is up; a new part of the song brings a new look at once, and that first one can stay up to seven bars longer, until it meets a line. These are the lengths {} can have: change the style and the number may change with it. The wash, the motion and the accents change together, the wash fading over the slowest.",
         d.genre.name()
     );
     let mut pick = None;

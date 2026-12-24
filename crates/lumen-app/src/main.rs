@@ -1161,6 +1161,11 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
             v.s.looks.part = lumen_core::Section::ALL.iter().position(|s| s.name() == part);
         } else if let Some(id) = arg.strip_prefix("--look=") {
             v.s.looks.selected = Some(id.to_string());
+            v.s.looks.calm_selected = Some(id.to_string());
+        } else if arg == "--looks-show=on" {
+            v.s.looks.show = looks::Show::On;
+        } else if let Some(ids) = arg.strip_prefix("--calm=") {
+            v.e.comp.director.calm_looks = ids.split(',').map(str::to_string).collect();
         } else if let Some(ids) = arg.strip_prefix("--stars=") {
             v.e.comp.director.fav_looks = ids.split(',').map(str::to_string).collect();
         } else if arg == "--auto" {

@@ -3,7 +3,7 @@
 //! and reused in other shows). Also the live song-section card.
 
 use crate::{project, theme, util, View};
-use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Sense, Stroke, Vec2};
 use lumen_core::{Clip, Composition, Generator, LayerLook, Looks, Paint, Palettes, Section, StripClip};
 use lumen_fixtures::{AdvancedOutput, Fixture, FixtureType, Lumiverse, WhiteMode};
 use serde::{Deserialize, Serialize};
@@ -48,12 +48,57 @@ pub fn paint_lights(ui: &mut egui::Ui, v: &View, size: Vec2, outline: &dyn Fn(us
 
 /// The same, showing these colours instead.
 pub fn paint_these_lights(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2, outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
+    paint_part_of(ui, v, lights, size, [0.0, 0.0, 1.0, 1.0], outline)
+}
+
+/// The same, close up: only the part of the stage that has lights on it, as large as fits in `size`, all of which it fills.
+pub fn paint_close_up(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2) -> egui::Response {
+    let mut b = lights_box(&v.e.output);
+    // Widened or heightened to the picture's own shape, with the lights in the middle.
+    let aspect = v.e.output.aspect.max(0.1);
+    let (w, h, want) = ((b[2] - b[0]) * aspect, b[3] - b[1], size.x / size.y.max(1.0));
+    let (dw, dh) = ((h * want - w).max(0.0) / aspect / 2.0, (w / want - h).max(0.0) / 2.0);
+    b = [b[0] - dw, b[1] - dh, b[2] + dw, b[3] + dh];
+    paint_part_of(ui, v, lights, size, b, &|_| None)
+}
+
+/// The box the lights sit in, with a little room round it: left, top, right
+/// and bottom, as fractions of the stage (it can reach a little past the edge).
+fn lights_box(o: &AdvancedOutput) -> [f32; 4] {
+    let aspect = o.aspect.max(0.1);
+    // Worked out in stage heights, so a margin is as wide as it is tall.
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for fx in &o.fixtures {
+        let Some(ty) = o.types.get(fx.type_id) else { continue };
+        for (u, v) in fx.pixel_positions(aspect, ty) {
+            for (k, x) in [u * aspect, v].into_iter().enumerate() {
+                (lo[k], hi[k]) = (lo[k].min(x), hi[k].max(x));
+            }
+        }
+    }
+    if lo[0] > hi[0] {
+        return [0.0, 0.0, 1.0, 1.0];
+    }
+    let long = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(0.1);
+    for k in 0..2 {
+        // A single strip still gets a picture with some height to it.
+        let grow = ((long * 0.3 - (hi[k] - lo[k])) / 2.0).max(0.0) + long * 0.05;
+        (lo[k], hi[k]) = (lo[k] - grow, hi[k] + grow);
+    }
+    [lo[0] / aspect, lo[1], hi[0] / aspect, hi[1]]
+}
+
+fn paint_part_of(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2, part: [f32; 4], outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
     let t = theme::current();
     let aspect = v.e.output.aspect.max(0.1);
-    let w = size.x.min(size.y * aspect);
-    let (resp, painter) = ui.allocate_painter(Vec2::new(w, w / aspect), Sense::click());
-    let r = resp.rect;
-    painter.rect_filled(r, t.radius, Color32::from_rgb(8, 7, 6));
+    let (pw, ph) = (part[2] - part[0], part[3] - part[1]);
+    let shape = pw * aspect / ph;
+    let w = size.x.min(size.y * shape);
+    let (resp, painter) = ui.allocate_painter(Vec2::new(w, w / shape), Sense::click());
+    painter.rect_filled(resp.rect, t.radius, Color32::from_rgb(8, 7, 6));
+    // Where the whole stage would be, for this part of it to fill the picture.
+    let whole = Vec2::new(w / pw, w / shape / ph);
+    let r = Rect::from_min_size(resp.rect.min - Vec2::new(part[0] * whole.x, part[1] * whole.y), whole);
     crate::backdrop::paint(&painter, r, v);
     let dot = (r.width() / 300.0).clamp(1.3, 3.2);
     for (fi, fx) in v.e.output.fixtures.iter().enumerate() {
@@ -663,6 +708,27 @@ mod tests {
                 assert!(o.group_names().contains(g), "{g}");
             }
         }
+    }
+
+    /// The face fills the middle third of a wide stage: close up, the box
+    /// round it is all that is drawn, and every light is in it.
+    #[test]
+    fn the_close_up_holds_every_light_and_little_else() {
+        let mut o = crate::example_stages::face_show().output;
+        let b = lights_box(&o);
+        assert!(b[2] - b[0] < 0.6, "{b:?}");
+        for f in &o.fixtures {
+            for (u, v) in f.pixel_positions(o.aspect, &o.types[f.type_id]) {
+                assert!((b[0]..=b[2]).contains(&u) && (b[1]..=b[3]).contains(&v), "{} at {u},{v} is outside {b:?}", f.name);
+            }
+        }
+        // One strip: still a picture with some height. None: the whole stage.
+        o.fixtures.truncate(1);
+        let b = lights_box(&o);
+        let (w, h) = ((b[2] - b[0]) * o.aspect, b[3] - b[1]);
+        assert!(w.max(h) / w.min(h) < 4.0, "{w} x {h}");
+        o.fixtures.clear();
+        assert_eq!(lights_box(&o), [0.0, 0.0, 1.0, 1.0]);
     }
 
     #[test]

@@ -34,6 +34,13 @@ and motion it's running on each group.
 | **Looks change about every** | How many bars a look stays in a long part. Looks change on eight-bar lines, so it goes in eights; a new part of the song brings a new look at once |
 | **Lock colours** | Keep the palette you picked instead of letting Auto change it |
 
+## Between tracks
+
+When the music has been silent for 12 seconds, the lights go to a calm look
+until it is back. Choose which under **Set up › Looks › Between tracks**: Slow
+breathe is on to begin with, and with several on they take turns, about every
+32 bars at the last tempo. At least one stays on.
+
 ## How Auto knows the part of the song
 
 Mostly by listening: the kick, the bass and the highs say whether it's a
