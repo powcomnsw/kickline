@@ -233,7 +233,7 @@ fn timing(app: &mut View, ui: &mut egui::Ui) {
 fn library_switch(app: &mut View, ui: &mut egui::Ui) {
     let before = app.e.sync.recognise_library;
     ui.checkbox(&mut app.e.sync.recognise_library, "Recognise tracks from my rekordbox library")
-        .on_hover_text("Kickline reads each music file in your rekordbox library once, in the background, and keeps a print of its sound. It then recognises a track about 14 seconds in, before rekordbox logs it, and follows the track's own parts from there. Off: a track is recognised once rekordbox has logged it, about half a minute in.");
+        .on_hover_text("Kickline reads each music file in your rekordbox library once, in the background, and keeps a print of its sound. It then recognises a track about 7 seconds after you start it, from wherever in it you start, before rekordbox logs it, and follows the track's own parts from there. Off: a track is recognised once rekordbox has logged it, about half a minute in.");
     if app.e.sync.recognise_library != before {
         save_timing(&app.e);
     }

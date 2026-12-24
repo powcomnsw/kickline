@@ -196,10 +196,135 @@ impl Print {
     }
 }
 
+/// A track's shapes: its spectrum pictures gathered into the broad bands,
+/// each less its own average, but not less the two seconds before as a
+/// print's rows are. A window of these is compared less its own average
+/// (`find_fresh`), so nothing before the window has a say in it. (After a cut
+/// a print's rows still carry the track before for two seconds: over 23
+/// tracks started in recorded sets, their first four seconds scored 0.71 as
+/// a rule by the rows and 0.87 this way.)
+#[derive(Clone, Debug, Default)]
+pub struct Shapes {
+    rows: Vec<f32>,
+    /// The rows summed up to each one, band by band, and their energy.
+    sums: Vec<f64>,
+    energy: Vec<f64>,
+    first_s: f32,
+    rate: f32,
+}
+
+/// What saved shapes start with.
+const SAVED_SHAPES: &[u8; 4] = b"KSH1";
+
+impl Shapes {
+    fn new(rows: Vec<f32>, first_s: f32, rate: f32) -> Shapes {
+        let n = rows.len() / BANDS;
+        let (mut sums, mut energy) = (vec![0.0f64; (n + 1) * BANDS], vec![0.0f64; n + 1]);
+        for k in 0..n {
+            let mut e = 0.0;
+            for b in 0..BANDS {
+                let v = rows[k * BANDS + b] as f64;
+                sums[(k + 1) * BANDS + b] = sums[k * BANDS + b] + v;
+                e += v * v;
+            }
+            energy[k + 1] = energy[k] + e;
+        }
+        Shapes { rows, sums, energy, first_s, rate }
+    }
+
+    pub fn len(&self) -> usize {
+        self.energy.len().saturating_sub(1)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The place in the track row `k`'s picture ends at.
+    pub fn end_s(&self, k: usize) -> f32 {
+        self.first_s + k as f32 / self.rate.max(1e-6)
+    }
+
+    /// The energy of the `m` rows from row `o` on, less their own average.
+    fn energy_of(&self, o: usize, m: usize) -> f64 {
+        let mut e = self.energy[o + m] - self.energy[o];
+        for b in 0..BANDS {
+            let d = self.sums[(o + m) * BANDS + b] - self.sums[o * BANDS + b];
+            e -= d * d / m as f64;
+        }
+        e
+    }
+
+    /// The shapes with their rows averaged in `ROUGH`s, for a quick first search.
+    pub fn rough(&self) -> Shapes {
+        Shapes::new(averaged(&self.rows), self.first_s + (ROUGH - 1) as f32 / self.rate.max(1e-6), self.rate / ROUGH as f32)
+    }
+
+    /// As bytes, a byte a value (a value is a mean of 0 to 255 levels less another: 127 is never passed by much).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(12 + self.rows.len());
+        out.extend_from_slice(SAVED_SHAPES);
+        out.extend_from_slice(&self.first_s.to_le_bytes());
+        out.extend_from_slice(&self.rate.to_le_bytes());
+        out.extend(self.rows.iter().map(|v| v.round().clamp(-127.0, 127.0) as i8 as u8));
+        out
+    }
+
+    /// Shapes read back from `to_bytes` (None: not some).
+    pub fn from_bytes(bytes: &[u8]) -> Option<Shapes> {
+        let num = |at: usize| Some(f32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+        if bytes.get(..4)? != SAVED_SHAPES {
+            return None;
+        }
+        let (first_s, rate) = (num(4)?, num(8)?);
+        let values = bytes.get(12..)?;
+        if values.len() % BANDS != 0 || !(rate > 0.0 && first_s.is_finite()) {
+            return None;
+        }
+        Some(Shapes::new(values.iter().map(|b| (*b as i8) as f32).collect(), first_s, rate))
+    }
+}
+
+impl Print {
+    /// The track's shapes, worked back from the rows: each row is its shape
+    /// less the average of the shapes in the two seconds up to it, so with
+    /// the ones before known it gives its own. (Each band is out by a steady
+    /// amount, the first picture's level, which a window less its own average
+    /// takes away; and prints already on disk need no making again.)
+    pub fn shapes(&self) -> Shapes {
+        let mut out = Vec::with_capacity(self.rows.len());
+        let (mut lately, mut sum): (VecDeque<[f64; BANDS]>, [f64; BANDS]) = (VecDeque::new(), [0.0; BANDS]);
+        for row in self.rows.chunks_exact(BANDS) {
+            if lately.len() > BEFORE {
+                let old = lately.pop_front().unwrap();
+                for b in 0..BANDS {
+                    sum[b] -= old[b];
+                }
+            }
+            // row = shape - (sum + shape) / n, with n pictures in the average.
+            let n = lately.len() as f64 + 1.0;
+            let mut g = [0.0f64; BANDS];
+            if n > 1.0 {
+                for b in 0..BANDS {
+                    g[b] = (row[b] as f64 * n + sum[b]) / (n - 1.0);
+                }
+            }
+            for b in 0..BANDS {
+                sum[b] += g[b];
+                out.push(g[b] as f32);
+            }
+            lately.push_back(g);
+        }
+        Shapes::new(out, self.first_s, self.rate)
+    }
+}
+
 /// What has been heard lately, as a print's rows.
 #[derive(Clone, Debug, Default)]
 pub struct Listening {
     rows: VecDeque<[f32; BANDS]>,
+    /// The same pictures' shapes, and whether each had any sound in it.
+    shapes: VecDeque<([f32; BANDS], bool)>,
     maker: Rows,
     total: u64,
 }
@@ -209,9 +334,11 @@ impl Listening {
     pub fn push(&mut self, picture: &[u8; SPECTRUM_BANDS]) {
         let row = self.maker.next(picture);
         self.rows.push_back(row);
+        self.shapes.push_back((shape(picture), picture.iter().map(|v| *v as u32).sum::<u32>() > QUIET));
         self.total += 1;
         while self.rows.len() > (KEEP_S * RATE) as usize {
             self.rows.pop_front();
+            self.shapes.pop_front();
         }
     }
 
@@ -232,6 +359,35 @@ impl Listening {
         Some(self.rows.iter().skip(from).take(n as usize).flatten().copied().collect())
     }
 }
+
+impl Listening {
+    /// The shapes of the `n` pictures ending with picture number `mark`, if
+    /// all of them are still kept and there was sound in nearly all of them.
+    /// (The music stopping is one big change that fits any track's end: over
+    /// 130,000 searches of a wrong track the best single window, 0.86, was
+    /// one with a second of silence in it.)
+    pub fn shapes(&self, mark: u64, n: usize) -> Option<Vec<f32>> {
+        let w = self.shapes_as_heard(mark, n)?;
+        let oldest = self.total - self.shapes.len() as u64;
+        let quiet = self.shapes.iter().skip((mark - n as u64 - oldest) as usize).take(n).filter(|(_, sound)| !sound).count();
+        (quiet <= MOST_QUIET).then_some(w)
+    }
+
+    /// The same, silences and all: for following a track that is already
+    /// known (hard dance stops dead for a moment before a drop).
+    fn shapes_as_heard(&self, mark: u64, n: usize) -> Option<Vec<f32>> {
+        let oldest = self.total - self.shapes.len() as u64;
+        if mark > self.total || mark < oldest + n as u64 {
+            return None;
+        }
+        Some(self.shapes.iter().skip((mark - n as u64 - oldest) as usize).take(n).flat_map(|(s, _)| *s).collect())
+    }
+}
+
+/// A picture whose bands add up to no more than this is silence (all of them
+/// 3 dB over the quietest level shown), and the most of them a window may hold (0.2 s).
+const QUIET: u32 = 8 * SPECTRUM_BANDS as u32;
+const MOST_QUIET: usize = 5;
 
 /// Rows of a print that make one row of its rough print.
 pub const ROUGH: usize = 3;
@@ -298,32 +454,12 @@ pub fn find(heard: &[f32], track: &Print, speeds: &[f32], near: Option<(f32, f32
         if m > track.len() {
             continue;
         }
-        stretched.clear();
-        for j in 0..m {
-            let x = (j as f32 / speed).min((n - 1) as f32);
-            let i = (x as usize).min(n - 2);
-            let a = x - i as f32;
-            for b in 0..BANDS {
-                stretched.push(heard[i * BANDS + b] * (1.0 - a) + heard[(i + 1) * BANDS + b] * a);
-            }
-        }
+        stretch(heard, speed, m, &mut stretched);
         let own: f64 = stretched.iter().map(|v| (*v as f64) * (*v as f64)).sum();
         if own < 1e-9 {
             continue;
         }
-        // The first rows the window may start at.
-        let last = track.len() - m;
-        let (from, to) = match near {
-            None => (0, last),
-            Some((at, within)) => {
-                let row = |s: f32| ((s - track.first_s) * track.rate).round() - (m - 1) as f32;
-                let (lo, hi) = (row(at - within), row(at + within));
-                if hi < 0.0 || lo > last as f32 {
-                    continue;
-                }
-                (lo.max(0.0) as usize, (hi as usize).min(last))
-            }
-        };
+        let Some((from, to)) = starts(near, m, track.len(), track.first_s, track.rate) else { continue };
         for o in from..=to {
             let theirs = track.energy[o + m] - track.energy[o];
             if theirs < 1e-9 {
@@ -337,9 +473,92 @@ pub fn find(heard: &[f32], track: &Print, speeds: &[f32], near: Option<(f32, f32
         }
     }
     let mut best = best?;
-    let (at, apart) = (((best.end_s - track.first_s) * track.rate).round() as usize, (RIVAL_S * track.rate) as usize);
-    best.rival = by_row.iter().enumerate().filter(|(k, _)| k.abs_diff(at) >= apart).map(|(_, v)| *v).fold(0.0, f32::max);
+    best.rival = rival(&by_row, ((best.end_s - track.first_s) * track.rate).round() as usize, track.rate);
     Some(best)
+}
+
+/// The least energy a row of a window must have on average to be compared
+/// (about half a dB in every band): less is a steady tone or near silence.
+const LEAST_ENERGY: f64 = 20.0;
+
+/// Find a window of shapes heard (`Listening::shapes`) in a track's, both
+/// less their own average over the window, at any of `speeds`; with `near` (a
+/// place in seconds and a distance) only that close to it.
+pub fn find_fresh(heard: &[f32], track: &Shapes, speeds: &[f32], near: Option<(f32, f32)>) -> Option<Found> {
+    let n = heard.len() / BANDS;
+    if n < 2 {
+        return None;
+    }
+    let mut best: Option<Found> = None;
+    let mut by_row = vec![0.0f32; track.len()];
+    let mut stretched: Vec<f32> = Vec::new();
+    for &speed in speeds {
+        let m = ((n - 1) as f32 * speed) as usize + 1;
+        if m > track.len() {
+            continue;
+        }
+        stretch(heard, speed, m, &mut stretched);
+        let mut mean = [0.0f32; BANDS];
+        for r in stretched.chunks_exact(BANDS) {
+            for b in 0..BANDS {
+                mean[b] += r[b] / m as f32;
+            }
+        }
+        for r in stretched.chunks_exact_mut(BANDS) {
+            for b in 0..BANDS {
+                r[b] -= mean[b];
+            }
+        }
+        let own: f64 = stretched.iter().map(|v| (*v as f64) * (*v as f64)).sum();
+        if own < LEAST_ENERGY * m as f64 {
+            continue;
+        }
+        let Some((from, to)) = starts(near, m, track.len(), track.first_s, track.rate) else { continue };
+        for o in from..=to {
+            let theirs = track.energy_of(o, m);
+            if theirs < LEAST_ENERGY * m as f64 {
+                continue;
+            }
+            // (What was heard has no average left, so the track's own drops out of the product.)
+            let score = (dot(&stretched, &track.rows[o * BANDS..(o + m) * BANDS]) as f64 / (own * theirs).sqrt()) as f32;
+            by_row[o + m - 1] = by_row[o + m - 1].max(score);
+            if best.is_none_or(|b| score > b.score) {
+                best = Some(Found { end_s: track.end_s(o + m - 1), speed, score, rival: 0.0 });
+            }
+        }
+    }
+    let mut best = best?;
+    best.rival = rival(&by_row, ((best.end_s - track.first_s) * track.rate).round() as usize, track.rate);
+    Some(best)
+}
+
+/// The best score away from row `at`.
+fn rival(by_row: &[f32], at: usize, rate: f32) -> f32 {
+    let apart = (RIVAL_S * rate) as usize;
+    by_row.iter().enumerate().filter(|(k, _)| k.abs_diff(at) >= apart).map(|(_, v)| *v).fold(0.0, f32::max)
+}
+
+/// What was heard, as it lies in the track: `speed` rows of the track to each row heard, `m` in all.
+fn stretch(heard: &[f32], speed: f32, m: usize, out: &mut Vec<f32>) {
+    let n = heard.len() / BANDS;
+    out.clear();
+    for j in 0..m {
+        let x = (j as f32 / speed).min((n - 1) as f32);
+        let i = (x as usize).min(n - 2);
+        let a = x - i as f32;
+        for b in 0..BANDS {
+            out.push(heard[i * BANDS + b] * (1.0 - a) + heard[(i + 1) * BANDS + b] * a);
+        }
+    }
+}
+
+/// The first and last rows a window of `m` rows may start at in a track of `rows`.
+fn starts(near: Option<(f32, f32)>, m: usize, rows: usize, first_s: f32, rate: f32) -> Option<(usize, usize)> {
+    let last = rows - m;
+    let Some((at, within)) = near else { return Some((0, last)) };
+    let row = |s: f32| ((s - first_s) * rate).round() - (m - 1) as f32;
+    let (lo, hi) = (row(at - within), row(at + within));
+    (hi >= 0.0 && lo <= last as f32).then(|| (lo.max(0.0) as usize, (hi as usize).min(last)))
 }
 
 /// The sum of the products, eight at a time (so the compiler can do them side by side).
@@ -367,6 +586,28 @@ pub const IN_A_ROW: usize = 3;
 /// track scored 0.82 as a rule and under 0.7 one time in thirty; a wrong
 /// one 0.34 as a rule and over 0.7 four times in 12,000.)
 pub const MIN_SCORE: f32 = 0.7;
+/// How far ahead of every other track searched the windows in a row must be,
+/// on average. (With the track playing left out of 29 tracks, three in a row
+/// did name a wrong one, 20 times in 136,000 searches: tracks that share a
+/// kick, as Timeless and Scrap Attack do. None was 0.2 ahead of the rest; the
+/// right track was 99 times in a hundred.) Or this much alike on average,
+/// which those never were (0.82 at most): two edits of one recording in a
+/// library fit as well as each other.
+pub const IN_A_ROW_LEAD: f32 = 0.2;
+pub const IN_A_ROW_SCORE: f32 = 0.88;
+/// Windows that fit elsewhere in their own track to within this are a kick
+/// going round, which another track may share: they must be further ahead.
+/// (Heard through the app's own search, which compares the likeliest tracks
+/// only, Scrap Attack still passed for Timeless once at 0.2, fitting all over it.)
+pub const IN_A_ROW_OWN: f32 = 0.1;
+pub const IN_A_ROW_LOOP_LEAD: f32 = 0.3;
+
+/// Whether windows in a row are one track's and no other's: how alike they
+/// are, how far ahead of every other track, and of every other place in
+/// their own, on average.
+fn stands_out(score: f32, lead: f32, own: f32) -> bool {
+    score >= IN_A_ROW_SCORE || lead >= if own >= IN_A_ROW_OWN { IN_A_ROW_LEAD } else { IN_A_ROW_LOOP_LEAD }
+}
 /// How far (seconds) a window may be found from where the one before leads.
 pub const IN_STEP_S: f32 = 0.1;
 /// The least alike a window may be where a recognised track leads, for the
@@ -383,6 +624,71 @@ pub const LET_GO: u32 = 3;
 pub const TAIL_S: f32 = 4.0;
 pub const TAIL_SCORE: f32 = 0.4;
 
+/// Seconds of sound that name a track in one go, taken less their own average (`find_fresh`).
+pub const ONE_WINDOW_S: f32 = 6.0;
+/// The least alike that window must be, and by how much it must beat every
+/// other track in the library. (Eight recorded sets and 22 music files
+/// against 29 tracks, the one playing left out: in 143,000 searches of a
+/// wrong track none passed; the nearest was 0.82 alike and 0.16 ahead. The
+/// right one passed three looks in four, and at the first or second look
+/// after 63 of 65 changes of track.)
+pub const ONE_WINDOW_SCORE: f32 = 0.8;
+pub const ONE_WINDOW_LEAD: f32 = 0.2;
+/// A window that fits elsewhere in its own track to within this is a kick
+/// going round, which another track may share (Scrap Attack's kick is in
+/// Timeless: 0.86, and up to 0.2 ahead of the rest): then the lead must be the larger.
+pub const ONE_WINDOW_OWN: f32 = 0.05;
+pub const ONE_WINDOW_LOOP_LEAD: f32 = 0.3;
+/// Windows a track taken from one window must go on fitting before it is
+/// sure, and the least alike they may be; under it, it is dropped at once.
+pub const SURE_AFTER: u32 = 2;
+pub const SURE_SCORE: f32 = 0.7;
+
+/// Finding the next track under the held one: the seconds of sound looked
+/// at once the held track is taken out of them (`without`), the least alike
+/// they must be to the next track, and by how much it must beat every other
+/// track and every other place in itself. (312 blends made of 39 pairs of
+/// tracks, with the bass swapped or not and the next track 12 dB under to
+/// level: found before the old one had gone in 40 of a hundred, a wrong one
+/// never. With less asked, a lead of 0.08, one wrong track was known in 312
+/// blends whose next track was not in the library. Nothing was found under
+/// the tracks of six recorded sets, where nothing was: he cuts.)
+pub const UNDER_WINDOW_S: f32 = 10.0;
+pub const UNDER_SCORE: f32 = 0.3;
+pub const UNDER_LEAD: f32 = 0.1;
+pub const UNDER_OWN: f32 = 0.1;
+/// The least alike it may be where it leads to be followed on under the held one.
+pub const UNDER_FOLLOW: f32 = 0.25;
+/// Nothing else is playing when the held track alone is this much of the sound.
+pub const ALONE: f32 = 0.97;
+/// The lights go over to the next track when the newest `TAIL_S` seconds fit
+/// it at least this well, and this much better than the held one.
+pub const OVER_SCORE: f32 = 0.5;
+pub const OVER_LEAD: f32 = 0.1;
+
+/// Which rule recognised a track.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum How {
+    /// Found `IN_A_ROW` windows running, each where the one before leads.
+    #[default]
+    InARow,
+    /// Named by one window that no other track came near.
+    OneWindow,
+    /// Found under the track before it during a blend, and handed over to when it took over.
+    Blend,
+}
+
+impl How {
+    /// For a recording's events.
+    pub fn name(self) -> &'static str {
+        match self {
+            How::InARow => "in a row",
+            How::OneWindow => "one window",
+            How::Blend => "blend",
+        }
+    }
+}
+
 /// A track recognised by its sound.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recognised {
@@ -391,6 +697,24 @@ pub struct Recognised {
     pub found: Found,
     /// The picture (as `Listening::total` counts) `found` was the place at.
     pub mark: u64,
+    pub how: How,
+    /// The first picture known to be this track's: what was heard before may be another's.
+    pub from: u64,
+    /// Windows that have borne it out since one window named it.
+    pub borne_out: u32,
+}
+
+impl Recognised {
+    /// Three windows in a row are sure from the start; one window is
+    /// provisional until the next ones fit too.
+    pub fn sure(&self) -> bool {
+        self.how != How::OneWindow || self.borne_out >= SURE_AFTER
+    }
+
+    /// Whether what came before the track is still in the window it is followed by.
+    fn young(&self, mark: u64) -> bool {
+        self.how != How::InARow && mark < self.from + (window_rows() + BEFORE) as u64
+    }
 }
 
 /// A track the recogniser may find: its print, the playing speeds to try,
@@ -403,6 +727,83 @@ pub struct Offered<'a> {
     pub in_a_row: usize,
 }
 
+/// A window heard (shapes) with a held track taken out of it: what else is
+/// playing. Each band less the held track's own there, as strongly as fits
+/// best. Also how much of the window the held track was (0 to 1, as a score).
+/// `at`: where the held track is at the window's end.
+pub fn without(heard: &[f32], held: &Shapes, at: Found) -> Option<(Vec<f32>, f32)> {
+    let n = heard.len() / BANDS;
+    if n < 2 || held.len() < 2 {
+        return None;
+    }
+    let less_average = |v: &mut Vec<f32>| {
+        for b in 0..BANDS {
+            let mean = (0..n).map(|j| v[j * BANDS + b]).sum::<f32>() / n as f32;
+            (0..n).for_each(|j| v[j * BANDS + b] -= mean);
+        }
+    };
+    let mut h = heard.to_vec();
+    less_average(&mut h);
+    let own = dot(&h, &h);
+    // The held track's window, to a quarter of a row and half a hundredth of
+    // speed: found places are to the row, and what is taken out must lie exactly on it.
+    let end = (at.end_s - held.first_s) * held.rate;
+    let mut best: Option<(f32, Vec<f32>)> = None;
+    for ds in [-0.005, 0.0, 0.005] {
+        for d in -4..=4 {
+            let speed = at.speed + ds;
+            let (first, last) = (end + d as f32 * 0.25 - (n - 1) as f32 * speed, end + d as f32 * 0.25);
+            if first < 0.0 || last > (held.len() - 1) as f32 {
+                continue;
+            }
+            let mut t = Vec::with_capacity(h.len());
+            for j in 0..n {
+                let x = first + j as f32 * speed;
+                let i = (x as usize).min(held.len() - 2);
+                let a = x - i as f32;
+                t.extend((0..BANDS).map(|b| held.rows[i * BANDS + b] * (1.0 - a) + held.rows[(i + 1) * BANDS + b] * a));
+            }
+            less_average(&mut t);
+            let fit = dot(&h, &t) / (own * dot(&t, &t)).sqrt().max(1e-6);
+            if best.as_ref().is_none_or(|b| fit > b.0) {
+                best = Some((fit, t));
+            }
+        }
+    }
+    let (fit, t) = best?;
+    for b in 0..BANDS {
+        let (mut ht, mut tt) = (0.0f32, 1e-3f32);
+        for j in 0..n {
+            ht += h[j * BANDS + b] * t[j * BANDS + b];
+            tt += t[j * BANDS + b] * t[j * BANDS + b];
+        }
+        let part = (ht / tt).clamp(0.0, 1.2);
+        (0..n).for_each(|j| h[j * BANDS + b] -= part * t[j * BANDS + b]);
+    }
+    Some((h, fit))
+}
+
+/// The track one window names, of the likeliest ones and where each was found
+/// best: the best of them, if it is like enough and no other track comes near.
+/// (The same recording twice in a library is found at the same place in both:
+/// that is no other track.)
+pub fn one_window(found: &[(String, Found)], mark: u64) -> Option<Recognised> {
+    let (id, best) = found.iter().max_by(|a, b| a.1.score.total_cmp(&b.1.score))?;
+    let same = |f: &Found| (f.end_s - best.end_s).abs() < 0.5 && (f.speed - best.speed).abs() < 0.015 && f.score >= ONE_WINDOW_SCORE;
+    let next = found.iter().filter(|(i, f)| i != id && !same(f)).map(|(_, f)| f.score).fold(0.0, f32::max);
+    let lead = if best.score - best.rival >= ONE_WINDOW_OWN { ONE_WINDOW_LEAD } else { ONE_WINDOW_LOOP_LEAD };
+    (best.score >= ONE_WINDOW_SCORE && best.score - next >= lead).then(|| Recognised { id: id.clone(), found: *best, mark, how: How::OneWindow, from: mark - (ONE_WINDOW_S * RATE) as u64, borne_out: 0 })
+}
+
+/// The track found under the held one, of the likeliest ones for a window with
+/// the held track taken out (`without`), if one stands out.
+pub fn one_under(found: &[(String, Found)], mark: u64) -> Option<Recognised> {
+    let (id, best) = found.iter().max_by(|a, b| a.1.score.total_cmp(&b.1.score))?;
+    let same = |f: &Found| (f.end_s - best.end_s).abs() < 0.5 && (f.speed - best.speed).abs() < 0.015;
+    let next = found.iter().filter(|(i, f)| i != id && !same(f)).map(|(_, f)| f.score).fold(0.0, f32::max);
+    (best.score >= UNDER_SCORE && best.score - next >= UNDER_LEAD && best.score - best.rival >= UNDER_OWN).then(|| Recognised { id: id.clone(), found: *best, mark, how: How::Blend, from: mark, borne_out: 0 })
+}
+
 /// Tells which track is playing, and where, from what is heard: see `IN_A_ROW`.
 #[derive(Clone, Debug, Default)]
 pub struct Recogniser {
@@ -411,12 +812,84 @@ pub struct Recogniser {
     held: Option<Recognised>,
     /// Windows in a row not found where the held track leads.
     missed: u32,
+    /// The track found under the held one, not yet handed over to; and its windows missed.
+    next: Option<Recognised>,
+    next_missed: u32,
+    /// The track last handed over from: going out, not coming in.
+    gone: Option<String>,
 }
 
 impl Recogniser {
     /// The track recognised now.
     pub fn held(&self) -> Option<&Recognised> {
         self.held.as_ref()
+    }
+
+    /// Take a track named by one window (see `one_window`), provisionally: it
+    /// is followed from here, and dropped at the first window it doesn't fit.
+    pub fn take(&mut self, r: Recognised) {
+        *self = Recogniser { held: Some(r), ..Default::default() };
+    }
+
+    /// The track found under the held one.
+    pub fn next(&self) -> Option<&Recognised> {
+        self.next.as_ref()
+    }
+
+    /// The track last handed over from.
+    pub fn gone(&self) -> Option<&str> {
+        self.gone.as_deref()
+    }
+
+    /// A look found this track (or none) standing out under the held one.
+    /// Two looks running that find the same one, the second where the first
+    /// leads, and it is known: from there it is followed (`step_under`).
+    pub fn found_under(&mut self, r: Option<Recognised>) {
+        let step = (STEP_S * RATE) as u64;
+        let again = |r: &Recognised| self.next.as_ref().is_some_and(|n| n.id == r.id && n.mark + step == r.mark && (r.found.end_s - n.found.end_s - STEP_S * r.found.speed).abs() <= IN_STEP_S);
+        self.next = r.map(|r| Recognised { borne_out: again(&r) as u32, ..r });
+        self.next_missed = 0;
+    }
+
+    /// Forget the track under the held one.
+    pub fn forget_under(&mut self) {
+        self.next = None;
+    }
+
+    /// Follow the track under the held one, and go over to it when it takes
+    /// over. `rest`: the window ending at `mark` with the held track taken
+    /// out. `was`: where the held track was, or would be by now if it has
+    /// just been let go. True when the next track is the held one now.
+    pub fn step_under(&mut self, heard: &Listening, rest: &[f32], mark: u64, was: (&Shapes, Found), next: &Shapes) -> bool {
+        let Some(mut n) = self.next.clone().filter(|n| n.borne_out > 0 && n.mark <= mark) else { return false };
+        let leads = n.found.end_s + (mark - n.mark) as f32 / RATE * n.found.speed;
+        let around = [n.found.speed - 0.01, n.found.speed, n.found.speed + 0.01];
+        match find_fresh(rest, next, &around, Some((leads, IN_STEP_S))).filter(|f| f.score >= UNDER_FOLLOW) {
+            Some(found) => {
+                n = Recognised { found, mark, ..n };
+                self.next = Some(n.clone());
+                self.next_missed = 0;
+            }
+            None => {
+                self.next_missed += 1;
+                if self.next_missed >= LET_GO {
+                    self.next = None;
+                    return false;
+                }
+            }
+        }
+        let Some(tail) = heard.shapes_as_heard(mark, (TAIL_S * RATE) as usize) else { return false };
+        let place = n.found.end_s + (mark - n.mark) as f32 / RATE * n.found.speed;
+        let Some(theirs) = find_fresh(&tail, next, &[n.found.speed], Some((place, IN_STEP_S))) else { return false };
+        let ours = find_fresh(&tail, was.0, &[was.1.speed], Some((was.1.end_s, IN_STEP_S))).map_or(0.0, |f| f.score);
+        // (With the held one already let go there is nothing to stay with: less will do.)
+        let (least, lead) = if self.held.is_some() { (OVER_SCORE, OVER_LEAD) } else { (TAIL_SCORE, 0.0) };
+        if theirs.score < least || theirs.score < ours + lead {
+            return false;
+        }
+        let gone = self.held.as_ref().map(|h| h.id.clone());
+        *self = Recogniser { held: Some(Recognised { found: theirs, mark, how: How::Blend, from: mark - (TAIL_S * RATE) as u64, ..n }), gone, ..Default::default() };
+        true
     }
 
     /// Look again, with what has been heard since. `tracks`: each one's name
@@ -440,17 +913,33 @@ impl Recogniser {
             let print = tracks.iter().find(|t| t.id == h.id).map(|t| t.print)?;
             let mut at = h;
             let mut mark = at.mark + step;
+            let mut young_shapes: Option<Shapes> = None;
             while mark <= newest && self.held.is_some() {
-                if let Some(w) = heard.window(mark) {
-                    let leads = at.found.end_s + (mark - at.mark) as f32 / RATE * at.found.speed;
-                    let around = [at.found.speed - 0.01, at.found.speed, at.found.speed + 0.01];
+                let leads = at.found.end_s + (mark - at.mark) as f32 / RATE * at.found.speed;
+                let around = [at.found.speed - 0.01, at.found.speed, at.found.speed + 0.01];
+                if at.young(mark) {
+                    // Only what was heard since the track came in is its own.
+                    let shapes = young_shapes.get_or_insert_with(|| print.shapes());
+                    let rows = ((mark - at.from) as usize).min(window_rows());
+                    let w = heard.shapes_as_heard(mark, rows);
+                    let found = w.as_ref().and_then(|w| find_fresh(w, shapes, &around, Some((leads, IN_STEP_S))));
+                    let tail = w.as_ref().zip(found).and_then(|(w, f)| find_fresh(&w[w.len() - (TAIL_S * RATE) as usize * BANDS..], shapes, &[f.speed], Some((f.end_s, IN_STEP_S))));
+                    let least = if at.sure() { FOLLOW_SCORE } else { SURE_SCORE };
+                    match found.filter(|f| f.score >= least && tail.is_none_or(|t| t.score >= TAIL_SCORE)) {
+                        Some(found) => {
+                            at = Recognised { found, mark, borne_out: at.borne_out + 1, ..at };
+                            self.held = Some(at.clone());
+                        }
+                        None => self.held = None,
+                    }
+                } else if let Some(w) = heard.window(mark) {
                     match find(&w, print, &around, Some((leads, IN_STEP_S))).filter(|f| f.score >= FOLLOW_SCORE) {
                         // Still mostly the track, but not its newest seconds: the music has gone elsewhere.
                         Some(found) if find(&w[w.len() - (TAIL_S * RATE) as usize * BANDS..], print, &[found.speed], Some((found.end_s, IN_STEP_S))).is_some_and(|tail| tail.score < TAIL_SCORE) => {
                             self.held = None;
                         }
                         Some(found) => {
-                            at = Recognised { id: at.id, found, mark };
+                            at = Recognised { found, mark, ..at };
                             self.held = Some(at.clone());
                             self.missed = 0;
                         }
@@ -468,12 +957,12 @@ impl Recogniser {
                 self.seen.clear();
                 return self.held.as_ref();
             }
+            self.gone = None;
         }
         // Searching: each track's newest windows, wherever in it they are.
         self.missed = 0;
         let most = tracks.iter().map(|t| t.in_a_row).max().unwrap_or(0) as u64;
         let marks: Vec<u64> = (0..most).rev().filter_map(|k| newest.checked_sub(k * step)).collect();
-        let mut best: Option<Recognised> = None;
         for t in tracks {
             if t.in_a_row == 0 || marks.len() < t.in_a_row {
                 continue;
@@ -489,14 +978,28 @@ impl Recogniser {
                 }
             }
             seen.make_contiguous().sort_by_key(|(m, _)| *m);
-            let found: Vec<Found> = seen.iter().filter(|(m, _)| own.contains(m)).filter_map(|(_, f)| f.filter(|f| f.score >= MIN_SCORE)).collect();
+        }
+        // How far ahead of every other track a find is (the same recording twice is no other track).
+        let ahead = |id: &str, mark: u64, f: &Found| {
+            let same = |o: &Found| (o.end_s - f.end_s).abs() < 0.5 && (o.speed - f.speed).abs() < 0.015 && o.score >= MIN_SCORE;
+            let others = self.seen.iter().filter(|(o, _)| *o != id).flat_map(|(_, s)| s).filter(|(m, _)| *m == mark);
+            f.score - others.filter_map(|(_, o)| o.filter(|o| !same(o))).map(|o| o.score).fold(0.0, f32::max)
+        };
+        let mut best: Option<Recognised> = None;
+        for t in tracks.iter().filter(|t| t.in_a_row > 0 && marks.len() >= t.in_a_row) {
+            let own = &marks[marks.len() - t.in_a_row..];
+            let Some(seen) = self.seen.get(t.id) else { continue };
+            let found: Vec<(u64, Found)> = seen.iter().filter(|(m, _)| own.contains(m)).filter_map(|(m, f)| Some((*m, f.filter(|f| f.score >= MIN_SCORE)?))).collect();
             if found.len() < t.in_a_row {
                 continue;
             }
-            let in_step = found.windows(2).all(|w| ((w[1].end_s - w[0].end_s) - STEP_S * w[1].speed).abs() <= IN_STEP_S);
-            let last = found[found.len() - 1];
-            if in_step && best.as_ref().is_none_or(|b| last.score > b.found.score) {
-                best = Some(Recognised { id: t.id.to_string(), found: last, mark: newest });
+            let in_step = found.windows(2).all(|w| ((w[1].1.end_s - w[0].1.end_s) - STEP_S * w[1].1.speed).abs() <= IN_STEP_S);
+            let lead = found.iter().map(|(m, f)| ahead(t.id, *m, f)).sum::<f32>() / found.len() as f32;
+            let score = found.iter().map(|(_, f)| f.score).sum::<f32>() / found.len() as f32;
+            let own_lead = found.iter().map(|(_, f)| f.score - f.rival).sum::<f32>() / found.len() as f32;
+            let last = found[found.len() - 1].1;
+            if in_step && stands_out(score, lead, own_lead) && best.as_ref().is_none_or(|b| last.score > b.found.score) {
+                best = Some(Recognised { id: t.id.to_string(), found: last, mark: newest, how: How::InARow, from: newest - (window_rows() as u64 + (t.in_a_row as u64 - 1) * step), borne_out: 0 });
             }
         }
         self.held = best;
@@ -692,6 +1195,44 @@ mod tests {
         assert!(f.score > 0.7, "{f:?}");
     }
 
+    /// A cut in a recorded set leaves the track before in a print's rows for
+    /// two seconds more; compared less its own average, a window that starts
+    /// with the new track is all that track's. The shapes come from the
+    /// print as saved, a byte a value, so prints on disk serve as they are.
+    #[test]
+    fn a_window_that_starts_at_a_cut_is_found_as_well_as_any_other() {
+        let (a, b) = (music(51, 1500), music(52, 6000));
+        let shapes = Print::from_bytes(&Print::from_pictures(&b, 0.0).to_bytes()).unwrap().shapes();
+        let mut l = Listening::default();
+        a[..500].iter().chain(&b[4000..4150]).for_each(|p| l.push(p));
+        let w = l.shapes(l.total(), 150).expect("six seconds");
+        let f = find_fresh(&w, &shapes, &speeds(), None).expect("found");
+        assert!((f.end_s - 4149.0 / RATE).abs() < 0.05 && f.speed == 1.0, "{f:?}");
+        assert!(f.score > 0.97 && f.rival < 0.6, "{f:?}");
+        // Another track is not found so.
+        assert!(find_fresh(&w, &Print::from_pictures(&a, 0.0).shapes(), &speeds(), None).unwrap().score < 0.6);
+        // Rough shapes, saved and read back, find the place a third as finely.
+        let rough = Shapes::from_bytes(&shapes.rough().to_bytes()).unwrap();
+        let f = find_fresh(&rough_window(&w), &rough, &speeds(), None).unwrap();
+        assert!((f.end_s - 4149.0 / RATE).abs() < 0.2 && f.score > 0.9, "{f:?}");
+        assert!(Shapes::from_bytes(b"KSH1 no").is_none());
+    }
+
+    /// From a recorded set: a track's end and the silence after it fitted
+    /// another track's end better than anything else wrong ever has (0.86).
+    #[test]
+    fn a_window_with_silence_in_it_is_not_handed_out() {
+        let a = music(53, 500);
+        let mut l = Listening::default();
+        a[..300].iter().for_each(|p| l.push(p));
+        assert!(l.shapes(300, 150).is_some());
+        (0..10).for_each(|_| l.push(&[0; SPECTRUM_BANDS]));
+        assert!(l.shapes(310, 150).is_none(), "0.4 s of nothing");
+        a[300..500].iter().for_each(|p| l.push(p));
+        assert!(l.shapes(510, 150).is_some(), "music again for six seconds");
+        assert!(l.shapes(511, 150).is_none(), "not heard yet");
+    }
+
     /// Hear `pictures[from..to]`, looking again every two seconds as the app does.
     fn hear(r: &mut Recogniser, l: &mut Listening, pictures: &[[u8; SPECTRUM_BANDS]], (from, to): (usize, usize), tracks: &[(&str, &Print)]) {
         for p in &pictures[from..to] {
@@ -752,6 +1293,42 @@ mod tests {
         }
         hear(&mut r, &mut l, &looped, (0, 1200), &[("a", &pa)]);
         assert_eq!(r.held(), None);
+    }
+
+    /// The numbers three windows running gave: Timeless while Scrap Attack
+    /// played (the same kick, fitting all over it), and right ones.
+    #[test]
+    fn a_shared_kick_going_round_does_not_stand_out() {
+        assert!(!stands_out(0.80, 0.21, 0.02) && !stands_out(0.82, 0.19, 0.06) && !stands_out(0.75, 0.13, 0.12));
+        assert!(stands_out(0.75, 0.45, 0.4), "Eravamo coming in");
+        assert!(stands_out(0.85, 0.33, 0.01), "Scrap Attack's own intro, a loop too, with nothing near it");
+        assert!(stands_out(0.92, 0.0, 0.3), "two edits of one recording");
+    }
+
+    /// Scrap Attack played with only Timeless in the library: the two share a
+    /// kick, and Timeless was found three windows running (0.82, in step).
+    /// What gave it away was that others came nearly as close, so the track
+    /// must stand out from the rest, three windows running or not.
+    #[test]
+    fn a_track_that_hardly_beats_another_three_windows_running_is_not_taken() {
+        let playing = music(81, 1200);
+        // Two tracks that are half the one playing, half their own.
+        let half = |seed: u64| -> Vec<[u8; SPECTRUM_BANDS]> {
+            let own = music(seed, 1200);
+            playing.iter().zip(&own).map(|(p, o)| std::array::from_fn(|k| ((p[k] as u16 + o[k] as u16) / 2) as u8)).collect()
+        };
+        let (pb, pc, pp) = (Print::from_pictures(&half(82), 0.0), Print::from_pictures(&half(83)[50..], 0.0), Print::from_pictures(&playing, 0.0));
+        let run = |tracks: &[(&str, &Print)]| {
+            let (mut r, mut l) = (Recogniser::default(), Listening::default());
+            hear(&mut r, &mut l, &playing, (100, 700), tracks);
+            r.held().map(|h| h.id.clone())
+        };
+        assert_eq!(run(&[("b", &pb)]).as_deref(), Some("b"), "like enough on its own");
+        assert_eq!(run(&[("b", &pb), ("c", &pc)]), None, "but another is as like");
+        assert_eq!(run(&[("b", &pb), ("c", &pc), ("the one", &pp)]).as_deref(), Some("the one"));
+        // Two edits of the one recording, a second of intro apart: nothing beats the other, but both fit too well to be anything else.
+        let edit = Print::from_pictures(&playing[50..], 0.0);
+        assert!(run(&[("the one", &pp), ("its edit", &edit)]).is_some());
     }
 
     #[test]
@@ -840,7 +1417,7 @@ mod tests {
         let (mut r, mut l) = (Recogniser::default(), Listening::default());
         // Held at a place by hand, then followed for forty seconds.
         hear(&mut r, &mut l, &heard, (0, 400), &[]);
-        r.held = Some(Recognised { id: "t".into(), found: Found { end_s: 399.0 / RATE, speed: 1.0, score: 0.9, rival: 0.9 }, mark: 400 });
+        r.held = Some(Recognised { id: "t".into(), found: Found { end_s: 399.0 / RATE, speed: 1.0, score: 0.9, rival: 0.9 }, mark: 400, how: How::InARow, from: 0, borne_out: 0 });
         hear(&mut r, &mut l, &heard, (400, 1400), &[("t", &pt)]);
         let h = r.held().expect("still held");
         assert_eq!(h.mark, 1400);
@@ -855,6 +1432,133 @@ mod tests {
         hear(&mut r, &mut l, &a, (0, 600), &[("a", &pa)]);
         assert!(r.held().is_some());
         assert_eq!(r.step(&l, &[]), None);
+    }
+
+    /// One window that no other track comes near names the track; one that
+    /// another fits nearly as well (two tracks with the same kick), or that
+    /// fits none well, names nothing. The same recording twice in the
+    /// library is one track, not two that can't be told apart.
+    #[test]
+    fn one_window_names_a_track_only_when_no_other_comes_near() {
+        let f = |id: &str, end_s: f32, score: f32| (id.to_string(), Found { end_s, speed: 1.0, score, rival: 0.3 });
+        assert_eq!(one_window(&[f("a", 50.0, 0.9), f("b", 80.0, 0.55)], 500).map(|r| (r.id.clone(), r.sure(), r.from)), Some(("a".into(), false, 350)));
+        assert_eq!(one_window(&[f("a", 50.0, 0.84), f("b", 80.0, 0.75)], 500), None, "the same kick in another track");
+        assert_eq!(one_window(&[f("a", 50.0, 0.74), f("b", 80.0, 0.3)], 500), None, "not like enough");
+        assert!(one_window(&[f("a", 50.0, 0.9), f("again", 50.1, 0.88), f("b", 80.0, 0.5)], 500).is_some(), "the same recording twice");
+        assert_eq!(one_window(&[], 500), None);
+        // A window that fits all over its own track is only a kick: it needs the larger lead.
+        let kick = |lead: f32| one_window(&[("a".into(), Found { rival: 0.85, ..f("a", 50.0, 0.86).1 }), f("b", 80.0, 0.86 - lead)], 500);
+        assert!(kick(0.22).is_none() && kick(0.32).is_some());
+    }
+
+    /// Two tracks at once, as in a blend: heard whole, the quieter one is
+    /// nowhere near itself; with the louder one taken out it is.
+    #[test]
+    fn with_the_held_track_taken_out_the_one_under_it_is_found() {
+        let (a, b) = (music(71, 1500), music(72, 1500));
+        let (sa, sb) = (Print::from_pictures(&a, 0.0).shapes(), Print::from_pictures(&b, 0.0).shapes());
+        let mut l = Listening::default();
+        for i in 0..300 {
+            // (In each band the louder of the two is most of what is heard; the second is quieter by 40.)
+            let mut p = [0u8; SPECTRUM_BANDS];
+            for (k, v) in p.iter_mut().enumerate() {
+                *v = a[600 + i][k].max(b[200 + i][k].saturating_sub(40));
+            }
+            l.push(&p);
+        }
+        let w = l.shapes(300, 250).unwrap();
+        let held = Found { end_s: 899.0 / RATE, speed: 1.0, score: 0.9, rival: 0.0 };
+        let whole = find_fresh(&w, &sb, &speeds(), None).unwrap();
+        let (rest, fit) = without(&w, &sa, held).unwrap();
+        let f = find_fresh(&rest, &sb, &speeds(), None).unwrap();
+        assert!(fit > 0.6, "{fit}");
+        assert!((f.end_s - 499.0 / RATE).abs() < 0.05 && f.score > whole.score + 0.1, "{f:?}, whole {whole:?}");
+        // Nothing but the held track: hardly anything is left.
+        let mut l = Listening::default();
+        a[600..900].iter().for_each(|p| l.push(p));
+        let (rest, fit) = without(&l.shapes(300, 250).unwrap(), &sa, held).unwrap();
+        assert!(fit > 0.98 && dot(&rest, &rest) < 0.05 * dot(&w, &w), "{fit}");
+    }
+
+    /// In a blend the old track can stop being made out before the new one is
+    /// clearly the louder. While the old one is held the lights stay with it;
+    /// once it has been let go, the known next one takes over with less.
+    #[test]
+    fn the_next_track_takes_over_with_less_once_the_old_one_is_let_go() {
+        let (a, b, noise) = (music(91, 1500), music(92, 1500), music(93, 1500));
+        let (sa, sb) = (Print::from_pictures(&a, 0.0).shapes(), Print::from_pictures(&b, 0.0).shapes());
+        // The next track heard through half as much again of something else.
+        let mut l = Listening::default();
+        for i in 0..400 {
+            l.push(&std::array::from_fn(|k| ((b[100 + i][k] as f32 * 0.38) + noise[i][k] as f32 * 0.62) as u8));
+        }
+        let at = |mark: u64, from: f32| Found { end_s: (from + mark as f32 - 1.0) / RATE, speed: 1.0, score: 0.9, rival: 0.0 };
+        let w = l.shapes(400, 250).unwrap();
+        let fit = find_fresh(&w[150 * BANDS..], &sb, &[1.0], Some((at(400, 100.0).end_s, 0.1))).unwrap().score;
+        assert!((TAIL_SCORE..OVER_SCORE).contains(&fit), "made to lie between the two rules: {fit}");
+        let known = Recognised { id: "b".into(), found: at(350, 100.0), mark: 350, how: How::Blend, from: 350, borne_out: 1 };
+        let held = Recognised { id: "a".into(), found: at(400, 700.0), mark: 400, how: How::InARow, from: 0, borne_out: 0 };
+        let mut r = Recogniser { held: Some(held.clone()), next: Some(known), ..Default::default() };
+        assert!(!r.step_under(&l, &w, 400, (&sa, held.found), &sb));
+        assert_eq!(r.held().map(|h| h.id.as_str()), Some("a"));
+        r.held = None;
+        assert!(r.step_under(&l, &w, 400, (&sa, held.found), &sb));
+        assert_eq!(r.held().map(|h| (h.id.as_str(), h.how, h.sure())), Some(("b", How::Blend, true)));
+    }
+
+    /// A track taken from one window is provisional until two more fit it.
+    /// Its first windows hold nothing of the track before the cut.
+    #[test]
+    fn a_track_taken_from_one_window_is_followed_from_its_first_picture_and_soon_sure() {
+        let (a, b) = (music(61, 1500), music(62, 1500));
+        let pb = Print::from_pictures(&b, 0.0);
+        let tracks = [("b", &pb)];
+        let (mut r, mut l) = (Recogniser::default(), Listening::default());
+        hear(&mut r, &mut l, &a, (0, 500), &tracks);
+        hear(&mut r, &mut l, &b, (0, 150), &tracks);
+        assert_eq!(r.held(), None, "six seconds: too soon for windows in a row");
+        let f = find_fresh(&l.shapes(650, 150).unwrap(), &pb.shapes(), &speeds(), None).unwrap();
+        r.take(one_window(&[("b".into(), f)], 650).expect("named"));
+        assert!(!r.held().unwrap().sure());
+        hear(&mut r, &mut l, &b, (150, 200), &tracks);
+        assert!(!r.held().expect("still held").sure());
+        hear(&mut r, &mut l, &b, (200, 250), &tracks);
+        assert!(r.held().expect("still held").sure());
+        // And on into ordinary following.
+        hear(&mut r, &mut l, &b, (250, 900), &tracks);
+        let h = r.held().expect("followed");
+        assert!((h.found.end_s - 899.0 / RATE).abs() < 0.05, "{h:?}");
+    }
+
+    /// Hard dance stops dead for a moment before a drop. A window with that
+    /// silence in it may not name a track, but one just named is followed through it.
+    #[test]
+    fn a_moment_of_silence_just_after_a_cut_does_not_lose_the_track() {
+        let mut b = music(66, 1500);
+        b[180..190].iter_mut().for_each(|p| *p = [0; SPECTRUM_BANDS]);
+        let pb = Print::from_pictures(&b, 0.0);
+        let tracks = [("b", &pb)];
+        let (mut r, mut l) = (Recogniser::default(), Listening::default());
+        hear(&mut r, &mut l, &b, (0, 150), &tracks);
+        let f = find_fresh(&l.shapes(150, 150).unwrap(), &pb.shapes(), &speeds(), None).unwrap();
+        r.take(one_window(&[("b".into(), f)], 150).unwrap());
+        for upto in (200..900).step_by(50) {
+            hear(&mut r, &mut l, &b, (upto - 50, upto), &tracks);
+            assert!(r.held().is_some(), "lost at picture {upto}");
+        }
+    }
+
+    /// A wrong one is dropped at the next window, two seconds on.
+    #[test]
+    fn a_track_taken_wrongly_from_one_window_is_dropped_at_the_next() {
+        let (a, b) = (music(63, 1500), music(64, 1500));
+        let pb = Print::from_pictures(&b, 0.0);
+        let tracks = [("b", &pb)];
+        let (mut r, mut l) = (Recogniser::default(), Listening::default());
+        hear(&mut r, &mut l, &a, (0, 500), &tracks);
+        r.take(Recognised { id: "b".into(), found: Found { end_s: 30.0, speed: 1.0, score: 0.85, rival: 0.3 }, mark: 500, how: How::OneWindow, from: 350, borne_out: 0 });
+        hear(&mut r, &mut l, &a, (500, 550), &tracks);
+        assert_eq!(r.held(), None);
     }
 
     /// A print kept on disk (a byte a value) finds a window where the print itself does.

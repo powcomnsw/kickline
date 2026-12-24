@@ -331,6 +331,8 @@ pub struct Status {
     pub lock: Option<Lock>,
     /// The track the sound says is playing, and where (`soundprint::Recogniser`).
     pub sound: Option<Recognised>,
+    /// The track found coming in under it, before it takes over.
+    pub sound_next: Option<Recognised>,
     /// Every track in rekordbox's library and how far reading them has got.
     pub library: Arc<Mutex<crate::library::Library>>,
     /// How long the last look for the playing track took (ms).
@@ -408,12 +410,36 @@ fn run(status: Arc<Mutex<Status>>) {
     let mut last_top: Option<String> = None;
     let mut by_sound = crate::library::Finder::default();
     loop {
+        // (What had been heard when this look began: more may have come while it searched.)
+        let looked_at = pictures_heard(&status);
         let wait = match poll(&status, &mut last_top, &mut by_sound) {
-            Ok(()) => 2,
+            Ok(()) => {
+                until_the_next_window(&status, looked_at, Duration::from_millis(2500));
+                continue;
+            }
             Err(None) => 15,
             Err(Some(_)) => 5,
         };
         std::thread::sleep(Duration::from_secs(wait));
+    }
+}
+
+/// How many pictures of the sound the engine has handed over so far.
+fn pictures_heard(status: &Mutex<Status>) -> u64 {
+    status.lock().ok().and_then(|s| s.heard.as_ref().map(|h| h.sound.total())).unwrap_or(0)
+}
+
+/// Wait until two more seconds of sound make a new window to look at, `most`
+/// at most (with no sound coming in). Looks used to be two seconds and their
+/// own length apart, whenever windows were ready: a track was known up to
+/// two seconds later than it could have been.
+fn until_the_next_window(status: &Mutex<Status>, looked_at: u64, most: Duration) {
+    let step = (lumen_audio::soundprint::STEP_S * lumen_audio::soundprint::RATE) as u64;
+    let from = Instant::now();
+    // (Never sooner than half a second: rekordbox's library is read at every look.)
+    std::thread::sleep(Duration::from_millis(500));
+    while from.elapsed() < most && pictures_heard(status) / step <= looked_at / step {
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -508,12 +534,13 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &m
         let track = library.lock().ok().and_then(|l| l.tracks.get(&r.id).cloned());
         loaded.extend(kept.or_else(|| load_track(&track?, by_sound.print(&r.id, &library))));
     }
-    let look_ms = by_sound.look_ms;
+    let (look_ms, next) = (by_sound.look_ms, by_sound.next().cloned());
     let found = heard.as_ref().and_then(|h| match_heard(prev.as_ref(), h, &loaded, sound.as_ref()));
     set(&|s| {
         s.loaded = loaded.clone();
         s.sound = sound.clone();
         s.sound_look_ms = look_ms;
+        s.sound_next = next.clone();
         if let Some((lock, tried)) = &found {
             s.lock = lock.clone();
             s.last_fit = tried.clone();
@@ -1077,7 +1104,7 @@ mod tests {
     }
 
     fn by_sound(id: &str, end_s: f32, speed: f32, mark: u64) -> Recognised {
-        Recognised { id: id.into(), found: lumen_audio::soundprint::Found { end_s, speed, score: 0.7, rival: 0.2 }, mark }
+        Recognised { id: id.into(), found: lumen_audio::soundprint::Found { end_s, speed, score: 0.7, rival: 0.2 }, mark, how: Default::default(), from: 0, borne_out: 0 }
     }
 
     /// The track and the place the sound gives are the lock, sure of the
@@ -1127,6 +1154,32 @@ mod tests {
         heard_sound(&mut h, 500);
         let l = match_heard(None, &h, std::slice::from_ref(&track), Some(&by_sound("t1", 49.98, 1.0, 500))).unwrap().0.unwrap();
         assert_eq!(l.words(), "place, by its sound");
+    }
+
+    /// A look is made as soon as a new window of sound is ready, not up to two
+    /// seconds after; with no sound coming in, every two and a half seconds.
+    #[test]
+    fn a_look_waits_for_the_next_window_and_no_longer() {
+        let status = Arc::new(Mutex::new(Status::default()));
+        let with = |pictures: u64| {
+            let mut h = heard_now(165.0, true);
+            heard_sound(&mut h, pictures);
+            status.lock().unwrap().heard = Some(h);
+        };
+        with(149);
+        let (s, from) = (status.clone(), Instant::now());
+        let waiting = std::thread::spawn(move || {
+            until_the_next_window(&s, 149, Duration::from_millis(5000));
+            from.elapsed()
+        });
+        std::thread::sleep(Duration::from_millis(800));
+        with(151);
+        let waited = waiting.join().unwrap();
+        assert!((Duration::from_millis(790)..Duration::from_millis(2500)).contains(&waited), "{waited:?}");
+        // Nothing new: only so long.
+        let from = Instant::now();
+        until_the_next_window(&status, 151, Duration::from_millis(700));
+        assert!(from.elapsed() < Duration::from_millis(2000), "{:?}", from.elapsed());
     }
 
     /// The window says which track the lock is on: the one rekordbox shows,

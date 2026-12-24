@@ -59,6 +59,7 @@ pub struct SetRecorder {
     last_lock: String,
     last_style: String,
     last_sound: String,
+    last_next: String,
     last_library: String,
     tracks_written: Vec<String>,
     maps_written: Vec<String>,
@@ -117,6 +118,7 @@ impl SetRecorder {
             last_lock: String::new(),
             last_style: String::new(),
             last_sound: String::new(),
+            last_next: String::new(),
             last_library: String::new(),
             tracks_written: Vec::new(),
             maps_written: Vec::new(),
@@ -160,6 +162,7 @@ impl SetRecorder {
             "lock" => &mut self.last_lock,
             "style" => &mut self.last_style,
             "sound" => &mut self.last_sound,
+            "next" => &mut self.last_next,
             "library" => &mut self.last_library,
             _ => {
                 data["e"] = kind.into();
@@ -537,7 +540,8 @@ pub(crate) mod tests {
         };
         run(&mut e);
         let found = lumen_audio::soundprint::Found { end_s: 61.5, speed: 1.0, score: 0.84, rival: 0.3 };
-        rb.lock().unwrap().sound = Some(lumen_audio::soundprint::Recognised { id: "c9".into(), found, mark: 500 });
+        rb.lock().unwrap().sound = Some(lumen_audio::soundprint::Recognised { id: "c9".into(), found, mark: 500, how: lumen_audio::soundprint::How::OneWindow, from: 350, borne_out: 0 });
+        rb.lock().unwrap().sound_next = Some(lumen_audio::soundprint::Recognised { id: "c9".into(), found, mark: 500, how: lumen_audio::soundprint::How::Blend, from: 500, borne_out: 1 });
         rb.lock().unwrap().library.lock().unwrap().tracks.insert("c9".into(), crate::rekordbox::Played { content_id: "c9".into(), title: "Coming in".into(), ..Default::default() });
         run(&mut e);
         e.stop_set_recording().unwrap().unwrap();
@@ -547,6 +551,9 @@ pub(crate) mod tests {
         assert!(sound[0]["content_id"].is_null());
         assert_eq!((sound[1]["content_id"].as_str(), sound[1]["track"].as_str(), sound[1]["logged"].as_bool()), (Some("c9"), Some("Coming in"), Some(false)));
         assert!((sound[1]["score"].as_f64().unwrap() - 0.84).abs() < 0.01);
+        assert_eq!((sound[1]["how"].as_str(), sound[1]["sure"].as_bool()), (Some("one window"), Some(false)), "which rule named it, and that it was provisional");
+        let next: Vec<_> = s.events.iter().filter(|e| e["e"] == "next").collect();
+        assert_eq!((next.len(), next[1]["track"].as_str()), (2, Some("Coming in")), "the track heard under the one playing: {next:?}");
         let library: Vec<_> = s.events.iter().filter(|e| e["e"] == "library").collect();
         assert_eq!(library.len(), 2, "{library:?}");
         assert_eq!((library[0]["status"].as_str(), library[1]["status"].as_str()), (Some("no tracks yet"), Some("0 of 1 tracks ready")));
@@ -1362,7 +1369,7 @@ pub(crate) mod tests {
             let bpm = recorded.and_then(|t| t["grid"][0][2].as_f64()).unwrap_or(0.0) as f32;
             let mut l = lib.lock().unwrap();
             l.tracks.insert(format!("f{k}"), Played { content_id: format!("f{k}"), title: name.clone(), bpm, ..Default::default() });
-            l.add(&format!("f{k}"), print.rough().to_bytes(), at);
+            l.add(&format!("f{k}"), &print, at);
             if let Some(t) = recorded {
                 let grid: Vec<lumen_core::anlz::GridBeat> = t["grid"].as_array().unwrap().iter().filter_map(|b| Some(lumen_core::anlz::GridBeat { ms: b[0].as_u64()? as u32, in_bar: b[1].as_u64()? as u16, bpm: b[2].as_f64()? as f32 })).collect();
                 let a = lumen_core::anlz::Analysis { grid, phrases: None, wave: serde_json::from_value(t["wave"].clone()).unwrap_or_default(), low: serde_json::from_value(t["low"].clone()).unwrap_or_default() };
