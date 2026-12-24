@@ -15,7 +15,8 @@
 //!   Not the kick: where the bass fills the beat the kick stands out less
 //!   than in a stretch of kick alone, so a strong kick isn't the sign.
 //! - **Build-up**: up to eight bars leading into a drop, as far back as the
-//!   kick stops running over its bass (while it runs, the groove is going on).
+//!   kick stops running over its bass (while it runs, the groove is going on);
+//!   up to sixteen where the music plainly climbs all that way.
 //! - **Groove**: the rhythm running without the drop's weight: a kick
 //!   going, or the highs (hats, percussion, a bright riff) in over at least
 //!   a light kick. In the confirmed track the groove's kick was light: what
@@ -70,6 +71,23 @@ const EASED_BARS: usize = 4;
 /// The shortest drop, and the longest build-up, in bars.
 const MIN_DROP_BARS: usize = 4;
 const BUILD_BARS: usize = 8;
+/// A build-up that plainly climbs may be this long.
+const LONG_BUILD_BARS: usize = 16;
+/// "Plainly climbs": how closely the bars follow a straight line up (their
+/// correlation with it), and how far up that line goes. The highs and the
+/// level have lines of their own: the highs swing further. Of the 58 build-ups
+/// that were eight bars long in 35 measured tracks, these let four grow:
+/// Zombie's second (the level at 0.9 of a line up 0.16), Her Voice's second
+/// (its highs at 0.97 of one up 1.1) and Up to No Good's first (0.95, up 1.1),
+/// which is among the 35 twice.
+const CLIMBS: f32 = 0.7;
+const CLIMBS_PLAINLY: f32 = 0.8;
+const LEVEL_CLIMB: f32 = 0.1;
+const HIGH_CLIMB: f32 = 0.3;
+/// The bars added must climb by this much themselves (in the highs), unless a rhythm is rolling in them.
+const HIGH_CLIMB_ADDED: f32 = 0.15;
+/// The last bars before a drop drop away (the break), and say nothing of the climb.
+const BREAK_BARS: usize = 2;
 /// Between two drops, a rest of up to this many bars is still the drop. How
 /// quiet it is doesn't tell a rest from a real break before a drop: the 17 rests
 /// measured (in 13 tracks) are at 0.15 to 0.88 of the fullest level, and
@@ -183,6 +201,14 @@ impl TrackParts {
             }
         }
         settle(&mut parts);
+        // Where a build-up was cut off at its eight bars, the climb may have begun before them.
+        for i in 1..nb {
+            if parts[i] == Section::Drop && i > BUILD_BARS && parts[i - BUILD_BARS..i].iter().all(|p| *p == Section::BuildUp) && parts[i - BUILD_BARS - 1] != Section::BuildUp {
+                let from = climb_from(i, &parts, &kick, &high, &level);
+                parts[from..i].fill(Section::BuildUp);
+            }
+        }
+        settle(&mut parts);
         Some(TrackParts { bars: (0..nb).map(|i| (time(starts[i]), parts[i])).collect(), end_s: time(starts[nb]) })
     }
 
@@ -194,6 +220,58 @@ impl TrackParts {
         let i = self.bars.partition_point(|b| b.0 <= pos_s).checked_sub(1)?;
         Some(self.bars[i].1)
     }
+}
+
+/// How closely `v` follows a straight line (its correlation with one: 1 for
+/// a line up), and how far up that line goes from end to end.
+fn line_up(v: &[f32]) -> (f32, f32) {
+    let n = v.len() as f32;
+    if v.len() < 3 {
+        return (0.0, 0.0);
+    }
+    let (mid, mean) = ((n - 1.0) / 2.0, v.iter().sum::<f32>() / n);
+    let (mut xy, mut xx, mut yy) = (0.0, 0.0, 0.0);
+    for (i, y) in v.iter().enumerate() {
+        let (dx, dy) = (i as f32 - mid, y - mean);
+        xy += dx * dy;
+        xx += dx * dx;
+        yy += dy * dy;
+    }
+    if yy < 1e-9 {
+        return (0.0, 0.0);
+    }
+    (xy / (xx * yy).sqrt(), xy / xx * (n - 1.0))
+}
+
+/// The bar from which the climb into the drop at bar `drop` runs, whose last
+/// eight bars are a build-up already: up to `LONG_BUILD_BARS` before the drop.
+///
+/// Not past a bar with the kick running, whatever the rest does: that is the
+/// groove going on. (Nor is a kick that thins out a climb by itself: Bella
+/// Ciao's does so for thirteen bars, from 0.9 to 0.1, and its DJ hears a
+/// groove in the first five of them.)
+///
+/// Two things count. The highs of the whole stretch climb, and of the bars
+/// added too (so a breakdown that steps up at the eight-bar line, as many do,
+/// stays a breakdown). Or a groove rolls on a light kick and the level climbs
+/// from there to the break: Zombie's second drop, where the rhythm comes back
+/// 16 bars ahead.
+fn climb_from(drop: usize, parts: &[Section], kick: &[f32], high: &[f32], level: &[f32]) -> usize {
+    let cut = drop - BUILD_BARS;
+    let calm = |j: usize| matches!(parts[j], Section::Groove | Section::Melodic);
+    let earliest = drop.saturating_sub(LONG_BUILD_BARS);
+    let first = (earliest..cut).rev().take_while(|&j| calm(j) && kick[j] < KICKED).last().unwrap_or(cut);
+    let climbs = |&from: &usize| {
+        let (highs, levels, added) = (line_up(&high[from..drop - BREAK_BARS]), line_up(&level[from..drop - BREAK_BARS]), line_up(&high[from..cut]));
+        let rises = highs.0 >= CLIMBS_PLAINLY && highs.1 >= HIGH_CLIMB && added.0 >= CLIMBS_PLAINLY && added.1 >= HIGH_CLIMB_ADDED;
+        let rolls = parts[from..cut].iter().all(|p| *p == Section::Groove) && levels.0 >= CLIMBS && levels.1 >= LEVEL_CLIMB;
+        rises || rolls
+    };
+    // (With fewer bars than half a phrase added there is no telling a climb.)
+    let Some(from) = (first..cut).take_while(|f| cut - f >= 4).find(climbs) else { return cut };
+    // A bar or two left of what came before is too short to be a part: it is the climb's own start.
+    let began = (0..from).rev().take_while(|&j| parts[j] == parts[from]).last().unwrap_or(from);
+    if from - began < MIN_CALM_BARS && began >= earliest { began } else { from }
 }
 
 /// A groove or a breakdown under `MIN_CALM_BARS` is a blip, not a part: it
@@ -819,14 +897,12 @@ mod tests {
             assert_eq!(at(m, s), Drop, "at {m}:{s:02}; {runs:?}");
         }
         assert_eq!(at(2, 40), Melodic, "{runs:?}");
-        // The climb into the second drop is one build-up, for most of its length.
-        // The climb into the second drop: the rhythm running, then the build-up, with no breakdown flickering in.
-        for (m, s) in [(3, 0), (3, 4), (3, 8)] {
-            assert!(matches!(at(m, s), Groove | BuildUp), "at {m}:{s:02}; {runs:?}");
-        }
-        for (m, s) in [(3, 12), (3, 18)] {
-            assert_eq!(at(m, s), BuildUp, "at {m}:{s:02}; {runs:?}");
-        }
+        // The climb into the second drop is one build-up from the bar the
+        // rhythm comes back in (2:58.2; its DJ hears it from about 2:56) to the drop.
+        let climb = lengths(&p).into_iter().find(|r| r.1 == BuildUp && r.0 > 130).unwrap();
+        assert_eq!((climb.0, climb.2), (178, 16), "{runs:?}");
+        // The groove before the first drop runs right up to its three-bar break.
+        assert!(lengths(&p).iter().any(|r| (r.0, r.1, r.2) == (108, BuildUp, 3)), "{runs:?}");
         // No part shorter than two bars anywhere (a bar is 1.55 s).
         assert!(p.bars.chunk_by(|a, b| a.1 == b.1).all(|run| run.len() >= 2), "{runs:?}");
     }
@@ -914,6 +990,40 @@ mod tests {
         bars.extend([DROP; 8]);
         let p = made(&bars);
         assert_eq!(lengths(&p).iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(), [(Drop, 8), (BuildUp, 9), (Drop, 8)]);
+    }
+
+    /// Up to No Good opens on sixteen bars that do nothing but climb: the
+    /// highs from nothing to their fullest, a little more in every bar. It is
+    /// one build-up, not half a breakdown. The same rise after the first drop
+    /// starts out of that drop's tail, falling before it climbs, and keeps its
+    /// eight bars.
+    #[test]
+    fn a_riser_of_sixteen_bars_is_a_build_up_all_the_way() {
+        use Section::*;
+        let (beats, levels) = measured(include_str!("../tests/fixtures/up-to-no-good-map.json"));
+        let p = TrackParts::new(&beats, &levels).expect("parts");
+        let builds: Vec<_> = lengths(&p).into_iter().filter(|r| r.1 == BuildUp).map(|r| (r.0, r.2)).collect();
+        assert_eq!(builds, [(0, 16), (82, 8)], "{:?}", lengths(&p));
+    }
+
+    /// The other side of it: what stands before a build-up and does not climb
+    /// stays what it is. Bella Ciao's kick thins out for thirteen bars before
+    /// its second drop, but its level and highs stay where they were, and its
+    /// DJ hears a groove there (1:41 to 1:50); Life Beyond Earth's grooves
+    /// and Awake Me's likewise go on to the last eight bars.
+    #[test]
+    fn a_groove_or_a_breakdown_that_does_not_climb_is_not_a_build_up() {
+        for json in [
+            include_str!("../tests/fixtures/hardstyle-map.json"),
+            include_str!("../tests/fixtures/hardstyle-map-2.json"),
+            include_str!("../tests/fixtures/life-beyond-earth-map.json"),
+            include_str!("../tests/fixtures/awake-me-map.json"),
+            include_str!("../tests/fixtures/what-is-this-called-map.json"),
+        ] {
+            let (beats, levels) = measured(json);
+            let p = TrackParts::new(&beats, &levels).expect("parts");
+            assert!(lengths(&p).iter().all(|r| r.1 != Section::BuildUp || r.2 <= BUILD_BARS), "{:?}", lengths(&p));
+        }
     }
 
     /// A second hardstyle track, not used to make the rules. Its two drops
