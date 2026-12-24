@@ -8,12 +8,14 @@
 //! be tuned on recorded sets.
 //!
 //! - **Drop**: the bass between the kicks and the level both near the
-//!   track's fullest, for four bars or more; or the level at its fullest
+//!   track's fullest (a groove can have all a drop's bass at two thirds of
+//!   its level), for four bars or more; or the level at its fullest
 //!   with a hard kick over a fairly full bass. A one-bar fill doesn't break
 //!   it, nor do a few bars with the bass eased before it is back in full.
 //!   Not the kick: where the bass fills the beat the kick stands out less
 //!   than in a stretch of kick alone, so a strong kick isn't the sign.
-//! - **Build-up**: up to eight bars leading into a drop.
+//! - **Build-up**: up to eight bars leading into a drop, as far back as the
+//!   kick stops running over its bass (while it runs, the groove is going on).
 //! - **Groove**: the rhythm running without the drop's weight: a kick
 //!   going, or the highs (hats, percussion, a bright riff) in over at least
 //!   a light kick. In the confirmed track the groove's kick was light: what
@@ -35,7 +37,15 @@ pub struct BeatLevels {
 /// The bass between the kicks, against the track's fullest beats, from which
 /// a bar is part of a drop, with at least this much level.
 const FULL: f32 = 0.7;
-const FULL_LEVEL: f32 = 0.6;
+/// (Ran-D's Zombie has a long groove whose bass between the kicks is as full
+/// as its drops', at 0.6 to 0.7 of their level: the drops of the tracks
+/// measured are all at 0.9 or more.)
+const FULL_LEVEL: f32 = 0.8;
+/// The level a drop's eased bars keep at least.
+const EASED_LEVEL: f32 = 0.6;
+/// The bass between the kicks from which the rhythm is running, short of a
+/// drop: where a bassline fills the beat the kick itself measures low.
+const GROOVE_BASS: f32 = 0.55;
 /// The highs, against the track's fullest, from which the rhythm is running.
 const BRIGHT: f32 = 0.55;
 /// The kick, likewise, from which one is running (well short of a drop's).
@@ -109,7 +119,7 @@ impl TrackParts {
         // gets with a hard kick over a bass that is only fairly full.
         let hard = |i: usize| level[i] >= HARD_LEVEL && kick[i] >= HARD_KICK && bass[i] >= HARD_BASS;
         let strong: Vec<bool> = (0..nb).map(|i| bass[i] >= FULL && level[i] >= FULL_LEVEL || hard(i)).collect();
-        let eased: Vec<bool> = (0..nb).map(|i| bass[i] >= EASED && level[i] >= FULL_LEVEL).collect();
+        let eased: Vec<bool> = (0..nb).map(|i| bass[i] >= EASED && level[i] >= EASED_LEVEL).collect();
         let mut full = strong.clone();
         // Between two full stretches, a one-bar fill doesn't break the drop,
         // nor do a few bars with the bass only eased (the answer to a phrase).
@@ -137,11 +147,12 @@ impl TrackParts {
                 full[run].fill(false);
             }
         }
-        let mut parts: Vec<Section> = (0..nb).map(|i| if full[i] { Section::Drop } else if kick[i] >= KICKED || high[i] >= BRIGHT && kick[i] >= LIGHT_KICK { Section::Groove } else { Section::Melodic }).collect();
+        let mut parts: Vec<Section> = (0..nb).map(|i| if full[i] { Section::Drop } else if kick[i] >= KICKED || bass[i] >= GROOVE_BASS || high[i] >= BRIGHT && kick[i] >= LIGHT_KICK { Section::Groove } else { Section::Melodic }).collect();
         // What leads into a drop is its build-up.
         for i in 1..nb {
             if full[i] && !full[i - 1] {
-                let from = (0..i).rev().take(BUILD_BARS).take_while(|&j| !full[j]).last().unwrap_or(i);
+                // (Not the bars where the kick is still running over its bass: that is the groove going on.)
+                let from = (0..i).rev().take(BUILD_BARS).take_while(|&j| !full[j] && !(kick[j] >= KICKED && bass[j] >= GROOVE_BASS)).last().unwrap_or(i);
                 parts[from..i].fill(Section::BuildUp);
             }
         }
@@ -738,6 +749,42 @@ mod tests {
         assert_eq!(p.at(1000.0), None, "past the end of what was measured");
     }
 
+    /// Ran-D's Zombie, as its DJ hears it: from 0:38 to 1:48 a groove (a hard
+    /// kick over half the bass of the drops), four seconds with the kick out,
+    /// the real drop at 1:53; a breakdown, a build-up climbing from about
+    /// 2:56, the second drop at 3:22. The rules made three drops of the
+    /// groove with short build-ups squeezed between, so the real drop had
+    /// nothing left to give; and the climb was half groove and breakdown.
+    #[test]
+    fn zombies_long_groove_is_one_groove_and_its_real_drops_stand_out() {
+        let (beats, levels) = measured(include_str!("../tests/fixtures/zombie-map.json"));
+        let p = TrackParts::new(&beats, &levels).expect("parts");
+        use Section::*;
+        let runs = stretches(&p);
+        let at = |m: u32, s: u32| p.at((m * 60 + s) as f64).unwrap();
+        for (m, s) in [(0, 45), (0, 55), (1, 5), (1, 15), (1, 25), (1, 35), (1, 42)] {
+            assert_eq!(at(m, s), Groove, "at {m}:{s:02}; the whole track: {runs:?}");
+        }
+        // Two drops, on their bars.
+        let drops = drop_starts(&p);
+        assert_eq!(drops.len(), 2, "{drops:?}; {runs:?}");
+        assert!((drops[0] - 113.0).abs() < 2.0 && (drops[1] - 202.5).abs() < 2.0, "{drops:?}");
+        for (m, s) in [(2, 0), (2, 20), (3, 30), (3, 40)] {
+            assert_eq!(at(m, s), Drop, "at {m}:{s:02}; {runs:?}");
+        }
+        assert_eq!(at(2, 40), Melodic, "{runs:?}");
+        // The climb into the second drop is one build-up, for most of its length.
+        // The climb into the second drop: the rhythm running, then the build-up, with no breakdown flickering in.
+        for (m, s) in [(3, 0), (3, 4), (3, 8)] {
+            assert!(matches!(at(m, s), Groove | BuildUp), "at {m}:{s:02}; {runs:?}");
+        }
+        for (m, s) in [(3, 12), (3, 18)] {
+            assert_eq!(at(m, s), BuildUp, "at {m}:{s:02}; {runs:?}");
+        }
+        // No part shorter than two bars anywhere (a bar is 1.55 s).
+        assert!(p.bars.chunk_by(|a, b| a.1 == b.1).all(|run| run.len() >= 2), "{runs:?}");
+    }
+
     /// A second hardstyle track, not used to make the rules. Its two drops
     /// are plain in the numbers; the rest is what the rules say, until its DJ
     /// confirms or corrects it: no groove in it, a breakdown and a build-up
@@ -864,14 +911,16 @@ mod tests {
         assert_eq!((part(31), part(38)), (Drop, Drop));
         assert_eq!(part(39), Drop, "one eased bar straight after is the drop's last");
         assert_eq!((part(40), part(46)), (Groove, Groove), "the bass never comes back: the outro, not the drop");
-        // Eased for longer than half a phrase, the drop has ended: what follows leads into the next one.
+        // Eased for longer than half a phrase, the drop has ended. The kick is
+        // still running over its bass, so it is a groove going on, not a
+        // build-up (as Zombie's long groove before its first drop).
         let mut bars = vec![MELODY; 8];
         bars.extend([DROP; 8]);
         bars.extend([eased; 6]);
         bars.extend([DROP; 8]);
         let p = made(&bars);
         let part = |bar: usize| p.bars[bar].1;
-        assert_eq!((part(15), part(16), part(17), part(21), part(22)), (Drop, Drop, BuildUp, BuildUp, Drop));
+        assert_eq!((part(15), part(16), part(17), part(21), part(22)), (Drop, Drop, Groove, Groove, Drop));
         // Eased bars with nothing full before them are no drop at all.
         let mut bars = vec![MELODY; 8];
         bars.extend([eased; 8]);
