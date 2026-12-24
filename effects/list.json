@@ -21,6 +21,26 @@
       "version": 1
     },
     {
+      "added": "2026-12-24",
+      "bytes": 900,
+      "file": "curtain.kickfx",
+      "format": 1,
+      "id": "curtain",
+      "name": "Curtain",
+      "sha256": "315ac778eda858ce40fe0b657901367170413c85d8e8f5ec323b742da85bb642",
+      "version": 1
+    },
+    {
+      "added": "2026-12-24",
+      "bytes": 1092,
+      "file": "dna-helix.kickfx",
+      "format": 1,
+      "id": "dna-helix",
+      "name": "DNA helix",
+      "sha256": "9ce48e1717c90a7dbc251607c6b086a78311d67868462bf032d9dbac8f5043c8",
+      "version": 1
+    },
+    {
       "added": "2026-12-23",
       "bytes": 784,
       "file": "fire.kickfx",
@@ -28,6 +48,36 @@
       "id": "fire",
       "name": "Fire",
       "sha256": "c6c3f4bc0fa0f766dc179c5e993381847cd45a609dc09504141c091c2444166d",
+      "version": 1
+    },
+    {
+      "added": "2026-12-24",
+      "bytes": 1376,
+      "file": "fireworks.kickfx",
+      "format": 1,
+      "id": "fireworks",
+      "name": "Fireworks",
+      "sha256": "e4383156b5103a545a4796a1cfc03253373df7924066199cefea5be53b212dbe",
+      "version": 1
+    },
+    {
+      "added": "2026-12-24",
+      "bytes": 1145,
+      "file": "juggle.kickfx",
+      "format": 1,
+      "id": "juggle",
+      "name": "Juggle",
+      "sha256": "b15b554d546989d5d1f268fb4fc88302c6c44d866207b1d0178037230855152e",
+      "version": 1
+    },
+    {
+      "added": "2026-12-24",
+      "bytes": 1129,
+      "file": "kaleidoscope.kickfx",
+      "format": 1,
+      "id": "kaleidoscope",
+      "name": "Kaleidoscope",
+      "sha256": "c0fc1310f7678c97296a158dbf7224fbd4a043b438172d1bbdaefa12230e9228",
       "version": 1
     },
     {
@@ -61,6 +111,16 @@
       "version": 1
     },
     {
+      "added": "2026-12-24",
+      "bytes": 1097,
+      "file": "popcorn.kickfx",
+      "format": 1,
+      "id": "popcorn",
+      "name": "Popcorn",
+      "sha256": "278b7207ae5c6e5933b99cbb2b81a59d856a7a190327b12fe6dc7fb8fcd7e86c",
+      "version": 1
+    },
+    {
       "added": "2026-12-23",
       "bytes": 738,
       "file": "rain.kickfx",
@@ -88,6 +148,16 @@
       "id": "riser-bars",
       "name": "Riser bars",
       "sha256": "37693a82b442907d23dbb68052c513b144bc6d92f7cf09baae3e1054a822a24c",
+      "version": 1
+    },
+    {
+      "added": "2026-12-24",
+      "bytes": 1222,
+      "file": "searchlights.kickfx",
+      "format": 1,
+      "id": "searchlights",
+      "name": "Searchlights",
+      "sha256": "d0c2bb5e2e8adeb04536aa5074bd3100b3ebaf4b7882df319440d22326e1f84e",
       "version": 1
     },
     {

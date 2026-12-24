@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "id": "popcorn",
+  "version": 1,
+  "name": "Popcorn",
+  "about": "Dots pop up from one end, slow down and fade as they fall",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "strip",
+  "role": "accent",
+  "energy": [0.4, 1.0],
+  "suits": ["groove", "drop"],
+  "shapes": ["line"],
+  "strobe": false,
+  "settings": [
+    {"id": "speed", "name": "Speed", "min": 0.15, "max": 0.4, "default": 0.33},
+    {"id": "size", "name": "Dot size", "min": 0.03, "max": 0.12, "default": 0.06}
+  ],
+  "let": [
+    ["t", "beat * speed + strip * 0.62"],
+    ["f1", "fract(t)"],
+    ["b1", "smooth(size, 0, abs(x - (1.4 + 2.5 * rand(floor(t), 17)) * f1 * (1 - f1))) * (1 - f1 * f1)"],
+    ["f2", "fract(t + 0.33)"],
+    ["b2", "smooth(size, 0, abs(x - (1.4 + 2.5 * rand(floor(t + 0.33), 34)) * f2 * (1 - f2))) * (1 - f2 * f2)"],
+    ["f3", "fract(t + 0.67)"],
+    ["b3", "smooth(size, 0, abs(x - (1.4 + 2.5 * rand(floor(t + 0.67), 51)) * f3 * (1 - f3))) * (1 - f3 * f3)"],
+    ["all", "b1 + b2 + b3"]
+  ],
+  "brightness": "all",
+  "colour": {"palette": "(b2 * 0.25 + b3 * 0.5) / all"}
+}

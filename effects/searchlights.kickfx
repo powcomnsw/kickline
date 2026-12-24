@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "id": "searchlights",
+  "version": 1,
+  "name": "Searchlights",
+  "about": "Four beams swing from the bottom of the stage, like moving heads",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "motion",
+  "energy": [0.2, 0.8],
+  "suits": ["groove", "melodic", "pause"],
+  "shapes": ["panel"],
+  "strobe": false,
+  "settings": [
+    {"id": "speed", "name": "Speed", "min": 0.25, "max": 2, "default": 1},
+    {"id": "width", "name": "Beam width", "min": 0.06, "max": 0.3, "default": 0.14}
+  ],
+  "let": [
+    ["up", "1 - v"],
+    ["t", "beat * speed * 2 * pi"],
+    ["b1", "smooth(width * (0.35 + up), 0, abs(u - 0.14 - 0.45 * up * sin(t * 0.0625 + 0 * 2 * pi)))"],
+    ["b2", "smooth(width * (0.35 + up), 0, abs(u - 0.38 - 0.45 * up * sin(t * 0.09375 + 0.35 * 2 * pi)))"],
+    ["b3", "smooth(width * (0.35 + up), 0, abs(u - 0.62 - 0.45 * up * sin(t * 0.0625 + 0.5 * 2 * pi)))"],
+    ["b4", "smooth(width * (0.35 + up), 0, abs(u - 0.86 - 0.45 * up * sin(t * 0.09375 + 0.85 * 2 * pi)))"]
+  ],
+  "brightness": "max(max(b1, b2), max(b3, b4)) * (1 - 0.45 * up) * (0.8 + 0.2 * kick)",
+  "colour": {"palette": "(b2 * 0.25 + b3 * 0.5 + b4 * 0.75) / max(b1 + b2 + b3 + b4, 0.001)"}
+}

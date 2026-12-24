@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "id": "curtain",
+  "version": 1,
+  "name": "Curtain",
+  "about": "Two folds of colour part and close over a glow behind",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "wash",
+  "energy": [0.0, 0.6],
+  "suits": ["melodic", "build-up", "pause"],
+  "shapes": ["panel", "line"],
+  "strobe": false,
+  "settings": [
+    {"id": "length", "name": "Beats to open", "min": 4, "max": 32, "default": 8},
+    {"id": "folds", "name": "Folds", "min": 3, "max": 12, "default": 6}
+  ],
+  "let": [
+    ["g", "0.5 - 0.5 * cos(beat / length * pi)"],
+    ["d", "abs(u - 0.5) * 2"],
+    ["edge", "g * 0.86"],
+    ["on", "smooth(edge - 0.02, edge + 0.02, d)"],
+    ["fold", "0.5 + 0.5 * cos((d - edge) / (1.02 - edge) * folds * 2 * pi)"]
+  ],
+  "brightness": "mix(0.4 * (1 - 0.4 * v) + 0.15 * bass, 0.25 + 0.75 * fold, on)",
+  "colour": {"palette": "(1 - on) * 0.25"}
+}

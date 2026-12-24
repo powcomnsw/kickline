@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "id": "dna-helix",
+  "version": 1,
+  "name": "DNA helix",
+  "about": "Two strands twist round each other, joined by rungs",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "motion",
+  "energy": [0.2, 0.8],
+  "suits": ["groove", "melodic"],
+  "shapes": ["panel"],
+  "strobe": false,
+  "settings": [
+    {"id": "speed", "name": "Speed", "min": 0.25, "max": 2, "default": 1},
+    {"id": "turns", "name": "Twists", "min": 0.75, "max": 3, "default": 1.5},
+    {"id": "tall", "name": "Height", "min": 0.15, "max": 0.42, "default": 0.34}
+  ],
+  "let": [
+    ["p", "(u * turns - beat * speed / 8) * 2 * pi"],
+    ["s", "sin(p) * tall * (0.9 + 0.1 * kick)"],
+    ["z", "cos(p)"],
+    ["d", "v - 0.5"],
+    ["b1", "smooth(0.09, 0.02, abs(d - s)) * (0.65 + 0.35 * z)"],
+    ["b2", "smooth(0.09, 0.02, abs(d + s)) * (0.65 - 0.35 * z)"],
+    ["rung", "(abs(d) < abs(s)) * smooth(0.3, 0.1, abs(fract(p / pi * 2.5) - 0.5)) * 0.4"]
+  ],
+  "brightness": "max(rung, max(b1, b2))",
+  "colour": {"palette": "if(max(b1, b2) < rung, 0.5, if(b1 > b2, 0, 0.25))"}
+}

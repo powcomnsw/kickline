@@ -1,0 +1,34 @@
+{
+  "format": 1,
+  "id": "kaleidoscope",
+  "version": 1,
+  "name": "Kaleidoscope",
+  "about": "Mirrored wedges that turn and fold into new shapes",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "motion",
+  "energy": [0.2, 0.9],
+  "suits": ["melodic", "groove", "drop"],
+  "shapes": ["panel"],
+  "strobe": false,
+  "settings": [
+    {"id": "sides", "name": "Mirrors", "min": 3, "max": 10, "default": 6},
+    {"id": "speed", "name": "Speed", "min": 0.25, "max": 2, "default": 1},
+    {"id": "zoom", "name": "Detail", "min": 2, "max": 8, "default": 4}
+  ],
+  "let": [
+    ["t", "beat * speed"],
+    ["dx", "(u - 0.5) * 1.6"],
+    ["dy", "v - 0.5"],
+    ["r", "len(dx, dy) * zoom"],
+    ["n", "floor(sides + 0.5)"],
+    ["a", "abs(fract(atan2(dy, dx) / (2 * pi) * n + t / 16) - 0.5) / n * 2 * pi"],
+    ["px", "r * cos(a)"],
+    ["py", "r * sin(a)"],
+    ["h", "noise(px * 1.5 - t * 0.12, py * 3 + t * 0.08)"],
+    ["c", "noise(px * 0.8 + 40, py * 1.6 - t * 0.1)"]
+  ],
+  "brightness": "smooth(0.35, 0.62, h) * (0.75 + 0.25 * kick)",
+  "colour": {"palette": "floor(mod(c * 7 + t / 16, 4)) * 0.25"}
+}
