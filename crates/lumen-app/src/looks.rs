@@ -15,7 +15,7 @@ use lumen_core::{playbook, DirectorSettings, Paint, Section};
 use std::collections::BTreeMap;
 
 const CARD: Vec2 = Vec2::new(168.0, 132.0);
-const DETAIL_W: f32 = 320.0;
+const DETAIL_W: f32 = 400.0;
 
 /// One card: a built-in look, or an effect file.
 #[derive(Clone, Debug)]
@@ -222,6 +222,23 @@ fn on_the_stage(v: &View, f: &lumen_core::Frame) -> Vec<Vec<[u8; 3]>> {
                 .collect()
         })
         .collect()
+}
+
+/// A five-pointed star, outlined or filled.
+fn paint_star(p: &egui::Painter, c: egui::Pos2, r: f32, filled: bool, colour: Color32) {
+    let pt = |k: usize| {
+        let a = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::PI / 5.0;
+        c + Vec2::new(a.cos(), a.sin()) * if k % 2 == 0 { r } else { r * 0.42 }
+    };
+    let pts: Vec<egui::Pos2> = (0..10).map(pt).collect();
+    if filled {
+        // The middle, and a triangle for each point.
+        p.add(egui::Shape::convex_polygon((0..5).map(|k| pts[k * 2 + 1]).collect(), colour, Stroke::NONE));
+        for k in 0..5 {
+            p.add(egui::Shape::convex_polygon(vec![pts[(k * 2 + 9) % 10], pts[k * 2], pts[k * 2 + 1]], colour, Stroke::NONE));
+        }
+    }
+    p.add(egui::Shape::closed_line(pts, Stroke::new(1.2, colour)));
 }
 
 /// A small on/off switch. True when clicked.
@@ -432,7 +449,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                         }
                         let p = ui.painter_at(rect);
                         let (word, colour) = match (item.on, blocked) {
-                            (true, true) => ("Flash-safe blocks", t.warn),
+                            (true, true) => ("Flash-safe", t.warn),
                             (true, false) => ("On", t.ok),
                             (false, _) => ("Off", t.weak),
                         };
@@ -441,7 +458,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                         if !item.yours {
                             let st = Rect::from_center_size(egui::pos2(rect.right() - 16.0, sw.center().y), Vec2::splat(20.0));
                             let sr = ui.interact(st, ui.scope_id().with(("star", &item.id)), Sense::click());
-                            ui.painter().text(st.center(), Align2::CENTER_CENTER, if item.fav { "★" } else { "☆" }, FontId::proportional(t.text_size + 2.0), if item.fav { t.accent } else { t.weak });
+                            paint_star(ui.painter(), st.center(), 8.0, item.fav, if item.fav { t.accent } else { t.weak });
                             if sr.on_hover_text(if item.fav { "Starred: Auto plays it twice as often. Click to unstar." } else { "Star it and Auto plays it twice as often" }).clicked() {
                                 flip_star = Some((item.id.clone(), !item.fav));
                             }
@@ -463,7 +480,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 // Large, on the stage itself.
                 let lights = frame_of(&item.id, beat, &audio, &pal).map(|f| on_the_stage(v, &f)).unwrap_or_default();
                 let w = ui.available_width();
-                stage::paint_these_lights(ui, v, &lights, Vec2::new(w, w * 0.8), &|_| None);
+                stage::paint_these_lights(ui, v, &lights, Vec2::new(w, w), &|_| None);
                 ui.add_space(4.0);
                 let part = Section::ALL.iter().zip(item.suits).filter(|(_, s)| *s).map(|(n, _)| n.name()).collect::<Vec<_>>().join(", ");
                 ui.label(RichText::new(&item.title).font(theme::bold(t.text_size + 3.0)));
@@ -477,8 +494,11 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                         flip = Some((item.id.clone(), !item.on));
                     }
                     if !item.yours {
-                        let text = RichText::new(if item.fav { "★ Starred" } else { "☆ Star" }).color(if item.fav { t.accent } else { t.text });
-                        if ui.add(egui::Button::new(text).min_size(Vec2::new(0.0, 28.0))).on_hover_text("A starred look plays twice as often").clicked() {
+                        // (The star is drawn: the app's font has no star in it on Windows.)
+                        let text = RichText::new(if item.fav { "      Starred" } else { "      Star" }).color(if item.fav { t.accent } else { t.text });
+                        let r = ui.add(egui::Button::new(text).min_size(Vec2::new(0.0, 28.0)));
+                        paint_star(ui.painter(), egui::pos2(r.rect.left() + 16.0, r.rect.center().y), 7.5, item.fav, if item.fav { t.accent } else { t.weak });
+                        if r.on_hover_text("A starred look plays twice as often").clicked() {
                             flip_star = Some((item.id.clone(), !item.fav));
                         }
                     }
