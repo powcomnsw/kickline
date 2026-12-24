@@ -397,6 +397,8 @@ impl Finder {
         self.best_of(rest, tracks, lib, |found| soundprint::one_under(found, newest))
     }
 
+    /// The held track followed; or, with none held, the playing one looked
+    /// for: by one window, else by three in a row.
     fn look(&mut self, h: &Heard, logged: &[Loaded], lib: &Mutex<Library>) -> Option<Recognised> {
         let step = (soundprint::STEP_S * soundprint::RATE) as u64;
         let newest = h.sound.total() / step * step;
