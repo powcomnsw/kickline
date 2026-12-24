@@ -1100,6 +1100,16 @@ impl Engine {
         self.comp.sections.remember_full(level as f32);
     }
 
+    /// The track Kickline hears, and how far into it, for the line under
+    /// the Play screen's waveform. With none recognised: the one rekordbox shows.
+    pub fn now_playing(&self, now: Instant) -> Option<String> {
+        let Some(l) = &self.track_lock else {
+            return (!self.rekordbox_track.is_empty()).then(|| format!("rekordbox shows {}: not heard yet", self.rekordbox_track));
+        };
+        let at = l.place_known.then(|| l.pos_s(now, self.metrics.input_latency_ms / 1000.0).max(0.0) as u32);
+        Some(format!("Now playing: {}{}", l.track.label, at.map_or(String::new(), |s| format!("  ·  {}:{:02}", s / 60, s % 60))))
+    }
+
     /// Where the song's parts come from right now, in a few words, while the
     /// place in the playing track is known (None otherwise: from listening).
     pub fn parts_note(&self) -> Option<String> {
@@ -2558,6 +2568,28 @@ mod hearing_tests {
         assert!((h.sound.total() as i64 - 14 * 25).abs() <= 1, "{} pictures in 14 s", h.sound.total());
         assert!(h.sound.window(h.sound.total()).is_some_and(|w| w.iter().any(|v| *v > 0.0)), "the demo beat leaves a picture");
         assert!((0.0..0.04).contains(&h.sound_age_s), "{}", h.sound_age_s);
+    }
+
+    /// The Play screen names the track Kickline hears, and how far into it,
+    /// under the waveform: the DJ can see at a glance it has the right one.
+    #[test]
+    fn the_track_kickline_hears_is_named_with_the_place_in_it() {
+        use lumen_core::anlz::{Analysis, GridBeat};
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        let now = Instant::now();
+        assert_eq!(e.now_playing(now), None, "nothing recognised, nothing from rekordbox");
+        // rekordbox shows a track Kickline hasn't found in the sound yet.
+        e.rekordbox_track = "Bella Ciao (Hardstyle)".into();
+        assert_eq!(e.now_playing(now).as_deref(), Some("rekordbox shows Bella Ciao (Hardstyle): not heard yet"));
+        // The track it hears, with the place once that is known.
+        let grid: Vec<GridBeat> = (0..400).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 165.0, ms: b * 364 }).collect();
+        let t = crate::rekordbox::Loaded::new("77".into(), "Ran-D - Zombie".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 140], low: vec![20; 150 * 140] });
+        let fit = lumen_core::tracklock::Fit { end_s: 83.0, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
+        e.track_lock = Some(crate::rekordbox::Lock { track: t, end_s: 83.0, at: now, pitch: 1.0, fit, bar_known: true, place_known: false, confirmed: now, by_sound: true });
+        assert_eq!(e.now_playing(now).as_deref(), Some("Now playing: Ran-D - Zombie"));
+        e.track_lock.as_mut().unwrap().place_known = true;
+        assert_eq!(e.now_playing(now).as_deref(), Some("Now playing: Ran-D - Zombie  ·  1:23"));
     }
 
     /// What the window says about where the song's parts come from, in a

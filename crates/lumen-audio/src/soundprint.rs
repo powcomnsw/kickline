@@ -374,6 +374,14 @@ pub const IN_STEP_S: f32 = 0.1;
 pub const FOLLOW_SCORE: f32 = 0.5;
 /// A recognised track is let go when this many windows in a row aren't found where it leads.
 pub const LET_GO: u32 = 3;
+/// The newest seconds of a window that must be the held track's too, and the
+/// least alike they may be where it leads: under it the track is let go at
+/// once. After a cut to another track the whole window is mostly the old
+/// one for seconds yet, and the lights went on following it. (Two recorded
+/// sets, 1,100 windows: the newest four seconds scored 0.9 as a rule and
+/// under 0.4 only after a cut, a jump or the track's end, every one of them.)
+pub const TAIL_S: f32 = 4.0;
+pub const TAIL_SCORE: f32 = 0.4;
 
 /// A track recognised by its sound.
 #[derive(Clone, Debug, PartialEq)]
@@ -437,6 +445,10 @@ impl Recogniser {
                     let leads = at.found.end_s + (mark - at.mark) as f32 / RATE * at.found.speed;
                     let around = [at.found.speed - 0.01, at.found.speed, at.found.speed + 0.01];
                     match find(&w, print, &around, Some((leads, IN_STEP_S))).filter(|f| f.score >= FOLLOW_SCORE) {
+                        // Still mostly the track, but not its newest seconds: the music has gone elsewhere.
+                        Some(found) if find(&w[w.len() - (TAIL_S * RATE) as usize * BANDS..], print, &[found.speed], Some((found.end_s, IN_STEP_S))).is_some_and(|tail| tail.score < TAIL_SCORE) => {
+                            self.held = None;
+                        }
                         Some(found) => {
                             at = Recognised { id: at.id, found, mark };
                             self.held = Some(at.clone());
@@ -753,10 +765,43 @@ mod tests {
         assert_eq!(h.mark, 1000);
         assert!((h.found.end_s - 999.0 / RATE).abs() < 0.05, "followed to 40 s: {h:?}");
         // Another track comes in: the window is half the old one for a while, then none of it.
-        hear(&mut r, &mut l, &b, (0, 100), &tracks);
-        assert_eq!(r.held().map(|h| h.id.as_str()), Some("a"), "four seconds on: not let go yet");
-        hear(&mut r, &mut l, &b, (100, 500), &tracks);
+        hear(&mut r, &mut l, &b, (0, 50), &tracks);
+        assert_eq!(r.held().map(|h| h.id.as_str()), Some("a"), "two seconds on: not let go yet");
+        hear(&mut r, &mut l, &b, (50, 500), &tracks);
         assert_eq!(r.held(), None, "twenty seconds on");
+    }
+
+    /// From a test on the DJ's PC: after a cut to another track the lights
+    /// went on following the old one for twelve seconds, since the ten
+    /// seconds looked at were still mostly the old track. The newest four
+    /// seconds alone tell at once.
+    #[test]
+    fn a_track_is_let_go_four_seconds_after_the_music_cuts_to_another() {
+        let (a, b) = (music(26, 1500), music(27, 1500));
+        let pa = Print::from_pictures(&a, 0.0);
+        let tracks = [("a", &pa)];
+        let (mut r, mut l) = (Recogniser::default(), Listening::default());
+        hear(&mut r, &mut l, &a, (0, 1000), &tracks);
+        assert!(r.held().is_some());
+        hear(&mut r, &mut l, &b, (0, 100), &tracks);
+        assert_eq!(r.held(), None, "four seconds of another track");
+    }
+
+    /// The same for a jump to another place in the same track.
+    #[test]
+    fn a_track_is_let_go_four_seconds_after_a_jump_within_it() {
+        let a = music(28, 3000);
+        let pa = Print::from_pictures(&a, 0.0);
+        let tracks = [("a", &pa)];
+        let (mut r, mut l) = (Recogniser::default(), Listening::default());
+        hear(&mut r, &mut l, &a, (0, 1000), &tracks);
+        assert!(r.held().is_some());
+        hear(&mut r, &mut l, &a, (2000, 2100), &tracks);
+        assert_eq!(r.held(), None, "four seconds from another place");
+        // And found again where it now is, fourteen seconds after the jump.
+        hear(&mut r, &mut l, &a, (2100, 2350), &tracks);
+        let h = r.held().expect("found again").clone();
+        assert!((h.found.end_s - 2349.0 / RATE).abs() < 0.05, "{h:?}");
     }
 
     /// How long one whole search of a six-minute track takes (run with --release --ignored --nocapture).

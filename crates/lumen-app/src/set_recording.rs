@@ -1399,8 +1399,15 @@ pub(crate) mod tests {
             let h = Heard { curve: Vec::new(), bass: Vec::new(), level_env: Vec::new(), bass_env: Vec::new(), at: Instant::now(), tracker_tempo: tempo, beat_clear: tempo > 20.0, tempo, sound: heard.clone(), sound_age_s: 0.0 };
             let got = finder.step(&h, &offered, &lib);
             let name = |id: &str| lib.lock().unwrap().tracks.get(id).map(|t| t.title.clone()).unwrap_or_default();
-            let g = got.map(|g| format!("{}\t{:.2}\t{:.2}\t{:.2}\t{}", name(&g.id), g.found.end_s as f64 + (n - g.mark) as f64 / RATE as f64 * g.found.speed as f64, g.found.speed, g.found.score, offered.iter().any(|l| l.content_id == g.id) as u8)).unwrap_or_else(|| "-\t\t\t\t".into());
-            lines += &format!("{t:.1}\t{g}\t{:.0}\t{tempo:.1}\n", finder.look_ms);
+            let g = got.as_ref().map(|g| format!("{}\t{:.2}\t{:.2}\t{:.2}\t{}", name(&g.id), g.found.end_s as f64 + (n - g.mark) as f64 / RATE as f64 * g.found.speed as f64, g.found.speed, g.found.score, offered.iter().any(|l| l.content_id == g.id) as u8)).unwrap_or_else(|| "-\t\t\t\t".into());
+            // (Study: how alike the newest 4 s and 2 s alone are where the held track leads.)
+            let tails = got.as_ref().and_then(|g| {
+                let (print, w) = (finder.print(&g.id, &lib)?, heard.window(g.mark)?);
+                let bands = w.len() / lumen_audio::soundprint::window_rows();
+                let tail = |rows: usize| lumen_audio::soundprint::find(&w[w.len() - rows * bands..], &print, &[g.found.speed], Some((g.found.end_s, 0.1))).map_or(-1.0, |f| f.score);
+                Some(format!("{:.2}\t{:.2}\t{:.2}", tail(150), tail(100), tail(50)))
+            }).unwrap_or_default();
+            lines += &format!("{t:.1}\t{g}\t{:.0}\t{tempo:.1}\t{tails}\n", finder.look_ms);
         }
         std::fs::write(out, lines).unwrap();
         let _ = std::fs::remove_dir_all(&kept);
