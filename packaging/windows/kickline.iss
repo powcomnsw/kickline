@@ -1,6 +1,7 @@
 ; The Windows installer for Kickline (Inno Setup 6). Built by
 ; .github/workflows/windows.yml, which sets KICKLINE_VERSION.
 #define AppVersion GetEnv("KICKLINE_VERSION")
+#define FileVersion GetEnv("KICKLINE_FILE")
 
 [Setup]
 AppId={{B6B0F3B4-5E0B-4E55-9C2B-6F6E0A1D7A14}
@@ -12,7 +13,7 @@ DefaultDirName={autopf}\Kickline
 DefaultGroupName=Kickline
 DisableProgramGroupPage=yes
 OutputDir=..\..\dist
-OutputBaseFilename=Kickline-{#AppVersion}-Setup
+OutputBaseFilename=Kickline-{#FileVersion}-Setup
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\icon.ico
 Compression=lzma2

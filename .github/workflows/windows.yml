@@ -41,11 +41,17 @@ jobs:
       - name: Read version
         id: ver
         shell: bash
-        run: echo "version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+        run: |
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          # (Two test builds of one version need two names; a release is its version.)
+          if [ "$GITHUB_REF" = refs/heads/main ] || [[ "$GITHUB_REF" == refs/tags/* ]]; then file="$v"; else file="$v-build$(git rev-list --count HEAD)"; fi
+          echo "file=$file" >> "$GITHUB_OUTPUT"
       - name: Make the installer
         shell: pwsh
         env:
           KICKLINE_VERSION: ${{ steps.ver.outputs.version }}
+          KICKLINE_FILE: ${{ steps.ver.outputs.file }}
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
@@ -63,7 +69,7 @@ jobs:
         with:
           tag_name: test-${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
-          name: "Test build: ${{ github.ref_name }} (${{ steps.ver.outputs.version }}+)"
+          name: "Test build: ${{ github.ref_name }} (${{ steps.ver.outputs.file }})"
           body: "A test build from the ${{ github.ref_name }} branch, not a release. Try it, and only what works becomes the next version."
           prerelease: true
           files: dist/Kickline-*-Setup.exe

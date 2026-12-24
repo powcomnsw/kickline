@@ -130,6 +130,8 @@ const PAGE_MARGIN: i8 = 16;
 /// lives in `engine` and runs on its own thread.
 pub struct LumenApp {
     pub engine: Arc<Mutex<Engine>>,
+    /// The window has drawn itself since `keep_drawing` last looked.
+    drawn: Arc<std::sync::atomic::AtomicBool>,
     engine_thread: Option<std::thread::JoinHandle<()>>,
     /// Keeps the live audio stream running; dropping it stops capture.
     pub audio_input: Option<AudioInput>,
@@ -223,6 +225,7 @@ impl LumenApp {
         }
         LumenApp {
             engine,
+            drawn: Default::default(),
             engine_thread,
             audio_input: None,
             audio_devices: Vec::new(),
@@ -827,6 +830,22 @@ impl View<'_> {
 }
 
 /// A titled card on the Play screen's side.
+/// On Windows, ask for a picture whenever none has been drawn for a moment.
+/// While a window is held by its title bar Windows runs a loop of its own, and
+/// the timer the next picture waits for never comes: the preview stood still
+/// until the mouse was let go. A request from another thread still arrives.
+fn keep_drawing(ctx: egui::Context, drawn: Arc<std::sync::atomic::AtomicBool>) {
+    if !cfg!(windows) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("keep-drawing".into()).spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(50));
+        if !drawn.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            ctx.request_repaint();
+        }
+    });
+}
+
 impl eframe::App for LumenApp {
     /// Called by eframe every 30 seconds and on quitting, along with its own
     /// saving of the window and what egui remembers.
@@ -846,6 +865,7 @@ impl eframe::App for LumenApp {
             return;
         };
         guard.metrics.frame(dt * 1000.0);
+        self.drawn.store(true, std::sync::atomic::Ordering::Relaxed);
         // (The lights wait while the window has the engine: if it is ever long, say on what.)
         let since = std::time::Instant::now();
         let showing = format!("{:?} / {:?}", self.mode, self.page);
@@ -957,9 +977,9 @@ impl eframe::App for LumenApp {
                     wave::strip(&mut v, ui);
                 });
                 // Drag the edge to make Auto's column wider or the stage wider.
-                // (With your layers leading there is no column, only the settings of what you click.
+                // (With Auto off there is no column, only the settings of what you click.
                 // A new name for the column's width: the old one was pushed wide by what was in it.)
-                let column = v.s.play.inspect.is_some() || !play::layers_lead(v.e.comp.director.on, v.e.comp.director.mix);
+                let column = v.s.play.inspect.is_some() || play::has_column(v.e.comp.director.on);
                 if column {
                     let w = v.s.layout.width("auto_column", 332.0);
                     let frame = egui::Frame::new().fill(theme::current().bg).inner_margin(egui::Margin { left: 0, right: PAGE_MARGIN, top: 2, bottom: PAGE_MARGIN });
@@ -1128,6 +1148,7 @@ fn main() -> eframe::Result {
                 theme::set(&cc.egui_ctx, theme::saved().unwrap_or(0));
             }
             let mut app = LumenApp::new(gpu);
+            keep_drawing(cc.egui_ctx.clone(), app.drawn.clone());
             if let Some(s) = cc.storage {
                 (app.mode, app.page) = layout::recall(s);
                 if let (Some(level), Ok(mut e)) = (layout::recall_full(s), app.engine.lock()) {

@@ -118,6 +118,7 @@ const TRACK_BUTTONS_W: f32 = 590.0;
 
 /// Across the top: the track, how far in, how far to trust the parts.
 pub fn track_row(v: &mut View, ui: &mut egui::Ui) {
+    ui.style_mut().interaction.selectable_labels = false;
     let t = theme::current();
     ui.add_space(8.0);
     ui.horizontal(|ui| {
@@ -129,7 +130,10 @@ pub fn track_row(v: &mut View, ui: &mut egui::Ui) {
             Some(line) => {
                 let heard = v.e.track_lock.is_some();
                 let (track, time) = track_and_time(&line);
-                ui.label(RichText::new(if heard { "Now playing" } else { "Not heard yet" }).color(t.weak));
+                // (Until it is heard, the line says so itself: "rekordbox shows …: not heard yet".)
+                if heard {
+                    ui.label(RichText::new("Now playing").color(t.weak));
+                }
                 // (The time and the badge keep their room: a long title is cut short.)
                 let room = (ui.available_width() - buttons - 250.0).max(120.0);
                 ui.allocate_ui(Vec2::new(room.min(520.0), 26.0), |ui| {
@@ -178,8 +182,17 @@ pub fn track_row(v: &mut View, ui: &mut egui::Ui) {
     ui.add_space(6.0);
 }
 
+/// Whether Auto's column is there: whenever Auto is on, with your layers over
+/// it or not. (With them it used to go, and its switches with it: there was no
+/// telling how to get back.)
+pub fn has_column(auto_on: bool) -> bool {
+    auto_on
+}
+
 /// Everything under the waveform, left of Auto's column (where there is one).
 pub fn page(v: &mut View, ui: &mut egui::Ui) {
+    // (A drag across the page marked its headings like text in a document.)
+    ui.style_mut().interaction.selectable_labels = false;
     let on = v.e.comp.director.on;
     let room = ui.available_rect_before_wrap();
     if !layers_lead(on, v.e.comp.director.mix) {
@@ -489,63 +502,41 @@ fn foot_with_hold(v: &mut View, ui: &mut egui::Ui, foot: Rect) {
     at(ui, hold, down(), |ui| perform::drop_button_sized(v, ui, hold.size(), 17.0));
 }
 
-/// Your layers on top, and Auto under them, in the order of the lights.
+/// Your layers, over Auto: they have all the room beside the stage, or share
+/// it with the scenes. Auto keeps its column, as in Auto only.
 fn layers_on_top(v: &mut View, ui: &mut egui::Ui, room: Rect) {
     let t = theme::current();
     let (rest, foot) = split_down(room, room.height() - FOOT_H, 0.0);
     let rest = rest.with_max_y(rest.bottom() - GAP);
-    // (A tall window gives its rows more height, before Auto's card gets empty room.)
-    let rows = v.e.comp.layers.len().max(1) as f32;
-    let slot_h = ((rest.height() - UNDER_H - GAP - PAD * 2.0 - clips::grid_height(1, 0.0)) / rows - 6.0).clamp(62.0, 96.0).floor();
-    let grid = (clips::grid_height(v.e.comp.layers.len(), slot_h) + PAD * 2.0).min(rest.height() - UNDER_H - GAP).max(100.0);
-    let (upper, lower) = split_down(rest, grid, GAP);
+    let rows = v.e.comp.layers.len();
+    let open = v.s.play.tray;
+    let upper = if open {
+        let scenes = scenes_share(rest.height(), clips::grid_height(rows, 76.0) + PAD * 2.0);
+        let (upper, lower) = split_down(rest, rest.height() - scenes - GAP, GAP);
+        let inner = card(ui, lower);
+        at(ui, inner, down(), |ui| perform::scene_tiles(v, ui, "Plays underneath"));
+        upper
+    } else {
+        rest
+    };
+    // (A tall window gives its rows more height.)
+    let slot_h = ((upper.height() - PAD * 2.0 - clips::grid_height(1, 0.0)) / rows.max(1) as f32 - 6.0).clamp(76.0, 110.0).floor();
     let inner = card(ui, upper);
     ui.painter().rect_stroke(upper, t.radius + 3, egui::Stroke::new(1.0, theme::mix(t.panel, t.accent, 0.5)), egui::StrokeKind::Inside);
-    at(ui, inner, down(), |ui| clips::grid(v, ui, slot_h, Some("1 · On top: yours")));
-    let (auto_card, hold) = split_across(lower, lower.width() - (lower.width() * 0.24).clamp(150.0, 260.0) - GAP, GAP);
-    let inner = card(ui, auto_card);
-    if v.s.play.tray {
-        at(ui, inner, down(), |ui| perform::scene_tiles(v, ui, "Plays underneath"));
-    } else {
-        at(ui, inner, down(), |ui| auto_underneath(v, ui));
-    }
-    at(ui, hold, down(), |ui| perform::drop_button_sized(v, ui, hold.size(), 22.0));
+    at(ui, inner, down(), |ui| clips::grid(v, ui, slot_h, Some("On top")));
     ui.painter().rect_filled(foot, t.radius + 3, t.panel);
     foot_row(v, ui, foot.shrink2(Vec2::new(10.0, 8.0)), false, true);
 }
 
-/// What Auto's card needs with your layers on top of it.
-const UNDER_H: f32 = 236.0;
-
-fn auto_underneath(v: &mut View, ui: &mut egui::Ui) {
+/// How far Auto steps back under your layers.
+fn steps_back(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
     ui.horizontal(|ui| {
-        ui.label(RichText::new("2 · Underneath").font(theme::bold(t.text_size - 2.0)));
-        auto_switch(v, ui, 34.0);
-        auto::genre_combo(v, ui, 104.0);
-    });
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        headline(v, ui, 28.0);
-        if v.s.looks.removed.is_some() {
-            undo_line(v, ui, 24.0);
-        } else {
-            next_line(v, ui, t.text_size - 1.0, true);
-        }
-    });
-    ui.add_space(6.0);
-    three_buttons(v, ui, 40.0, true);
-    ui.add_space(4.0);
-    mix_switch(v, ui);
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Auto steps back to").color(t.weak).size(t.text_size - 2.0));
-        ui.spacing_mut().slider_width = (ui.available_width() - 330.0).clamp(60.0, 160.0);
+        ui.label(RichText::new("Steps back to").color(t.weak).size(t.text_size - 1.0));
+        ui.spacing_mut().slider_width = (ui.available_width() - 50.0).max(60.0);
         let under = &mut v.e.comp.director.under_manual;
-        ui.add(egui::Slider::new(under, 0.0..=1.0).show_value(false)).on_hover_text("How bright Auto stays under a layer of yours that is playing. Only Auto is dimmed. Where none of yours plays, it shows at full.");
-        ui.label(RichText::new(format!("{:.0}%", *under * 100.0)).font(theme::bold(t.text_size - 2.0)));
-        ui.label(RichText::new("while you play").color(t.weak).size(t.text_size - 2.0));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| flash_safe(v, ui, "Flash-safe (Auto)"));
+        ui.add(egui::Slider::new(under, 0.0..=1.0).show_value(false)).on_hover_text("How bright Auto stays under a layer of yours that is playing. Only Auto is dimmed. Where none of yours plays, Auto shows at full.");
+        ui.label(RichText::new(format!("{:.0}%", *under * 100.0)).font(theme::bold(t.text_size - 1.0)));
     });
 }
 
@@ -696,9 +687,9 @@ fn undo_line(v: &mut View, ui: &mut egui::Ui, height: f32) {
 }
 
 /// Auto, in one slim card: what is live, the three buttons, its settings, and
-/// Hold to build at the foot. (With your layers leading there is no such
-/// column: Auto is under them, or off.)
+/// Hold to build at the foot. The same whether it plays alone or under your layers.
 pub fn auto_column(v: &mut View, ui: &mut egui::Ui) {
+    ui.style_mut().interaction.selectable_labels = false;
     let t = theme::current();
     let room = ui.available_rect_before_wrap();
     ui.painter().rect_filled(room, t.radius + 3, t.panel);
@@ -735,8 +726,16 @@ fn auto_card(v: &mut View, ui: &mut egui::Ui) {
             v.s.page = Page::Looks;
         }
     });
-    ui.add_space(12.0);
-    ui.label(RichText::new("LIVE NOW").font(theme::bold(t.text_size - 3.0)).color(t.accent));
+    // How Auto and your layers share the lights: the same switch in the same
+    // place either way, so what was pressed to get here also leads back.
+    ui.add_space(4.0);
+    ui.scope(|ui| mix_switch(v, ui));
+    let under = v.e.comp.director.mix == AutoMix::Layered;
+    if under {
+        steps_back(v, ui);
+    }
+    ui.add_space(8.0);
+    ui.label(RichText::new(if under { "UNDER YOUR LAYERS NOW" } else { "LIVE NOW" }).font(theme::bold(t.text_size - 3.0)).color(t.accent));
     headline(v, ui, 34.0);
     // (Room for two lines, which "Trying it…" takes, so the buttons stay put.)
     let (slot, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), egui::Sense::hover());
@@ -762,8 +761,6 @@ fn auto_card(v: &mut View, ui: &mut egui::Ui) {
         });
     });
     ui.add_space(6.0);
-    ui.scope(|ui| mix_switch(v, ui));
-    ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Change about every").color(t.weak).size(t.text_size - 1.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| auto::bars_combo(v, ui, "play_bars"));
@@ -915,6 +912,15 @@ mod tests {
         assert!(layers_lead(false, AutoMix::Layered));
         assert!(layers_lead(true, AutoMix::Layered));
         assert!(!layers_lead(true, AutoMix::Alone));
+    }
+
+    /// From the DJ, on the page with his layers over Auto: "how do i get back
+    /// to the auto page from this one". Auto's column, with the switch that
+    /// had brought him there, was gone from it.
+    #[test]
+    fn autos_column_stays_when_your_layers_go_on_top() {
+        assert!(has_column(true));
+        assert!(!has_column(false), "with Auto off the page is yours");
     }
 
     /// The stage is what you watch: alone it has all the room, and beside the
