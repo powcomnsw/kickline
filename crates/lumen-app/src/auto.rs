@@ -4,9 +4,9 @@
 //! buttons, the genre and mood settings, what Auto may use, and a readout of
 //! what it is showing.
 
-use crate::{stage, theme, View};
+use crate::{theme, View};
 use eframe::egui::{self, Color32, RichText, Vec2};
-use lumen_core::{playbook, scenes, AutoMix, Genre, Section};
+use lumen_core::{playbook, scenes, AutoMix, Genre};
 
 /// Add `name` to `list` when it is switched off, take it out when it is on.
 fn allow(list: &mut Vec<String>, name: &str, on: bool) {
@@ -73,9 +73,9 @@ pub fn card(v: &mut View, ui: &mut egui::Ui) {
             v.e.comp.director_rt.hold = !hold;
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Pick looks…").on_hover_text("Choose which looks Auto plays, by sight").clicked() {
+            if ui.small_button("Looks…").on_hover_text("Choose what Auto may play, each with its picture").clicked() {
                 v.s.mode = crate::Mode::Setup;
-                v.s.page = crate::Page::Auto;
+                v.s.page = crate::Page::Looks;
             }
         });
     });
@@ -113,44 +113,44 @@ pub fn card(v: &mut View, ui: &mut egui::Ui) {
     if v.e.comp.director.mix == AutoMix::Alone && v.e.comp.layers.iter().any(|l| !l.bypass && l.active.is_some()) {
         ui.colored_label(t.warn, "Your layers are paused while Auto is on");
     }
-    ui.add_space(4.0);
-    let d = &v.e.comp.director_rt;
-    let sec = v.e.comp.sections.current();
+    ui.add_space(6.0);
+    // Where the parts come from, at a glance: it changes how far to trust them.
     let listening = v.e.comp.sections.listening();
-    ui.horizontal(|ui| {
-        let (txt, col) = if listening { (sec.name(), stage::section_color(sec)) } else { ("Waiting for music…", t.weak) };
-        ui.label(RichText::new("●").color(col));
-        ui.label(RichText::new(txt).color(col));
-        ui.label(RichText::new(format!("energy {:.0}% · sure {:.0}%", d.energy * 100.0, v.e.comp.sections.reading.confidence * 100.0)).color(t.weak).size(t.text_size - 2.0));
-    });
-    // Where that part comes from: the track's own file, or listening (and why).
-    let from = v.e.parts_note().unwrap_or_else(|| "by ear: place in the track not found yet".into());
+    let (word, colour, filled) = if v.e.comp.idle || !listening {
+        ("Between tracks", Color32::from_rgb(70, 200, 190), false)
+    } else if v.e.part_by_track.is_some() {
+        ("Following the track", t.ok, true)
+    } else {
+        ("By ear", t.text, false)
+    };
+    let from = v.e.parts_note().unwrap_or_else(|| "place in the track not found yet".into());
     let hover = v.e.track_lock.as_ref().map_or(String::new(), |l| format!("{}\nIts music file: {}", l.track.label, l.track.map_status()));
-    let note = ui.label(RichText::new(from).color(if v.e.part_by_track.is_some() { t.ok } else { t.weak }).size(t.text_size - 2.0));
-    if !hover.is_empty() {
-        note.on_hover_text(hover);
-    }
-    if !d.look_name.is_empty() {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Look").color(t.weak).size(t.text_size - 2.0));
-            ui.label(RichText::new(look_title(&d.look_name)).size(t.text_size - 1.0));
-        });
-    }
-    for (what, name) in &d.now {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(what).color(t.weak).size(t.text_size - 2.0));
-            ui.label(RichText::new(if name.is_empty() { "…" } else { name }).size(t.text_size - 1.0));
-        });
-    }
-    if !d.palette_name.is_empty() {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Palette").color(t.weak).size(t.text_size - 2.0));
-            ui.label(RichText::new(&d.palette_name).size(t.text_size - 1.0));
-        });
-    }
-    if d.hold {
-        ui.colored_label(t.warn, "Held: Auto keeps this look until you release it");
-    }
+    ui.horizontal(|ui| {
+        let text = RichText::new(word).font(theme::bold(t.text_size - 1.0)).color(if filled { Color32::BLACK } else { colour });
+        let badge = egui::Frame::new().fill(if filled { colour } else { Color32::TRANSPARENT }).stroke(egui::Stroke::new(1.0, colour)).corner_radius(t.radius).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| ui.label(text)).response;
+        if !hover.is_empty() {
+            badge.on_hover_text(hover);
+        }
+        ui.label(RichText::new(from).color(t.weak).size(t.text_size - 2.0));
+    });
+    ui.add_space(4.0);
+    crate::looks::live_bar(v, ui);
+    let d = &v.e.comp.director_rt;
+    egui::CollapsingHeader::new(RichText::new("What each part of the rig is doing").color(t.weak).size(t.text_size - 2.0)).id_salt("auto_details").show(ui, |ui| {
+        ui.label(RichText::new(format!("energy {:.0}% · sure {:.0}%", d.energy * 100.0, v.e.comp.sections.reading.confidence * 100.0)).color(t.weak).size(t.text_size - 2.0));
+        for (what, name) in &d.now {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(what).color(t.weak).size(t.text_size - 2.0));
+                ui.label(RichText::new(if name.is_empty() { "…" } else { name }).size(t.text_size - 1.0));
+            });
+        }
+        if !d.palette_name.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Palette").color(t.weak).size(t.text_size - 2.0));
+                ui.label(RichText::new(&d.palette_name).size(t.text_size - 1.0));
+            });
+        }
+    });
 }
 
 /// Set up → Auto.
@@ -165,7 +165,12 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 ui.label(RichText::new("(A on the keyboard)").color(t.weak).size(t.text_size - 2.0));
             });
         });
-        section_box(ui, "Looks for each part of a song", |ui| look_picker(v, ui));
+        section_box(ui, "What Auto may play", |ui| {
+            ui.label("The looks and the effects Auto may play are all chosen on one page now, each with its picture.");
+            if ui.button("Open Looks").clicked() {
+                v.s.page = crate::Page::Looks;
+            }
+        });
         section_box(ui, "Style of music", |ui| {
             ui.label(RichText::new("This tells Kickline what a groove looks like (drum & bass and hip-hop have two kicks a bar, not four) and how fast to change.").color(t.weak).size(t.text_size - 2.0));
             ui.add_space(4.0);
@@ -243,74 +248,6 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 });
             }
         });
-        section_box(ui, "Effects Auto may use", |ui| {
-            let files = lumen_core::fx::registry::all();
-            let own: Vec<String> = if files.is_empty() { Vec::new() } else { v.s.fx.shown().items.into_iter().filter(|i| i.status == crate::fx_library::Status::Yours).map(|i| i.id).collect() };
-            for (cat, note, list) in scenes::catalog() {
-                ui.label(RichText::new(cat).font(theme::bold(t.text_size)));
-                ui.label(RichText::new(note).color(t.weak).size(t.text_size - 3.0));
-                for g in list {
-                    let name = scenes::name(&g);
-                    let tags = scenes::tags_for(&name);
-                    let mut on = !v.e.comp.director.off_effects.contains(&name);
-                    ui.horizontal(|ui| {
-                        if ui.checkbox(&mut on, "").changed() {
-                            allow(&mut v.e.comp.director.off_effects, &name, on);
-                        }
-                        left_label(ui, 150.0, RichText::new(&name).color(if on { t.text } else { t.weak }));
-                        ui.label(RichText::new(tags.role.name()).color(t.weak).size(t.text_size - 3.0));
-                        energy_bar(ui, tags.energy);
-                        for s in Section::ALL {
-                            let col = if tags.suits(s) { stage::section_color(s) } else { t.line };
-                            let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
-                            ui.painter().circle_filled(r.center(), 3.5, col);
-                        }
-                        if tags.strobe {
-                            ui.colored_label(t.warn, "strobe");
-                        }
-                    });
-                }
-                for e in files.iter().filter(|e| e.category() == cat) {
-                    let mut on = v.e.comp.director.library_effects.contains(&e.id);
-                    ui.horizontal(|ui| {
-                        if ui.checkbox(&mut on, "").changed() {
-                            let l = &mut v.e.comp.director.library_effects;
-                            l.retain(|x| *x != e.id);
-                            if on {
-                                l.push(e.id.clone());
-                            }
-                        }
-                        left_label(ui, 150.0, RichText::new(&e.name).color(if on { t.text } else { t.weak }));
-                        ui.label(RichText::new(e.tags.role.name()).color(t.weak).size(t.text_size - 3.0));
-                        energy_bar(ui, e.tags.energy);
-                        for s in Section::ALL {
-                            let col = if e.tags.suits(s) { stage::section_color(s) } else { t.line };
-                            let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
-                            ui.painter().circle_filled(r.center(), 3.5, col);
-                        }
-                        ui.label(RichText::new(if own.contains(&e.id) { "Yours" } else { "Library" }).color(t.accent).size(t.text_size - 3.0));
-                        if e.tags.strobe {
-                            ui.colored_label(t.warn, if v.e.comp.director.flash_safe { "strobe: not while Flash-safe is on" } else { "strobe" });
-                        }
-                    });
-                }
-                ui.add_space(4.0);
-            }
-            if !files.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Library and Yours").color(t.weak));
-                    let l = &mut v.e.comp.director.library_effects;
-                    if ui.button("Tick all").on_hover_text("In this show. Each show has its own ticks").clicked() {
-                        *l = files.iter().map(|e| e.id.clone()).collect();
-                    }
-                    if ui.button("Untick all").clicked() {
-                        l.clear();
-                    }
-                });
-            }
-            ui.label(RichText::new("Effects marked Library or Yours: the ticked ones take turns, about one change in three.").color(t.weak).size(t.text_size - 3.0));
-            ui.label(RichText::new("Bar: how energetic the effect is. Dots: the parts of a song it suits (groove, melodic, build-up, pause, drop).").color(t.weak).size(t.text_size - 3.0));
-        });
         let pals: Vec<(String, [[f32; 3]; 4])> = v.e.comp.palettes.list.iter().map(|p| (p.name.clone(), p.colors)).collect();
         section_box(ui, "Palettes Auto may use", |ui| {
             for (name, colors) in &pals {
@@ -377,100 +314,3 @@ pub fn look_frame(l: &playbook::Look, beat: f64, audio: &lumen_core::AudioBands,
     f
 }
 
-/// Off/on for one look.
-fn set_look(v: &mut View, id: &str, on: bool) {
-    allow(&mut v.e.comp.director.off_looks, id, on);
-}
-
-/// Pick Auto's looks by sight: a tab per part of the song, a card per look
-/// with the look itself playing in it. Click a card to switch it on or off,
-/// right-click to see it on the lights now.
-pub fn look_picker(v: &mut View, ui: &mut egui::Ui) {
-    let t = theme::current();
-    let id = ui.make_persistent_id("look_picker_section");
-    let mut sec: Section = ui.data(|d| d.get_temp(id)).unwrap_or(Section::Groove);
-    ui.horizontal_wrapped(|ui| {
-        for s in Section::ALL {
-            let all: Vec<_> = playbook::looks_for(s).collect();
-            let on = all.iter().filter(|l| !v.e.comp.director.off_looks.iter().any(|o| o == l.id)).count();
-            let label = RichText::new(format!("{}  {on}/{}", s.name(), all.len())).color(if on == 0 { t.warn } else { t.text });
-            if ui.selectable_label(sec == s, label).on_hover_text(s.note()).clicked() {
-                sec = s;
-            }
-        }
-    });
-    ui.data_mut(|d| d.insert_temp(id, sec));
-    let looks: Vec<&'static playbook::Look> = playbook::looks_for(sec).collect();
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Quick:").color(t.weak).size(t.text_size - 2.0));
-        if ui.small_button("All on").clicked() {
-            looks.iter().for_each(|l| set_look(v, l.id, true));
-        }
-        if ui.small_button("All off").clicked() {
-            looks.iter().for_each(|l| set_look(v, l.id, false));
-        }
-        if ui.small_button("Calm only").on_hover_text("Only gentle looks, no strobes").clicked() {
-            looks.iter().for_each(|l| set_look(v, l.id, l.calm()));
-        }
-        if ui.small_button("No strobes").clicked() {
-            looks.iter().filter(|l| l.strobe()).for_each(|l| set_look(v, l.id, false));
-        }
-    });
-    ui.label(RichText::new("Click a look to switch it on or off. Right-click to play it on the lights now.").color(t.weak).size(t.text_size - 3.0));
-    ui.add_space(4.0);
-    let pal = v.e.comp.palettes.current(v.e.comp.beat);
-    let (beat, audio) = (v.e.comp.beat, v.e.bands);
-    let playing = v.e.comp.director_rt.look_name.clone();
-    let (mut toggle, mut preview) = (None, None);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::splat(8.0);
-        for l in &looks {
-            let on = !v.e.comp.director.off_looks.iter().any(|o| o == l.id);
-            let (rect, r) = ui.allocate_exact_size(Vec2::new(176.0, 146.0), egui::Sense::click());
-            let p = ui.painter_at(rect);
-            p.rect_filled(rect, t.radius, t.panel);
-            // The look itself, playing.
-            let pic = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), 88.0));
-            p.rect_filled(pic, t.radius, Color32::BLACK);
-            let f = look_frame(l, beat, &audio, &pal);
-            crate::clips::paint_thumb(&p, pic, &f);
-            if !on {
-                p.rect_filled(pic, t.radius, Color32::from_black_alpha(170));
-            }
-            let text = egui::Rect::from_min_max(egui::pos2(rect.min.x + 8.0, pic.max.y + 4.0), rect.max - Vec2::new(8.0, 4.0));
-            p.text(text.left_top(), egui::Align2::LEFT_TOP, look_title(l.id), theme::bold(t.text_size - 1.0), if on { t.text } else { t.weak });
-            let moves: Vec<&str> = l.moves().map(|m| m.effect).collect();
-            let line = if moves.is_empty() { "dark".to_string() } else { moves.join(" + ") };
-            let g = p.layout(line, egui::FontId::proportional(t.text_size - 3.5), t.weak, text.width());
-            p.galley(text.left_top() + Vec2::new(0.0, 17.0), g, t.weak);
-            // On/off badge, strobe warning, and "playing now".
-            let badge = egui::Rect::from_min_size(pic.right_top() + Vec2::new(-44.0, 6.0), Vec2::new(38.0, 18.0));
-            p.rect_filled(badge, 9.0, if on { t.accent } else { t.raised });
-            p.text(badge.center(), egui::Align2::CENTER_CENTER, if on { "ON" } else { "OFF" }, theme::bold(t.text_size - 4.0), if on { t.on_accent } else { t.weak });
-            if l.strobe() {
-                let b = egui::Rect::from_min_size(pic.left_top() + Vec2::new(6.0, 6.0), Vec2::new(52.0, 18.0));
-                p.rect_filled(b, 9.0, Color32::from_black_alpha(200));
-                p.text(b.center(), egui::Align2::CENTER_CENTER, "strobe", egui::FontId::proportional(t.text_size - 4.0), t.warn);
-            }
-            let now = v.e.comp.director.on && playing == l.id;
-            let edge = if now { stage::section_color(sec) } else if r.hovered() { t.line } else { Color32::TRANSPARENT };
-            p.rect_stroke(rect, t.radius, egui::Stroke::new(if now { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
-            if r.clicked() {
-                toggle = Some((l.id, !on));
-            }
-            if r.secondary_clicked() {
-                preview = Some(l.id);
-            }
-            r.on_hover_text(if now { "Playing now" } else if on { "Auto may play this. Click to switch off." } else { "Off. Click to let Auto play it." });
-        }
-    });
-    if let Some((id, on)) = toggle {
-        set_look(v, id, on);
-    }
-    if let Some(id) = preview {
-        if !v.e.comp.director.on {
-            toggle_auto(v);
-        }
-        v.e.comp.director_rt.preview = Some(id);
-    }
-}

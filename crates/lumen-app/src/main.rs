@@ -3,8 +3,6 @@
 
 mod advanced_output;
 mod auto;
-mod auto_effects;
-mod auto_effects_wire;
 mod backdrop;
 mod audio_panel;
 mod clips;
@@ -23,6 +21,7 @@ mod link;
 mod layout;
 mod library;
 mod log;
+mod looks;
 mod paths;
 mod perform;
 mod project;
@@ -59,7 +58,7 @@ pub enum Page {
     Library,
     Effects,
     Auto,
-    AutoEffects,
+    Looks,
     Music,
     Dmx,
     Controllers,
@@ -67,7 +66,7 @@ pub enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 10] = [Page::Output, Page::Stage, Page::Auto, Page::AutoEffects, Page::Library, Page::Effects, Page::Music, Page::Controllers, Page::Dmx, Page::Diagnostics];
+    const ALL: [Page; 10] = [Page::Output, Page::Stage, Page::Looks, Page::Auto, Page::Library, Page::Effects, Page::Music, Page::Controllers, Page::Dmx, Page::Diagnostics];
 
     fn name(self) -> &'static str {
         match self {
@@ -76,7 +75,7 @@ impl Page {
             Page::Library => "Fixture library",
             Page::Effects => "Effects library",
             Page::Auto => "Auto mode",
-            Page::AutoEffects => "Auto's effects",
+            Page::Looks => "Looks",
             Page::Music => "Music",
             Page::Dmx => "DMX values",
             Page::Controllers => "Controllers",
@@ -90,8 +89,8 @@ impl Page {
             Page::Stage => "Groups, looks for each part of a song, stage profiles",
             Page::Library => "Fixture types: search thousands, or make your own",
             Page::Effects => "New effects: get them, no app update needed",
-            Page::AutoEffects => "Everything Auto may play, on one page",
-            Page::Auto => "Style of music, mood, and which effects and colours Auto may use",
+            Page::Looks => "Everything Auto may play, each with its picture",
+            Page::Auto => "Style of music, mood, groups and colours for Auto",
             Page::Music => "Audio input and drum detection",
             Page::Dmx => "Every channel being sent, live",
             Page::Controllers => "MIDI controllers and OSC: faders, pads, learn",
@@ -149,7 +148,7 @@ pub struct LumenApp {
     pub maker: Option<maker_ui::Maker>,
     pub maker_kept: Vec<maker_ui::Maker>,
     pub stage: stage::State,
-    pub auto_effects: auto_effects::State,
+    pub looks: looks::State,
     pub backdrop: backdrop::State,
     pub control: Arc<Mutex<control::Io>>,
     /// Where the last set recording was saved (or why it wasn't).
@@ -238,7 +237,7 @@ impl LumenApp {
             maker: None,
             maker_kept: Vec::new(),
             stage: Default::default(),
-            auto_effects: Default::default(),
+            looks: Default::default(),
             backdrop: Default::default(),
             control: control_io,
             last_set: None,
@@ -478,7 +477,6 @@ impl View<'_> {
             ui.add_space(6.0);
             perform::state_line(self, ui);
             card(ui, "Auto", |ui| auto::card(self, ui));
-            card(ui, "Mix", |ui| perform::mix_card(self, ui));
             card(ui, "What the lights get", |ui| {
                 let w = ui.available_width();
                 stage::paint_lights(ui, self, Vec2::new(w, w), &|_| None);
@@ -487,6 +485,7 @@ impl View<'_> {
                 let px: usize = self.e.lights.iter().map(|l| l.len()).sum();
                 ui.label(egui::RichText::new(format!("{n} fixtures · {px} pixels · {} universes", self.e.dmx.len())).color(t.weak).size(t.text_size - 2.0));
             });
+            card(ui, "Mix", |ui| perform::mix_card(self, ui));
             card(ui, "Set so far", |ui| perform::set_strip(self, ui));
             card(ui, "Music", |ui| self.music_card(ui));
             card(ui, "Lights", |ui| self.lights_card(ui));
@@ -620,7 +619,7 @@ impl View<'_> {
             Page::Output => advanced_output::ui(self, ui),
             Page::Stage => stage::ui(self, ui),
             Page::Auto => auto::page(self, ui),
-            Page::AutoEffects => auto_effects_wire::ui(self, ui),
+            Page::Looks => looks::page(self, ui),
             Page::Library => fixture_editor::ui(self, ui),
             Page::Effects => fx_library_ui::ui(self, ui),
             Page::Music => {
@@ -1121,7 +1120,7 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
 "stage" => Page::Stage,
 "controllers" => Page::Controllers,
                 "auto" => Page::Auto,
-                "auto-effects" => Page::AutoEffects,
+                "looks" => Page::Looks,
                 "library" => Page::Library,
                 "effects" => Page::Effects,
                 "music" => Page::Music,
@@ -1156,6 +1155,14 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
         } else if let Some(part) = arg.strip_prefix("--looks-off=") {
             let looks = lumen_core::playbook::LOOKS.iter().filter(|l| l.section.name() == part);
             v.e.comp.director.off_looks = looks.map(|l| l.id.to_string()).collect();
+        } else if let Some(part) = arg.strip_prefix("--looks-part=") {
+            // (For pictures of the Looks page: open on this part, or on Between tracks.)
+            v.s.looks.between = part == "between";
+            v.s.looks.part = lumen_core::Section::ALL.iter().position(|s| s.name() == part);
+        } else if let Some(id) = arg.strip_prefix("--look=") {
+            v.s.looks.selected = Some(id.to_string());
+        } else if let Some(ids) = arg.strip_prefix("--stars=") {
+            v.e.comp.director.fav_looks = ids.split(',').map(str::to_string).collect();
         } else if arg == "--auto" {
             v.e.comp.director.on = true;
         } else if let Some(p) = arg.strip_prefix("--backdrop=") {
