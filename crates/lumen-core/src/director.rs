@@ -168,7 +168,7 @@ pub struct DirectorSettings {
     pub auto_style: bool,
     /// Calm (0) to wild (1).
     pub energy: f32,
-    /// Bars an effect stays before Auto looks for another (accents change faster, washes slower).
+    /// How long a look stays, as saved. Not bars: see `bars_between_looks`, which is what to show.
     pub change_bars: u32,
     /// Never pick strobing effects.
     pub flash_safe: bool,
@@ -211,6 +211,42 @@ impl Default for DirectorSettings {
             off_palettes: Vec::new(),
             off_groups: Vec::new(),
             show_mode: false,
+        }
+    }
+}
+
+/// Looks change on a line this many bars apart.
+const LINE_BARS: u32 = 8;
+
+impl DirectorSettings {
+    /// The bars a look has to have had before it may move on.
+    fn min_bars(&self) -> u32 {
+        ((self.change_bars.max(1) as f64 * 2.0 * self.genre.pace()).round() as u32).max(4)
+    }
+
+    /// Bars from one look to the next in a long part, as it really comes out:
+    /// a look has its time (`min_bars`) and then waits for the eight-bar line.
+    /// `change_bars` is what is saved, and isn't bars: this is what to show.
+    pub fn bars_between_looks(&self) -> u32 {
+        self.min_bars().div_ceil(LINE_BARS) * LINE_BARS
+    }
+
+    /// The numbers of bars this style of music can have between looks.
+    pub fn bars_offered(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = (1..=32).map(|change_bars| DirectorSettings { change_bars, genre: self.genre, ..Default::default() }.bars_between_looks()).collect();
+        v.dedup();
+        v
+    }
+
+    /// Set the time between looks to one of `bars_offered`. The saved number
+    /// isn't touched when it already gives that.
+    pub fn set_bars_between_looks(&mut self, bars: u32) {
+        if self.bars_between_looks() == bars {
+            return;
+        }
+        let gives = |change_bars| DirectorSettings { change_bars, genre: self.genre, ..Default::default() }.bars_between_looks();
+        if let Some(c) = (1..=32).rev().find(|c| gives(*c) == bars) {
+            self.change_bars = c;
         }
     }
 }
@@ -817,8 +853,8 @@ impl Director {
         if inp.phrase.new_bar {
             self.bars_in_look += 1;
         }
-        let min_bars = ((s.change_bars.max(1) as f64 * 2.0 * s.genre.pace()).round() as u32).max(4);
-        let line = inp.phrase.new_bar && inp.phrase.bar_in_phrase % 8 == 0;
+        let min_bars = s.min_bars();
+        let line = inp.phrase.new_bar && inp.phrase.bar_in_phrase % LINE_BARS == 0;
         let long_section = !matches!(inp.section, Section::Pause | Section::Drop) || inp.beats_in >= bar_beats * 8;
         // A look is stale when it's no longer allowed. Needing a beat that's
         // unsure only counts if a beat-free look is there to change to:
@@ -852,9 +888,12 @@ impl Director {
         let want_new = (idle_changed && !inp.idle) || (!inp.idle && (self.look.is_none() || stale || part_due || skip || (!self.hold && line && self.bars_in_look >= min_bars && long_section)));
         // How long until the look changes by itself: its time, then the next eight-bar line.
         self.next_in_bars = (!self.hold && !inp.idle && !matches!(inp.section, Section::Pause)).then(|| {
-            let mut to_line = 8 - inp.phrase.bar_in_phrase % 8;
-            while self.bars_in_look + to_line < min_bars {
-                to_line += 8;
+            let mut to_line = LINE_BARS - inp.phrase.bar_in_phrase % LINE_BARS;
+            // (A drop doesn't move on in its first eight bars.)
+            let phrase_bar = s.genre.profile().beats_per_bar.clamp(2, 12) as f32;
+            let too_early = |to_line: u32| inp.section == Section::Drop && inp.beats_in as f32 + ((to_line as f32 - inp.phrase.in_bar) * phrase_bar).ceil() < (bar_beats * 8) as f32;
+            while self.bars_in_look + to_line < min_bars || too_early(to_line) {
+                to_line += LINE_BARS;
             }
             to_line
         });
@@ -1736,6 +1775,83 @@ mod tests {
         r.d.hold = true;
         r.play_from(Section::Groove, 200, 1);
         assert_eq!(r.d.next_in_bars, None, "held: it doesn't change");
+    }
+
+    /// "Change every 4 bars" really gave eight: a look only changes on an
+    /// eight-bar line, once it has had twice the setting (times the style's
+    /// pace). The control shows what comes out of that, for every style.
+    #[test]
+    fn the_bars_between_looks_said_are_the_bars_they_really_last() {
+        for genre in Genre::ALL {
+            for change_bars in [1, 4, 5, 6, 8, 11, 16, 32] {
+                let mut r = Rig::new();
+                r.s.genre = genre;
+                r.s.change_bars = change_bars;
+                let said = r.s.bars_between_looks();
+                let bar = 4;
+                let mut at: Vec<u32> = Vec::new();
+                let mut last = String::new();
+                for b in 0..said * 4 + 8 {
+                    r.play_from(Section::Groove, b * bar, bar);
+                    if r.d.look_name != last {
+                        at.push(b);
+                        last = r.d.look_name.clone();
+                        // Just changed on its line: the countdown says the same number.
+                        if at.len() > 1 {
+                            assert!(r.d.next_in_bars.unwrap().abs_diff(said) <= 1, "{genre:?} {change_bars}: {:?} vs {said}", r.d.next_in_bars);
+                        }
+                    }
+                }
+                // (The first runs from wherever the part began.)
+                let lasted: Vec<u32> = at.windows(2).skip(1).map(|w| w[1] - w[0]).collect();
+                assert!(!lasted.is_empty() && lasted.iter().all(|n| *n == said), "{genre:?} at {change_bars}: said {said}, lasted {lasted:?}");
+            }
+        }
+    }
+
+    /// Picking a number of bars: only those the style can really give are
+    /// offered, picking one gives it, and picking the one it already is
+    /// leaves the saved setting alone.
+    #[test]
+    fn every_number_of_bars_offered_can_be_had() {
+        for genre in Genre::ALL {
+            let mut s = DirectorSettings { genre, ..Default::default() };
+            let offered = s.bars_offered();
+            assert!(offered.len() >= 6 && offered.windows(2).all(|w| w[0] < w[1]), "{genre:?}: {offered:?}");
+            for n in &offered {
+                s.set_bars_between_looks(*n);
+                assert_eq!(s.bars_between_looks(), *n, "{genre:?}");
+                assert!((1..=32).contains(&s.change_bars));
+            }
+            for change_bars in 1..=32 {
+                let mut s = DirectorSettings { genre, change_bars, ..Default::default() };
+                assert!(offered.contains(&s.bars_between_looks()));
+                s.set_bars_between_looks(s.bars_between_looks());
+                assert_eq!(s.change_bars, change_bars, "{genre:?}: a saved show keeps its timing");
+            }
+        }
+        // The default, and what it always gave.
+        assert_eq!(DirectorSettings::default().bars_between_looks(), 8);
+    }
+
+    /// In a drop nothing changes for its first eight bars (sixteen counted at
+    /// half time), whatever the setting: the countdown has to know.
+    #[test]
+    fn the_countdown_in_a_drop_waits_as_long_as_the_drop_does() {
+        for genre in [Genre::House, Genre::HipHop] {
+            let mut r = Rig::new();
+            r.s.genre = genre;
+            r.s.change_bars = 2;
+            r.play(Section::Drop, 6);
+            let first = r.d.look_name.clone();
+            let said = r.d.next_in_bars.unwrap();
+            let mut bars = 0;
+            while r.d.look_name == first && bars < 40 {
+                r.play_from(Section::Drop, 6 + bars * 4, 4);
+                bars += 1;
+            }
+            assert!(bars.abs_diff(said) <= 1, "{genre:?}: said {said}, took {bars}");
+        }
     }
 
     /// A starred look plays twice as often as the others of its part, and

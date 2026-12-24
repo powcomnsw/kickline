@@ -49,6 +49,32 @@ fn genre_combo(v: &mut View, ui: &mut egui::Ui) {
     });
 }
 
+/// How often looks change, in the bars it really comes to in this style.
+fn bars_combo(v: &mut View, ui: &mut egui::Ui, salt: &str) {
+    let d = &mut v.e.comp.director;
+    let now = d.bars_between_looks();
+    let why = format!(
+        "In a long part, a look moves on at the first eight-bar line after its time is up; a new part of the song brings a new look at once. These are the lengths {} can have: change the style and the number may change with it. The wash, the motion and the accents change together, the wash fading over the slowest.",
+        d.genre.name()
+    );
+    let mut pick = None;
+    egui::ComboBox::from_id_salt(salt.to_string())
+        .selected_text(format!("{now} bars"))
+        .width(86.0)
+        .show_ui(ui, |ui| {
+            for n in d.bars_offered() {
+                if ui.selectable_label(n == now, format!("{n} bars")).clicked() {
+                    pick = Some(n);
+                }
+            }
+        })
+        .response
+        .on_hover_text(why);
+    if let Some(n) = pick {
+        d.set_bars_between_looks(n);
+    }
+}
+
 pub fn toggle_auto(v: &mut View) {
     v.e.comp.director.on = !v.e.comp.director.on;
     v.e.comp.director_rt.hold = false;
@@ -99,8 +125,10 @@ pub fn card(v: &mut View, ui: &mut egui::Ui) {
         }
     });
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Change every").color(t.weak).size(t.text_size - 2.0));
-        ui.add(egui::DragValue::new(&mut v.e.comp.director.change_bars).range(1..=32).suffix(" bars"));
+        ui.label(RichText::new("Looks change about every").color(t.weak).size(t.text_size - 2.0));
+        bars_combo(v, ui, "auto_bars");
+    });
+    ui.horizontal(|ui| {
         let mut lock = !v.e.comp.director.palettes;
         if ui.checkbox(&mut lock, "Lock colours").on_hover_text("Auto keeps the palette you picked instead of changing it").changed() {
             v.e.comp.director.palettes = !lock;
@@ -203,9 +231,9 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 ui.add(egui::Slider::new(&mut v.e.comp.director.energy, 0.0..=1.0).custom_formatter(|x, _| if x < 0.34 { "calm".into() } else if x < 0.67 { "normal".into() } else { "wild".into() }));
             });
             ui.horizontal(|ui| {
-                ui.label("Change every");
-                ui.add(egui::DragValue::new(&mut v.e.comp.director.change_bars).range(1..=32).suffix(" bars"));
-                ui.label(RichText::new("for motion; washes stay twice as long, accents half").color(t.weak).size(t.text_size - 2.0));
+                ui.label("Looks change about every");
+                bars_combo(v, ui, "auto_page_bars");
+                ui.label(RichText::new("on an eight-bar line, or sooner with a new part of the song").color(t.weak).size(t.text_size - 2.0));
             });
             ui.horizontal(|ui| {
                 ui.label("While Auto is on");

@@ -31,7 +31,7 @@ and motion it's running on each group.
 | **Calm ↔ Wild** | How energetic Auto is overall |
 | **Auto only** | Your own layers go quiet while Auto is on, and come back when you switch it off |
 | **With my layers** | Auto steps back while you play your own clips |
-| **Change every** | How many bars between changes |
+| **Looks change about every** | How many bars a look stays in a long part. Looks change on eight-bar lines, so it goes in eights; a new part of the song brings a new look at once |
 | **Lock colours** | Keep the palette you picked instead of letting Auto change it |
 
 ## How Auto knows the part of the song
