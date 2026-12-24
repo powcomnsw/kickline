@@ -367,15 +367,20 @@ impl Listening {
     /// 130,000 searches of a wrong track the best single window, 0.86, was
     /// one with a second of silence in it.)
     pub fn shapes(&self, mark: u64, n: usize) -> Option<Vec<f32>> {
+        let w = self.shapes_as_heard(mark, n)?;
+        let oldest = self.total - self.shapes.len() as u64;
+        let quiet = self.shapes.iter().skip((mark - n as u64 - oldest) as usize).take(n).filter(|(_, sound)| !sound).count();
+        (quiet <= MOST_QUIET).then_some(w)
+    }
+
+    /// The same, silences and all: for following a track that is already
+    /// known (hard dance stops dead for a moment before a drop).
+    fn shapes_as_heard(&self, mark: u64, n: usize) -> Option<Vec<f32>> {
         let oldest = self.total - self.shapes.len() as u64;
         if mark > self.total || mark < oldest + n as u64 {
             return None;
         }
-        let window = || self.shapes.iter().skip((mark - n as u64 - oldest) as usize).take(n);
-        if window().filter(|(_, sound)| !sound).count() > MOST_QUIET {
-            return None;
-        }
-        Some(window().flat_map(|(s, _)| *s).collect())
+        Some(self.shapes.iter().skip((mark - n as u64 - oldest) as usize).take(n).flat_map(|(s, _)| *s).collect())
     }
 }
 
@@ -855,7 +860,7 @@ impl Recogniser {
                 }
             }
         }
-        let Some(tail) = heard.shapes(mark, (TAIL_S * RATE) as usize) else { return false };
+        let Some(tail) = heard.shapes_as_heard(mark, (TAIL_S * RATE) as usize) else { return false };
         let place = n.found.end_s + (mark - n.mark) as f32 / RATE * n.found.speed;
         let Some(theirs) = find_fresh(&tail, next, &[n.found.speed], Some((place, IN_STEP_S))) else { return false };
         let ours = find_fresh(&tail, was.0, &[was.1.speed], Some((was.1.end_s, IN_STEP_S))).map_or(0.0, |f| f.score);
@@ -898,7 +903,7 @@ impl Recogniser {
                     // Only what was heard since the track came in is its own.
                     let shapes = young_shapes.get_or_insert_with(|| print.shapes());
                     let rows = ((mark - at.from) as usize).min(window_rows());
-                    let w = heard.shapes(mark, rows);
+                    let w = heard.shapes_as_heard(mark, rows);
                     let found = w.as_ref().and_then(|w| find_fresh(w, shapes, &around, Some((leads, IN_STEP_S))));
                     let tail = w.as_ref().zip(found).and_then(|(w, f)| find_fresh(&w[w.len() - (TAIL_S * RATE) as usize * BANDS..], shapes, &[f.speed], Some((f.end_s, IN_STEP_S))));
                     let least = if at.sure() { FOLLOW_SCORE } else { SURE_SCORE };
@@ -1494,6 +1499,24 @@ mod tests {
         hear(&mut r, &mut l, &b, (250, 900), &tracks);
         let h = r.held().expect("followed");
         assert!((h.found.end_s - 899.0 / RATE).abs() < 0.05, "{h:?}");
+    }
+
+    /// Hard dance stops dead for a moment before a drop. A window with that
+    /// silence in it may not name a track, but one just named is followed through it.
+    #[test]
+    fn a_moment_of_silence_just_after_a_cut_does_not_lose_the_track() {
+        let mut b = music(66, 1500);
+        b[180..190].iter_mut().for_each(|p| *p = [0; SPECTRUM_BANDS]);
+        let pb = Print::from_pictures(&b, 0.0);
+        let tracks = [("b", &pb)];
+        let (mut r, mut l) = (Recogniser::default(), Listening::default());
+        hear(&mut r, &mut l, &b, (0, 150), &tracks);
+        let f = find_fresh(&l.shapes(150, 150).unwrap(), &pb.shapes(), &speeds(), None).unwrap();
+        r.take(one_window(&[("b".into(), f)], 150).unwrap());
+        for upto in (200..900).step_by(50) {
+            hear(&mut r, &mut l, &b, (upto - 50, upto), &tracks);
+            assert!(r.held().is_some(), "lost at picture {upto}");
+        }
     }
 
     /// A wrong one is dropped at the next window, two seconds on.
