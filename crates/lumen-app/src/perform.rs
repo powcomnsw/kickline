@@ -199,19 +199,14 @@ pub fn mix_faders(v: &mut View, ui: &mut egui::Ui) {
 }
 
 /// Hold to build, let go to drop.
-pub fn drop_button(v: &mut View, ui: &mut egui::Ui) {
-    drop_button_sized(v, ui, 44.0);
-}
-
 pub fn drop_button_sized(v: &mut View, ui: &mut egui::Ui, height: f32) {
     let t = theme::current();
     let id = ui.make_persistent_id("hold_to_drop");
     let was: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false);
-    let label = if was { "Building… let go to drop" } else { "Hold to build · release to drop · Space" };
-    let b = egui::Button::new(RichText::new(label).font(theme::bold(if height > 60.0 { 22.0 } else { t.text_size })).color(if was { Color32::BLACK } else { t.text }))
-        .fill(if was { t.warn } else { t.raised })
-        .min_size(Vec2::new(ui.available_width(), height));
-    let r = ui.add(b).on_hover_text("Hold: the lights build up. Let go: the drop lands, for a few bars (Space).");
+    let label = if was { "Building… let go to drop" } else { "Hold to build · Release to drop" };
+    let b = egui::Button::new(RichText::new(label).font(theme::bold(if height > 60.0 { 22.0 } else { t.text_size })).color(if was { Color32::BLACK } else { t.on_accent }))
+        .fill(if was { t.warn } else { t.accent });
+    let r = ui.add_sized([ui.available_width(), height], b).on_hover_text("Hold: the lights build up. Let go: the drop lands, for a few bars (Space).");
     let down = r.is_pointer_button_down_on() || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_down(egui::Key::Space)));
     set_drop(&mut v.e.comp.sections, was, down);
     ui.data_mut(|d| d.insert_temp(id, down));

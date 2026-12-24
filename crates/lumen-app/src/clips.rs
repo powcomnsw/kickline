@@ -430,7 +430,7 @@ pub fn palette_bar(app: &mut View, ui: &mut egui::Ui) {
                     }
                 });
             });
-            if ui.button("Next ⏵").on_hover_text("Move to the next palette").clicked() {
+            if ui.button("Next ›").on_hover_text("Move to the next palette").clicked() {
                 pick = Some(pals.active + 1);
             }
             ui.label(RichText::new(CHANGE_LABEL).color(t.weak));

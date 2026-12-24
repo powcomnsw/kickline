@@ -83,17 +83,24 @@ pub fn track_row(v: &mut View, ui: &mut egui::Ui) {
         let note = v.e.parts_note().unwrap_or_else(|| if v.e.comp.idle { "a calm look plays".into() } else { "no parts ahead: listening as it plays".into() });
         ui.label(RichText::new(note).color(t.weak));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Perform  P").on_hover_text("The show read from two metres: the part, the look and three big buttons (P)").clicked() {
+            let wide = |ui: &mut egui::Ui, label: &str| ui.add(egui::Button::new(RichText::new(label).font(theme::bold(t.text_size))).min_size(Vec2::new(0.0, 30.0)));
+            if wide(ui, "Perform  P").on_hover_text("The show read from two metres: the part, the look and three big buttons (P)").clicked() {
                 v.s.mode = Mode::Perform;
             }
-            ui.menu_button("Lights ▾", |ui| {
+            if wide(ui, "Watch  W").on_hover_text("Just the lights, full size (W)").clicked() {
+                v.s.mode = Mode::Watch;
+            }
+            ui.menu_button(RichText::new("Lights ›").font(theme::bold(t.text_size)), |ui| {
                 ui.set_min_width(340.0);
                 v.lights_card(ui);
             });
-            ui.menu_button("Music ▾", |ui| {
+            ui.menu_button(RichText::new("Music ›").font(theme::bold(t.text_size)), |ui| {
                 ui.set_min_width(380.0);
                 v.music_card(ui);
             });
+            ui.add_space(6.0);
+            // (Laid out from the left, in the order they read: Link, Tap, the beat.)
+            ui.allocate_ui_with_layout(Vec2::new(if v.e.clock_out.source == lumen_core::ClockSource::Manual { 280.0 } else { 190.0 }, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| v.tempo_controls(ui));
         });
     });
     ui.add_space(4.0);
@@ -136,25 +143,9 @@ pub fn stage_area(v: &mut View, ui: &mut egui::Ui) {
                     });
                 });
                 let foot = t.text_size + 8.0;
-                let mut size = ui.available_size() - Vec2::new(0.0, foot);
-                let top = ui.cursor().min;
-                // What each part of the rig is doing, beside the stage on its right.
-                let details = on && !showing && size.x > 700.0;
-                if details {
-                    size.x -= RIG_W + 8.0;
-                }
+                let size = ui.available_size() - Vec2::new(0.0, foot);
                 // (Close up: the lights fill the room, not the stage's empty edges.)
                 stage::paint_close_up(ui, v, &v.e.lights, size);
-                if details {
-                    let rect = egui::Rect::from_min_size(egui::pos2(top.x + size.x + 8.0, top.y), Vec2::new(RIG_W, size.y));
-                    let mut over = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
-                    over.set_clip_rect(rect.intersect(ui.clip_rect()));
-                    egui::Frame::new().fill(t.bg).stroke(egui::Stroke::new(1.0, t.line)).corner_radius(t.radius + 2).inner_margin(egui::Margin::symmetric(10, 6)).show(&mut over, |ui| {
-                        ui.set_width(RIG_W - 22.0);
-                        ui.spacing_mut().item_spacing.y = 3.0;
-                        rig_details(v, ui);
-                    });
-                }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     let n = v.e.output.fixtures.len();
                     let px: usize = v.e.lights.iter().map(|l| l.len()).sum();
@@ -181,13 +172,12 @@ pub fn stage_area(v: &mut View, ui: &mut egui::Ui) {
     });
 }
 
-/// The width of the rig's details beside the stage.
-const RIG_W: f32 = 270.0;
-
+/// What each part of the rig is doing, folded away until asked for.
 fn rig_details(v: &View, ui: &mut egui::Ui) {
     let t = theme::current();
     let d = &v.e.comp.director_rt;
-    egui::CollapsingHeader::new(RichText::new("What each part is doing").font(theme::bold(t.text_size - 1.0))).id_salt("rig_details").default_open(true).show(ui, |ui| {
+    egui::CollapsingHeader::new(RichText::new("What each part of the rig is doing").color(t.weak)).id_salt("rig_details").show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
         let row = |ui: &mut egui::Ui, what: &str, name: &str| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(what).color(t.weak).size(t.text_size - 1.0));
@@ -268,6 +258,30 @@ fn three_buttons(v: &mut View, ui: &mut egui::Ui, height: f32, never: bool) {
     });
 }
 
+/// Two halves of one switch, across the full width.
+fn mix_switch(v: &mut View, ui: &mut egui::Ui) {
+    let t = theme::current();
+    let w = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
+    ui.horizontal(|ui| {
+        for m in AutoMix::ALL {
+            let sel = v.e.comp.director.mix == m;
+            let b = egui::Button::new(RichText::new(m.name()).font(theme::bold(t.text_size)).color(if sel { t.on_accent } else { t.text })).fill(if sel { t.accent } else { t.raised });
+            if ui.add_sized([w, 34.0], b).on_hover_text(m.note()).clicked() {
+                v.e.comp.director.mix = m;
+                v.s.play.tray = false;
+            }
+        }
+    });
+}
+
+/// Hold to build: the one manual override, large, in the accent colour.
+fn hold_to_build(v: &mut View, ui: &mut egui::Ui) {
+    let t = theme::current();
+    ui.label(RichText::new("Manual override · Space bar").color(t.weak).size(t.text_size - 1.0));
+    ui.add_space(2.0);
+    perform::drop_button_sized(v, ui, 52.0);
+}
+
 /// Auto, in one slim column: what is live, the three buttons, its settings,
 /// and Hold to build at the foot.
 pub fn auto_column(v: &mut View, ui: &mut egui::Ui) {
@@ -275,20 +289,27 @@ pub fn auto_column(v: &mut View, ui: &mut egui::Ui) {
     let on = v.e.comp.director.on;
     let lead = layers_lead(on, v.e.comp.director.mix);
     // Hold to build keeps its place at the foot, whatever is above it.
-    egui::Panel::bottom("play_hold_to_build").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8))).show_separator_line(false).show(ui, |ui| perform::drop_button(v, ui));
+    egui::Panel::bottom("play_hold_to_build").frame(egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 0, top: 8, bottom: 8 })).show_separator_line(false).show(ui, |ui| hold_to_build(v, ui));
+    let room = ui.available_height();
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         ui.add_space(6.0);
         // (DMX off is said twice already: the top bar, and "Preview only" on the stage.)
         let only_preview = !v.e.blackout && !v.e.output.fixtures.is_empty() && v.e.health.state(v.e.output_enabled) == crate::engine::OutputState::Off;
+        let mut card_h = room - 12.0;
         if perform::state(v).0 != perform::Level::Ok && !only_preview {
+            let before = ui.cursor().top();
             perform::state_line(v, ui);
+            card_h -= ui.cursor().top() - before;
         }
-        egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+        egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            // The card runs the height of the column; its last lines sit at its foot.
+            ui.set_min_height((card_h - 28.0).max(200.0));
+            let foot = ui.cursor().top() + (card_h - 28.0).max(200.0);
             ui.horizontal(|ui| {
                 let b = egui::Button::new(RichText::new(if on { "Auto on  A" } else { "Auto off  A" }).font(theme::bold(t.text_size + 1.0)).color(if on { t.on_accent } else { t.text }))
                     .fill(if on { t.accent } else { t.raised })
-                    .min_size(Vec2::new(104.0, 34.0));
+                    .min_size(Vec2::new(104.0, 36.0));
                 if ui.add(b).on_hover_text("Kickline picks effects, colours and changes by itself, following the music (A)").clicked() {
                     auto::toggle_auto(v);
                 }
@@ -296,7 +317,7 @@ pub fn auto_column(v: &mut View, ui: &mut egui::Ui) {
                     // (The style's box takes what the two buttons leave.)
                     let room = ui.available_width() - 72.0 - ui.spacing().item_spacing.x * 2.0;
                     auto::genre_combo(v, ui, (room - 8.0).max(90.0));
-                    if ui.add_sized([72.0, 34.0], egui::Button::new("Looks ›")).on_hover_text("Choose what Auto may play, each with its picture").clicked() {
+                    if ui.add_sized([72.0, 36.0], egui::Button::new(RichText::new("Looks ›").font(theme::bold(t.text_size)))).on_hover_text("Choose what Auto may play, each with its picture").clicked() {
                         v.s.mode = Mode::Setup;
                         v.s.page = Page::Looks;
                     }
@@ -305,18 +326,20 @@ pub fn auto_column(v: &mut View, ui: &mut egui::Ui) {
             ui.add_space(12.0);
             if !on {
                 ui.label(RichText::new("KICKLINE HEARS").font(theme::bold(t.text_size - 1.0)).color(t.weak));
-                headline(v, ui, 30.0);
-                ui.label(RichText::new("It still follows the song, but your layers and scenes drive the lights.").color(t.weak).size(t.text_size - 1.0));
+                headline(v, ui, 34.0);
+                ui.add_space(4.0);
+                ui.label(RichText::new("It still follows the song, but your layers and scenes drive the lights. Press A to turn Auto on.").color(t.weak));
                 return;
             }
             ui.label(RichText::new(if lead { "UNDERNEATH: AUTO" } else { "LIVE NOW" }).font(theme::bold(t.text_size - 1.0)).color(t.accent));
-            headline(v, ui, if lead { 26.0 } else { 34.0 });
-            ui.label(RichText::new(looks::next_words(v)).color(t.text.gamma_multiply(0.8)).size(t.text_size + 1.0));
+            ui.add_space(2.0);
+            headline(v, ui, if lead { 28.0 } else { 36.0 });
+            ui.label(RichText::new(looks::next_words(v)).color(theme::mix(t.weak, t.text, 0.5)).size(t.text_size + 2.0));
             ui.add_space(10.0);
-            three_buttons(v, ui, 50.0, true);
+            three_buttons(v, ui, 46.0, true);
             // A slot of its own, always there, so nothing under it jumps.
             ui.horizontal(|ui| {
-                ui.set_min_height(28.0);
+                ui.set_min_height(24.0);
                 if let Some((_, title)) = v.s.looks.removed.clone() {
                     ui.add(egui::Label::new(RichText::new(format!("Switched off: {title}")).color(t.warn).size(t.text_size - 1.0)).truncate());
                     if ui.small_button("Undo").clicked() {
@@ -327,15 +350,23 @@ pub fn auto_column(v: &mut View, ui: &mut egui::Ui) {
             ui.separator();
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                for m in AutoMix::ALL {
-                    let sel = v.e.comp.director.mix == m;
-                    if ui.selectable_label(sel, RichText::new(m.name()).font(theme::bold(t.text_size))).on_hover_text(m.note()).clicked() {
-                        v.e.comp.director.mix = m;
-                        v.s.play.tray = false;
-                    }
+                ui.label(RichText::new("Energy").font(theme::bold(t.text_size)));
+                ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(80.0);
+                ui.add(egui::Slider::new(&mut v.e.comp.director.energy, 0.0..=1.0).show_value(false)).on_hover_text("How energetic Auto is overall");
+                ui.label(RichText::new(format!("{:.0}%", v.e.comp.director.energy * 100.0)).font(theme::bold(t.text_size)));
+            });
+            ui.add_space(4.0);
+            ui.columns(2, |c| {
+                c[0].checkbox(&mut v.e.comp.director.flash_safe, RichText::new("Flash-safe").font(theme::bold(t.text_size))).on_hover_text("Auto never picks strobing effects. Your own clips and scenes are not held back by this.");
+                let mut lock = !v.e.comp.director.palettes;
+                if c[1].checkbox(&mut lock, RichText::new("Lock colours").font(theme::bold(t.text_size))).on_hover_text("Auto keeps the palette you picked instead of changing it").changed() {
+                    v.e.comp.director.palettes = !lock;
                 }
             });
+            ui.add_space(8.0);
+            mix_switch(v, ui);
             if lead {
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Auto steps back to").color(t.weak));
                     let mut pc = (v.e.comp.director.under_manual * 100.0).round();
@@ -345,28 +376,24 @@ pub fn auto_column(v: &mut View, ui: &mut egui::Ui) {
                     ui.label(RichText::new("while you play").color(t.weak));
                 });
             }
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Energy").font(theme::bold(t.text_size)));
-                ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(80.0);
-                ui.add(egui::Slider::new(&mut v.e.comp.director.energy, 0.0..=1.0).show_value(false)).on_hover_text("How energetic Auto is overall");
-                ui.label(RichText::new(format!("{:.0}%", v.e.comp.director.energy * 100.0)).font(theme::bold(t.text_size)));
-            });
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut v.e.comp.director.flash_safe, "Flash-safe").on_hover_text("Auto never picks strobing effects. Your own clips and scenes are not held back by this.");
-                let mut lock = !v.e.comp.director.palettes;
-                if ui.checkbox(&mut lock, "Lock colours").on_hover_text("Auto keeps the palette you picked instead of changing it").changed() {
-                    v.e.comp.director.palettes = !lock;
-                }
-            });
+            ui.add_space(6.0);
+            rig_details(v, ui);
+            // The last two lines, at the foot of the card.
+            let gap = foot - 62.0 - ui.cursor().top();
+            if gap > 0.0 {
+                ui.add_space(gap);
+            }
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Change about every").color(t.weak));
-                auto::bars_combo(v, ui, "play_bars");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| auto::bars_combo(v, ui, "play_bars"));
             });
-            ui.add_space(2.0);
-            ui.menu_button("Set history ›", |ui| {
-                ui.set_min_width(360.0);
-                perform::set_strip(v, ui);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.menu_button(RichText::new("Set history ›").font(theme::bold(t.text_size)).color(t.accent), |ui| {
+                        ui.set_min_width(360.0);
+                        perform::set_strip(v, ui);
+                    });
+                });
             });
         });
     });

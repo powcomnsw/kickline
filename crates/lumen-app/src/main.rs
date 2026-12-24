@@ -361,7 +361,7 @@ impl View<'_> {
                 ui.label(egui::RichText::new(format!("part you marked: {name} (keys 1 Groove · 2 Melodic · 3 Build-up · 4 Pause · 5 Drop · 0 none)")).color(t.weak).size(t.text_size - 2.0));
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
             } else {
-                let start = ui.button("⏺ Record set").on_hover_text("Records what Kickline hears and decides (not the music itself) and rekordbox's tracks, about 7 MB an hour, so the set can be replayed and the lights tuned. Saved on the Desktop when you stop.");
+                let start = ui.button("Record set").on_hover_text("Records what Kickline hears and decides (not the music itself) and rekordbox's tracks, about 7 MB an hour, so the set can be replayed and the lights tuned. Saved on the Desktop when you stop.");
                 if start.clicked() {
                     self.toggle_set_recording();
                 }
@@ -385,86 +385,121 @@ impl View<'_> {
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         let t = theme::current();
-        ui.add_space(5.0);
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
-            // Tempo
-            let synced = self.e.clock_out.source != lumen_core::ClockSource::Manual;
-            ui.add_enabled(
-                !synced,
-                egui::DragValue::new(&mut self.e.comp.bpm).range(20.0..=300.0).speed(0.25).max_decimals(1).suffix(" BPM"),
-            )
-            .on_disabled_hover_text("Tempo comes from the music (or Ableton Link)");
-            ui.toggle_value(&mut self.e.sync.link_enabled, "Link").on_hover_text(if link::LinkSync::AVAILABLE {
-                "Follow tempo and beat from rekordbox via Ableton Link"
-            } else {
-                "This build was made without Ableton Link"
-            });
-            let tap = egui::Button::new(egui::RichText::new("TAP").font(theme::bold(t.text_size - 1.0)));
-            if ui.add_enabled(!synced, tap).on_hover_text("Tap the beat to set the tempo and line the beat up. Shift-tap on the 1 to start the bar there.").clicked() {
-                let shift = ui.input(|i| i.modifiers.shift);
-                self.tap(shift);
+            ui.set_min_height(36.0);
+            // The mark: five bars, like a level meter.
+            let (r, p) = ui.allocate_painter(Vec2::new(24.0, 30.0), Sense::hover());
+            for (i, (top, h)) in [(10.0, 10.0), (4.0, 22.0), (0.0, 30.0), (7.0, 16.0), (11.0, 8.0)].into_iter().enumerate() {
+                p.rect_filled(egui::Rect::from_min_size(r.rect.min + Vec2::new(i as f32 * 5.0, top), Vec2::new(3.0, h)), 0.0, t.accent);
             }
-            util::beat_dots(ui, self.e.comp.beat);
-            ui.add_space(10.0);
-            ui.label(egui::RichText::new("Master").color(t.weak));
-            ui.spacing_mut().slider_width = 110.0;
-            ui.add(egui::Slider::new(&mut self.e.comp.master, 0.0..=1.0).show_value(false));
-            let bo = self.e.blackout;
-            let b = egui::Button::new(egui::RichText::new("Blackout").font(theme::bold(t.text_size - 1.0)).color(if bo { Color32::WHITE } else { t.weak }))
-                .fill(if bo { t.err } else { t.raised });
-            if ui.add(b).on_hover_text("All lights dark, instantly (B)").clicked() {
-                self.e.blackout = !bo;
-            }
-            ui.add_space(6.0);
-            let on = self.e.output_enabled;
-            let dead = self.e.health.state(on) == engine::OutputState::Dead;
-            let label = egui::RichText::new(if dead { "DMX  DEAD" } else if on { "DMX ON" } else { "DMX OFF" }).font(theme::bold(t.text_size - 1.0));
-            let b = egui::Button::new(if on { label.color(t.on_accent) } else { label.color(t.weak) }).fill(if dead { t.err } else if on { t.accent } else { t.raised });
-            if ui.add(b).on_hover_text("Send to your lights").clicked() {
-                self.e.output_enabled = !on;
-            }
-            // Record set, always in reach.
-            ui.add_space(4.0);
-            let rec = self.e.set_rec.as_ref().map(|r| r.seconds());
-            let label = match rec {
-                Some(secs) => format!("● REC {:.0}:{:02.0}", (secs / 60.0).floor(), secs % 60.0),
-                None => "⏺ Record set".to_string(),
+            ui.label(egui::RichText::new("Kickline").font(theme::bold(t.text_size + 5.0)));
+            ui.add_space(12.0);
+            // Where you are: playing live, or one of the places things are made and set up.
+            let here = match (self.s.mode, self.s.page) {
+                (Mode::Setup, Page::Stage) => 1,
+                (Mode::Setup, Page::Looks) => 2,
+                (Mode::Setup, Page::Effects) => 3,
+                (Mode::Setup, _) => 4,
+                _ => 0,
             };
-            let text = egui::RichText::new(label).font(theme::bold(t.text_size - 1.0));
-            let b = egui::Button::new(if rec.is_some() { text.color(t.on_accent) } else { text.color(t.weak) }).fill(if rec.is_some() { t.err } else { t.raised });
-            let tip = if rec.is_some() { "Stop recording (saved on the Desktop). While recording, keys 1-5 mark the part: 1 Groove, 2 Melodic, 3 Build-up, 4 Pause, 5 Drop, 0 none." } else { "Record the set: what Kickline hears and decides (not the music), to replay and tune the lights. About 7 MB an hour." };
-            if ui.add(b).on_hover_text(tip).clicked() {
-                self.toggle_set_recording();
-            }
-            if rec.is_some() {
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.show_menu(ui);
-                let can_redo = self.session.can_redo();
-                if ui.add_enabled(can_redo, egui::Button::new("↷")).on_hover_text("Redo (⌘⇧Z)").clicked() {
-                    project::redo_step(self);
-                }
-                let can_undo = self.session.can_undo();
-                if ui.add_enabled(can_undo, egui::Button::new("↶")).on_hover_text("Undo (⌘Z)").clicked() {
-                    project::undo_step(self);
-                }
-                ui.add_space(10.0);
-                // Play | Set up
-                for (m, name) in [(Mode::Setup, "Set up"), (Mode::Play, "Play"), (Mode::Watch, "Watch")] {
-                    let sel = self.s.mode == m;
-                    let b = egui::Button::new(egui::RichText::new(name).font(theme::bold(t.text_size)).color(if sel { t.on_accent } else { t.weak }))
-                        .fill(if sel { t.accent } else { t.raised })
-                        .min_size(Vec2::new(70.0, 26.0));
-                    if ui.add(b).clicked() {
-                        self.s.mode = m;
+            let new_effects = self.s.fx.shown().new_ones();
+            for (i, (name, tip)) in [
+                ("Live", "Play the show"),
+                ("Design", "The stage: groups, what each one does, stage profiles"),
+                ("Looks", "Everything Auto may play, each with its picture"),
+                ("Effects", "New effects: get them, no app update needed"),
+                ("Setup", "Output, fixtures, music, controllers, checks"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let sel = here == i;
+                let b = egui::Button::new(egui::RichText::new(name).font(theme::bold(t.text_size + 1.0)).color(if sel { t.on_accent } else { t.weak }))
+                    .fill(if sel { t.accent } else { Color32::TRANSPARENT })
+                    .min_size(Vec2::new(58.0, 34.0));
+                if ui.add(b).on_hover_text(tip).clicked() {
+                    match i {
+                        0 => self.s.mode = Mode::Play,
+                        1 => (self.s.mode, self.s.page) = (Mode::Setup, Page::Stage),
+                        2 => (self.s.mode, self.s.page) = (Mode::Setup, Page::Looks),
+                        3 => (self.s.mode, self.s.page) = (Mode::Setup, Page::Effects),
+                        _ => {
+                            // (Back to the page Setup was last on, if it was one of its own.)
+                            if here != 4 && matches!(self.s.page, Page::Stage | Page::Looks | Page::Effects) {
+                                self.s.page = Page::Output;
+                            }
+                            self.s.mode = Mode::Setup;
+                        }
                     }
                 }
-                ui.add_space(10.0);
-                self.output_badge(ui);
+                if i == 3 {
+                    fx_library_ui::new_badge(ui, new_effects);
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let bo = self.e.blackout;
+                let b = egui::Button::new(egui::RichText::new("Blackout").font(theme::bold(t.text_size)).color(if bo { Color32::WHITE } else { theme::mix(t.err, Color32::WHITE, 0.25) }))
+                    .fill(if bo { t.err } else { theme::dim(t.err, 0.25) })
+                    .min_size(Vec2::new(0.0, 34.0));
+                if ui.add(b).on_hover_text("All lights dark, instantly (B)").clicked() {
+                    self.e.blackout = !bo;
+                }
+                // Record set, always in reach.
+                let rec = self.e.set_rec.as_ref().map(|r| r.seconds());
+                let label = match rec {
+                    Some(secs) => format!("REC {:.0}:{:02.0}", (secs / 60.0).floor(), secs % 60.0),
+                    None => "Record set".to_string(),
+                };
+                let text = egui::RichText::new(label).font(theme::bold(t.text_size));
+                let b = egui::Button::new(if rec.is_some() { text.color(Color32::WHITE) } else { text.color(t.text) }).fill(if rec.is_some() { t.err } else { t.raised }).min_size(Vec2::new(0.0, 34.0));
+                let tip = if rec.is_some() { "Stop recording (saved on the Desktop). While recording, keys 1-5 mark the part: 1 Groove, 2 Melodic, 3 Build-up, 4 Pause, 5 Drop, 0 none." } else { "Record the set: what Kickline heard and what the lights did, saved on the Desktop when you stop." };
+                if ui.add(b).on_hover_text(tip).clicked() {
+                    self.toggle_set_recording();
+                }
+                if rec.is_some() {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+                }
+                let on = self.e.output_enabled;
+                let dead = self.e.health.state(on) == engine::OutputState::Dead;
+                let label = egui::RichText::new(if dead { "DMX dead" } else if on { "DMX on" } else { "DMX off" }).font(theme::bold(t.text_size));
+                let b = egui::Button::new(if on { label.color(t.on_accent) } else { label.color(t.accent) }).fill(if dead { t.err } else if on { t.accent } else { theme::dim(t.accent, 0.2) }).min_size(Vec2::new(0.0, 34.0));
+                if ui.add(b).on_hover_text("Send to your lights").clicked() {
+                    self.e.output_enabled = !on;
+                }
+                if !matches!(self.e.health.state(on), engine::OutputState::Off) || self.e.sweep.is_some() {
+                    self.output_badge(ui);
+                }
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(format!("{:.0}%", self.e.comp.master * 100.0)).font(theme::bold(t.text_size)));
+                ui.spacing_mut().slider_width = 90.0;
+                ui.add(egui::Slider::new(&mut self.e.comp.master, 0.0..=1.0).show_value(false));
+                ui.label(egui::RichText::new("Master").font(theme::bold(t.text_size - 1.0)).color(t.weak));
+                ui.add_space(8.0);
+                self.show_menu(ui);
             });
         });
-        ui.add_space(5.0);
+        ui.add_space(8.0);
+    }
+
+    /// Tempo: Link, Tap and the beat, and the tempo itself while nothing sets it.
+    pub(crate) fn tempo_controls(&mut self, ui: &mut egui::Ui) {
+        let t = theme::current();
+        let synced = self.e.clock_out.source != lumen_core::ClockSource::Manual;
+        let link = self.e.sync.link_enabled;
+        let b = egui::Button::new(egui::RichText::new("Link").font(theme::bold(t.text_size)).color(if link { t.on_accent } else { t.weak })).fill(if link { t.accent } else { t.raised }).min_size(Vec2::new(60.0, 30.0));
+        if ui.add(b).on_hover_text(if link::LinkSync::AVAILABLE { "Follow tempo and beat from rekordbox via Ableton Link" } else { "This build was made without Ableton Link" }).clicked() {
+            self.e.sync.link_enabled = !link;
+        }
+        let tap = egui::Button::new(egui::RichText::new("Tap").color(t.weak)).frame(false).min_size(Vec2::new(36.0, 30.0));
+        if ui.add_enabled(!synced, tap).on_hover_text("Tap the beat to set the tempo and line the beat up. Shift-tap on the 1 to start the bar there.").on_disabled_hover_text("Tempo comes from the music (or Ableton Link)").clicked() {
+            let shift = ui.input(|i| i.modifiers.shift);
+            self.tap(shift);
+        }
+        if !synced {
+            ui.add(egui::DragValue::new(&mut self.e.comp.bpm).range(20.0..=300.0).speed(0.25).max_decimals(1).suffix(" BPM"));
+        }
+        util::beat_dots(ui, self.e.comp.beat);
     }
 
     /// Play screen, right side: the inspector when something is selected,
@@ -688,6 +723,15 @@ impl View<'_> {
         let mut action = None;
         let mut open_recent: Option<std::path::PathBuf> = None;
         ui.menu_button(label, |ui| {
+            ui.horizontal(|ui| {
+                if ui.add_enabled(self.session.can_undo(), egui::Button::new("↶ Undo")).on_hover_text("⌘Z").clicked() {
+                    action = Some(6);
+                }
+                if ui.add_enabled(self.session.can_redo(), egui::Button::new("↷ Redo")).on_hover_text("⌘⇧Z").clicked() {
+                    action = Some(7);
+                }
+            });
+            ui.separator();
             ui.weak("Changes save automatically.");
             if let Some(e) = &self.session.save_error {
                 ui.colored_label(t.err, format!("Last save failed: {e}"));
@@ -736,6 +780,8 @@ impl View<'_> {
             Some(2) => project::save_as_dialog(self),
             Some(3) => project::save_now(self),
             Some(4) => self.s.guide.open(),
+            Some(6) => project::undo_step(self),
+            Some(7) => project::redo_step(self),
             Some(5) => {
                 let dir = paths::backups_dir(&self.session.path);
                 let _ = std::fs::create_dir_all(&dir);
