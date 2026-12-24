@@ -122,6 +122,12 @@ const DROP_ENDS_BEATS: u32 = 4;
 const GROOVE_HIGH: f32 = 0.6;
 /// ...or the kick's swing in the low end (a beat's highest less its lowest, likewise).
 const GROOVE_KICK: f32 = 0.5;
+/// Bars a groove or a breakdown by ear lasts before it may swap for the
+/// other: a look needs that long to be seen. (From a recorded mix: at two
+/// bars, less the beats the part took to show, they swapped every two seconds.
+/// A margin on the line between them was tried too: fewer swaps still, but
+/// a third of the breakdowns it got right were then shown as grooves.)
+const CALM_HOLD_BARS: u32 = 4;
 /// How long (in beats) the low end stays at full, between beats, before it counts as landed...
 const LANDED_BEATS: f64 = 0.1;
 /// ...and how long it has to have been short of full before that.
@@ -959,7 +965,7 @@ impl SectionDetector {
         };
         // (The first part heard needs no phrase behind it.)
         let first = self.past.is_empty();
-        let settled = held >= self.profile.settle_beats.max(1) && (first || self.beats_in >= self.profile.hold_bars.clamp(1, 32) * bar) && (!lined || on_the_one);
+        let settled = held >= self.profile.settle_beats.max(1) && (first || self.beats_in >= self.profile.hold_bars.clamp(CALM_HOLD_BARS, 32) * bar) && (!lined || on_the_one);
         if !(at_once || settled) {
             self.candidate = Some((guess, held));
             return None;
@@ -1448,6 +1454,22 @@ mod tests {
         let ch = play(&mut d, &mut a, &mut beat, 8, sound(DROP));
         assert_eq!(parts(&ch), [Section::Drop], "{ch:?}");
         assert!(ch[0].0 - start < 0.25, "{:.2} beats late", ch[0].0 - start);
+    }
+
+    /// Music that really goes lively and calm every two bars still gets
+    /// parts of four bars at least: a look needs that long to be seen.
+    #[test]
+    fn groove_and_breakdown_last_four_bars_at_least() {
+        let (mut d, mut a, mut beat) = hard_dance();
+        play(&mut d, &mut a, &mut beat, 64, sound(DROP));
+        play(&mut d, &mut a, &mut beat, 32, hd(0.3, 0.4, 0.7));
+        let mut ch = Vec::new();
+        for _ in 0..8 {
+            ch.extend(play(&mut d, &mut a, &mut beat, 8, hd(0.3, 0.05, 0.7)));
+            ch.extend(play(&mut d, &mut a, &mut beat, 8, hd(0.3, 0.4, 0.7)));
+        }
+        let gaps: Vec<f64> = ch.windows(2).map(|w| w[1].0 - w[0].0).collect();
+        assert!(gaps.iter().all(|g| *g >= 12.9), "beats between changes: {gaps:?}");
     }
 
     /// Booms a bar apart in a break: the first is taken for the drop and
