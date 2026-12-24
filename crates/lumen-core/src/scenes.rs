@@ -72,6 +72,17 @@ pub fn name(g: &Generator) -> String {
     }
 }
 
+/// An effect's name as it is shown. Two of them have arrows in the name that
+/// shows are saved with (an effect switched off, a clip's own name), and
+/// Windows draws those arrows as little blue pictures: said with a stroke.
+pub fn shown(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.contains(['\u{2194}', '\u{2195}']) {
+        name.replace(['\u{2194}', '\u{2195}'], "/").into()
+    } else {
+        name.into()
+    }
+}
+
 /// What part an effect plays in a show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -205,6 +216,29 @@ pub fn bank() -> &'static [Scene] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reported from a Windows PC: "Left / right" had a blue picture in the
+    /// middle of it. Every name in the catalogue, and every effect a look is
+    /// made of, is shown in letters the app's own font has; the names shows
+    /// are saved with stay as they were.
+    #[test]
+    fn every_effect_is_shown_in_letters_the_font_has() {
+        let fine = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || " -/&+.,'()".contains(c));
+        for (category, note, effects) in catalog() {
+            assert!(fine(category) && fine(note), "{category}: {note}");
+            for g in &effects {
+                assert!(fine(&shown(&name(g))), "{}", name(g));
+            }
+        }
+        for l in crate::playbook::LOOKS {
+            for m in l.moves() {
+                assert!(fine(&shown(m.effect)), "{}", m.effect);
+            }
+        }
+        assert_eq!(shown("Left \u{2194} right"), "Left / right");
+        assert_eq!(shown("Up \u{2195} down"), "Up / down");
+        assert!(bank().iter().any(|s| s.name == "Left \u{2194} right"), "the name shows are saved with");
+    }
 
     #[test]
     fn every_effect_is_tagged() {

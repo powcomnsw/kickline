@@ -61,7 +61,7 @@ impl Target {
             Target::Left => "Left fader".into(),
             Target::Centre => "Centre fader".into(),
             Target::Right => "Right fader".into(),
-            Target::Crossfade => "Crossfader A↔B".into(),
+            Target::Crossfade => "Crossfader A / B".into(),
             Target::Blackout => "Blackout".into(),
             Target::Drop => "Hold to drop".into(),
             Target::Tap => "Tap tempo".into(),
