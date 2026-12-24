@@ -10,8 +10,8 @@
 //! - **Drop**: the bass between the kicks and the level both near the
 //!   track's fullest (a groove can have all a drop's bass at two thirds of
 //!   its level), for four bars or more; or the level at its fullest
-//!   with a hard kick over a fairly full bass. A one-bar fill doesn't break
-//!   it, nor do a few bars with the bass eased before it is back in full.
+//!   with a hard kick over a fairly full bass. A bar or two of rest doesn't
+//!   break it, nor do a few bars with the bass eased before it is back in full.
 //!   Not the kick: where the bass fills the beat the kick stands out less
 //!   than in a stretch of kick alone, so a strong kick isn't the sign.
 //! - **Build-up**: up to eight bars leading into a drop, as far back as the
@@ -21,6 +21,9 @@
 //!   a light kick. In the confirmed track the groove's kick was light: what
 //!   set it apart from the breakdown was the highs.
 //! - **Melodic**: neither: a melody over little else.
+//!
+//! A groove or a breakdown lasts three bars or more: a shorter one goes with
+//! the part beside it, since the lights change with every part.
 
 use crate::sections::Section;
 
@@ -67,6 +70,18 @@ const EASED_BARS: usize = 4;
 /// The shortest drop, and the longest build-up, in bars.
 const MIN_DROP_BARS: usize = 4;
 const BUILD_BARS: usize = 8;
+/// Between two drops, a rest of up to this many bars is still the drop. How
+/// quiet it is doesn't tell a rest from a real break before a drop: the 17 rests
+/// measured (in 13 tracks) are at 0.15 to 0.88 of the fullest level, and
+/// Zombie's break before its first drop at 0.41 to 0.63. What comes before
+/// does: a drop before a rest, a groove before Zombie's break. And length:
+/// what stands between two drops in the 35 tracks measured is of two bars or
+/// fewer, or of four and more (Scrap Attack, Awake Me: the kick out for a whole phrase).
+const REST_BARS: usize = 2;
+/// The shortest groove or breakdown, in bars. In the set of 24 December one
+/// track swapped the two every two bars (three seconds) for 22 seconds, and
+/// the look changed each time.
+const MIN_CALM_BARS: usize = 3;
 
 /// The part playing in each bar of a track.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -147,32 +162,27 @@ impl TrackParts {
                 full[run].fill(false);
             }
         }
+        // A bar or two of rest between two drops is still the drop.
+        for run in runs(&full) {
+            if !full[run.start] && run.start > 0 && run.end < nb && run.len() <= REST_BARS {
+                full[run].fill(true);
+            }
+        }
         let mut parts: Vec<Section> = (0..nb).map(|i| if full[i] { Section::Drop } else if kick[i] >= KICKED || bass[i] >= GROOVE_BASS || high[i] >= BRIGHT && kick[i] >= LIGHT_KICK { Section::Groove } else { Section::Melodic }).collect();
         // What leads into a drop is its build-up.
         for i in 1..nb {
             if full[i] && !full[i - 1] {
                 // (Not the bars where the kick is still running over its bass: that is the groove going on.)
-                let from = (0..i).rev().take(BUILD_BARS).take_while(|&j| !full[j] && !(kick[j] >= KICKED && bass[j] >= GROOVE_BASS)).last().unwrap_or(i);
+                let mut from = (0..i).rev().take(BUILD_BARS).take_while(|&j| !full[j] && !(kick[j] >= KICKED && bass[j] >= GROOVE_BASS)).last().unwrap_or(i);
+                // (One bar with the kick out is the moment before the drop, and
+                // too short for a look of its own: the bar before it goes with it.)
+                if i - from == 1 && i >= 2 && !full[i - 2] {
+                    from = i - 2;
+                }
                 parts[from..i].fill(Section::BuildUp);
             }
         }
-        // A bar of groove in a breakdown (or the other way) is a blip, not a
-        // part: it goes with the longer stretch beside it. (The blip with the
-        // longest neighbour first, so two blips side by side don't swap.)
-        let calm = |s: Section| matches!(s, Section::Groove | Section::Melodic);
-        loop {
-            let all = runs(&parts);
-            let blip = (0..all.len())
-                .filter(|&k| all[k].len() < 2 && calm(parts[all[k].start]))
-                .filter_map(|k| {
-                    let beside = [k.checked_sub(1), Some(k + 1).filter(|&j| j < all.len())];
-                    let longest = beside.into_iter().flatten().filter(|&j| calm(parts[all[j].start])).max_by_key(|&j| all[j].len())?;
-                    Some((all[longest].len(), all[k].clone(), parts[all[longest].start]))
-                })
-                .max_by_key(|b| b.0);
-            let Some((_, run, to)) = blip else { break };
-            parts[run].fill(to);
-        }
+        settle(&mut parts);
         Some(TrackParts { bars: (0..nb).map(|i| (time(starts[i]), parts[i])).collect(), end_s: time(starts[nb]) })
     }
 
@@ -183,6 +193,42 @@ impl TrackParts {
         }
         let i = self.bars.partition_point(|b| b.0 <= pos_s).checked_sub(1)?;
         Some(self.bars[i].1)
+    }
+}
+
+/// A groove or a breakdown under `MIN_CALM_BARS` is a blip, not a part: it
+/// goes with the longer groove or breakdown beside it. First the single bars,
+/// the one with the longest neighbour first, so two side by side don't swap.
+/// Then those of two bars, first the one whose going leaves the fewest (two
+/// bars of groove between two short breakdowns make one breakdown of all
+/// three, and what is beside them stays as it is), then likewise.
+///
+/// A blip with no groove or breakdown beside it, between a drop and a
+/// build-up, is the drop's last sound ringing on, and goes with the build-up.
+/// At either end of the track it stays: a drop can't be stretched over silence.
+fn settle(parts: &mut [Section]) {
+    let calm = |s: Section| matches!(s, Section::Groove | Section::Melodic);
+    for min in 2..=MIN_CALM_BARS {
+        let blip = |parts: &[Section], run: &std::ops::Range<usize>| run.len() < min && calm(parts[run.start]);
+        loop {
+            let all = runs(parts);
+            let first = (0..all.len())
+                .filter(|&k| blip(parts, &all[k]))
+                .filter_map(|k| {
+                    let beside: Vec<usize> = [k.checked_sub(1), Some(k + 1).filter(|&j| j < all.len())].into_iter().flatten().collect();
+                    let longest = beside.iter().copied().filter(|&j| calm(parts[all[j].start])).max_by_key(|&j| all[j].len());
+                    let build = || beside.iter().copied().find(|&j| beside.len() == 2 && parts[all[j].start] == Section::BuildUp);
+                    let to = longest.or_else(build)?;
+                    let mut after = parts.to_vec();
+                    after[all[k].clone()].fill(parts[all[to].start]);
+                    // (Single bars alternate where the rhythm is on the line: how many are left says nothing there.)
+                    let left = if min > 2 { runs(&after).iter().filter(|r| blip(&after, r)).count() } else { 0 };
+                    Some(((std::cmp::Reverse(left), all[to].len()), after))
+                })
+                .max_by_key(|b| b.0);
+            let Some((_, after)) = first else { break };
+            parts.copy_from_slice(&after);
+        }
     }
 }
 
@@ -785,6 +831,91 @@ mod tests {
         assert!(p.bars.chunk_by(|a, b| a.1 == b.1).all(|run| run.len() >= 2), "{runs:?}");
     }
 
+    /// How many bars each stretch has: (the second it starts, its part, its bars).
+    fn lengths(p: &TrackParts) -> Vec<(u32, Section, usize)> {
+        p.bars.chunk_by(|a, b| a.1 == b.1).map(|r| (r[0].0 as u32, r[0].1, r.len())).collect()
+    }
+
+    /// What Is This Called, from the set of 24 December: Groove and Melodic
+    /// swapped every two bars from 0:27 to 0:49, and the lights changed look
+    /// with each: seven looks in ten seconds. The two short bars of light kick
+    /// at 0:30 go with the breakdown either side of them (the music file has
+    /// no kick to speak of from 0:27 to 0:36), and the two quiet ones at 0:43
+    /// with the groove either side of them.
+    #[test]
+    fn a_groove_and_a_breakdown_do_not_swap_every_two_bars() {
+        let (beats, levels) = measured(include_str!("../tests/fixtures/what-is-this-called-map.json"));
+        let p = TrackParts::new(&beats, &levels).expect("parts");
+        use Section::*;
+        let within: Vec<_> = lengths(&p).into_iter().filter(|r| (18..58).contains(&r.0)).map(|r| (r.1, r.2)).collect();
+        assert_eq!(within, [(Groove, 6), (Melodic, 6), (Groove, 10), (Melodic, 5)], "{:?}", lengths(&p));
+        assert!(lengths(&p).iter().all(|r| !matches!(r.1, Groove | Melodic) || r.2 >= 3), "{:?}", lengths(&p));
+        // Two bars with the kick thinned out lead from a groove into a drop, twice: those breaks stay.
+        for s in [102, 142] {
+            assert_eq!(p.at(s as f64), Some(BuildUp), "at {s} s: {:?}", lengths(&p));
+        }
+    }
+
+    /// From the same set: a Build-up of two bars (three seconds) sat inside
+    /// the drops of Awake Me, Up to No Good and Life Beyond Earth, and the
+    /// lights left the drop and came back to it. A drop that rests for two
+    /// bars is still the drop.
+    #[test]
+    fn two_bars_of_rest_between_two_drops_do_not_break_the_drop() {
+        use Section::*;
+        for (json, drops) in [
+            (include_str!("../tests/fixtures/awake-me-map.json"), vec![(30, 40), (48, 58), (144, 164), (198, 212)]),
+            (include_str!("../tests/fixtures/up-to-no-good-map.json"), vec![(27, 71), (96, 114)]),
+            (include_str!("../tests/fixtures/life-beyond-earth-map.json"), vec![(34, 69), (143, 166), (181, 204)]),
+        ] {
+            let (beats, levels) = measured(json);
+            let p = TrackParts::new(&beats, &levels).expect("parts");
+            assert_eq!(drop_starts(&p).len(), drops.len(), "{:?}", lengths(&p));
+            for (from, to) in drops {
+                assert!((from + 1..to).all(|s| p.at(s as f64) == Some(Drop)), "{from} s to {to} s is one drop: {:?}", lengths(&p));
+            }
+            assert!(lengths(&p).windows(3).all(|w| !(w[0].1 == Drop && w[2].1 == Drop && w[1].2 <= 2)), "{:?}", lengths(&p));
+        }
+        // Four bars with the kick thinning out, at 0:42 of Awake Me, are a real break: they stay.
+        let (beats, levels) = measured(include_str!("../tests/fixtures/awake-me-map.json"));
+        let p = TrackParts::new(&beats, &levels).expect("parts");
+        assert!(lengths(&p).iter().any(|r| (r.0, r.1, r.2) == (42, BuildUp, 4)), "{:?}", lengths(&p));
+    }
+
+    /// TNT's 2005 (its numbers): a groove runs right up to one bar with the
+    /// kick out, and then the drop. That bar is the moment before the drop and
+    /// stays a break, but a look for one bar (a second and a half) is a
+    /// flicker: it takes the bar before it (a fill) along.
+    #[test]
+    fn a_single_bar_with_the_kick_out_before_a_drop_is_a_break_of_two() {
+        use Section::*;
+        let mut bars = vec![(0.7, 0.6, 0.9); 12];
+        bars.push((0.64, 0.6, 0.88)); // bar 12: the fill
+        bars.push((0.06, 0.04, 0.38)); // bar 13: nothing
+        bars.extend([DROP; 15]);
+        let p = made(&bars);
+        assert_eq!((p.bars[11].1, p.bars[12].1, p.bars[13].1, p.bars[14].1), (Groove, BuildUp, BuildUp, Drop), "{:?}", lengths(&p));
+        // A groove that runs straight into the drop has no break, and gets none.
+        let mut bars = vec![(0.7, 0.6, 0.9); 12];
+        bars.extend([DROP; 15]);
+        let p = made(&bars);
+        assert_eq!((p.bars[11].1, p.bars[12].1), (Groove, Drop));
+    }
+
+    /// Your Madre Is Loca (its numbers): one bar of the drop's tail rang on as
+    /// a breakdown between the drop and the build-up after it. With no groove
+    /// or breakdown beside it to join, it goes with the build-up.
+    #[test]
+    fn a_bar_or_two_between_a_drop_and_a_build_up_belong_to_the_build_up() {
+        use Section::*;
+        let mut bars = vec![DROP; 8];
+        bars.push((0.17, 0.18, 0.66));
+        bars.extend([(0.01, 0.06, 0.2); 8]);
+        bars.extend([DROP; 8]);
+        let p = made(&bars);
+        assert_eq!(lengths(&p).iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(), [(Drop, 8), (BuildUp, 9), (Drop, 8)]);
+    }
+
     /// A second hardstyle track, not used to make the rules. Its two drops
     /// are plain in the numbers; the rest is what the rules say, until its DJ
     /// confirms or corrects it: no groove in it, a breakdown and a build-up
@@ -945,13 +1076,19 @@ mod tests {
         let p = made(&bars);
         assert!((8..26).all(|b| p.bars[b].1 == Drop), "{:?}", stretches(&p));
         assert_eq!(drop_starts(&p).len(), 1);
-        // Two bars with the bass right out are a break: they lead into the drop that follows.
-        let mut bars = vec![MELODY; 8];
-        bars.extend([DROP; 8]);
-        bars.extend([(0.4, 0.1, 0.6); 2]);
-        bars.extend([DROP; 8]);
-        let p = made(&bars);
-        assert_eq!((p.bars[15].1, p.bars[16].1, p.bars[17].1, p.bars[18].1), (Drop, BuildUp, BuildUp, Drop));
+        // Two bars with the bass right out are a rest in the drop (they were a
+        // Build-up of three seconds, and flickered: `two_bars_of_rest_between_two_drops_do_not_break_the_drop`). Four are a break, and lead into the drop that follows.
+        let with_out = |out: usize| {
+            let mut bars = vec![MELODY; 8];
+            bars.extend([DROP; 8]);
+            bars.extend(vec![(0.4, 0.1, 0.6); out]);
+            bars.extend([DROP; 8]);
+            made(&bars)
+        };
+        let p = with_out(2);
+        assert!((8..26).all(|b| p.bars[b].1 == Drop), "{:?}", stretches(&p));
+        let p = with_out(4);
+        assert_eq!((p.bars[15].1, p.bars[16].1, p.bars[19].1, p.bars[20].1), (Drop, BuildUp, BuildUp, Drop));
     }
 
     /// From a recorded set (measured from the file): a track's first drop had
