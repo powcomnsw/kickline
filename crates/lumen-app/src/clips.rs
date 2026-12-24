@@ -1,13 +1,13 @@
-use crate::util::band_combo;
+use crate::util::{band_combo, drop_menu, triangle, Point};
 use crate::fx_library_ui::{self, trouble_with, Trouble};
 use crate::{theme, View};
 use eframe::egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::{fx, AudioBands, Frame};
 use eframe::egui;
 use lumen_core::palette::Rgb;
+use lumen_core::scenes::shown;
 use lumen_core::{AudioBand, AudioLink, BlendMode, Clip, Effect, Generator, Layer, LayerLook, Paint, Palette, Section, Transport, StripClip, StripEffect, StripPixel};
 
-/// Right-click menu on a clip slot: choose the source and edit its settings.
 fn c32(c: Rgb) -> Color32 {
     Color32::from_rgb((c[0].clamp(0.0, 1.0) * 255.0) as u8, (c[1].clamp(0.0, 1.0) * 255.0) as u8, (c[2].clamp(0.0, 1.0) * 255.0) as u8)
 }
@@ -74,8 +74,12 @@ fn effect_row(ui: &mut egui::Ui, id: (usize, usize), e: &mut Effect) {
     }
 }
 
-const CELL: Vec2 = Vec2::new(96.0, 54.0);
-const NAME_W: f32 = 168.0;
+/// The column with each layer's name, lights and level.
+const NAME_W: f32 = 172.0;
+/// Between the slots, and between the rows.
+const SLOT_GAP: f32 = 6.0;
+/// The buttons over the columns.
+const HEAD_H: f32 = 30.0;
 
 /// One clip slot: a live mini-preview of the clip with its name on top.
 /// An effect drawn small (32 × 18), for thumbnails. Strip effects run along
@@ -164,7 +168,7 @@ fn clip_cell(ui: &mut egui::Ui, size: Vec2, clip: Option<&Clip>, active: bool, c
             p.text(
                 band.left_center() + Vec2::new(8.0, 0.0),
                 Align2::LEFT_CENTER,
-                &c.name,
+                shown(&c.name),
                 FontId::proportional(if size.y < 50.0 { t.text_size - 4.0 } else { t.text_size - 2.0 }),
                 if active { Color32::WHITE } else { t.text },
             );
@@ -274,13 +278,19 @@ pub struct State {
     pub paint: Paint,
     /// Effect browser category.
     pub category: usize,
-    /// The scenes and layers are open beside the stage, in Auto only.
+    /// The scenes are open: under the stage in Auto only, in the place of
+    /// Auto's card with your layers on top.
     pub tray: bool,
+    /// What each part of the rig is doing, over the stage: open or folded away
+    /// by hand. (None: open where there is empty room beside the lights.)
+    pub rig_open: Option<bool>,
+    /// The small moving pictures on the scene tiles.
+    pub tiles: crate::perform::Tiles,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { inspect: None, browsing: false, paint: Paint::Slot(0), category: 0, tray: false }
+        State { inspect: None, browsing: false, paint: Paint::Slot(0), category: 0, tray: false, rig_open: None, tiles: Default::default() }
     }
 }
 
@@ -290,108 +300,172 @@ pub fn catalog() -> Vec<(&'static str, &'static str, Vec<Generator>)> {
 }
 
 fn generator_name(g: &Generator) -> String {
-    lumen_core::scenes::name(g)
+    lumen_core::scenes::shown(&lumen_core::scenes::name(g)).into_owned()
 }
 
-/// The Play screen's centre: palette row, then the layers and their clips.
-pub fn ui(app: &mut View, ui: &mut egui::Ui) {
+/// How wide each slot is: the columns share the room, and past a point the grid scrolls sideways.
+pub fn slot_width(room: f32, columns: usize) -> f32 {
+    let n = columns.max(1) as f32;
+    ((room - NAME_W - SLOT_GAP * n) / n).clamp(84.0, 150.0).floor()
+}
+
+/// The height the grid would like: the buttons over it, and a row a layer.
+pub fn grid_height(layers: usize, slot_h: f32) -> f32 {
+    HEAD_H + layers.max(1) as f32 * (slot_h + SLOT_GAP)
+}
+
+/// One slot of the grid: the clip's moving picture, and its name under it.
+/// The one playing is outlined, on a tint, with a mark before its name.
+fn slot(ui: &mut egui::Ui, size: Vec2, clip: Option<&Clip>, playing: bool, now: (f64, &AudioBands, &[Rgb; 4])) -> egui::Response {
     let t = theme::current();
-    let mut trigger: Option<(usize, usize)> = None;
-    let mut column: Option<usize> = None;
-    let mut inspect: Option<Inspect> = None;
-    let mut browse_slot: Option<(usize, usize)> = None;
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let r = CornerRadius::same(t.radius + 1);
+    let Some(c) = clip else {
+        let ink = if resp.hovered() { t.text } else { theme::mix(t.panel, t.weak, 0.6) };
+        let e = rect.shrink(1.0);
+        let edge = [e.left_top(), e.right_top(), e.right_bottom(), e.left_bottom(), e.left_top()];
+        p.extend(egui::Shape::dashed_line(&edge, Stroke::new(1.0, theme::mix(t.panel, t.weak, if resp.hovered() { 0.8 } else { 0.35 })), 4.0, 3.0));
+        p.text(rect.center(), Align2::CENTER_CENTER, "+", FontId::proportional(t.text_size + 2.0), ink);
+        return resp;
+    };
+    p.rect_filled(rect, r, if playing { theme::mix(t.panel, t.accent, 0.18) } else if resp.hovered() { t.hover } else { t.raised });
+    let foot = 24.0;
+    let pic = Rect::from_min_max(rect.min + Vec2::splat(5.0), egui::pos2(rect.right() - 5.0, rect.bottom() - foot));
+    p.rect_filled(pic, 3.0, Color32::BLACK);
+    paint_thumb(&p, pic, &thumb(&c.generator, now.0, now.1, now.2));
+    let y = rect.bottom() - foot / 2.0;
+    let mut x = rect.left() + 6.0;
+    if playing {
+        triangle(&p, egui::pos2(x + 4.0, y), 9.0, Point::Right, t.accent);
+        x += 13.0;
+    }
+    let (word, ink) = match trouble_with(&c.generator) {
+        Some(Trouble::Missing) => ("File missing".into(), t.err),
+        Some(Trouble::Off(_)) => ("Too slow: off".into(), t.warn),
+        None => (shown(&c.name), if playing { t.accent } else { t.text }),
+    };
+    let mut job = egui::text::LayoutJob::simple_singleline(word.into_owned(), theme::bold(t.text_size - 3.5), ink);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.right() - 5.0 - x);
+    let g = p.layout_job(job);
+    p.galley(egui::pos2(x, y - g.size().y / 2.0), g, ink);
+    if strobes(&c.generator) {
+        let g = p.layout_no_wrap("strobe".into(), FontId::proportional(t.text_size - 5.0), theme::mix(t.err, Color32::WHITE, 0.25));
+        let b = Rect::from_min_size(egui::pos2(pic.right() - g.size().x - 12.0, pic.top() + 3.0), g.size() + Vec2::new(9.0, 3.0));
+        p.rect_filled(b, 3.0, Color32::from_black_alpha(210));
+        p.rect_stroke(b, 3.0, Stroke::new(1.0, t.err), StrokeKind::Inside);
+        p.galley(b.min + Vec2::new(4.5, 1.5), g, t.err);
+    }
+    if playing {
+        p.rect_stroke(rect, r, Stroke::new(2.0, t.accent), StrokeKind::Inside);
+    }
+    resp
+}
+
+/// Flashes hard: Flash-safe keeps Auto off these, but not you.
+fn strobes(g: &Generator) -> bool {
+    match g {
+        Generator::Library(c) => fx::registry::ready(&c.id).is_some_and(|e| e.tags.strobe),
+        _ => lumen_core::scenes::tags_for(&lumen_core::scenes::name(g)).strobe,
+    }
+}
+
+/// A button over a column, or in the scenes: plays that column on every layer.
+pub fn column_button(ui: &mut egui::Ui, column: usize, size: Vec2, on: bool) -> egui::Response {
+    let t = theme::current();
+    let r = ui.add_enabled(on, egui::Button::new("").min_size(size));
+    let ink = if on { t.text } else { theme::mix(t.panel, t.weak, 0.5) };
+    let c = r.rect.center();
+    triangle(ui.painter(), c - Vec2::new(7.0, 0.0), 10.0, Point::Right, ink);
+    ui.painter().text(c + Vec2::new(3.0, 0.0), Align2::LEFT_CENTER, format!("{}", column + 1), theme::bold(t.text_size - 2.0), ink);
+    r
+}
+
+pub fn add_layer(app: &mut View) {
+    let (n, cols) = (app.e.comp.layers.len() + 1, app.e.comp.columns);
+    app.e.comp.layers.insert(0, Layer::new(format!("Layer {n}"), cols));
+    // (What was being looked at has moved down one.)
+    app.s.play.inspect = None;
+}
+
+/// Your layers: a row each, with its name, its lights and its level, and its
+/// clips in columns. `title` heads the names ("1 · On top: yours").
+pub fn grid(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>) {
+    let t = theme::current();
+    let (mut trigger, mut column, mut inspect, mut browse_slot, mut add) = (None, None, None, None, false);
     let cols = app.e.comp.columns;
     let beat = app.e.comp.beat;
     let audio = app.e.comp.audio;
     let palette = app.e.comp.palettes.current(beat);
     let selected = app.s.play.inspect;
-    egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+    let groups = app.e.output.group_names();
+    let cell = Vec2::new(slot_width(ui.available_width(), cols), slot_h);
+    egui::ScrollArea::both().id_salt("layers_grid").auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(SLOT_GAP);
         ui.horizontal(|ui| {
-            ui.add_space(NAME_W + 12.0);
+            ui.allocate_ui_with_layout(Vec2::new(NAME_W, HEAD_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_min_size(Vec2::new(NAME_W, HEAD_H));
+                ui.spacing_mut().button_padding.x = 7.0;
+                if let Some(title) = title {
+                    ui.label(RichText::new(title).font(theme::bold(t.text_size - 3.0)).color(t.accent));
+                }
+                let w = if title.is_some() { 0.0 } else { 104.0 };
+                let b = egui::Button::new(RichText::new("+ Layer").font(theme::bold(t.text_size - if title.is_some() { 4.0 } else { 2.0 }))).min_size(Vec2::new(w, HEAD_H));
+                add = ui.add(b).on_hover_text("Add an empty layer on top").clicked();
+            });
             for c in 0..cols {
-                let b = egui::Button::new(RichText::new(format!("▶ {}", c + 1)).color(t.weak)).min_size(Vec2::new(CELL.x, 22.0)).frame(false);
-                if ui.add(b).on_hover_text("Play this column on every layer").clicked() {
+                let any = app.e.comp.layers.iter().any(|l| l.clips.get(c).is_some_and(|x| x.is_some()));
+                if column_button(ui, c, Vec2::new(cell.x, HEAD_H), any).on_hover_text("Play this column on every layer").clicked() {
                     column = Some(c);
                 }
             }
         });
+        if app.e.comp.layers.is_empty() {
+            ui.add_space(6.0);
+            let line = if title.is_some() { "No layers of yours yet. Add one and give it an effect: it plays on top of Auto." } else { "No layers yet. Click a look below and it fills three layers for you, or add one and pick its effects." };
+            ui.label(RichText::new(line).color(t.weak).size(t.text_size - 1.0));
+        }
         for li in 0..app.e.comp.layers.len() {
-            let color = t.layers[li % t.layers.len()];
-            let layer_selected = selected == Some(Inspect::Layer(li));
             let layer = &mut app.e.comp.layers[li];
             let local = (beat - layer.trigger_beat).max(0.0);
-            let fill = if layer_selected { theme::mix(t.panel, color, 0.12) } else { t.panel };
-            egui::Frame::new().fill(fill).corner_radius(CornerRadius::same(t.radius + 2)).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.allocate_ui_with_layout(Vec2::new(NAME_W, CELL.y), egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.set_min_width(NAME_W);
-                        ui.set_max_width(NAME_W);
-                        ui.horizontal(|ui| {
-                            let (r, _) = ui.allocate_exact_size(Vec2::new(4.0, 20.0), Sense::hover());
-                            ui.painter().rect_filled(r, 2.0, if layer.bypass { t.line } else { color });
-                            ui.allocate_ui_with_layout(Vec2::new(NAME_W - 34.0, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                ui.set_max_width(NAME_W - 34.0);
-                                let name = egui::Label::new(RichText::new(&layer.name).font(theme::bold(t.text_size)).color(if layer.bypass { t.weak } else { t.text })).truncate().sense(Sense::click());
-                                if ui.add(name).on_hover_text("Layer settings").clicked() {
-                                    inspect = Some(Inspect::Layer(li));
-                                }
-                            });
-                            if ui.add(egui::Button::new(RichText::new("⋯").font(theme::bold(t.text_size))).frame(false)).on_hover_text("Layer settings").clicked() {
-                                inspect = Some(Inspect::Layer(li));
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().slider_width = 58.0;
-                            ui.add(egui::Slider::new(&mut layer.opacity, 0.0..=1.0).show_value(false)).on_hover_text("Opacity");
-                            let m = egui::Button::new(RichText::new("M").font(theme::bold(t.text_size - 2.0)).color(if layer.bypass { t.on_accent } else { t.weak }))
-                                .fill(if layer.bypass { t.warn } else { t.raised })
-                                .min_size(Vec2::new(22.0, 20.0));
-                            if ui.add(m).on_hover_text("Mute this layer").clicked() {
-                                layer.bypass = !layer.bypass;
-                            }
-                            if layer.audio_opacity.is_some() || layer.advance_on.is_some() {
-                                ui.label(RichText::new("♪").color(t.accent)).on_hover_text("Reacts to the music");
-                            }
-                            if let Some(g) = &layer.target {
-                                let short: String = if g.chars().count() > 8 { g.chars().take(7).chain(['…']).collect() } else { g.clone() };
-                                ui.label(RichText::new(short).color(t.weak).size(t.text_size - 3.0)).on_hover_text(format!("Only lights the group \"{g}\""));
-                            }
-                        });
-                    });
-                    for ci in 0..layer.clips.len() {
-                        let active = layer.active == Some(ci);
-                        let b = if active { local } else { beat };
-                        let resp = clip_cell(ui, CELL, layer.clips[ci].as_ref(), active, color, b, &audio, &palette);
-                        let is_sel = selected == Some(Inspect::Clip(li, ci));
-                        if is_sel {
-                            ui.painter().rect_stroke(resp.rect.expand(2.0), t.radius + 1, Stroke::new(1.5, t.accent), StrokeKind::Outside);
-                        }
-                        if layer.clips[ci].is_none() {
-                            if resp.on_hover_text("Add an effect").clicked() {
-                                browse_slot = Some((li, ci));
-                            }
-                        } else {
-                            if resp.clicked() {
-                                trigger = Some((li, ci));
-                            }
-                            if resp.secondary_clicked() || resp.double_clicked() {
-                                inspect = Some(Inspect::Clip(li, ci));
-                            }
-                        }
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(Vec2::new(NAME_W, slot_h), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_min_size(Vec2::new(NAME_W, slot_h));
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add_space((slot_h - 56.0).max(0.0) / 2.0);
+                    if layer_head(ui, layer, li, &groups, selected == Some(Inspect::Layer(li))) {
+                        inspect = Some(Inspect::Layer(li));
                     }
                 });
+                for ci in 0..layer.clips.len() {
+                    let active = layer.active == Some(ci);
+                    let playing = active && !layer.bypass;
+                    let r = slot(ui, cell, layer.clips[ci].as_ref(), playing, (if active { local } else { beat }, &audio, &palette));
+                    if selected == Some(Inspect::Clip(li, ci)) {
+                        ui.painter().rect_stroke(r.rect.expand(1.0), t.radius + 2, Stroke::new(1.5, t.text), StrokeKind::Outside);
+                    }
+                    if layer.clips[ci].is_none() {
+                        if r.on_hover_text("Add an effect").clicked() {
+                            browse_slot = Some((li, ci));
+                        }
+                        continue;
+                    }
+                    if r.secondary_clicked() || r.double_clicked() {
+                        inspect = Some(Inspect::Clip(li, ci));
+                    }
+                    if r.on_hover_text("Click to play it, right-click to change it").clicked() {
+                        trigger = Some((li, ci));
+                    }
+                }
             });
-            ui.add_space(4.0);
         }
-        ui.horizontal(|ui| {
-            if ui.button("+ Layer").clicked() {
-                let n = app.e.comp.layers.len() + 1;
-                app.e.comp.layers.insert(0, Layer::new(format!("Layer {n}"), cols));
-            }
-            ui.weak("Click a clip to play it · right-click to change it · + to add an effect");
-        });
-        crate::perform::scene_cards(app, ui);
     });
+    if add {
+        add_layer(app);
+    }
     if let Some((l, c)) = trigger {
         app.e.comp.trigger(l, c);
     }
@@ -408,42 +482,98 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
     }
 }
 
+/// A layer's own part of its row: its name (click it for its settings), the
+/// lights it plays on, its level, and its mute. True when its settings are asked for.
+fn layer_head(ui: &mut egui::Ui, layer: &mut Layer, li: usize, groups: &[String], selected: bool) -> bool {
+    let t = theme::current();
+    let mut open = false;
+    ui.horizontal(|ui| {
+        ui.set_min_height(26.0);
+        ui.allocate_ui_with_layout(Vec2::new(NAME_W - 76.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_width(NAME_W - 76.0);
+            let ink = if selected { t.accent } else if layer.bypass { t.weak } else { t.text };
+            let name = egui::Label::new(RichText::new(&layer.name).font(theme::bold(t.text_size - 1.0)).color(ink)).truncate().sense(Sense::click());
+            open = ui.add(name).on_hover_text("Layer settings").on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+        });
+        ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
+        let on = layer.target.clone().unwrap_or_else(|| "All".into());
+        let short: String = if on.chars().count() > 6 { on.chars().take(5).chain(['…']).collect() } else { on.clone() };
+        drop_menu(ui, &short, t.text_size - 4.0, Vec2::new(66.0, 24.0), |ui| {
+            ui.selectable_value(&mut layer.target, None, "All lights");
+            for g in groups {
+                ui.selectable_value(&mut layer.target, Some(g.clone()), g);
+            }
+        })
+        .on_hover_text(format!("The lights this layer plays on: {}", if layer.target.is_none() { "all of them" } else { on.as_str() }));
+    });
+    ui.push_id(("layer_head", li), |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().slider_width = NAME_W - 84.0;
+            ui.add(egui::Slider::new(&mut layer.opacity, 0.0..=1.0).show_value(false)).on_hover_text("This layer's level");
+            ui.add_sized([36.0, 20.0], egui::Label::new(RichText::new(format!("{:.0}%", layer.opacity * 100.0)).font(theme::bold(t.text_size - 4.0))));
+            let m = egui::Button::new(RichText::new("M").font(theme::bold(t.text_size - 4.0)).color(if layer.bypass { t.on_accent } else { t.weak }))
+                .fill(if layer.bypass { t.warn } else { t.raised })
+                .min_size(Vec2::new(22.0, 20.0));
+            if ui.add(m).on_hover_text("Mute this layer").clicked() {
+                layer.bypass = !layer.bypass;
+            }
+        });
+    });
+    open
+}
+
 const CHANGE_LABEL: &str = "Change";
 
-/// One row: the palettes, Next, when it changes, and Edit.
-pub fn palette_bar(app: &mut View, ui: &mut egui::Ui) {
+/// The palettes, Next, when it changes, and Edit, along one line. The
+/// swatches take the width the buttons leave, so all of them stay in sight.
+pub fn palette_row(app: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
     let beat = app.e.comp.beat;
     let pals = &mut app.e.comp.palettes;
     let mut pick = None;
     let mut edit = false;
-    egui::Frame::new().fill(t.panel).corner_radius(CornerRadius::same(t.radius + 2)).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+    let size = t.text_size - 2.0;
+    let word = |s: &str| RichText::new(s).font(theme::bold(size));
+    let h = 32.0;
+    ui.spacing_mut().item_spacing.x = 7.0;
+    ui.spacing_mut().interact_size.y = h;
+    let n = pals.list.len().max(1) as f32;
+    // What the three controls after the swatches need.
+    let width = |ui: &egui::Ui, s: &str| ui.painter().layout_no_wrap(s.to_string(), theme::bold(size), t.text).size().x;
+    let after = width(ui, "Next ›") + width(ui, change_on_name(pals.advance_on)) + width(ui, "Edit") + 20.0 * 3.0 + 26.0 + 7.0 * 3.0;
+    // (In a narrow window the swatches need the room more than their name does.)
+    if ui.available_width() - after - width(ui, "Colours") > n * 23.0 {
+        ui.label(word("Colours"));
+    }
+    let room = (ui.available_width() - after).max(60.0);
+    let chip = Vec2::new((room / n - 7.5).clamp(16.0, 44.0), 26.0);
+    egui::ScrollArea::horizontal().id_salt("palettes").max_width(room).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Colours").font(theme::bold(t.text_size)));
-            ui.add_space(4.0);
-            egui::ScrollArea::horizontal().max_width((ui.available_width() - 380.0).max(120.0)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for (i, p) in pals.list.iter().enumerate() {
-                        if palette_chip(ui, p, i == pals.active).on_hover_text(&p.name).clicked() {
-                            pick = Some(i);
-                        }
-                    }
-                });
-            });
-            if ui.button("Next ›").on_hover_text("Move to the next palette").clicked() {
-                pick = Some(pals.active + 1);
-            }
-            ui.label(RichText::new(CHANGE_LABEL).color(t.weak));
-            egui::ComboBox::from_id_salt("pal_change_on").width(110.0).selected_text(change_on_name(pals.advance_on)).show_ui(ui, |ui| {
-                for b in CHANGE_ON {
-                    ui.selectable_value(&mut pals.advance_on, b, change_on_name(b));
+            // (Room for the ring round the first one.)
+            ui.add_space(3.0);
+            for (i, p) in pals.list.iter().enumerate() {
+                if palette_chip(ui, p, i == pals.active, chip).on_hover_text(&p.name).clicked() {
+                    pick = Some(i);
                 }
-            });
-            if ui.button("Edit").on_hover_text("Edit the colours").clicked() {
-                edit = true;
             }
         });
     });
+    if ui.add(egui::Button::new(word("Next ›")).min_size(Vec2::new(0.0, h))).on_hover_text("Move to the next palette").clicked() {
+        pick = Some(pals.active + 1);
+    }
+    egui::ComboBox::from_id_salt("pal_change_on")
+        .width(0.0)
+        .selected_text(word(change_on_name(pals.advance_on)))
+        .show_ui(ui, |ui| {
+            for b in CHANGE_ON {
+                ui.selectable_value(&mut pals.advance_on, b, change_on_name(b));
+            }
+        })
+        .response
+        .on_hover_text("When the colours change");
+    if ui.add(egui::Button::new(word("Edit")).min_size(Vec2::new(0.0, h))).on_hover_text("Edit the colours").clicked() {
+        edit = true;
+    }
     if let Some(i) = pick {
         pals.select(i, beat);
     }
@@ -452,9 +582,9 @@ pub fn palette_bar(app: &mut View, ui: &mut egui::Ui) {
     }
 }
 
-fn palette_chip(ui: &mut egui::Ui, p: &Palette, active: bool) -> egui::Response {
+fn palette_chip(ui: &mut egui::Ui, p: &Palette, active: bool, size: Vec2) -> egui::Response {
     let t = theme::current();
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(56.0, 22.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
     let w = r.width() / 4.0;
     for (k, c) in p.colors.iter().enumerate() {
         let cr = Rect::from_min_size(r.min + Vec2::new(k as f32 * w, 0.0), Vec2::new(w, r.height()));
@@ -475,7 +605,7 @@ pub fn inspector(app: &mut View, ui: &mut egui::Ui, groups: &[String]) -> bool {
     let title = match what {
         Inspect::Layer(l) => app.e.comp.layers.get(l).map(|l| l.name.clone()).unwrap_or_default(),
         Inspect::Clip(l, c) => match app.e.comp.layers.get(l).and_then(|x| x.clips.get(c)) {
-            Some(Some(clip)) if !app.s.play.browsing => clip.name.clone(),
+            Some(Some(clip)) if !app.s.play.browsing => shown(&clip.name).into_owned(),
             Some(_) => "Add an effect".into(),
             None => String::new(),
         },
@@ -485,7 +615,7 @@ pub fn inspector(app: &mut View, ui: &mut egui::Ui, groups: &[String]) -> bool {
     ui.horizontal(|ui| {
         ui.label(RichText::new(title).font(theme::bold(t.text_size + 2.0)));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("✕").on_hover_text("Close").clicked() {
+            if ui.button("×").on_hover_text("Close").clicked() {
                 open = false;
             }
         });
@@ -526,7 +656,7 @@ fn layer_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, groups: &[Strin
             }
         });
         ui.end_row();
-        ui.label(RichText::new("Lights").color(t.weak)).on_hover_text("Which fixtures this layer lights. Make groups in Set up → Stage.");
+        ui.label(RichText::new("Lights").color(t.weak)).on_hover_text("Which fixtures this layer lights. Make groups in Set up › Stage.");
         let label = layer.target.clone().unwrap_or_else(|| "All fixtures".into());
         egui::ComboBox::from_id_salt(("target", li)).selected_text(label).show_ui(ui, |ui| {
             ui.selectable_value(&mut layer.target, None, "All fixtures");
@@ -534,7 +664,7 @@ fn layer_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, groups: &[Strin
                 ui.selectable_value(&mut layer.target, Some(g.clone()), g);
             }
             if groups.is_empty() {
-                ui.weak("No groups yet: make them in Set up → Stage");
+                ui.weak("No groups yet: make them in Set up › Stage");
             }
         });
         ui.end_row();
@@ -589,7 +719,7 @@ fn layer_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, groups: &[Strin
             let name = |l: &LayerLook, layer_clips: &Vec<Option<Clip>>| match l {
                 LayerLook::Keep => "Keep playing".to_string(),
                 LayerLook::Stop => "Off".to_string(),
-                LayerLook::Play(c) => layer_clips.get(*c).and_then(|x| x.as_ref()).map(|x| format!("{} · {}", c + 1, x.name)).unwrap_or_else(|| format!("Column {}", c + 1)),
+                LayerLook::Play(c) => layer_clips.get(*c).and_then(|x| x.as_ref()).map(|x| format!("{} · {}", c + 1, shown(&x.name))).unwrap_or_else(|| format!("Column {}", c + 1)),
             };
             let text = name(cur, &layer.clips);
             egui::ComboBox::from_id_salt(("look", li, s.index())).width(150.0).selected_text(text).show_ui(ui, |ui| {
@@ -597,7 +727,7 @@ fn layer_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, groups: &[Strin
                 ui.selectable_value(cur, LayerLook::Stop, "Off");
                 for c in 0..cols {
                     if let Some(Some(clip)) = layer.clips.get(c) {
-                        ui.selectable_value(cur, LayerLook::Play(c), format!("{} · {}", c + 1, clip.name));
+                        ui.selectable_value(cur, LayerLook::Play(c), format!("{} · {}", c + 1, shown(&clip.name)));
                     }
                 }
             });
@@ -611,7 +741,7 @@ fn layer_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, groups: &[Strin
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().slider_width = 90.0;
             effect_row(ui, (li, ei), e);
-            if ui.small_button("✕").clicked() {
+            if ui.small_button("×").clicked() {
                 rm = Some(ei);
             }
         });
@@ -637,7 +767,7 @@ fn layer_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, groups: &[Strin
     });
     ui.add_space(12.0);
     ui.horizontal(|ui| {
-        if ui.button("■ Stop layer").clicked() {
+        if ui.button("Stop layer").clicked() {
             stop = true;
         }
         if ui.button(RichText::new("Remove layer").color(t.err)).clicked() {
@@ -717,7 +847,7 @@ fn clip_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, ci: usize) {
     transport_edit(ui, clip);
     ui.add_space(12.0);
     ui.horizontal(|ui| {
-        if ui.button("▶ Play").clicked() {
+        if ui.button("Play").clicked() {
             play = true;
         }
         if ui.button(RichText::new("Clear slot").color(t.err)).clicked() {
@@ -961,7 +1091,7 @@ fn palette_editor(app: &mut View, ui: &mut egui::Ui) {
     let mut pick = None;
     ui.horizontal_wrapped(|ui| {
         for (i, p) in pals.list.iter().enumerate() {
-            if palette_chip(ui, p, i == pals.active).on_hover_text(&p.name).clicked() {
+            if palette_chip(ui, p, i == pals.active, Vec2::new(56.0, 22.0)).on_hover_text(&p.name).clicked() {
                 pick = Some(i);
             }
         }

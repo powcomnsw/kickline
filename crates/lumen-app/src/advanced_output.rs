@@ -187,7 +187,7 @@ fn nodes_list(o: &mut AdvancedOutput, st: &mut State, nodes: &[SeenNode], watche
         for n in nodes {
             ui.separator();
             ui.horizontal(|ui| {
-                ui.colored_label(if n.online() { t.ok } else { t.err }, "●");
+                crate::util::dot(ui, if n.online() { t.ok } else { t.err });
                 ui.label(egui::RichText::new(n.name()).font(crate::theme::bold(t.text_size)));
             });
             let unis = if n.node.universes.is_empty() { "no outputs reported".to_string() } else { format!("universe {}", n.node.universes.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(", ")) };
@@ -264,10 +264,10 @@ fn sweep_panel(o: &AdvancedOutput, lv: usize, sweep: &mut Option<crate::engine::
             "A short chase runs across the universe: pixels show a running dot (and which way the data goes); moving heads may twitch."
         }).color(t.warn));
         ui.horizontal(|ui| {
-            if ui.button("◀").clicked() {
+            if ui.button("‹").clicked() {
                 sw.hold = Some((cur + sw.count - 1) % sw.count);
             }
-            if ui.button("▶").clicked() {
+            if ui.button("›").clicked() {
                 sw.hold = Some((cur + 1) % sw.count);
             }
             if sw.hold.is_some() {
@@ -326,7 +326,7 @@ fn lumiverse_panel(
         ui.horizontal(|ui| {
             let ns = &statuses[i];
             if *ns != NodeStatus::NotArtNet {
-                ui.colored_label(ns.color(&t), "●").on_hover_text(ns.describe());
+                crate::util::dot(ui, ns.color(&t)).on_hover_text(ns.describe());
             }
             let used = o.fixtures.iter().filter(|f| f.lumiverse == i).count();
             let text = format!("{}  ·  U{}  ·  {}", l.name, l.universe, l.protocol.name());
@@ -496,7 +496,7 @@ fn lumiverse_panel(
     if !conflicts.is_empty() {
         ui.colored_label(
             crate::theme::current().err,
-            format!("⚠ {} overlapping address range(s)", conflicts.len()),
+            format!("{} overlapping address range(s)", conflicts.len()),
         );
     }
     ui.horizontal(|ui| {
@@ -833,7 +833,7 @@ fn fixture_inspector(
         .default_open(true)
         .show(ui, |ui| {
             if all_groups.is_empty() {
-                ui.weak("No groups yet. Make them in Set up → Stage.");
+                ui.weak("No groups yet. Make them in Set up › Stage.");
             }
             ui.horizontal_wrapped(|ui| {
                 for g in &all_groups {
@@ -941,7 +941,7 @@ fn controller_form(o: &mut AdvancedOutput, st: &mut State, ui: &mut egui::Ui) {
             ui.label(format!("Out {} · {} LEDs", r.output, r.leds));
             ui.label(if r.universes.0 == r.universes.1 { format!("{}", r.universes.0) } else { format!("{} – {}", r.universes.0, r.universes.1) });
             if r.fits {
-                ui.colored_label(t.ok, "✓");
+                ui.colored_label(t.ok, "fits");
             } else {
                 ui.colored_label(t.err, "too long");
             }
@@ -1035,11 +1035,11 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
             ui.label("Drag to move · corner handle to resize · round handle to rotate");
             ui.checkbox(&mut st.show_pixels, "Show pixel colours");
             ui.separator();
-            if ui.button("−").on_hover_text("Zoom out (pinch, or ⌘ and scroll)").clicked() {
+            if ui.button("−").on_hover_text(format!("Zoom out (pinch, or {} and scroll)", crate::util::CMD)).clicked() {
                 zoom_by = Some(1.0 / 1.4);
             }
             ui.label(format!("{:.0}%", st.zoom() * 100.0));
-            if ui.button("+").on_hover_text("Zoom in (pinch, or ⌘ and scroll)").clicked() {
+            if ui.button("+").on_hover_text(format!("Zoom in (pinch, or {} and scroll)", crate::util::CMD)).clicked() {
                 zoom_by = Some(1.4);
             }
             if ui.add_enabled(st.zoom() > 1.0, egui::Button::new("Fit")).on_hover_text("Show the whole stage").clicked() {

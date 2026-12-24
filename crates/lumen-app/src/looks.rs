@@ -170,7 +170,7 @@ pub fn look_name(l: &playbook::Look) -> String {
 }
 
 fn made_of(l: &playbook::Look) -> String {
-    l.moves().map(|m| m.effect).collect::<Vec<_>>().join(" + ")
+    l.moves().map(|m| lumen_core::scenes::shown(m.effect)).collect::<Vec<_>>().join(" + ")
 }
 
 fn file_inside(e: &lumen_core::fx::EffectFile) -> String {
@@ -251,7 +251,7 @@ fn frame_of(id: &str, beat: f64, audio: &lumen_core::AudioBands, pal: &[[f32; 3]
 }
 
 /// A five-pointed star, outlined or filled.
-fn paint_star(p: &egui::Painter, c: egui::Pos2, r: f32, filled: bool, colour: Color32) {
+pub(crate) fn paint_star(p: &egui::Painter, c: egui::Pos2, r: f32, filled: bool, colour: Color32) {
     let pt = |k: usize| {
         let a = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::PI / 5.0;
         c + Vec2::new(a.cos(), a.sin()) * if k % 2 == 0 { r } else { r * 0.42 }
@@ -336,7 +336,7 @@ pub fn live_bar(v: &mut View, ui: &mut egui::Ui) {
                 ui.label(RichText::new("Between tracks").color(BETWEEN));
                 ui.label(RichText::new(now.as_ref().map_or(SLOW_BREATHE, |n| &n.1)).color(t.text));
             } else if let Some((id, title)) = &now {
-                ui.label(RichText::new("●").color(stage::section_color(sec)));
+                crate::util::dot(ui, stage::section_color(sec));
                 ui.label(RichText::new(title).font(theme::bold(t.text_size)));
                 if id.starts_with("fx:") {
                     ui.label(RichText::new("effect file, by itself").color(t.weak).size(t.text_size - 2.0));

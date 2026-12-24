@@ -1,9 +1,11 @@
 //! Performance controls on the Play screen: the state line, side faders,
 //! crossfader and the hold-to-drop button.
 
-use crate::{engine, theme, View};
+use crate::{engine, looks, stage, theme, util, View};
 use eframe::egui::{self, Color32, RichText, Vec2};
-use lumen_core::{playbook, Section};
+use lumen_core::scenes::{self, Role};
+use lumen_core::{playbook, Clip, Composition, Generator, Layer, Section};
+use std::collections::BTreeMap;
 
 /// How serious the state line is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -20,19 +22,19 @@ pub fn state(v: &View) -> (Level, String) {
         return (Level::Warn, "Lights are blacked out. Press B or the Blackout button to bring them back.".into());
     }
     if e.output.fixtures.is_empty() {
-        return (Level::Bad, "No lights set up yet. Add fixtures in Set up → Stage.".into());
+        return (Level::Bad, "No lights set up yet. Add fixtures in Set up › Stage.".into());
     }
     match e.health.state(e.output_enabled) {
         engine::OutputState::Off => return (Level::Warn, "DMX output is off. Press DMX ON in the top bar to send to the lights.".into()),
-        engine::OutputState::Dead => return (Level::Bad, "DMX is on but nothing is reaching the lights. Check the interface and cable (Set up → Output).".into()),
-        engine::OutputState::Partial => return (Level::Warn, "Some universes are not getting through. Check the cables and addresses (Set up → Output).".into()),
+        engine::OutputState::Dead => return (Level::Bad, "DMX is on but nothing is reaching the lights. Check the interface and cable (Set up › Output).".into()),
+        engine::OutputState::Partial => return (Level::Warn, "Some universes are not getting through. Check the cables and addresses (Set up › Output).".into()),
         _ => {}
     }
     if matches!(e.audio, engine::AudioSource::Off) && e.sync.link_enabled && e.link_status.as_ref().is_none_or(|s| s.peers == 0) {
-        return (Level::Warn, "No music source and Link is waiting for rekordbox. Start a track, or pick an input in Set up → Music.".into());
+        return (Level::Warn, "No music source and Link is waiting for rekordbox. Start a track, or pick an input in Set up › Music.".into());
     }
     if matches!(e.audio, engine::AudioSource::Off) {
-        return (Level::Warn, "No music source. Pick one in Set up → Music, or switch Link on.".into());
+        return (Level::Warn, "No music source. Pick one in Set up › Music, or switch Link on.".into());
     }
     if e.comp.idle {
         return (Level::Ok, "Waiting for music. The idle look is on.".into());
@@ -55,7 +57,7 @@ pub fn state_line(v: &View, ui: &mut egui::Ui) {
     egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("●").color(col));
+            crate::util::dot(ui, col);
             ui.label(RichText::new(text).color(if lvl == Level::Ok { t.weak } else { t.text }).size(t.text_size - 1.0));
         });
     });
@@ -120,58 +122,231 @@ pub fn look_title(id: &str) -> String {
 
 /// One line on what a look does: its effects, in the order they are layered.
 pub fn look_line(l: &playbook::Look) -> String {
-    let names: Vec<&str> = l.moves().map(|m| m.effect).collect();
+    let names: Vec<_> = l.moves().map(|m| scenes::shown(m.effect)).collect();
     if names.is_empty() { "Dark".into() } else { names.join(" + ") }
 }
 
-/// The look's main colour: the palette slot its leading effect paints with.
-pub fn look_color(l: &playbook::Look, palette: &[[f32; 3]; 4]) -> Color32 {
-    let m = l.motion.or(l.wash).or(l.accent);
-    let c = palette[m.map_or(0, |m| m.slot as usize % 4)];
-    Color32::from_rgb((c[0].clamp(0.0, 1.0) * 255.0) as u8, (c[1].clamp(0.0, 1.0) * 255.0) as u8, (c[2].clamp(0.0, 1.0) * 255.0) as u8)
+/// The small moving pictures on the scene tiles: each look on this show's own
+/// lights, and when it was last worked out.
+#[derive(Default)]
+pub struct Tiles {
+    lights: BTreeMap<&'static str, (f64, Vec<Vec<[u8; 3]>>)>,
 }
 
-/// Scene cards: every look Auto can play for a part of the song. Click one to
-/// play it now (Auto switches on if it was off).
-pub fn scene_cards(v: &mut View, ui: &mut egui::Ui) {
+/// Seconds one frame may spend on the tiles' pictures. The engine waits while
+/// they are worked out, so a few are done each frame, the oldest first.
+const TILES_BUDGET: f32 = 0.004;
+const TILE_H: f32 = 84.0;
+const TILE_GAP: f32 = 6.0;
+/// The row of parts over the tiles, with the gap under it.
+const PARTS_H: f32 = 30.0 + 8.0;
+/// The narrowest a tile gets before one fewer goes on a line.
+const TILE_W: f32 = 160.0;
+
+/// How many tiles go across, and how wide each is.
+pub fn tiles_across(room: f32) -> (usize, f32) {
+    let n = ((room + TILE_GAP) / (TILE_W + TILE_GAP)).floor().max(1.0);
+    (n as usize, ((room - TILE_GAP * (n - 1.0)) / n).floor())
+}
+
+/// The height the scenes want for this many lines of tiles.
+pub fn scenes_height(lines: usize) -> f32 {
+    PARTS_H + lines as f32 * (TILE_H + TILE_GAP) - TILE_GAP
+}
+
+fn picks(l: &playbook::Look) -> [(Role, Option<Generator>, f32); 3] {
+    [(Role::Wash, l.wash), (Role::Motion, l.motion), (Role::Accent, l.accent)].map(|(role, m)| (role, m.and_then(|m| playbook::generator_for(&m, 0, l.section)), m.map_or(0.0, |m| m.level)))
+}
+
+fn layer_for(comp: &Composition, role: Role) -> Option<usize> {
+    comp.layers.iter().position(|l| l.name.eq_ignore_ascii_case(role.name()))
+}
+
+/// With Auto off, a look plays from your own layers: its wash, its motion and
+/// its accents each go in the layer of that name, made if it isn't there, and
+/// start. What was playing on those three stops; your other layers go on.
+///
+/// Nothing of yours is written over. An effect already in the layer is used
+/// where it is, else it goes in an empty slot; a full layer gives up a slot
+/// only to one that a look put there (another click brings that back), and
+/// failing that the grid gets a column.
+pub fn look_into_layers(comp: &mut Composition, look: &playbook::Look) {
+    // From the bottom: the wash under the motion under the accents.
+    let mut above = comp.layers.len();
+    for (role, generator, level) in picks(look) {
+        let found = layer_for(comp, role);
+        let Some(generator) = generator else {
+            if let Some(li) = found {
+                comp.stop(li);
+                above = li;
+            }
+            continue;
+        };
+        let li = found.unwrap_or_else(|| {
+            comp.layers.insert(above, Layer::new(role.name(), comp.columns));
+            above
+        });
+        above = li;
+        let clips = &comp.layers[li].clips;
+        let here = clips.iter().position(|c| c.as_ref().is_some_and(|c| c.generator == generator));
+        let from_a_look = |c: &Clip| playbook::LOOKS.iter().flat_map(picks).any(|(r, g, _)| r == role && g.as_ref() == Some(&c.generator) && c.name == clip_name(&c.generator));
+        let free = || clips.iter().position(|c| c.is_none()).or_else(|| clips.iter().rposition(|c| c.as_ref().is_some_and(from_a_look)));
+        let ci = here.or_else(free).unwrap_or_else(|| {
+            comp.columns += 1;
+            for l in &mut comp.layers {
+                l.clips.resize(comp.columns, None);
+            }
+            comp.columns - 1
+        });
+        if here.is_none() {
+            comp.layers[li].clips[ci] = Some(Clip::new(clip_name(&generator), generator));
+        }
+        comp.layers[li].opacity = level;
+        comp.trigger(li, ci);
+    }
+}
+
+fn clip_name(g: &Generator) -> String {
+    scenes::shown(&scenes::name(g)).into_owned()
+}
+
+/// Is this look what those three layers are playing?
+pub fn look_in_layers(comp: &Composition, look: &playbook::Look) -> bool {
+    picks(look).into_iter().any(|(_, g, _)| g.is_some())
+        && picks(look).into_iter().all(|(role, g, _)| {
+            let playing = layer_for(comp, role).map(|li| &comp.layers[li]).filter(|l| !l.bypass).and_then(|l| l.clip());
+            playing.map(|c| &c.generator) == g.as_ref()
+        })
+}
+
+/// The scenes: every look Auto can play for a part of the song, each with its
+/// picture. Click one to play it now: as something Auto is trying, or with
+/// Auto off from your own layers. `note` says so in a few words, where there is room.
+pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
     let t = theme::current();
-    let id = ui.make_persistent_id("scene_section");
-    let mut sec: Section = ui.data(|d| d.get_temp(id)).unwrap_or(Section::Groove);
-    ui.add_space(10.0);
+    let id = egui::Id::unique("scene_section");
+    // (Opens on the part that is playing.)
+    let mut sec: Section = ui.data(|d| d.get_temp(id)).unwrap_or(v.e.comp.sections.current());
     ui.horizontal(|ui| {
+        ui.set_height(30.0);
         ui.label(RichText::new("Scenes").font(theme::bold(t.text_size)));
+        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing.x = 6.0;
         for s in Section::ALL {
-            ui.selectable_value(&mut sec, s, s.name());
+            let on = sec == s;
+            let ink = if on { t.on_accent } else { t.text };
+            let b = egui::Button::new(RichText::new(format!("    {}", s.name())).font(theme::bold(t.text_size - 2.0)).color(ink)).fill(if on { t.accent } else { t.raised }).min_size(Vec2::new(0.0, 30.0));
+            let r = ui.add(b);
+            ui.painter().circle_filled(egui::pos2(r.rect.left() + 16.0, r.rect.center().y), 4.0, if on { t.on_accent } else { stage::section_color(s) });
+            if r.clicked() {
+                sec = s;
+            }
+        }
+        let g = ui.painter().layout_no_wrap(note.to_string(), egui::FontId::proportional(t.text_size - 3.0), t.weak);
+        if ui.available_width() > g.size().x + 10.0 {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(g));
         }
     });
+    ui.add_space(PARTS_H - 30.0 - ui.spacing().item_spacing.y);
     ui.data_mut(|d| d.insert_temp(id, sec));
-    let pal = v.e.comp.palettes.current(v.e.comp.beat);
-    let playing = v.e.comp.director_rt.look_name.clone();
+    let on = v.e.comp.director.on;
+    let live = looks::live(v).map(|l| l.0);
+    let shape = stage::lights_shape(v);
+    let places = stage::mini_places(&v.e.output);
     let mut pick = None;
-    ui.horizontal_wrapped(|ui| {
-        for l in playbook::looks_for(sec) {
-            let active = v.e.comp.director.on && playing == l.id;
-            let col = look_color(l, &pal);
-            let (rect, r) = ui.allocate_exact_size(Vec2::new(150.0, 66.0), egui::Sense::click());
-            let p = ui.painter_at(rect);
-            p.rect_filled(rect, t.radius, t.panel);
-            p.rect_filled(egui::Rect::from_min_size(rect.min, Vec2::new(5.0, rect.height())), t.radius, col);
-            if active || r.hovered() {
-                p.rect_stroke(rect, t.radius, egui::Stroke::new(1.5, if active { col } else { t.line }), egui::StrokeKind::Inside);
-            }
-            let text = rect.shrink2(Vec2::new(12.0, 6.0));
-            p.text(text.left_top(), egui::Align2::LEFT_TOP, look_title(l.id), theme::bold(t.text_size - 1.0), t.text);
-            let line = look_line(l);
-            let galley = p.layout(line, egui::FontId::proportional(t.text_size - 3.0), t.weak, text.width());
-            p.galley(text.left_top() + Vec2::new(0.0, 18.0), galley, t.weak);
-            if r.on_hover_text("Play this look now").clicked() {
-                pick = Some(l.id);
-            }
+    let mut seen = Vec::new();
+    egui::ScrollArea::vertical().id_salt("scene_tiles").auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(TILE_GAP);
+        let (across, w) = tiles_across(ui.available_width());
+        let all: Vec<_> = playbook::looks_for(sec).collect();
+        for line in all.chunks(across) {
+            ui.horizontal(|ui| {
+                for l in line {
+                    let (rect, r) = ui.allocate_exact_size(Vec2::new(w, TILE_H), egui::Sense::click());
+                    if !ui.is_rect_visible(rect) {
+                        continue;
+                    }
+                    seen.push(l.id);
+                    let playing = if on { live.as_deref().and_then(|x| x.strip_prefix("look:")) == Some(l.id) } else { look_in_layers(&v.e.comp, l) };
+                    let starred = v.e.comp.director.fav_looks.iter().any(|f| f == l.id);
+                    let lights = v.s.play.tiles.lights.get(l.id).map_or(&[][..], |x| &x.1);
+                    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                    tile(&p, rect, l, (shape, &places, lights), playing, starred, r.hovered());
+                    if r.on_hover_text(format!("{}: {}", look_title(l.id), look_line(l))).clicked() {
+                        pick = Some(*l);
+                    }
+                }
+            });
         }
     });
-    if let Some(idn) = pick {
-        v.e.comp.director.on = true;
-        v.e.comp.director_rt.preview = Some(idn.to_string());
+    refresh_tiles(v, ui.input(|i| i.time), sec, &seen);
+    if let Some(l) = pick {
+        if on {
+            v.e.comp.director_rt.preview = Some(l.id.to_string());
+        } else {
+            let before = v.e.comp.layers.len();
+            look_into_layers(&mut v.e.comp, l);
+            if v.e.comp.layers.len() != before {
+                // (New layers can move the one being looked at.)
+                v.s.play.inspect = None;
+            }
+        }
+    }
+}
+
+/// Work the pictures in sight out again, the oldest first, for as long as a frame can spare.
+fn refresh_tiles(v: &mut View, time: f64, sec: Section, seen: &[&'static str]) {
+    let started = std::time::Instant::now();
+    let age = |v: &View, id: &str| v.s.play.tiles.lights.get(id).map_or(-1.0, |x| x.0);
+    let mut order = seen.to_vec();
+    order.sort_by(|a, b| age(v, a).total_cmp(&age(v, b)));
+    for id in order {
+        // (Fifteen times a second is plenty for a picture this size.)
+        if time - age(v, id) < 0.066 || started.elapsed().as_secs_f32() > TILES_BUDGET {
+            break;
+        }
+        let lights = v.e.lights_of(id, sec, 0.0);
+        v.s.play.tiles.lights.insert(id, (time, lights));
+    }
+}
+
+/// One tile: the look on your lights, its name, what it is made of, and
+/// whether it is playing or starred.
+fn tile(p: &egui::Painter, rect: egui::Rect, l: &playbook::Look, rig: (f32, &[Vec<(f32, f32)>], &[Vec<[u8; 3]>]), playing: bool, starred: bool, hovered: bool) {
+    let t = theme::current();
+    p.rect_filled(rect, t.radius + 1, if playing { theme::mix(t.panel, t.accent, 0.16) } else if hovered { t.hover } else { t.raised });
+    let h = rect.height() - 12.0;
+    // As wide as the rig's shape asks for, with most of the tile left for the words.
+    let pic = egui::Rect::from_min_size(rect.min + Vec2::splat(6.0), Vec2::new((h * rig.0).clamp(42.0, rect.width() * 0.36), h));
+    stage::paint_mini(p, pic, rig.0, rig.1, rig.2);
+    let left = pic.right() + 8.0;
+    let wide = rect.right() - left - 6.0;
+    let title = p.layout(look_title(l.id), theme::bold(t.text_size - 2.5), t.text, wide);
+    let mut job = egui::text::LayoutJob::simple(look_line(l), egui::FontId::proportional(t.text_size - 4.5), t.weak, wide);
+    // Marked or not, the words stay inside the tile.
+    let marked = playing || starred;
+    job.wrap.max_rows = if marked || title.rows.len() > 1 { 2 } else { 3 };
+    if marked && title.rows.len() > 1 {
+        job.wrap.max_rows = 1;
+    }
+    let line = p.layout_job(job);
+    let mark_h = if marked { 16.0 } else { 0.0 };
+    let mut y = rect.center().y - (title.size().y + line.size().y + 2.0 + mark_h) / 2.0;
+    for g in [title, line] {
+        let gh = g.size().y;
+        p.galley(egui::pos2(left, y), g, t.text);
+        y += gh + 2.0;
+    }
+    let mut x = left;
+    if playing {
+        util::triangle(p, egui::pos2(x + 4.0, y + 7.0), 9.0, util::Point::Right, t.accent);
+        x = p.text(egui::pos2(x + 13.0, y), egui::Align2::LEFT_TOP, "Playing", theme::bold(t.text_size - 4.0), t.accent).right() + 6.0;
+    }
+    if starred {
+        looks::paint_star(p, egui::pos2(x + 6.0, y + 7.0), 6.0, true, t.accent);
+    }
+    if playing {
+        p.rect_stroke(rect, t.radius + 1, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
     }
 }
 
@@ -188,25 +363,24 @@ pub fn mix_faders(v: &mut View, ui: &mut egui::Ui) {
                 1 => &mut g.centre,
                 _ => &mut g.right,
             };
-            ui.add(egui::Slider::new(x, 0.0..=1.0).show_value(false)).on_hover_text("Dims the lights set to this side of the stage (Set up → Stage → roles)");
+            ui.add(egui::Slider::new(x, 0.0..=1.0).show_value(false)).on_hover_text("Dims the lights set to this side of the stage (Set up › Stage › roles)");
         });
     }
     ui.horizontal(|ui| {
-        ui.add_sized([52.0, 18.0], egui::Label::new(RichText::new("A ↔ B").color(t.weak)));
+        ui.add_sized([52.0, 18.0], egui::Label::new(RichText::new("A / B").color(t.weak)));
         ui.add(egui::Slider::new(&mut v.e.comp.crossfade, 0.0..=1.0).show_value(false))
             .on_hover_text("Crossfade between layers set to deck A and deck B. In the middle both play. Layers on neither deck are unaffected.");
     });
 }
 
-/// Hold to build, let go to drop.
-pub fn drop_button_sized(v: &mut View, ui: &mut egui::Ui, height: f32) {
+/// Hold to build, let go to drop: two lines, at any size.
+pub fn drop_button_sized(v: &mut View, ui: &mut egui::Ui, size: Vec2, big: f32) {
     let t = theme::current();
-    let id = ui.make_persistent_id("hold_to_drop");
+    let id = egui::Id::unique("hold_to_drop");
     let was: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false);
-    let label = if was { "Building… let go to drop" } else { "Hold to build · Release to drop" };
-    let b = egui::Button::new(RichText::new(label).font(theme::bold(if height > 60.0 { 22.0 } else { t.text_size })).color(if was { Color32::BLACK } else { t.on_accent }))
-        .fill(if was { t.warn } else { t.accent });
-    let r = ui.add_sized([ui.available_width(), height], b).on_hover_text("Hold: the lights build up. Let go: the drop lands, for a few bars (Space).");
+    let (word, note) = if was { ("Building…", "Let go to drop") } else { ("Hold to build", "Release to drop · Space bar") };
+    let r = util::two_line_button(ui, size, word, note, big, if was { t.warn } else { t.accent }, if was { Color32::BLACK } else { t.on_accent })
+        .on_hover_text("Hold: the lights build up. Let go: the drop lands, for a few bars (Space).");
     let down = r.is_pointer_button_down_on() || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_down(egui::Key::Space)));
     set_drop(&mut v.e.comp.sections, was, down);
     ui.data_mut(|d| d.insert_temp(id, down));
@@ -240,19 +414,88 @@ mod tests {
     }
 
     #[test]
-    fn scene_cards_have_names_lines_and_colours_for_every_look() {
-        let pal = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 1.0]];
+    fn scene_tiles_have_names_and_lines_for_every_look() {
         assert_eq!(look_title("groove-meteors"), "Groove meteors");
         for s in Section::ALL {
             assert!(playbook::looks_for(s).count() >= 1);
             for l in playbook::looks_for(s) {
                 assert!(!look_title(l.id).is_empty());
                 assert!(look_line(l) != "Dark" || l.id.contains("dark"), "{} has effects", l.id);
-                let _ = look_color(l, &pal);
             }
         }
         let l = playbook::find("groove-meteors").unwrap();
         assert_eq!(look_line(l), "Solid + Meteor + Kick burst");
-        assert_eq!(look_color(l, &pal), Color32::from_rgb(255, 0, 0), "the motion effect paints slot 0");
+        assert_eq!(look_line(playbook::find("groove-sweep").unwrap()), "Palette wash + Left / right + Beat pulse");
+    }
+
+    fn playing(c: &Composition) -> Vec<(String, String)> {
+        c.layers.iter().filter_map(|l| Some((l.name.clone(), l.clip()?.name.clone()))).collect()
+    }
+
+    /// With Auto off, a click on a scene used to switch Auto back on. Now it
+    /// fills your own layers, so what is lit in the grid is what plays.
+    #[test]
+    fn with_auto_off_a_scene_plays_from_your_layers() {
+        let mut c = Composition::new(16, 9, 6);
+        c.layers.push(Layer::new("Mine", 6));
+        let look = playbook::find("groove-sweep").unwrap();
+        assert!(!look_in_layers(&c, look));
+        look_into_layers(&mut c, look);
+        let names: Vec<_> = c.layers.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["Mine", "Accent", "Motion", "Wash"], "the wash underneath, and yours where it was");
+        assert_eq!(playing(&c).iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["Beat pulse", "Left / right", "Palette wash"]);
+        assert_eq!(c.layers[3].opacity, 0.5, "at the level the look has it");
+        assert!(look_in_layers(&c, look));
+        // The same one again uses the same slots; another one stops being it.
+        look_into_layers(&mut c, look);
+        assert_eq!(c.layers.iter().map(|l| l.clips.iter().flatten().count()).sum::<usize>(), 3);
+        look_into_layers(&mut c, playbook::find("groove-meteors").unwrap());
+        assert!(!look_in_layers(&c, look));
+        assert_eq!(c.layers.len(), 4);
+    }
+
+    /// A look with no accent leaves none playing from the look before it.
+    #[test]
+    fn a_scene_stops_the_layers_it_has_nothing_for() {
+        let mut c = Composition::new(16, 9, 6);
+        look_into_layers(&mut c, playbook::find("groove-sweep").unwrap());
+        let less = playbook::LOOKS.iter().find(|l| l.accent.is_none() && l.moves().count() > 0).expect("a look without an accent");
+        look_into_layers(&mut c, less);
+        assert_eq!(playing(&c).len(), less.moves().count());
+        assert!(look_in_layers(&c, less));
+    }
+
+    /// Clicking through every scene must not write over a clip you made, nor
+    /// grow the grid without end.
+    #[test]
+    fn scenes_never_write_over_your_own_clips() {
+        let mut c = Composition::new(16, 9, 3);
+        let mut wash = Layer::new("Wash", 3);
+        for k in 0..3 {
+            wash.clips[k] = Some(Clip::new(format!("Mine {k}"), Generator::Rainbow { scale: 0.1 + k as f32, beats_per_cycle: 3.0 }));
+        }
+        c.layers.push(wash);
+        for l in playbook::LOOKS {
+            look_into_layers(&mut c, l);
+            assert!(l.moves().count() == 0 || look_in_layers(&c, l), "{} plays", l.id);
+        }
+        let li = layer_for(&c, Role::Wash).unwrap();
+        for k in 0..3 {
+            assert_eq!(c.layers[li].clips[k].as_ref().unwrap().name, format!("Mine {k}"));
+        }
+        assert_eq!(c.columns, 4, "one column more, for the scenes to use");
+        assert!(c.layers.iter().all(|l| l.clips.len() == 4));
+    }
+
+    /// Five across on the board's width, fewer in a narrow window, never none.
+    #[test]
+    fn scene_tiles_share_the_width() {
+        assert_eq!(tiles_across(840.0).0, 5);
+        assert_eq!(tiles_across(1216.0).0, 7);
+        assert_eq!(tiles_across(100.0).0, 1);
+        for room in [330.0, 840.0, 911.0, 1500.0] {
+            let (n, w) = tiles_across(room);
+            assert!(n as f32 * w + (n - 1) as f32 * TILE_GAP <= room, "{room}");
+        }
     }
 }

@@ -23,12 +23,13 @@ pub enum Status {
 }
 
 impl Status {
+    /// The word beside a check, and its colour. (Words: the symbols this had came out as little blue pictures on Windows.)
     fn icon(self) -> (&'static str, Color32) {
         match self {
-            Status::Pass => ("✔", crate::theme::current().ok),
-            Status::Info => ("ℹ", crate::theme::current().weak),
-            Status::Warn => ("⚠", crate::theme::current().warn),
-            Status::Fail => ("✖", crate::theme::current().err),
+            Status::Pass => ("Pass", crate::theme::current().ok),
+            Status::Info => ("Note", crate::theme::current().weak),
+            Status::Warn => ("Warning", crate::theme::current().warn),
+            Status::Fail => ("Problem", crate::theme::current().err),
         }
     }
 }
@@ -288,7 +289,7 @@ pub fn verdict(checks: &[Check], output_on: bool, music_on: bool, auto_on: bool)
         return Verdict { ready: false, fix: Some("DMX output is off. Switch it on (top bar).".into()) };
     }
     if !music_on {
-        return Verdict { ready: false, fix: Some("No music source. Pick one in Set up → Music (or play something in rekordbox).".into()) };
+        return Verdict { ready: false, fix: Some("No music source. Pick one in Set up › Music (or play something in rekordbox).".into()) };
     }
     if !auto_on {
         return Verdict { ready: true, fix: Some("Auto is off: you're playing the lights by hand.".into()) };
@@ -589,7 +590,7 @@ fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
     } else {
         let pairs: Vec<String> = conflicts
             .iter()
-            .map(|&(a, b)| format!("{} ↔ {}", o.fixtures[a].name, o.fixtures[b].name))
+            .map(|&(a, b)| format!("{} and {}", o.fixtures[a].name, o.fixtures[b].name))
             .collect();
         check(
             "Project",
@@ -751,7 +752,7 @@ fn perf_checks(app: &View) -> Vec<Check> {
         };
         v.push(check(
             "Performance",
-            "Hit → DMX",
+            "Hit to DMX",
             st,
             format!(
                 "{hit:.1} ms from detecting a hit to sending DMX ({}); detection itself ~{}",
@@ -994,7 +995,7 @@ fn rekordbox_check(app: &View) -> Check {
                                 }
                                 None => {
                                     d += ", no phrases in its analysis files";
-                                    hint = Some("rekordbox hasn't phrase-analysed this track. With Phrase ticked (Preferences → Analysis), right-click the tracks and choose Analyze Track.");
+                                    hint = Some("rekordbox hasn't phrase-analysed this track. With Phrase ticked (Preferences › Analysis), right-click the tracks and choose Analyze Track.");
                                 }
                             }
                         }
@@ -1091,7 +1092,7 @@ fn auto_check(app: &View) -> Check {
     }
     if rt.look_name.is_empty() || usable == 0 {
         check("Auto", "Auto", Status::Warn, detail)
-            .hint("Auto has nothing to show yet (no look, or no palette allowed). Allow a palette under Set up → Auto, or switch to With my layers.")
+            .hint("Auto has nothing to show yet (no look, or no palette allowed). Allow a palette under Set up › Auto, or switch to With my layers.")
     } else {
         check("Auto", "Auto", Status::Info, detail)
     }
@@ -1576,8 +1577,8 @@ fn ready_ui(app: &mut View, ui: &mut egui::Ui) {
     let v = verdict(&app.diag.checks, app.e.output_enabled, !matches!(app.e.audio, crate::engine::AudioSource::Off), app.e.comp.director.on);
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        let (mark, colour, word) = if v.ready { ("✔", t.ok, "Ready to play") } else { ("✖", t.err, "Not ready") };
-        ui.label(RichText::new(format!("{mark} {word}")).color(colour).font(crate::theme::bold(t.text_size + 2.0)));
+        let (colour, word) = if v.ready { (t.ok, "Ready to play") } else { (t.err, "Not ready") };
+        ui.label(RichText::new(word).color(colour).font(crate::theme::bold(t.text_size + 2.0)));
         if let Some(f) = &v.fix {
             ui.label(RichText::new(f).color(t.weak));
         }
@@ -1655,9 +1656,9 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
     });
     let (p, w, f) = app.diag.summary_counts();
     ui.horizontal(|ui| {
-        ui.colored_label(Status::Pass.icon().1, format!("✔ {p} pass"));
-        ui.colored_label(Status::Warn.icon().1, format!("⚠ {w} warning"));
-        ui.colored_label(Status::Fail.icon().1, format!("✖ {f} problem"));
+        ui.colored_label(Status::Pass.icon().1, format!("{p} pass"));
+        ui.colored_label(Status::Warn.icon().1, format!("{w} warning"));
+        ui.colored_label(Status::Fail.icon().1, format!("{f} problem"));
         if !log::previous_crashes().is_empty()
             && ui.small_button("Clear old crash reports").clicked()
         {
@@ -1687,7 +1688,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
                         ui.horizontal_wrapped(|ui| {
                             ui.add_space(18.0);
                             ui.label(
-                                RichText::new(format!("→ {h}"))
+                                RichText::new(format!("› {h}"))
                                     .italics()
                                     .color(Color32::from_gray(170)),
                             );

@@ -114,6 +114,9 @@ pub struct Windows {
     pub diagnostics: bool,
 }
 
+/// The empty edge round the Live page, and at the ends of the top bar.
+const PAGE_MARGIN: i8 = 16;
+
 /// UI-side state. The engine (composition, output, audio analysis, DMX)
 /// lives in `engine` and runs on its own thread.
 pub struct LumenApp {
@@ -354,10 +357,10 @@ impl View<'_> {
             if let Some(r) = &self.e.set_rec {
                 let (secs, mark) = (r.seconds(), r.mark);
                 let name = lumen_core::recording::section_for_mark(mark).map_or("none", |s| s.name());
-                if ui.button("⏹ Stop recording").clicked() {
+                if ui.button("Stop recording").clicked() {
                     self.toggle_set_recording();
                 }
-                ui.colored_label(t.err, format!("● REC {:.0}:{:02.0}", (secs / 60.0).floor(), secs % 60.0));
+                ui.colored_label(t.err, format!("REC {:.0}:{:02.0}", (secs / 60.0).floor(), secs % 60.0));
                 ui.label(egui::RichText::new(format!("part you marked: {name} (keys 1 Groove · 2 Melodic · 3 Build-up · 4 Pause · 5 Drop · 0 none)")).color(t.weak).size(t.text_size - 2.0));
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
             } else {
@@ -393,8 +396,12 @@ impl View<'_> {
             for (i, (top, h)) in [(10.0, 10.0), (4.0, 22.0), (0.0, 30.0), (7.0, 16.0), (11.0, 8.0)].into_iter().enumerate() {
                 p.rect_filled(egui::Rect::from_min_size(r.rect.min + Vec2::new(i as f32 * 5.0, top), Vec2::new(3.0, h)), 0.0, t.accent);
             }
-            ui.label(egui::RichText::new("Kickline").font(theme::bold(t.text_size + 5.0)));
-            ui.add_space(12.0);
+            // In a narrow window the words that say least go first, then the slider's track.
+            let (roomy, slider) = (ui.available_width() > 1180.0, ui.available_width() > 1050.0);
+            if roomy {
+                ui.label(egui::RichText::new("Kickline").font(theme::bold(t.text_size + 3.0)));
+            }
+            ui.add_space(8.0);
             // Where you are: playing live, or one of the places things are made and set up.
             let here = match (self.s.mode, self.s.page) {
                 (Mode::Setup, Page::Stage) => 1,
@@ -415,9 +422,9 @@ impl View<'_> {
             .enumerate()
             {
                 let sel = here == i;
-                let b = egui::Button::new(egui::RichText::new(name).font(theme::bold(t.text_size + 1.0)).color(if sel { t.on_accent } else { t.weak }))
+                let b = egui::Button::new(egui::RichText::new(name).font(theme::bold(t.text_size - 0.5)).color(if sel { t.on_accent } else { t.weak }))
                     .fill(if sel { t.accent } else { Color32::TRANSPARENT })
-                    .min_size(Vec2::new(58.0, 34.0));
+                    .min_size(Vec2::new(if i == 0 { 77.0 } else { 58.0 }, 36.0));
                 if ui.add(b).on_hover_text(tip).clicked() {
                     match i {
                         0 => self.s.mode = Mode::Play,
@@ -439,7 +446,7 @@ impl View<'_> {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let bo = self.e.blackout;
-                let b = egui::Button::new(egui::RichText::new("Blackout").font(theme::bold(t.text_size)).color(if bo { Color32::WHITE } else { theme::mix(t.err, Color32::WHITE, 0.25) }))
+                let b = egui::Button::new(egui::RichText::new("Blackout").font(theme::bold(t.text_size - 1.0)).color(if bo { Color32::WHITE } else { theme::mix(t.err, Color32::WHITE, 0.25) }))
                     .fill(if bo { t.err } else { theme::dim(t.err, 0.25) })
                     .min_size(Vec2::new(0.0, 34.0));
                 if ui.add(b).on_hover_text("All lights dark, instantly (B)").clicked() {
@@ -451,7 +458,7 @@ impl View<'_> {
                     Some(secs) => format!("REC {:.0}:{:02.0}", (secs / 60.0).floor(), secs % 60.0),
                     None => "Record set".to_string(),
                 };
-                let text = egui::RichText::new(label).font(theme::bold(t.text_size));
+                let text = egui::RichText::new(label).font(theme::bold(t.text_size - 1.0));
                 let b = egui::Button::new(if rec.is_some() { text.color(Color32::WHITE) } else { text.color(t.text) }).fill(if rec.is_some() { t.err } else { t.raised }).min_size(Vec2::new(0.0, 34.0));
                 let tip = if rec.is_some() { "Stop recording (saved on the Desktop). While recording, keys 1-5 mark the part: 1 Groove, 2 Melodic, 3 Build-up, 4 Pause, 5 Drop, 0 none." } else { "Record the set: what Kickline heard and what the lights did, saved on the Desktop when you stop." };
                 if ui.add(b).on_hover_text(tip).clicked() {
@@ -462,7 +469,7 @@ impl View<'_> {
                 }
                 let on = self.e.output_enabled;
                 let dead = self.e.health.state(on) == engine::OutputState::Dead;
-                let label = egui::RichText::new(if dead { "DMX dead" } else if on { "DMX on" } else { "DMX off" }).font(theme::bold(t.text_size));
+                let label = egui::RichText::new(if dead { "DMX dead" } else if on { "DMX on" } else { "DMX off" }).font(theme::bold(t.text_size - 1.0));
                 let b = egui::Button::new(if on { label.color(t.on_accent) } else { label.color(t.accent) }).fill(if dead { t.err } else if on { t.accent } else { theme::dim(t.accent, 0.2) }).min_size(Vec2::new(0.0, 34.0));
                 if ui.add(b).on_hover_text("Send to your lights").clicked() {
                     self.e.output_enabled = !on;
@@ -471,11 +478,12 @@ impl View<'_> {
                     self.output_badge(ui);
                 }
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new(format!("{:.0}%", self.e.comp.master * 100.0)).font(theme::bold(t.text_size)));
-                ui.spacing_mut().slider_width = 90.0;
-                ui.add(egui::Slider::new(&mut self.e.comp.master, 0.0..=1.0).show_value(false));
-                ui.label(egui::RichText::new("Master").font(theme::bold(t.text_size - 1.0)).color(t.weak));
-                ui.add_space(8.0);
+                ui.label(egui::RichText::new(format!("{:.0}%", self.e.comp.master * 100.0)).font(theme::bold(t.text_size - 2.0)));
+                ui.spacing_mut().slider_width = if slider { 90.0 } else { 40.0 };
+                ui.add(egui::Slider::new(&mut self.e.comp.master, 0.0..=1.0).show_value(false)).on_hover_text("Master: how bright everything is");
+                if roomy {
+                    ui.label(egui::RichText::new("Master").font(theme::bold(t.text_size - 2.0)).color(t.weak));
+                }
                 self.show_menu(ui);
             });
         });
@@ -539,7 +547,7 @@ impl View<'_> {
         }
         for a in self.e.monitor.active.clone() {
             let colour = if a.level == "error" { t.err } else { t.warn };
-            ui.colored_label(colour, format!("⚠ {}", a.message)).on_hover_text(a.hint);
+            ui.colored_label(colour, format!("{}", a.message)).on_hover_text(a.hint);
         }
         self.set_recording_ui(ui);
         if let Ok(rb) = self.s.rekordbox.lock() {
@@ -587,7 +595,7 @@ impl View<'_> {
                 _ => (t.line, if l.enabled { "output off".to_string() } else { "disabled".to_string() }),
             };
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("●").color(dot));
+                crate::util::dot(ui, dot);
                 ui.label(&l.name);
                 let unis = if used.is_empty() { "no fixtures".to_string() } else { format!("U{}", engine::universe_ranges(used)) };
                 ui.label(egui::RichText::new(format!("{unis} · {note}")).color(t.weak).size(t.text_size - 2.0));
@@ -710,24 +718,27 @@ impl View<'_> {
     fn show_menu(&mut self, ui: &mut egui::Ui) {
         let t = theme::current();
         let name = self.session.name();
-        let (mark, state) = if self.session.save_error.is_some() {
-            ("⚠", "Not saved! Open this menu for details.")
+        let state = if self.session.save_error.is_some() {
+            "Not saved! Open this menu for details."
         } else if self.session.dirty() {
-            ("•", "Saving…")
+            "Saving…"
         } else {
-            ("✓", "All changes saved")
+            "All changes saved"
         };
         let short: String = if name.chars().count() > 16 { name.chars().take(15).chain(['…']).collect() } else { name.clone() };
-        let label = egui::RichText::new(format!("{short} {mark}"));
-        let label = if self.session.save_error.is_some() { label.color(t.err) } else { label };
+        let bad = self.session.save_error.is_some();
+        // (Room after the name for the tick and the triangle, which are drawn.)
+        let label = egui::RichText::new(if bad { format!("{short}: not saved      ") } else { format!("{short}         ") }).font(theme::bold(t.text_size - 1.0));
+        let label = if bad { label.color(t.err) } else { label };
+        let button = egui::Button::new(label).fill(Color32::TRANSPARENT).min_size(Vec2::new(0.0, 34.0));
         let mut action = None;
         let mut open_recent: Option<std::path::PathBuf> = None;
-        ui.menu_button(label, |ui| {
+        let r = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
             ui.horizontal(|ui| {
-                if ui.add_enabled(self.session.can_undo(), egui::Button::new("↶ Undo")).on_hover_text("⌘Z").clicked() {
+                if ui.add_enabled(self.session.can_undo(), egui::Button::new("Undo")).on_hover_text(format!("{}+Z", util::CMD)).clicked() {
                     action = Some(6);
                 }
-                if ui.add_enabled(self.session.can_redo(), egui::Button::new("↷ Redo")).on_hover_text("⌘⇧Z").clicked() {
+                if ui.add_enabled(self.session.can_redo(), egui::Button::new("Redo")).on_hover_text(format!("{}+Shift+Z", util::CMD)).clicked() {
                     action = Some(7);
                 }
             });
@@ -757,7 +768,7 @@ impl View<'_> {
             if ui.button("Save as…").on_hover_text("Save a copy under a new name and keep working in the copy").clicked() {
                 action = Some(2);
             }
-            if ui.button("Save now  ⌘S").clicked() {
+            if ui.button(format!("Save now  {}+S", util::CMD)).clicked() {
                 action = Some(3);
             }
             ui.separator();
@@ -769,8 +780,15 @@ impl View<'_> {
             }
             ui.weak(self.session.path.display().to_string());
         })
-        .response
+        .0
         .on_hover_text(format!("{name}: {state}. Changes save automatically."));
+        let mid = |back: f32| egui::pos2(r.rect.right() - back, r.rect.center().y);
+        util::triangle(ui.painter(), mid(13.0), 9.0, util::Point::Down, t.weak);
+        if !bad && self.session.dirty() {
+            ui.painter().circle_filled(mid(29.0), 3.0, t.weak);
+        } else if !bad {
+            util::tick(ui.painter(), mid(29.0), 12.0, t.weak);
+        }
         match action {
             Some(0) => {
                 project::new_show(self);
@@ -904,7 +922,8 @@ impl eframe::App for LumenApp {
                 }
             }
         }
-        egui::Panel::top("top").show(ui, |ui| v.top_bar(ui));
+        let bar = egui::Frame::new().fill(theme::current().panel).inner_margin(egui::Margin::symmetric(PAGE_MARGIN, 0));
+        egui::Panel::top("top").frame(bar).show(ui, |ui| v.top_bar(ui));
         match v.mode {
             Mode::Watch => {
                 egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::from_rgb(4, 4, 4)).inner_margin(egui::Margin::same(12))).show(ui, |ui| watch_page(&mut v, ui));
@@ -916,19 +935,23 @@ impl eframe::App for LumenApp {
                 egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::from_rgb(4, 4, 4)).inner_margin(egui::Margin::same(16))).show(ui, |ui| play::perform_page(&mut v, ui));
             }
             Mode::Play => {
-                egui::Panel::top("play_head").show_separator_line(false).show(ui, |ui| {
+                // (The same margin all round, as the page was drawn.)
+                let edge = |top: i8, right: i8, bottom: i8| egui::Frame::new().fill(theme::current().bg).inner_margin(egui::Margin { left: PAGE_MARGIN, right, top, bottom });
+                egui::Panel::top("play_head").frame(edge(0, PAGE_MARGIN, 0)).show_separator_line(false).show(ui, |ui| {
                     play::track_row(&mut v, ui);
                     wave::strip(&mut v, ui);
                 });
                 // Drag the edge to make Auto's column wider or the stage wider.
-                let w = v.s.layout.width("play_auto", 340.0);
-                let r = egui::Panel::right("play_auto").default_size(w).min_size(300.0).max_size(900.0).resizable(true).show(ui, |ui| v.play_side(ui));
-                v.s.layout.seen("play_auto", r.response.rect.width());
-                egui::Panel::bottom("play_colours").show_separator_line(false).show(ui, |ui| {
-                    clips::palette_bar(&mut v, ui);
-                    ui.add_space(6.0);
-                });
-                egui::CentralPanel::default().show(ui, |ui| play::stage_area(&mut v, ui));
+                // (With your layers leading there is no column, only the settings of what you click.
+                // A new name for the column's width: the old one was pushed wide by what was in it.)
+                let column = v.s.play.inspect.is_some() || !play::layers_lead(v.e.comp.director.on, v.e.comp.director.mix);
+                if column {
+                    let w = v.s.layout.width("auto_column", 332.0);
+                    let frame = egui::Frame::new().fill(theme::current().bg).inner_margin(egui::Margin { left: 0, right: PAGE_MARGIN, top: 2, bottom: PAGE_MARGIN });
+                    let r = egui::Panel::right("auto_column").frame(frame).default_size(w).min_size(326.0).max_size(900.0).resizable(true).show_separator_line(false).show(ui, |ui| v.play_side(ui));
+                    v.s.layout.seen("auto_column", r.response.rect.width());
+                }
+                egui::CentralPanel::default().frame(edge(2, if column { 12 } else { PAGE_MARGIN }, PAGE_MARGIN)).show(ui, |ui| play::page(&mut v, ui));
             }
             Mode::Setup => {
                 let w = v.s.layout.width("nav", 200.0);
@@ -1153,6 +1176,17 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
             v.e.comp.director.on = false;
         } else if arg == "--perform" {
             v.s.mode = Mode::Perform;
+        } else if arg == "--hold" {
+            // (These four are for pictures of the Live page's states.)
+            v.e.comp.director_rt.hold = true;
+        } else if let Some(id) = arg.strip_prefix("--try=") {
+            v.e.comp.director_rt.preview = Some(id.to_string());
+        } else if let Some(id) = arg.strip_prefix("--scene=") {
+            if let Some(l) = lumen_core::playbook::find(id) {
+                perform::look_into_layers(&mut v.e.comp, l);
+            }
+        } else if let Some(name) = arg.strip_prefix("--removed=") {
+            v.s.looks.removed = Some((String::new(), name.to_string()));
         } else if arg == "--scenes" {
             v.s.play.tray = true;
         } else if arg == "--with-my-layers" {
@@ -1250,7 +1284,7 @@ fn watch_page(v: &mut View, ui: &mut egui::Ui) {
     });
     ui.horizontal(|ui| {
         let sec = v.e.comp.sections.current();
-        ui.label(egui::RichText::new("●").color(stage::section_color(sec)));
+        crate::util::dot(ui, stage::section_color(sec));
         ui.label(egui::RichText::new(sec.name()).color(t.weak));
         ui.label(egui::RichText::new(format!("{:.1} BPM", v.e.comp.bpm)).color(t.weak));
         util::beat_dots(ui, v.e.comp.beat);

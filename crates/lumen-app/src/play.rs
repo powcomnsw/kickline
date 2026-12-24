@@ -5,7 +5,7 @@
 //! same show read from two metres: the part, the look, three big buttons.
 
 use crate::{auto, clips, looks, perform, stage, theme, util, Mode, Page, View};
-use eframe::egui::{self, Color32, RichText, Vec2};
+use eframe::egui::{self, Color32, Rect, RichText, Vec2};
 use lumen_core::director::AutoMix;
 
 /// Whether your own layers lead the page: they are what plays (Auto off), or
@@ -14,10 +14,10 @@ pub fn layers_lead(auto_on: bool, mix: AutoMix) -> bool {
     !auto_on || mix == AutoMix::Layered
 }
 
-/// The stage's share of the width when the layers are showing beside it.
+/// The stage's share of the width when the layers are showing beside it (as the board has it: 372 of 1248).
 pub fn stage_width(room: f32, layers_showing: bool) -> f32 {
     if layers_showing {
-        (room * 0.34).clamp(220.0, 420.0).min(room)
+        (room * 0.3).clamp(220.0, 480.0).min(room)
     } else {
         room
     }
@@ -31,6 +31,65 @@ pub fn track_and_time(line: &str) -> (String, String) {
         Some((track, time)) if time.contains(':') && time.chars().all(|c| c.is_ascii_digit() || c == ':') => (track.to_string(), time.to_string()),
         _ => (line.to_string(), String::new()),
     }
+}
+
+/// Between the cards of the page.
+const GAP: f32 = 8.0;
+/// Inside a card.
+const PAD: f32 = 12.0;
+/// The row with the colours, along the foot of the page.
+const FOOT_H: f32 = 54.0;
+
+/// Draw in a part of the page that is worked out here, not by what is in it:
+/// nothing on it can push its neighbours about.
+fn at<R>(ui: &mut egui::Ui, rect: Rect, layout: egui::Layout, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout));
+    child.shrink_clip_rect(rect.expand(3.0));
+    add(&mut child)
+}
+
+fn down() -> egui::Layout {
+    egui::Layout::top_down(egui::Align::Min)
+}
+
+fn along() -> egui::Layout {
+    egui::Layout::left_to_right(egui::Align::Center)
+}
+
+/// A card's background. Returns the room inside it.
+fn card(ui: &egui::Ui, rect: Rect) -> Rect {
+    let t = theme::current();
+    ui.painter().rect_filled(rect, t.radius + 3, t.panel);
+    rect.shrink(PAD)
+}
+
+/// A rect cut in two at `y` from its top, with a gap between.
+fn split_down(r: Rect, y: f32, gap: f32) -> (Rect, Rect) {
+    let y = (r.top() + y).clamp(r.top(), r.bottom());
+    (Rect::from_min_max(r.min, egui::pos2(r.right(), y)), Rect::from_min_max(egui::pos2(r.left(), (y + gap).min(r.bottom())), r.max))
+}
+
+/// The same, across, at `x` from its left.
+fn split_across(r: Rect, x: f32, gap: f32) -> (Rect, Rect) {
+    let x = (r.left() + x).clamp(r.left(), r.right());
+    (Rect::from_min_max(r.min, egui::pos2(x, r.bottom())), Rect::from_min_max(egui::pos2((x + gap).min(r.right()), r.top()), r.max))
+}
+
+/// How tall the scenes are, open under the stage, of the height they share:
+/// two lines of tiles where that leaves the stage the larger part.
+fn tray_height(room: f32) -> f32 {
+    let row = 40.0;
+    let two = perform::scenes_height(2) + row;
+    if two <= room * 0.55 {
+        two
+    } else {
+        perform::scenes_height(1).max(room * 0.55).min(room - 150.0).max(0.0)
+    }
+}
+
+/// How tall the scenes' card is under a grid that would like `grid` of the `room`.
+fn scenes_share(room: f32, grid: f32) -> f32 {
+    (room - grid - GAP).max(perform::scenes_height(1) + PAD * 2.0).min(room)
 }
 
 fn pill(ui: &mut egui::Ui, word: &str, colour: Color32, filled: bool, size: f32) -> egui::Response {
@@ -54,213 +113,527 @@ fn badge(v: &View, ui: &mut egui::Ui, size: f32) {
     }
 }
 
+/// What the buttons at the right of the track row need, with Link, Tap and the beat.
+const TRACK_BUTTONS_W: f32 = 590.0;
+
 /// Across the top: the track, how far in, how far to trust the parts.
 pub fn track_row(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
-    ui.add_space(6.0);
+    ui.add_space(8.0);
     ui.horizontal(|ui| {
-        ui.set_min_height(30.0);
+        ui.set_min_height(34.0);
+        // (Tap and the tempo take more room while nothing else sets the tempo.)
+        let manual = v.e.clock_out.source == lumen_core::ClockSource::Manual;
+        let buttons = TRACK_BUTTONS_W + if manual { 90.0 } else { 0.0 };
         match v.e.now_playing(std::time::Instant::now()) {
             Some(line) => {
                 let heard = v.e.track_lock.is_some();
                 let (track, time) = track_and_time(&line);
                 ui.label(RichText::new(if heard { "Now playing" } else { "Not heard yet" }).color(t.weak));
-                let room = (ui.available_width() - 640.0).max(160.0);
+                // (The time and the badge keep their room: a long title is cut short.)
+                let room = (ui.available_width() - buttons - 250.0).max(120.0);
                 ui.allocate_ui(Vec2::new(room.min(520.0), 26.0), |ui| {
-                    ui.add(egui::Label::new(RichText::new(track).font(theme::bold(t.text_size + 4.0)).color(if heard { t.text } else { t.weak })).truncate())
+                    ui.add(egui::Label::new(RichText::new(track).font(theme::bold(t.text_size + 3.0)).color(if heard { t.text } else { t.weak })).truncate())
                         .on_hover_text("The track Kickline recognises in what it hears. While it shows, the lights can follow the track's own parts.");
                 });
                 if !time.is_empty() {
-                    ui.label(RichText::new(time).size(t.text_size + 1.0));
+                    ui.label(RichText::new(time).color(theme::mix(t.weak, t.text, 0.5)));
                 }
             }
             None => {
-                ui.label(RichText::new("No track recognised").color(t.weak));
+                ui.label(RichText::new(if v.e.comp.idle { "Music stopped" } else { "No track recognised" }).color(t.weak));
             }
         }
         ui.add_space(8.0);
         badge(v, ui, t.text_size - 1.0);
         // (The part itself is on the waveform, large: it is not said again here.)
+        let note = auto::trust_note(auto::trust(v).0, v.e.comp.director.on);
+        let g = ui.painter().layout_no_wrap(note.to_string(), egui::FontId::proportional(t.text_size - 2.0), t.weak);
+        if !note.is_empty() && ui.available_width() > buttons + g.size().x {
+            ui.label(g);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let wide = |ui: &mut egui::Ui, label: &str| ui.add(egui::Button::new(RichText::new(label).font(theme::bold(t.text_size))).min_size(Vec2::new(0.0, 30.0)));
-            if wide(ui, "Perform  P").on_hover_text("The show read from two metres: the part, the look and three big buttons (P)").clicked() {
+            let h = 30.0;
+            let word = |s: &str| RichText::new(s).font(theme::bold(t.text_size - 1.0));
+            if ui.add(egui::Button::new(word("Perform  P")).min_size(Vec2::new(0.0, h))).on_hover_text("The show read from two metres: the part, the look and three big buttons (P)").clicked() {
                 v.s.mode = Mode::Perform;
             }
-            if wide(ui, "Watch  W").on_hover_text("Just the lights, full size (W)").clicked() {
+            if ui.add(egui::Button::new(word("Watch  W")).min_size(Vec2::new(0.0, h))).on_hover_text("Just the lights, full size (W)").clicked() {
                 v.s.mode = Mode::Watch;
             }
-            ui.menu_button(RichText::new("Lights ›").font(theme::bold(t.text_size)), |ui| {
+            let menu = |s: &str| egui::containers::menu::MenuButton::from_button(egui::Button::new(word(s)).min_size(Vec2::new(0.0, h)));
+            menu("Lights ›").ui(ui, |ui| {
                 ui.set_min_width(340.0);
                 v.lights_card(ui);
             });
-            ui.menu_button(RichText::new("Music ›").font(theme::bold(t.text_size)), |ui| {
+            menu("Music ›").ui(ui, |ui| {
                 ui.set_min_width(380.0);
                 v.music_card(ui);
             });
             ui.add_space(6.0);
             // (Laid out from the left, in the order they read: Link, Tap, the beat.)
-            ui.allocate_ui_with_layout(Vec2::new(if v.e.clock_out.source == lumen_core::ClockSource::Manual { 280.0 } else { 190.0 }, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| v.tempo_controls(ui));
+            ui.allocate_ui_with_layout(Vec2::new(if manual { 280.0 } else { 190.0 }, h), along(), |ui| v.tempo_controls(ui));
         });
     });
-    ui.add_space(4.0);
+    ui.add_space(6.0);
 }
 
-/// The stage, with what it needs to hand: mix, scenes, the rig's details.
-pub fn stage_area(v: &mut View, ui: &mut egui::Ui) {
-    let t = theme::current();
+/// Everything under the waveform, left of Auto's column (where there is one).
+pub fn page(v: &mut View, ui: &mut egui::Ui) {
     let on = v.e.comp.director.on;
-    let lead = layers_lead(on, v.e.comp.director.mix);
-    // Your layers sit beside the stage when they lead. Scenes asked for in Auto
-    // only open in a tray under it, so the stage and its buttons stay put.
-    let showing = lead;
-    if !lead && v.s.play.tray {
-        let h = (ui.available_height() * 0.46).max(180.0);
-        egui::Panel::bottom("play_scenes_tray").default_size(h).min_size(140.0).resizable(true).show_separator_line(false).show(ui, |ui| {
-            ui.label(RichText::new("Click a look to play it now. Your own layers are paused in Auto only.").color(t.weak).size(t.text_size - 1.0));
-            ui.add_space(4.0);
-            clips::ui(v, ui);
-        });
+    let room = ui.available_rect_before_wrap();
+    if !layers_lead(on, v.e.comp.director.mix) {
+        return stage_first(v, ui, room);
     }
-    let room = ui.available_size();
-    let w = stage_width(room.x - 8.0, showing);
-    ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(Vec2::new(w, room.y), egui::Layout::top_down(egui::Align::Min), |ui| {
-            egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.set_height(ui.available_height());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(if showing { "Stage" } else { "Stage preview" }).font(theme::bold(t.text_size + 2.0)));
-                    if v.e.blackout {
-                        ui.colored_label(t.err, "Blackout");
-                    } else if !v.e.output_enabled {
-                        ui.label(RichText::new("Preview only").font(theme::bold(t.text_size)).color(t.accent)).on_hover_text("DMX is off: only this screen shows the lights");
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if !lead {
-                            // (One width for both words, so Stage mix beside it never moves.)
-                            let label = if v.s.play.tray { "Close scenes" } else { "Scenes ›" };
-                            if ui.add_sized([104.0, 24.0], egui::Button::new(label)).on_hover_text("Pick a look to play now. Auto goes back to choosing after a few bars, or with the next part.").clicked() {
-                                v.s.play.tray = !v.s.play.tray;
-                            }
-                        }
-                        let g = &v.e.comp.gains;
-                        let all_full = g.left >= 0.995 && g.centre >= 0.995 && g.right >= 0.995 && (v.e.comp.crossfade - 0.5).abs() < 0.01;
-                        ui.menu_button(if all_full { "Stage mix ▾" } else { "Stage mix · changed ▾" }, |ui| {
-                            ui.set_min_width(300.0);
-                            perform::mix_faders(v, ui);
-                        });
-                    });
-                });
-                let foot = t.text_size + 8.0;
-                let size = ui.available_size() - Vec2::new(0.0, foot);
-                // (Close up: the lights fill the room, not the stage's empty edges.)
-                stage::paint_close_up(ui, v, &v.e.lights, size);
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    let n = v.e.output.fixtures.len();
-                    let px: usize = v.e.lights.iter().map(|l| l.len()).sum();
-                    ui.label(RichText::new(format!("{n} fixtures · {px} pixels · {} universes", v.e.dmx.len())).color(t.weak).size(t.text_size - 2.0));
-                });
-            });
-        });
-        if showing {
-            ui.vertical(|ui| {
-                if on {
-                    let line = match looks::live(v) {
-                        Some((_, look)) => format!("Your layers play on top. Underneath: Auto · {look}, stepped back to {:.0}% while you play.", v.e.comp.director.under_manual * 100.0),
-                        None => "Your layers play on top; Auto fills in underneath.".to_string(),
-                    };
-                    ui.label(RichText::new(line).color(t.weak).size(t.text_size - 1.0));
-                } else {
-                    ui.label(RichText::new("Auto is off: your layers and scenes are what plays. Press A to turn Auto on.").color(t.weak).size(t.text_size - 1.0));
-                }
-                ui.add_space(4.0);
-                clips::ui(v, ui);
-            });
-        }
-    });
+    let (left, right) = split_across(room, stage_width(room.width(), true), PAD);
+    stage_beside(v, ui, left);
+    if on {
+        layers_on_top(v, ui, right);
+    } else {
+        layers_alone(v, ui, right);
+    }
 }
 
-/// What each part of the rig is doing, folded away until asked for.
-fn rig_details(v: &View, ui: &mut egui::Ui) {
+/// Auto only: the stage as large as it will go, the colours along its foot.
+/// The scenes open between the two, so no button moves when they do.
+fn stage_first(v: &mut View, ui: &mut egui::Ui, room: Rect) {
     let t = theme::current();
-    let d = &v.e.comp.director_rt;
-    egui::CollapsingHeader::new(RichText::new("What each part of the rig is doing").color(t.weak)).id_salt("rig_details").show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        let row = |ui: &mut egui::Ui, what: &str, name: &str| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(what).color(t.weak).size(t.text_size - 1.0));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(if name.is_empty() { "…" } else { name }).font(theme::bold(t.text_size - 1.0))).truncate());
-                });
-            });
-        };
-        for (what, name) in &d.now {
-            row(ui, what, name);
+    let inner = card(ui, room);
+    let (above, foot) = split_down(inner, inner.height() - 36.0, 0.0);
+    let above = above.with_max_y(above.bottom() - 10.0);
+    foot_row(v, ui, foot, true, true);
+    if !v.s.play.tray {
+        return stage_picture(v, ui, above, true);
+    }
+    let tray = tray_height(above.height());
+    let (stage, tray) = split_down(above, above.height() - tray - 10.0, 10.0);
+    stage_picture(v, ui, stage, false);
+    // Your own layers in one line under the tiles, where there is room for it.
+    let row = tray.height() >= perform::scenes_height(1) + 40.0;
+    let (tiles, mine) = if row { split_down(tray, tray.height() - 32.0, 0.0) } else { (tray, Rect::NOTHING) };
+    at(ui, if row { tiles.with_max_y(tiles.bottom() - 8.0) } else { tiles }, down(), |ui| perform::scene_tiles(v, ui, "Click a look to play it now"));
+    if !row {
+        return;
+    }
+    at(ui, mine, along(), |ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(RichText::new("My layers").font(theme::bold(t.text_size - 2.0)));
+        let n = v.e.comp.layers.len();
+        ui.label(RichText::new(if n == 0 { "none yet".to_string() } else { format!("{n}, paused in Auto only") }).color(t.weak).size(t.text_size - 3.0));
+        ui.add_space(4.0);
+        let mut column = None;
+        for c in 0..v.e.comp.columns.min(8) {
+            let any = v.e.comp.layers.iter().any(|l| l.clips.get(c).is_some_and(|x| x.is_some()));
+            if clips::column_button(ui, c, Vec2::new(52.0, 30.0), any).on_hover_text("Get this column ready on every layer: it shows once your layers play").clicked() {
+                column = Some(c);
+            }
         }
-        if !d.palette_name.is_empty() {
-            row(ui, "Palette", &d.palette_name);
+        if let Some(c) = column {
+            v.e.comp.trigger_column(c);
         }
-        if d.now.is_empty() {
-            ui.label(RichText::new("Nothing yet").color(t.weak).size(t.text_size - 1.0));
+        if ui.add(egui::Button::new(RichText::new("+ Layer").font(theme::bold(t.text_size - 2.0))).min_size(Vec2::new(0.0, 30.0))).on_hover_text("Add an empty layer. Your layers show with Auto off, or on With my layers.").clicked() {
+            clips::add_layer(v);
         }
     });
 }
 
-/// The part of the song and the look, large: "Drop · Flash".
+/// The colours, and beside them what the stage needs to hand: the mix of its
+/// sides, and the scenes.
+fn foot_row(v: &mut View, ui: &mut egui::Ui, rect: Rect, mix: bool, scenes: bool) {
+    let t = theme::current();
+    let left = at(ui, rect, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if scenes {
+            // (One width for both words, so Stage mix beside it never moves.)
+            let word = RichText::new(if v.s.play.tray { "Close scenes" } else { "Scenes ›" }).font(theme::bold(t.text_size - 2.0));
+            if ui.add_sized([108.0, 34.0], egui::Button::new(word)).on_hover_text("Pick a look to play now. Auto goes back to choosing after a few bars, or with the next part.").clicked() {
+                v.s.play.tray = !v.s.play.tray;
+            }
+        }
+        if mix {
+            stage_mix(v, ui, rect.width() > 1000.0);
+        }
+        ui.min_rect().left()
+    });
+    let room = if mix || scenes { rect.with_max_x(left - 10.0) } else { rect };
+    at(ui, room, along(), |ui| clips::palette_row(v, ui));
+}
+
+/// The sides of the stage and the crossfader, behind one button that says when they are not all up.
+fn stage_mix(v: &mut View, ui: &mut egui::Ui, roomy: bool) {
+    let t = theme::current();
+    let g = &v.e.comp.gains;
+    let all_full = g.left >= 0.995 && g.centre >= 0.995 && g.right >= 0.995 && (v.e.comp.crossfade - 0.5).abs() < 0.01;
+    let word = match (all_full, roomy) {
+        (true, true) => "Stage mix · all 100%",
+        (true, false) => "Stage mix",
+        (false, _) => "Stage mix · changed",
+    };
+    util::drop_menu(ui, word, t.text_size - 2.0, Vec2::new(0.0, 34.0), |ui| {
+        ui.set_min_width(300.0);
+        perform::mix_faders(v, ui);
+    });
+}
+
+/// What the stage says about itself: only when something keeps the lights dark.
+fn stage_state(v: &View) -> Option<(&'static str, Color32, &'static str)> {
+    let t = theme::current();
+    if v.e.blackout {
+        Some(("Blackout", t.err, "All lights are dark. Press B to bring them back."))
+    } else if !v.e.output_enabled {
+        Some(("Preview only", t.accent, "DMX is off: only this screen shows the lights"))
+    } else {
+        None
+    }
+}
+
+/// The lights, filling `rect`. Its name and its numbers sit in the empty
+/// corners beside a tall rig; a wide one has a line of its own above and below for them.
+fn stage_picture(v: &mut View, ui: &mut egui::Ui, rect: Rect, details: bool) {
+    let t = theme::current();
+    ui.painter().rect_filled(rect, t.radius + 1, Color32::from_rgb(8, 7, 6));
+    let wide = stage::lights_shape(v) * rect.height() > rect.width() - 300.0;
+    let lights = if wide { Rect::from_min_max(rect.min + Vec2::new(8.0, 34.0), rect.max - Vec2::new(8.0, 24.0)) } else { rect.shrink(4.0) };
+    at(ui, lights, down(), |ui| stage::paint_close_up(ui, v, &v.e.lights, lights.size()));
+    at(ui, rect.shrink2(Vec2::new(14.0, 8.0)), down(), |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let title = RichText::new("Stage preview").font(theme::bold(t.text_size + 1.0));
+        let state = |ui: &mut egui::Ui| {
+            if let Some((word, colour, why)) = stage_state(v) {
+                ui.label(RichText::new(word).font(theme::bold(t.text_size - 2.0)).color(colour)).on_hover_text(why);
+            }
+        };
+        if wide {
+            ui.horizontal(|ui| {
+                ui.label(title);
+                state(ui);
+            });
+        } else {
+            ui.label(title);
+            state(ui);
+        }
+    });
+    let n = v.e.output.fixtures.len();
+    let px: usize = v.e.lights.iter().map(|l| l.len()).sum();
+    let numbers = [format!("{n} fixtures"), format!("{px} pixels"), format!("{} universes", v.e.dmx.len())];
+    let words = if wide { numbers.join(" · ") } else { numbers.join("\n") };
+    ui.painter().text(rect.left_bottom() + Vec2::new(14.0, if wide { -4.0 } else { -10.0 }), egui::Align2::LEFT_BOTTOM, words, egui::FontId::proportional(t.text_size - 3.0), t.weak);
+    if details && rect.width() > 560.0 && rect.height() > 300.0 {
+        rig_details(v, ui, rect, wide);
+    }
+}
+
+/// What each part of the rig is doing, over the stage's top right corner:
+/// open where that is empty room, folded away on a wide rig until asked for.
+fn rig_details(v: &mut View, ui: &mut egui::Ui, stage: Rect, wide: bool) {
+    let t = theme::current();
+    if !v.e.comp.director.on {
+        return;
+    }
+    let open = v.s.play.rig_open.unwrap_or(!wide);
+    let d = &v.e.comp.director_rt;
+    let mut rows: Vec<(String, String)> = Vec::new();
+    if open {
+        rows.extend(d.now.iter().map(|(what, name)| (what.clone(), lumen_core::scenes::shown(name).into_owned())));
+        if !d.palette_name.is_empty() {
+            rows.push(("Palette".into(), d.palette_name.clone()));
+        }
+        // (As many as leave the numbers and the foot of the stage clear.)
+        rows.truncate(((stage.height() - 60.0) / 22.0) as usize);
+    }
+    let size = Vec2::new(268.0, 28.0 + if open { rows.len().max(1) as f32 * 22.0 + 10.0 } else { 0.0 });
+    let rect = Rect::from_min_size(egui::pos2(stage.right() - size.x - 8.0, stage.top() + if wide { 4.0 } else { 10.0 }), size);
+    let p = ui.painter();
+    if open {
+        p.rect_filled(rect, t.radius + 3, t.panel);
+        p.rect_stroke(rect, t.radius + 3, egui::Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
+    }
+    let head = rect.with_max_y(rect.top() + 28.0);
+    let r = ui.interact(head, ui.scope_id().with("rig_details"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let ink = if open || r.hovered() { t.text } else { t.weak };
+    let g = p.layout_no_wrap("What each part of the rig is doing".into(), theme::bold(t.text_size - 4.0), ink);
+    let x = head.left() + 12.0;
+    let after = x + g.size().x + 10.0;
+    p.galley(egui::pos2(x, head.center().y - g.size().y / 2.0 + 1.0), g, ink);
+    util::triangle(p, egui::pos2(after, head.center().y + 1.0), 8.0, if open { util::Point::Down } else { util::Point::Right }, ink);
+    if open {
+        let line = |k: usize, what: &str, name: &str| {
+            let y = head.bottom() + 13.0 + k as f32 * 22.0;
+            let name = if name.is_empty() { "…" } else { name };
+            let g = p.layout_no_wrap(name.to_string(), theme::bold(t.text_size - 3.0), t.text);
+            let from = rect.right() - 12.0 - g.size().x;
+            p.galley(egui::pos2(from, y - g.size().y / 2.0), g, t.text);
+            p.with_clip_rect(rect.with_max_x(from - 6.0)).text(egui::pos2(x, y), egui::Align2::LEFT_CENTER, what, egui::FontId::proportional(t.text_size - 3.0), t.weak);
+        };
+        if rows.is_empty() {
+            line(0, "Nothing yet", " ");
+        }
+        for (k, (what, name)) in rows.iter().enumerate() {
+            line(k, what, name);
+        }
+    }
+    if r.clicked() {
+        v.s.play.rig_open = Some(!open);
+    }
+}
+
+/// The stage beside your layers: the lights, the mix at its corner, and with
+/// Auto underneath, what is on top of what, in the order of the lights.
+fn stage_beside(v: &mut View, ui: &mut egui::Ui, rect: Rect) {
+    let t = theme::current();
+    let inner = card(ui, rect);
+    ui.painter().rect_filled(inner, t.radius + 1, Color32::from_rgb(8, 7, 6));
+    let on = v.e.comp.director.on;
+    let foot = if on { 118.0 } else { 26.0 };
+    let head = 50.0;
+    let lights = Rect::from_min_max(inner.min + Vec2::new(4.0, head), inner.max - Vec2::new(4.0, foot));
+    // (In the middle of its room: a wide rig would hang from the top of it.)
+    let h = lights.height().min(lights.width() / stage::lights_shape(v).max(0.01));
+    let lights = Rect::from_center_size(lights.center(), Vec2::new(lights.width(), h));
+    at(ui, lights, down(), |ui| stage::paint_close_up(ui, v, &v.e.lights, lights.size()));
+    let top = Rect::from_min_size(inner.min + Vec2::new(12.0, 8.0), Vec2::new(inner.width() - 20.0, head - 8.0));
+    at(ui, top, down(), |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.label(RichText::new("Stage preview").font(theme::bold(t.text_size)));
+        if let Some((word, colour, why)) = stage_state(v) {
+            ui.label(RichText::new(word).font(theme::bold(t.text_size - 4.0)).color(colour)).on_hover_text(why);
+        }
+    });
+    at(ui, top.with_max_y(top.top() + 34.0), egui::Layout::right_to_left(egui::Align::Center), |ui| stage_mix(v, ui, false));
+    if !on {
+        let n = v.e.output.fixtures.len();
+        let px: usize = v.e.lights.iter().map(|l| l.len()).sum();
+        let words = format!("{n} fixtures · {px} pixels · {} universes", v.e.dmx.len());
+        ui.painter().text(inner.left_bottom() + Vec2::new(12.0, -6.0), egui::Align2::LEFT_BOTTOM, words, egui::FontId::proportional(t.text_size - 4.0), t.weak);
+        return;
+    }
+    let (upper, lower) = split_down(Rect::from_min_max(egui::pos2(inner.left() + 8.0, inner.bottom() - foot + 6.0), inner.max - Vec2::splat(8.0)), (foot - 20.0) / 2.0, 6.0);
+    let mine = your_clips(v);
+    let playing = v.e.comp.user_playing();
+    let small = egui::FontId::proportional(t.text_size - 4.0);
+    let two = |rect: Rect, fill: Color32, edge: egui::Stroke, title: egui::text::LayoutJob, note: String, ink: Color32| {
+        let p = ui.painter().with_clip_rect(rect);
+        p.rect_filled(rect, t.radius + 1, fill);
+        p.rect_stroke(rect, t.radius + 1, edge, egui::StrokeKind::Inside);
+        let cut = |mut job: egui::text::LayoutJob| {
+            job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 20.0);
+            p.layout_job(job)
+        };
+        p.galley(rect.min + Vec2::new(10.0, 5.0), cut(title), t.text);
+        p.galley(rect.min + Vec2::new(10.0, 26.0), cut(egui::text::LayoutJob::simple_singleline(note, small.clone(), ink)), ink);
+    };
+    let title = theme::bold(t.text_size - 2.0);
+    let lead = if playing { t.accent } else { t.weak };
+    two(
+        upper,
+        if playing { theme::mix(t.panel, t.accent, 0.18) } else { t.panel },
+        egui::Stroke::new(if playing { 2.0 } else { 1.0 }, if playing { t.accent } else { t.line }),
+        egui::text::LayoutJob::simple_singleline("On top: your layers".into(), title.clone(), lead),
+        if mine.is_empty() { "Nothing playing: click a clip".into() } else { mine },
+        if playing { t.text } else { t.weak },
+    );
+    let mut job = egui::text::LayoutJob::simple_singleline("Underneath: Auto".into(), title.clone(), t.text);
+    let mut add = |s: &str, c: Color32| job.append(s, 0.0, egui::TextFormat::simple(title.clone(), c));
+    if let Some((part, name)) = part_and_look(v) {
+        add(" · ", t.text);
+        if let Some((word, colour)) = part {
+            add(&word, colour);
+            add(" · ", t.text);
+        }
+        add(&name, t.text);
+    }
+    let back = format!("Stepped back to {:.0}%", v.e.comp.director.under_manual * 100.0);
+    two(lower, t.panel, egui::Stroke::new(1.0, t.line), job, if playing { back } else { "At full, while nothing of yours plays".into() }, t.weak);
+}
+
+/// What is playing on your layers, from the top: "Searchlights · Hi-hat sparkle".
+fn your_clips(v: &View) -> String {
+    let names = v.e.comp.layers.iter().filter(|l| !l.bypass && l.opacity > 0.0).filter_map(|l| l.clip());
+    names.map(|c| lumen_core::scenes::shown(&c.name).into_owned()).collect::<Vec<_>>().join(" · ")
+}
+
+/// Auto off: your layers, the scenes under them, the colours and Hold to build.
+fn layers_alone(v: &mut View, ui: &mut egui::Ui, room: Rect) {
+    let t = theme::current();
+    let (strip, rest) = split_down(room, 42.0, GAP);
+    ui.painter().rect_filled(strip, t.radius + 3, t.panel);
+    at(ui, strip.shrink2(Vec2::new(6.0, 4.0)), along(), |ui| {
+        if ui.add(egui::Button::new(RichText::new("Auto off  A").font(theme::bold(t.text_size - 1.0))).min_size(Vec2::new(98.0, 32.0))).on_hover_text("Turn Auto on: Kickline picks effects, colours and changes by itself (A)").clicked() {
+            auto::toggle_auto(v);
+        }
+        ui.label(RichText::new("press A to turn it on").color(theme::mix(t.weak, t.text, 0.4)).size(t.text_size - 1.0));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let sec = v.e.comp.sections.current();
+            let hears = v.e.comp.sections.listening() && !v.e.comp.idle;
+            pill(ui, if hears { sec.name() } else { "no music" }, if hears { stage::section_color(sec) } else { t.weak }, false, t.text_size - 2.0);
+            ui.label(RichText::new("Kickline hears").color(t.weak).size(t.text_size - 2.0));
+        });
+    });
+    let (rest, foot) = split_down(rest, rest.height() - FOOT_H, 0.0);
+    let rest = rest.with_max_y(rest.bottom() - GAP);
+    let slot_h = 76.0;
+    let scenes = scenes_share(rest.height(), clips::grid_height(v.e.comp.layers.len(), slot_h) + PAD * 2.0);
+    let (upper, lower) = split_down(rest, rest.height() - scenes - GAP, GAP);
+    let inner = card(ui, upper);
+    at(ui, inner, down(), |ui| clips::grid(v, ui, slot_h, None));
+    let inner = card(ui, lower);
+    at(ui, inner, down(), |ui| perform::scene_tiles(v, ui, "A look fills your layers"));
+    foot_with_hold(v, ui, foot);
+}
+
+/// The colours, with Hold to build in the corner.
+fn foot_with_hold(v: &mut View, ui: &mut egui::Ui, foot: Rect) {
+    let t = theme::current();
+    let (colours, hold) = split_across(foot, foot.width() - (foot.width() * 0.31).clamp(170.0, 300.0) - GAP, GAP);
+    ui.painter().rect_filled(colours, t.radius + 3, t.panel);
+    foot_row(v, ui, colours.shrink2(Vec2::new(10.0, 8.0)), false, false);
+    at(ui, hold, down(), |ui| perform::drop_button_sized(v, ui, hold.size(), 17.0));
+}
+
+/// Your layers on top, and Auto under them, in the order of the lights.
+fn layers_on_top(v: &mut View, ui: &mut egui::Ui, room: Rect) {
+    let t = theme::current();
+    let (rest, foot) = split_down(room, room.height() - FOOT_H, 0.0);
+    let rest = rest.with_max_y(rest.bottom() - GAP);
+    // (A tall window gives its rows more height, before Auto's card gets empty room.)
+    let rows = v.e.comp.layers.len().max(1) as f32;
+    let slot_h = ((rest.height() - UNDER_H - GAP - PAD * 2.0 - clips::grid_height(1, 0.0)) / rows - 6.0).clamp(62.0, 96.0).floor();
+    let grid = (clips::grid_height(v.e.comp.layers.len(), slot_h) + PAD * 2.0).min(rest.height() - UNDER_H - GAP).max(100.0);
+    let (upper, lower) = split_down(rest, grid, GAP);
+    let inner = card(ui, upper);
+    ui.painter().rect_stroke(upper, t.radius + 3, egui::Stroke::new(1.0, theme::mix(t.panel, t.accent, 0.5)), egui::StrokeKind::Inside);
+    at(ui, inner, down(), |ui| clips::grid(v, ui, slot_h, Some("1 · On top: yours")));
+    let (auto_card, hold) = split_across(lower, lower.width() - (lower.width() * 0.24).clamp(150.0, 260.0) - GAP, GAP);
+    let inner = card(ui, auto_card);
+    if v.s.play.tray {
+        at(ui, inner, down(), |ui| perform::scene_tiles(v, ui, "Plays underneath"));
+    } else {
+        at(ui, inner, down(), |ui| auto_underneath(v, ui));
+    }
+    at(ui, hold, down(), |ui| perform::drop_button_sized(v, ui, hold.size(), 22.0));
+    ui.painter().rect_filled(foot, t.radius + 3, t.panel);
+    foot_row(v, ui, foot.shrink2(Vec2::new(10.0, 8.0)), false, true);
+}
+
+/// What Auto's card needs with your layers on top of it.
+const UNDER_H: f32 = 236.0;
+
+fn auto_underneath(v: &mut View, ui: &mut egui::Ui) {
+    let t = theme::current();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("2 · Underneath").font(theme::bold(t.text_size - 2.0)));
+        auto_switch(v, ui, 34.0);
+        auto::genre_combo(v, ui, 104.0);
+    });
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        headline(v, ui, 28.0);
+        if v.s.looks.removed.is_some() {
+            undo_line(v, ui, 24.0);
+        } else {
+            next_line(v, ui, t.text_size - 1.0, true);
+        }
+    });
+    ui.add_space(6.0);
+    three_buttons(v, ui, 40.0, true);
+    ui.add_space(4.0);
+    mix_switch(v, ui);
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Auto steps back to").color(t.weak).size(t.text_size - 2.0));
+        ui.spacing_mut().slider_width = (ui.available_width() - 330.0).clamp(60.0, 160.0);
+        let under = &mut v.e.comp.director.under_manual;
+        ui.add(egui::Slider::new(under, 0.0..=1.0).show_value(false)).on_hover_text("How bright Auto stays under a layer of yours that is playing. Only Auto is dimmed. Where none of yours plays, it shows at full.");
+        ui.label(RichText::new(format!("{:.0}%", *under * 100.0)).font(theme::bold(t.text_size - 2.0)));
+        ui.label(RichText::new("while you play").color(t.weak).size(t.text_size - 2.0));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| flash_safe(v, ui, "Flash-safe (Auto)"));
+    });
+}
+
+fn flash_safe(v: &mut View, ui: &mut egui::Ui, word: &str) {
+    util::tick_box(ui, &mut v.e.comp.director.flash_safe, word).on_hover_text("Auto never picks strobing effects. Your own clips and scenes are not held back by this.");
+}
+
+/// The part (with its colour) and the look, apart: "Drop" and "Flash". The
+/// part is left out where the look says it all ("Slow breathe").
+fn part_and_look(v: &View) -> Option<(Option<(String, Color32)>, String)> {
+    let (_, title) = looks::live(v)?;
+    if v.e.comp.idle || !v.e.comp.sections.listening() {
+        return Some((None, title));
+    }
+    let sec = part_of(&title).unwrap_or(v.e.comp.sections.current());
+    Some((Some((sec.name().to_string(), stage::section_color(sec))), short_name(&title, sec.name())))
+}
+
+/// The part a look was made for, from its name: one for a drop can be tried
+/// in a groove, and "Groove · Drop · Chase" is neither. None for an effect
+/// file, which goes by the part that is playing.
+fn part_of(title: &str) -> Option<lumen_core::Section> {
+    lumen_core::Section::ALL.into_iter().find(|s| title.strip_prefix(s.name()).is_some_and(|r| r.starts_with(" ·")))
+}
+
+/// A look's name begins with its part: "Drop · Flash" is "Flash" beside "Drop".
+fn short_name(title: &str, part: &str) -> String {
+    let short = title.strip_prefix(part).map(|s| s.trim_start_matches([' ', '·'])).filter(|s| !s.is_empty()).unwrap_or(title);
+    let mut c = short.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// The part of the song and the look, large: "Drop · Flash". On one line
+/// always, smaller where the name is long, so nothing under it moves.
 fn headline(v: &View, ui: &mut egui::Ui, size: f32) {
     let t = theme::current();
-    let on = v.e.comp.director.on;
-    let sec = v.e.comp.sections.current();
-    let listening = v.e.comp.sections.listening();
-    let now = looks::live(v);
-    let font = theme::bold(size);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = size * 0.25;
-        if v.e.comp.idle || !listening {
-            ui.label(RichText::new(if on { now.as_ref().map_or(looks::SLOW_BREATHE, |n| n.1.as_str()) } else { "Between tracks" }).font(font).color(looks::BETWEEN));
-            return;
+    let mut words: Vec<(String, Color32)> = Vec::new();
+    if v.e.comp.idle || !v.e.comp.sections.listening() {
+        words.push((looks::live(v).map_or(looks::SLOW_BREATHE.to_string(), |n| n.1), looks::BETWEEN));
+    } else {
+        let sec = v.e.comp.sections.current();
+        let (part, name) = part_and_look(v).unwrap_or((Some((sec.name().to_string(), stage::section_color(sec))), String::new()));
+        words.extend(part);
+        words.push(if name.is_empty() { (" · nothing on".into(), t.warn) } else { (format!(" · {name}"), t.text) });
+    }
+    let galley = |size: f32| {
+        let mut job = egui::text::LayoutJob::default();
+        for (s, c) in &words {
+            job.append(s, 0.0, egui::TextFormat::simple(theme::bold(size), *c));
         }
-        ui.label(RichText::new(sec.name()).font(font.clone()).color(stage::section_color(sec)));
-        if !on {
-            return;
-        }
-        match &now {
-            // (A look's name begins with its part: "Drop flash" reads "Drop · Flash".)
-            Some((_, title)) => {
-                let short = title.strip_prefix(sec.name()).map(|s| s.trim_start_matches([' ', '·'])).filter(|s| !s.is_empty()).unwrap_or(title);
-                let mut c = short.chars();
-                let short: String = c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default();
-                ui.label(RichText::new(format!("· {short}")).font(font));
-            }
-            None => {
-                ui.label(RichText::new("· nothing on").font(font).color(t.warn));
-            }
-        }
-    });
-}
-
-fn big_button(ui: &mut egui::Ui, enabled: bool, width: f32, height: f32, label: &str, lit: bool) -> egui::Response {
-    let t = theme::current();
-    // (Taller buttons, on the Performance page, are read from further away.)
-    let text = RichText::new(label).font(theme::bold(if height > 60.0 { 24.0 } else { t.text_size + 1.0 })).color(if lit { Color32::BLACK } else { t.text });
-    ui.add_enabled_ui(enabled, |ui| ui.add_sized([width, height], egui::Button::new(text).fill(if lit { t.warn } else { t.raised }))).inner
+        job.wrap = egui::text::TextWrapping::no_max_width();
+        ui.painter().layout_job(job)
+    };
+    let mut g = galley(size);
+    if g.size().x > ui.available_width() {
+        g = galley((size * ui.available_width() / g.size().x).max(14.0));
+    }
+    let (r, _) = ui.allocate_exact_size(Vec2::new(g.size().x, size * 1.22), egui::Sense::hover());
+    ui.painter().galley(egui::pos2(r.left(), r.center().y - g.size().y / 2.0), g, t.text);
 }
 
 /// Hold, Skip and Never use, the same three in the same places in every state.
 fn three_buttons(v: &mut View, ui: &mut egui::Ui, height: f32, never: bool) {
+    let t = theme::current();
     let on = v.e.comp.director.on;
     let held = v.e.comp.director_rt.hold;
     let can = on && looks::live(v).is_some() && !v.e.comp.idle;
     let n = if never { 3.0 } else { 2.0 };
-    let w = ((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0)) / n).floor();
+    let size = Vec2::new(((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0)) / n).floor(), height);
+    // (Taller buttons, on the Performance page, are read from further away; low ones have one line.)
+    let big = if height > 60.0 { 26.0 } else { t.text_size };
+    let two = height > 48.0;
+    let button = |ui: &mut egui::Ui, enabled: bool, word: &str, note: &str, lit: bool| {
+        ui.add_enabled_ui(enabled, |ui| util::two_line_button(ui, size, word, if two { note } else { "" }, big, if lit { t.accent } else { t.raised }, if lit { t.on_accent } else { t.text })).inner
+    };
     ui.horizontal(|ui| {
-        if big_button(ui, on, w, height, if held { "Release  H" } else { "Hold  H" }, held).on_hover_text("Keep this look until you release it (H)").clicked() {
+        let word = match (held, two) {
+            (true, _) => "Release hold",
+            (false, true) => "Hold",
+            (false, false) => "Hold  H",
+        };
+        if button(ui, on, word, "H", held).on_hover_text("Keep this look until you release it (H)").clicked() {
             v.e.comp.director_rt.hold = !held;
         }
-        if big_button(ui, can && !held, w, height, "Skip", false).on_hover_text("Move on to another look for this part now").clicked() {
+        if button(ui, can && !held, "Skip", if height > 60.0 { "another look now" } else { "" }, false).on_hover_text("Move on to another look for this part now").clicked() {
             v.e.comp.director_rt.skip = true;
         }
-        if never && big_button(ui, can, w, height, "Never use", false).on_hover_text("Switch this off for good: Auto moves on now and never picks it again. Undo brings it back.").clicked() {
+        if never && button(ui, can, "Never use", "", false).on_hover_text("Switch this off for good: Auto moves on now and never picks it again. Undo brings it back.").clicked() {
             looks::never_use_live(v);
         }
     });
@@ -269,11 +642,12 @@ fn three_buttons(v: &mut View, ui: &mut egui::Ui, height: f32, never: bool) {
 /// Two halves of one switch, across the full width.
 fn mix_switch(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
+    ui.spacing_mut().item_spacing.x = 6.0;
     let w = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
     ui.horizontal(|ui| {
         for m in AutoMix::ALL {
             let sel = v.e.comp.director.mix == m;
-            let b = egui::Button::new(RichText::new(m.name()).font(theme::bold(t.text_size)).color(if sel { t.on_accent } else { t.text })).fill(if sel { t.accent } else { t.raised });
+            let b = egui::Button::new(RichText::new(m.name()).font(theme::bold(t.text_size - 1.0)).color(if sel { t.on_accent } else { t.text })).fill(if sel { t.accent } else { t.raised });
             if ui.add_sized([w, 34.0], b).on_hover_text(m.note()).clicked() {
                 v.e.comp.director.mix = m;
                 v.s.play.tray = false;
@@ -282,127 +656,123 @@ fn mix_switch(v: &mut View, ui: &mut egui::Ui) {
     });
 }
 
-/// Hold to build: the one manual override, large, in the accent colour.
-fn hold_to_build(v: &mut View, ui: &mut egui::Ui) {
-    let t = theme::current();
-    ui.label(RichText::new("Manual override · Space bar").color(t.weak).size(t.text_size - 1.0));
-    ui.add_space(2.0);
-    perform::drop_button_sized(v, ui, 52.0);
-}
-
-/// Auto, in one slim column: what is live, the three buttons, its settings,
-/// and Hold to build at the foot.
-pub fn auto_column(v: &mut View, ui: &mut egui::Ui) {
+fn auto_switch(v: &mut View, ui: &mut egui::Ui, height: f32) {
     let t = theme::current();
     let on = v.e.comp.director.on;
-    let lead = layers_lead(on, v.e.comp.director.mix);
-    // Hold to build keeps its place at the foot, whatever is above it.
-    egui::Panel::bottom("play_hold_to_build").frame(egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 0, top: 8, bottom: 8 })).show_separator_line(false).show(ui, |ui| hold_to_build(v, ui));
-    let room = ui.available_height();
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        ui.add_space(6.0);
-        // (DMX off is said twice already: the top bar, and "Preview only" on the stage.)
-        let only_preview = !v.e.blackout && !v.e.output.fixtures.is_empty() && v.e.health.state(v.e.output_enabled) == crate::engine::OutputState::Off;
-        let mut card_h = room - 12.0;
-        if perform::state(v).0 != perform::Level::Ok && !only_preview {
-            let before = ui.cursor().top();
-            perform::state_line(v, ui);
-            card_h -= ui.cursor().top() - before;
+    let b = egui::Button::new(RichText::new(if on { "Auto on  A" } else { "Auto off  A" }).font(theme::bold(t.text_size - 1.0)).color(if on { t.on_accent } else { t.text }))
+        .fill(if on { t.accent } else { t.raised })
+        .min_size(Vec2::new(96.0, height));
+    if ui.add(b).on_hover_text("Kickline picks effects, colours and changes by itself, following the music (A)").clicked() {
+        auto::toggle_auto(v);
+    }
+}
+
+/// When the look changes; in the accent colour while it is held, or being tried.
+fn next_line(v: &View, ui: &mut egui::Ui, size: f32, cut: bool) {
+    let t = theme::current();
+    let rt = &v.e.comp.director_rt;
+    let by_hand = rt.hold || (rt.trying() && !v.e.comp.idle);
+    let text = RichText::new(looks::next_words(v)).size(size).color(if by_hand { t.accent } else { theme::mix(t.weak, t.text, 0.4) });
+    let label = egui::Label::new(text);
+    ui.add(if cut { label.truncate() } else { label.wrap() });
+}
+
+/// "Switched off: Groove · Updown", with Undo. A slot of its own, always
+/// there, so nothing under it moves when the line comes and goes.
+fn undo_line(v: &mut View, ui: &mut egui::Ui, height: f32) {
+    let t = theme::current();
+    let gone = v.s.looks.removed.clone();
+    // (The same height with a line in it and without.)
+    let (slot, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::hover());
+    at(ui, slot, along(), |ui| {
+        if let Some((_, title)) = gone {
+            ui.add(egui::Label::new(RichText::new(format!("Switched off: {title}")).color(t.warn).size(t.text_size - 3.0)).truncate());
+            let undo = egui::Label::new(RichText::new("Undo").font(theme::bold(t.text_size - 3.0)).color(t.accent)).sense(egui::Sense::click());
+            if ui.add(undo).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Auto may play it again").clicked() {
+                looks::undo_never(v);
+            }
         }
-        egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            // The card runs the height of the column; its last lines sit at its foot.
-            ui.set_min_height((card_h - 28.0).max(200.0));
-            let foot = ui.cursor().top() + (card_h - 28.0).max(200.0);
-            ui.horizontal(|ui| {
-                let b = egui::Button::new(RichText::new(if on { "Auto on  A" } else { "Auto off  A" }).font(theme::bold(t.text_size + 1.0)).color(if on { t.on_accent } else { t.text }))
-                    .fill(if on { t.accent } else { t.raised })
-                    .min_size(Vec2::new(104.0, 36.0));
-                if ui.add(b).on_hover_text("Kickline picks effects, colours and changes by itself, following the music (A)").clicked() {
-                    auto::toggle_auto(v);
-                }
-                if on {
-                    // (The style's box takes what the two buttons leave.)
-                    let room = ui.available_width() - 72.0 - ui.spacing().item_spacing.x * 2.0;
-                    auto::genre_combo(v, ui, (room - 8.0).max(90.0));
-                    if ui.add_sized([72.0, 36.0], egui::Button::new(RichText::new("Looks ›").font(theme::bold(t.text_size)))).on_hover_text("Choose what Auto may play, each with its picture").clicked() {
-                        v.s.mode = Mode::Setup;
-                        v.s.page = Page::Looks;
-                    }
-                }
-            });
-            ui.add_space(12.0);
-            if !on {
-                ui.label(RichText::new("KICKLINE HEARS").font(theme::bold(t.text_size - 1.0)).color(t.weak));
-                headline(v, ui, 34.0);
-                ui.add_space(4.0);
-                ui.label(RichText::new("It still follows the song, but your layers and scenes drive the lights. Press A to turn Auto on.").color(t.weak));
-                return;
+    });
+}
+
+/// Auto, in one slim card: what is live, the three buttons, its settings, and
+/// Hold to build at the foot. (With your layers leading there is no such
+/// column: Auto is under them, or off.)
+pub fn auto_column(v: &mut View, ui: &mut egui::Ui) {
+    let t = theme::current();
+    let room = ui.available_rect_before_wrap();
+    ui.painter().rect_filled(room, t.radius + 3, t.panel);
+    let inner = room.shrink(14.0);
+    let hold_h = 72.0;
+    // Hold to build keeps its place at the foot, whatever is above it.
+    let (above, hold) = split_down(inner, inner.height() - hold_h, 0.0);
+    at(ui, hold, down(), |ui| perform::drop_button_sized(v, ui, hold.size(), 19.0));
+    at(ui, above.with_max_y(above.bottom() - 10.0), down(), |ui| {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| auto_card(v, ui));
+    });
+    // (The panel is as wide as what is in it says it is.)
+    ui.expand_to_include_rect(room);
+}
+
+fn auto_card(v: &mut View, ui: &mut egui::Ui) {
+    let t = theme::current();
+    // (DMX off is said twice already: the top bar, and "Preview only" on the stage.)
+    let only_preview = !v.e.blackout && !v.e.output.fixtures.is_empty() && v.e.health.state(v.e.output_enabled) == crate::engine::OutputState::Off;
+    if perform::state(v).0 != perform::Level::Ok && !only_preview {
+        perform::state_line(v, ui);
+    }
+    ui.horizontal(|ui| {
+        auto_switch(v, ui, 36.0);
+        // (The style's box takes what the two buttons leave.)
+        let looks_w = 74.0;
+        let room = ui.available_width() - looks_w - ui.spacing().item_spacing.x;
+        ui.scope(|ui| {
+            ui.spacing_mut().interact_size.y = 36.0;
+            auto::genre_combo(v, ui, room.max(80.0));
+        });
+        if ui.add_sized([looks_w, 36.0], egui::Button::new(RichText::new("Looks ›").font(theme::bold(t.text_size - 1.0)))).on_hover_text("Choose what Auto may play, each with its picture").clicked() {
+            v.s.mode = Mode::Setup;
+            v.s.page = Page::Looks;
+        }
+    });
+    ui.add_space(12.0);
+    ui.label(RichText::new("LIVE NOW").font(theme::bold(t.text_size - 3.0)).color(t.accent));
+    headline(v, ui, 34.0);
+    // (Room for two lines, which "Trying it…" takes, so the buttons stay put.)
+    let (slot, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), egui::Sense::hover());
+    at(ui, slot, down(), |ui| next_line(v, ui, t.text_size - 1.0, false));
+    three_buttons(v, ui, 52.0, true);
+    undo_line(v, ui, 24.0);
+    ui.separator();
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Energy").font(theme::bold(t.text_size - 1.0)));
+        ui.spacing_mut().slider_width = (ui.available_width() - 54.0).max(80.0);
+        ui.add(egui::Slider::new(&mut v.e.comp.director.energy, 0.0..=1.0).show_value(false)).on_hover_text("How energetic Auto is overall");
+        ui.label(RichText::new(format!("{:.0}%", v.e.comp.director.energy * 100.0)).font(theme::bold(t.text_size - 1.0)));
+    });
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        flash_safe(v, ui, "Flash-safe");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let mut lock = !v.e.comp.director.palettes;
+            if util::tick_box(ui, &mut lock, "Lock colours").on_hover_text("Auto keeps the palette you picked instead of changing it").changed() {
+                v.e.comp.director.palettes = !lock;
             }
-            ui.label(RichText::new(if lead { "UNDERNEATH: AUTO" } else { "LIVE NOW" }).font(theme::bold(t.text_size - 1.0)).color(t.accent));
-            ui.add_space(2.0);
-            headline(v, ui, if lead { 28.0 } else { 36.0 });
-            ui.label(RichText::new(looks::next_words(v)).color(theme::mix(t.weak, t.text, 0.5)).size(t.text_size + 2.0));
-            ui.add_space(10.0);
-            three_buttons(v, ui, 46.0, true);
-            // A slot of its own, always there, so nothing under it jumps.
-            ui.horizontal(|ui| {
-                ui.set_min_height(24.0);
-                if let Some((_, title)) = v.s.looks.removed.clone() {
-                    ui.add(egui::Label::new(RichText::new(format!("Switched off: {title}")).color(t.warn).size(t.text_size - 1.0)).truncate());
-                    if ui.small_button("Undo").clicked() {
-                        looks::undo_never(v);
-                    }
-                }
-            });
-            ui.separator();
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Energy").font(theme::bold(t.text_size)));
-                ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(80.0);
-                ui.add(egui::Slider::new(&mut v.e.comp.director.energy, 0.0..=1.0).show_value(false)).on_hover_text("How energetic Auto is overall");
-                ui.label(RichText::new(format!("{:.0}%", v.e.comp.director.energy * 100.0)).font(theme::bold(t.text_size)));
-            });
-            ui.add_space(4.0);
-            ui.columns(2, |c| {
-                c[0].checkbox(&mut v.e.comp.director.flash_safe, RichText::new("Flash-safe").font(theme::bold(t.text_size))).on_hover_text("Auto never picks strobing effects. Your own clips and scenes are not held back by this.");
-                let mut lock = !v.e.comp.director.palettes;
-                if c[1].checkbox(&mut lock, RichText::new("Lock colours").font(theme::bold(t.text_size))).on_hover_text("Auto keeps the palette you picked instead of changing it").changed() {
-                    v.e.comp.director.palettes = !lock;
-                }
-            });
-            ui.add_space(8.0);
-            mix_switch(v, ui);
-            if lead {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Auto steps back to").color(t.weak));
-                    let mut pc = (v.e.comp.director.under_manual * 100.0).round();
-                    if ui.add(egui::DragValue::new(&mut pc).range(0.0..=100.0).speed(1.0).suffix("%")).on_hover_text("How bright Auto stays under a layer of yours that is playing. Where none of yours plays, Auto shows at full.").changed() {
-                        v.e.comp.director.under_manual = (pc / 100.0).clamp(0.0, 1.0);
-                    }
-                    ui.label(RichText::new("while you play").color(t.weak));
-                });
-            }
-            ui.add_space(6.0);
-            rig_details(v, ui);
-            // The last two lines, at the foot of the card.
-            let gap = foot - 62.0 - ui.cursor().top();
-            if gap > 0.0 {
-                ui.add_space(gap);
-            }
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Change about every").color(t.weak));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| auto::bars_combo(v, ui, "play_bars"));
-            });
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.menu_button(RichText::new("Set history ›").font(theme::bold(t.text_size)).color(t.accent), |ui| {
-                        ui.set_min_width(360.0);
-                        perform::set_strip(v, ui);
-                    });
-                });
-            });
+        });
+    });
+    ui.add_space(6.0);
+    ui.scope(|ui| mix_switch(v, ui));
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Change about every").color(t.weak).size(t.text_size - 1.0));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| auto::bars_combo(v, ui, "play_bars"));
+    });
+    ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+        let b = egui::Button::new(RichText::new("Set history ›").font(theme::bold(t.text_size - 2.0)).color(t.accent)).frame(false);
+        egui::containers::menu::MenuButton::from_button(b).ui(ui, |ui| {
+            ui.set_min_width(360.0);
+            perform::set_strip(v, ui);
         });
     });
 }
@@ -411,6 +781,29 @@ pub fn auto_column(v: &mut View, ui: &mut egui::Ui) {
 /// width over their height): a row of panels is, a face is not.
 pub fn wide_rig(shape: f32) -> bool {
     shape > 1.3
+}
+
+/// How many blocks the countdown has, and how many of them are still to go. A
+/// first look of a part can stay longer than its usual time: then all are lit.
+fn blocks(usual: u32, left: u32) -> (u32, u32) {
+    let all = usual.clamp(1, 16).max(left.min(16));
+    (all, left.min(all))
+}
+
+/// The bars until the next look, as blocks that go out one by one. Nothing is
+/// drawn while it isn't known, but the room for it is kept.
+fn countdown(v: &View, ui: &mut egui::Ui) {
+    let t = theme::current();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), egui::Sense::hover());
+    let c = &v.e.comp;
+    let Some(left) = c.director_rt.next_in_bars.filter(|_| c.director.on && !c.idle && !c.director_rt.hold && c.sections.listening()) else { return };
+    let (all, left) = blocks(c.director.bars_between_looks(), left);
+    let gap = 6.0;
+    let w = (rect.width() - gap * (all - 1) as f32) / all as f32;
+    for k in 0..all {
+        let r = Rect::from_min_size(rect.min + Vec2::new(k as f32 * (w + gap), 4.0), Vec2::new(w, 22.0));
+        ui.painter().rect_filled(r, t.radius, if k < all - left { t.hover } else { t.accent });
+    }
 }
 
 /// Performance mode: for a glance from two metres, mid-set.
@@ -442,7 +835,7 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
     let look = match (on, looks::live(v)) {
         (false, _) => "Your layers".to_string(),
         (true, None) => "Nothing on for this part".to_string(),
-        (true, Some((_, title))) => title.strip_prefix(sec.name()).map(|s| s.trim_start_matches([' ', '·'])).filter(|s| !s.is_empty()).unwrap_or(&title).to_string(),
+        (true, Some((_, title))) => short_name(&title, sec.name()),
     };
     let next = if on { looks::next_words(v) } else { "Auto off · press A".to_string() };
     let tempo = |v: &View, ui: &mut egui::Ui| {
@@ -459,7 +852,7 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
             let w = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).floor();
             ui.horizontal(|ui| {
                 ui.allocate_ui_with_layout(Vec2::new(w, 84.0), egui::Layout::top_down(egui::Align::Min), |ui| three_buttons(v, ui, 84.0, false));
-                ui.allocate_ui_with_layout(Vec2::new(w, 84.0), egui::Layout::top_down(egui::Align::Min), |ui| perform::drop_button_sized(v, ui, 84.0));
+                perform::drop_button_sized(v, ui, Vec2::new(w, 84.0), 26.0);
             });
         });
         let size = (room.y * 0.16).clamp(56.0, 130.0).min(room.x * 0.5 / (word.chars().count() as f32 * 0.74));
@@ -486,7 +879,8 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
                 egui::Panel::bottom("perform_buttons").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
                     three_buttons(v, ui, 84.0, false);
                     ui.add_space(6.0);
-                    perform::drop_button_sized(v, ui, 64.0);
+                    let w = ui.available_width();
+                    perform::drop_button_sized(v, ui, Vec2::new(w, 72.0), 24.0);
                 });
                 // (Shrunk to fit on one line: "BETWEEN TRACKS" is three times as long as "DROP".)
                 let size = (room.y * 0.2).clamp(60.0, 170.0).min(left / (word.chars().count() as f32 * 0.74));
@@ -494,6 +888,7 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
                 ui.add(egui::Label::new(RichText::new(look).font(theme::bold((room.y * 0.085).clamp(30.0, 64.0)))).truncate());
                 ui.add_space(4.0);
                 ui.label(RichText::new(next).size(24.0));
+                countdown(v, ui);
                 ui.horizontal(|ui| tempo(v, ui));
             });
             ui.vertical(|ui| {
@@ -523,14 +918,14 @@ mod tests {
     }
 
     /// The stage is what you watch: alone it has all the room, and beside the
-    /// layers it keeps about a third, never so little that the face is a smudge.
+    /// layers it keeps about 3 tenths, never so little that the face is a smudge.
     #[test]
     fn the_stage_has_all_the_room_until_the_layers_show() {
         assert_eq!(stage_width(900.0, false), 900.0);
         let beside = stage_width(900.0, true);
-        assert!((280.0..=340.0).contains(&beside), "{beside}");
+        assert!((250.0..=340.0).contains(&beside), "{beside}");
         assert_eq!(stage_width(400.0, true), 220.0, "a narrow window keeps a stage you can read");
-        assert_eq!(stage_width(2400.0, true), 420.0, "and a wide one gives the room to the layers");
+        assert_eq!(stage_width(2400.0, true), 480.0, "and a wide one gives the room to the layers");
     }
 
     /// On the Performance page a wide rig (panels in a row) is drawn across
@@ -542,6 +937,26 @@ mod tests {
         assert!(!wide_rig(1.0), "a square rig sits beside the words");
     }
 
+    /// The countdown's blocks go out as the bars pass; a look staying longer
+    /// than usual has them all lit, never more lit than there are.
+    #[test]
+    fn the_countdown_never_has_more_to_go_than_blocks() {
+        assert_eq!(blocks(8, 5), (8, 5));
+        assert_eq!(blocks(8, 0), (8, 0));
+        assert_eq!(blocks(8, 13), (13, 13));
+        assert_eq!(blocks(64, 40), (16, 16));
+    }
+
+    /// A look's name begins with its part, which is said beside it already.
+    #[test]
+    fn the_part_is_not_said_twice() {
+        assert_eq!(short_name("Drop · Flash", "Drop"), "Flash");
+        assert_eq!(short_name("Aurora", "Drop"), "Aurora");
+        assert_eq!(short_name("Groove · bass wash", "Groove"), "Bass wash");
+        assert_eq!(part_of("Drop · Chase"), Some(lumen_core::Section::Drop), "its own part, whatever is playing");
+        assert_eq!(part_of("Drop zone"), None, "an effect file's name");
+    }
+
     /// The track row shows the name large and the time beside it; a track
     /// rekordbox shows but Kickline has not heard has no time, and a title
     /// with a dot or a colon in it is not cut.
@@ -551,5 +966,29 @@ mod tests {
         assert_eq!(track_and_time("Now playing: Ran-D - Zombie"), ("Ran-D - Zombie".to_string(), String::new()));
         assert_eq!(track_and_time("rekordbox shows TNT - 2005: not heard yet"), ("rekordbox shows TNT - 2005: not heard yet".to_string(), String::new()));
         assert_eq!(track_and_time("Now playing: A  ·  B (Mix)  ·  0:07"), ("A  ·  B (Mix)".to_string(), "0:07".to_string()));
+    }
+
+    /// At 800 pixels tall the open scenes left the stage a thumbnail. The
+    /// scenes get two lines of tiles where there is room, one where there is
+    /// not, and the stage always keeps the larger part of a small window.
+    #[test]
+    fn the_open_scenes_leave_a_stage_you_can_read() {
+        for room in [300.0, 420.0, 500.0, 620.0, 900.0] {
+            let tray = tray_height(room);
+            assert!(room - tray >= (room * 0.4).max(150.0).min(room), "{room}: {tray}");
+            assert!(tray >= perform::scenes_height(1) - 1.0 || room < 340.0, "{room}: {tray}");
+        }
+        assert!(tray_height(520.0) >= perform::scenes_height(2), "two lines in the usual window");
+    }
+
+    /// With Auto off the grid takes what its layers need and the scenes the
+    /// rest, but never less than one line of tiles; a long list of layers scrolls.
+    #[test]
+    fn the_grid_and_the_scenes_share_the_height() {
+        let one = perform::scenes_height(1) + PAD * 2.0;
+        assert_eq!(scenes_share(460.0, 300.0), 460.0 - 300.0 - GAP);
+        assert_eq!(scenes_share(460.0, 900.0), one);
+        assert!(scenes_share(460.0, 120.0) > 300.0);
+        assert!(scenes_share(100.0, 300.0) <= 100.0);
     }
 }

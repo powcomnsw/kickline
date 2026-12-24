@@ -328,7 +328,7 @@ fn timing_controls(app: &mut View, ui: &mut egui::Ui) {
                 "—".into()
             });
             ui.end_row();
-            ui.weak("Hit → DMX sent");
+            ui.weak("Hit to DMX sent");
             ui.label(if n > 0 {
                 format!("{hit:.1} ms")
             } else {
@@ -457,7 +457,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
         }
         egui::Grid::new("routing").num_columns(2).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
             for (what, band) in r {
-                ui.colored_label(band_color(band, 1.0), format!("● {}", band.name()));
+                ui.colored_label(band_color(band, 1.0), format!("• {}", band.name()));
                 ui.label(what);
                 ui.end_row();
             }

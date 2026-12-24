@@ -88,6 +88,37 @@ fn lights_box(o: &AdvancedOutput) -> [f32; 4] {
     [lo[0] / aspect, lo[1], hi[0] / aspect, hi[1]]
 }
 
+/// Where every light sits in a small picture of the rig, as fractions of the
+/// picture: worked out once, for all the pictures of one frame.
+pub fn mini_places(o: &AdvancedOutput) -> Vec<Vec<(f32, f32)>> {
+    let b = lights_box(o);
+    let (w, h) = ((b[2] - b[0]).max(0.001), (b[3] - b[1]).max(0.001));
+    let place = |fx: &Fixture| match o.types.get(fx.type_id) {
+        Some(ty) => fx.pixel_positions(o.aspect.max(0.1), ty).into_iter().map(|(u, v)| ((u - b[0]) / w, (v - b[1]) / h)).collect(),
+        None => Vec::new(),
+    };
+    o.fixtures.iter().map(place).collect()
+}
+
+/// The rig, small, with these colours on it: as large as fits in `rect`.
+/// (One mesh of little squares: a page of these is thousands of lights.)
+pub fn paint_mini(p: &egui::Painter, rect: Rect, shape: f32, places: &[Vec<(f32, f32)>], lights: &[Vec<[u8; 3]>]) {
+    p.rect_filled(rect, 3.0, Color32::from_rgb(8, 7, 6));
+    let room = rect.shrink(2.0);
+    let w = room.width().min(room.height() * shape);
+    let r = Rect::from_center_size(room.center(), Vec2::new(w, w / shape));
+    let dot = (r.width().max(r.height()) / 48.0).clamp(1.2, 3.0);
+    let mut mesh = egui::Mesh::default();
+    for (fi, places) in places.iter().enumerate() {
+        for (i, &(u, v)) in places.iter().enumerate() {
+            let c = lights.get(fi).and_then(|l| l.get(i)).copied().unwrap_or([0, 0, 0]);
+            let col = Color32::from_rgb(c[0].max(26), c[1].max(26), c[2].max(26));
+            mesh.add_colored_rect(Rect::from_center_size(util::to_screen(r, u, v), Vec2::splat(dot)), col);
+        }
+    }
+    p.add(mesh);
+}
+
 /// The shape of the part of the stage that has lights on it: width over height.
 pub fn lights_shape(v: &View) -> f32 {
     let b = lights_box(&v.e.output);
@@ -160,7 +191,7 @@ pub fn section_card(v: &mut View, ui: &mut egui::Ui, wide: bool) {
         let label = if *auto { "Auto looks ON" } else { "Auto looks off" };
         let b = egui::Button::new(RichText::new(label).font(theme::bold(t.text_size - 1.0)).color(if *auto { t.on_accent } else { t.weak }))
             .fill(if *auto { t.accent } else { t.raised });
-        if ui.add(b).on_hover_text("Switch each layer's clip, the colours and the brightness when the song moves to a new part. Set what happens in each part in each layer's settings and in Set up → Stage.").clicked() {
+        if ui.add(b).on_hover_text("Switch each layer's clip, the colours and the brightness when the song moves to a new part. Set what happens in each part in each layer's settings and in Set up › Stage.").clicked() {
             *auto = !*auto;
             if *auto {
                 let s = v.e.comp.sections.current();
@@ -269,7 +300,7 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             for (i, g) in groups.iter().enumerate() {
                 let n = v.e.output.group_members(g).len();
-                ui.label(RichText::new("■").color(group_color(i)));
+                crate::util::dot(ui, group_color(i));
                 ui.label(RichText::new(format!("{g} ({n})")).color(t.weak));
                 ui.add_space(8.0);
             }
@@ -289,7 +320,7 @@ fn groups_list(v: &mut View, ui: &mut egui::Ui, groups: &[String]) {
         let n = v.e.output.group_members(g).len();
         let selected = v.s.stage.group.as_ref() == Some(g);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("■").color(group_color(i)));
+            crate::util::dot(ui, group_color(i));
             if let Some((from, to)) = &mut v.s.stage.renaming {
                 if from == g {
                     let r = ui.add(egui::TextEdit::singleline(to).desired_width(130.0));
@@ -304,10 +335,10 @@ fn groups_list(v: &mut View, ui: &mut egui::Ui, groups: &[String]) {
                 v.s.stage.group = Some(g.clone());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("✕").on_hover_text("Delete group (the fixtures stay)").clicked() {
+                if ui.small_button("×").on_hover_text("Delete group (the fixtures stay)").clicked() {
                     remove = Some(g.clone());
                 }
-                if ui.small_button("✎").on_hover_text("Rename").clicked() {
+                if util::pencil_button(ui).on_hover_text("Rename").clicked() {
                     v.s.stage.renaming = Some((g.clone(), g.clone()));
                 }
             });
@@ -403,7 +434,7 @@ fn roles_box(v: &mut View, ui: &mut egui::Ui, groups: &[String]) {
     if let Some(s) = v.s.stage.suggested.clone() {
         ui.add_space(4.0);
         for (g, r) in &s.0 {
-            ui.label(RichText::new(format!("{g} → {}", r.name())).color(t.weak));
+            ui.label(RichText::new(format!("{g}: {}", r.name())).color(t.weak));
         }
         ui.horizontal(|ui| {
             if ui.button("Use these").clicked() {
@@ -426,10 +457,10 @@ fn roles_box(v: &mut View, ui: &mut egui::Ui, groups: &[String]) {
         for (k, &fi) in m.iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.label(format!("{}. {}", k + 1, v.e.output.fixtures[fi].name));
-                if ui.add_enabled(k > 0, egui::Button::new("▲").small()).clicked() {
+                if ui.add_enabled(k > 0, egui::Button::new("Up").small()).clicked() {
                     swap = Some((k, k - 1));
                 }
-                if ui.add_enabled(k + 1 < m.len(), egui::Button::new("▼").small()).clicked() {
+                if ui.add_enabled(k + 1 < m.len(), egui::Button::new("Down").small()).clicked() {
                     swap = Some((k, k + 1));
                 }
                 ui.checkbox(&mut v.e.output.fixtures[fi].path_reverse, "runs backwards");
@@ -453,7 +484,7 @@ fn looks_panel(v: &mut View, ui: &mut egui::Ui) {
     timeline(v, ui);
     ui.add_space(10.0);
     ui.label(RichText::new("Looks").font(theme::bold(t.text_size + 1.0)));
-    ui.label(RichText::new("Colours and brightness for each part of the song. Which clip each layer plays is in that layer's settings (Play → ⋯).").color(t.weak).size(t.text_size - 2.0));
+    ui.label(RichText::new("Colours and brightness for each part of the song. Which clip each layer plays is in that layer's settings (on the Live page, click the layer's name).").color(t.weak).size(t.text_size - 2.0));
     ui.add_space(4.0);
     let names: Vec<String> = v.e.comp.palettes.list.iter().map(|p| p.name.clone()).collect();
     egui::Grid::new("looks_grid").num_columns(3).spacing([8.0, 8.0]).show(ui, |ui| {
@@ -652,7 +683,7 @@ pub fn example_show() -> project::Project {
         vec![
             ("Radar", Generator::Radar { color: s(2), beats_per_turn: 4.0, tail: 0.3 }),
             ("Plasma", Generator::Plasma { scale: 1.0, speed: 0.5 }),
-            ("Up ↕ down", Generator::Scanner { color: s(1), beats: 2.0, width: 0.2 }),
+            ("Up / down", Generator::Scanner { color: s(1), beats: 2.0, width: 0.2 }),
             ("Kick flash", Generator::AudioFlash { band: lumen_core::AudioBand::Kick, color: Paint::WHITE }),
         ],
         [Play(0), Play(1), Play(2), Stop, Play(3)],
@@ -661,7 +692,7 @@ pub fn example_show() -> project::Project {
         "Panels",
         Some("Panels"),
         vec![
-            ("Left ↔ right", Generator::LeftRight { color: s(0), beats: 4.0, width: 0.3 }),
+            ("Left / right", Generator::LeftRight { color: s(0), beats: 4.0, width: 0.3 }),
             ("Twinkle", Generator::Twinkle { color: s(3), density: 0.3, per_beat: 1.0 }),
             ("Sweep in", Generator::Sweep { color: s(1), beats: 1.0, width: 0.2, inward: true }),
             ("Beat pulse", Generator::BeatPulse { color: s(0), per_beat: 1.0, fade: 0.5 }),

@@ -25,8 +25,6 @@ pub struct Theme {
     pub ok: Color32,
     pub warn: Color32,
     pub err: Color32,
-    /// Per-layer identity colours.
-    pub layers: [Color32; 5],
     pub radius: u8,
     pub text_size: f32,
 }
@@ -51,7 +49,6 @@ pub const PRESETS: [Theme; 3] = [
         ok: c(0x7CC47A),
         warn: c(0xF0C040),
         err: c(0xF0604E),
-        layers: [c(0xF0A030), c(0xE86A84), c(0x9D85F0), c(0x6CC08E), c(0x5E9EEA)],
         radius: 6,
         text_size: 14.5,
     },
@@ -70,7 +67,6 @@ pub const PRESETS: [Theme; 3] = [
         ok: c(0x6CC98A),
         warn: c(0xF2B84B),
         err: c(0xFF5A4F),
-        layers: [c(0xE23D8E), c(0xF2994A), c(0x8F7BF5), c(0x45C3A0), c(0x6AA6FF)],
         radius: 10,
         text_size: 14.5,
     },
@@ -89,7 +85,6 @@ pub const PRESETS: [Theme; 3] = [
         ok: c(0x4FE07A),
         warn: c(0xFFB020),
         err: c(0xFF4040),
-        layers: [c(0xFFD21F), c(0xFF5C8A), c(0xA98CFF), c(0x4FE07A), c(0x5AB0FF)],
         radius: 3,
         text_size: 16.0,
     },
@@ -171,6 +166,8 @@ pub fn apply(ctx: &egui::Context) {
     v.selection.bg_fill = t.accent;
     v.selection.stroke = Stroke::new(1.0, t.on_accent);
     v.slider_trailing_fill = true;
+    // A slim, upright handle.
+    v.handle_shape = egui::style::HandleShape::Rect { aspect_ratio: 0.5 };
     v.striped = true;
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = t.panel;

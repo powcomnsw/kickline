@@ -541,7 +541,7 @@ fn see(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, e: &Arc<EffectFile>, now:
     let pic = egui::Rect::from_center_size(rect.center(), Vec2::new((h / 0.5625).min(w), h));
     ui.painter().rect_filled(pic, t.radius, Color32::BLACK);
     paint_thumb(ui.painter(), pic, &large(&p));
-    let text = if now.practice { "No music playing: moving to a practice beat" } else { "● Playing to your music" };
+    let text = if now.practice { "No music playing: moving to a practice beat" } else { "Playing to your music" };
     ui.painter().text(pic.min + Vec2::new(8.0, 8.0), egui::Align2::LEFT_TOP, text, egui::FontId::proportional(t.text_size - 2.0), if now.practice { t.weak } else { t.ok });
     ui.add_space(6.0);
     let show_mode = v.e.comp.director.show_mode;
@@ -578,8 +578,8 @@ fn strobe_line(ui: &mut egui::Ui, v: Option<Verdict>) {
     let t = theme::current();
     let (text, note, col) = match v {
         None => ("Checking for strobing…", "", t.weak),
-        Some(v) if v.strobes => ("⚡ Strobes", "Auto won't use it while Flash-safe is on.", t.warn),
-        Some(_) => ("✔ No strobing found", "Three flashes a second or fewer, at any setting.", t.ok),
+        Some(v) if v.strobes => ("Strobes", "Auto won't use it while Flash-safe is on.", t.warn),
+        Some(_) => ("No strobing found", "Three flashes a second or fewer, at any setting.", t.ok),
     };
     ui.label(RichText::new(text).font(theme::bold(t.text_size)).color(col));
     weak(ui, note);
@@ -871,7 +871,7 @@ fn save(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
             ui.horizontal_wrapped(|ui| {
                 for s in Section::ALL {
                     let on = m.suits.contains(&s);
-                    let text = RichText::new(format!("● {}", s.name())).color(if on { t.on_accent } else { stage::section_color(s) });
+                    let text = RichText::new(format!("• {}", s.name())).color(if on { t.on_accent } else { stage::section_color(s) });
                     if ui.selectable_label(on, text).clicked() {
                         if on { m.suits.retain(|x| *x != s) } else { m.suits.push(s) }
                     }
@@ -894,7 +894,7 @@ fn save(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
             let verdict = m.look_over();
             if verdict.is_some_and(|v| v.strobes) {
                 notice(ui, t.warn, |ui| {
-                    ui.label(RichText::new("⚡ Strobes: Auto won't use it while Flash-safe is on").font(theme::bold(t.text_size)).color(t.warn));
+                    ui.label(RichText::new("Strobes: Auto won't use it while Flash-safe is on").font(theme::bold(t.text_size)).color(t.warn));
                     ui.label("It can flash more than 3 times a second, now or at the end of a slider.");
                     ui.horizontal(|ui| {
                         if ui.button("Calm it down").clicked() {

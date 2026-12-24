@@ -104,10 +104,10 @@ fn get_button(ui: &mut egui::Ui, i: &Item, width: f32, may: bool, asks: &mut Vec
             }
         }
         Status::Got => {
-            ui.label(RichText::new("✔ Got").font(theme::bold(t.text_size)).color(t.ok));
+            ui.label(RichText::new("Got").font(theme::bold(t.text_size)).color(t.ok));
         }
         Status::Yours => {
-            ui.label(RichText::new("✔ Yours").font(theme::bold(t.text_size)).color(t.ok));
+            ui.label(RichText::new("Yours").font(theme::bold(t.text_size)).color(t.ok));
         }
         Status::NeedsNewerKickline => {
             ui.label(RichText::new("Needs a newer Kickline").color(t.weak));

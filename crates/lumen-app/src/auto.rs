@@ -18,16 +18,13 @@ fn allow(list: &mut Vec<String>, name: &str, on: bool) {
     }
 }
 
-/// "Auto-detect (Hard dance)" or the style picked by hand.
-fn style_label(v: &View) -> String {
-    let d = &v.e.comp.director;
-    if d.auto_style { format!("Auto-detect ({})", d.genre.name()) } else { d.genre.name().to_string() }
-}
-
 pub fn genre_combo(v: &mut View, ui: &mut egui::Ui, width: f32) {
-    let label = style_label(v);
+    let t = theme::current();
+    // (Just the style: "Auto-detect (Hard dance)" was wider than the column, and pushed it wider.)
+    let label = RichText::new(v.e.comp.director.genre.name()).font(theme::bold(t.text_size));
     let why = v.e.style_why.clone();
     let d = &mut v.e.comp.director;
+    let auto_style = d.auto_style;
     egui::ComboBox::from_id_salt("auto_genre").selected_text(label).width(width).show_ui(ui, |ui| {
         if ui
             .selectable_label(d.auto_style, "Auto-detect")
@@ -46,7 +43,9 @@ pub fn genre_combo(v: &mut View, ui: &mut egui::Ui, width: f32) {
                 d.auto_style = false;
             }
         }
-    });
+    })
+    .response
+    .on_hover_text(if auto_style { "The style of music, found from each track. Click to choose it yourself." } else { "The style of music, chosen by you. Auto-detect finds it from each track." });
 }
 
 /// How often looks change, in the bars it really comes to in this style.
@@ -59,7 +58,7 @@ pub fn bars_combo(v: &mut View, ui: &mut egui::Ui, salt: &str) {
     );
     let mut pick = None;
     egui::ComboBox::from_id_salt(salt.to_string())
-        .selected_text(format!("{now} bars"))
+        .selected_text(RichText::new(format!("{now} bars")).font(theme::bold(theme::current().text_size)))
         .width(86.0)
         .show_ui(ui, |ui| {
             for n in d.bars_offered() {
@@ -90,9 +89,20 @@ pub fn trust(v: &View) -> (&'static str, Color32, bool) {
     } else if v.e.part_by_track.is_some() {
         ("Following the track", t.ok, true)
     } else if v.e.track_lock.as_ref().is_some_and(|l| l.place_known) {
-        ("Checking the track…", t.warn, false)
+        ("Checking the track…", t.ok, false)
     } else {
         ("By ear", t.text, false)
+    }
+}
+
+/// What the badge means, in a few words beside it. Nothing while the track is
+/// followed: the part it is in is on the waveform already.
+pub fn trust_note(badge: &str, auto_on: bool) -> &'static str {
+    match badge {
+        "Checking the track…" => "checking the place against the sound",
+        "By ear" => "no parts ahead: listening as it plays",
+        "Between tracks" if auto_on => "a calm look plays",
+        _ => "",
     }
 }
 
@@ -177,7 +187,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         section_box(ui, "Groups", |ui| {
             ui.label(RichText::new("Kickline reads the shape each group makes and gives it effects that show on that shape: things run along a line, round a loop, across a panel, and a small spot pulses.").color(t.weak).size(t.text_size - 2.0));
             if groups.is_empty() {
-                ui.label(RichText::new("No groups yet, so Auto's motion covers all your lights. Make groups in Set up → Stage and each one gets its own motion.").color(t.weak).size(t.text_size - 2.0));
+                ui.label(RichText::new("No groups yet, so Auto's motion covers all your lights. Make groups in Set up › Stage and each one gets its own motion.").color(t.weak).size(t.text_size - 2.0));
             }
             for g in &groups {
                 let mut on = !v.e.comp.director.off_groups.contains(g);
@@ -257,3 +267,19 @@ pub fn look_frame(l: &playbook::Look, beat: f64, audio: &lumen_core::AudioBands,
     f
 }
 
+
+#[cfg(test)]
+mod badge_tests {
+    use super::trust_note;
+
+    /// The words beside the badge say how the parts are found, never which
+    /// part it is: that is on the waveform, and saying it twice was asked to go.
+    #[test]
+    fn the_badge_explains_itself_only_when_there_is_something_to_add() {
+        assert_eq!(trust_note("Following the track", true), "");
+        assert_eq!(trust_note("Checking the track…", true), "checking the place against the sound");
+        assert_eq!(trust_note("By ear", true), "no parts ahead: listening as it plays");
+        assert_eq!(trust_note("Between tracks", true), "a calm look plays");
+        assert_eq!(trust_note("Between tracks", false), "", "with Auto off no calm look comes");
+    }
+}

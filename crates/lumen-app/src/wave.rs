@@ -149,7 +149,7 @@ pub fn legend(ui: &mut egui::Ui) {
     let t = theme::current();
     ui.horizontal(|ui| {
         for s in Section::ALL {
-            ui.label(RichText::new("●").color(stage::section_color(s)));
+            crate::util::dot(ui, stage::section_color(s));
             ui.label(RichText::new(s.name()).color(t.weak).size(t.text_size - 3.0));
         }
     });

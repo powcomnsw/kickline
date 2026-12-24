@@ -186,7 +186,7 @@ fn controller(v: &mut View, ui: &mut egui::Ui) {
         let unis = n.node.universes.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(", ");
         let text = format!("{}  ·  {}  ·  universe {}", n.name(), n.node.ip, if unis.is_empty() { "?".into() } else { unis });
         ui.horizontal(|ui| {
-            ui.colored_label(if n.online() { t.ok } else { t.err }, "●");
+            crate::util::dot(ui, if n.online() { t.ok } else { t.err });
             if ui.radio(g.picked == Some(i) && !g.manual, text).clicked() {
                 g.picked = Some(i);
                 g.manual = false;
@@ -480,7 +480,7 @@ fn done(v: &mut View, ui: &mut egui::Ui) {
         }
     });
     ui.add_space(10.0);
-    ui.weak("Your show saves automatically. ⌘Z undoes anything.");
+    ui.weak(format!("Your show saves automatically. {}+Z undoes anything.", crate::util::CMD));
     ui.add_space(6.0);
     if primary(ui, "Finish") {
         close(v);
