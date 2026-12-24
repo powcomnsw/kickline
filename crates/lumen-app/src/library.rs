@@ -6,7 +6,7 @@
 //! background, and its sound print (`lumen_audio::soundprint`) kept on disk.
 //! What is heard is then looked for in all of them: a quick search of rough
 //! prints picks the likeliest few, and the full search checks those. A
-//! track found four windows running (sixteen seconds of it) is the one
+//! track found three windows running (fourteen seconds of it) is the one
 //! playing, logged or not.
 
 use crate::rekordbox::{Heard, Loaded, Played};
@@ -17,9 +17,11 @@ use std::sync::{Arc, Mutex};
 
 /// Tracks the full search checks after the rough one, for each window.
 pub const SHORTLIST: usize = 10;
-/// Windows in a row a track rekordbox hasn't logged must be found in: one
-/// more than a logged one, since it is one of hundreds it could be.
-pub const UNLOGGED_IN_A_ROW: usize = 4;
+/// Windows in a row a track rekordbox hasn't logged must be found in: the
+/// same as a logged one (14 s of it). It was four; over five recorded sets
+/// against 22 files three recognised the same tracks, each 2 s sooner, and
+/// no wrong one.
+pub const UNLOGGED_IN_A_ROW: usize = 3;
 /// Hundredths of playing speed tried either side of the one the tempo heard gives.
 const TEMPO_SLACK: i32 = 3;
 /// The most tracks kept ready (the newest in the library): each costs
@@ -420,7 +422,7 @@ mod tests {
     }
 
     /// A track rekordbox hasn't logged is recognised from the library after
-    /// sixteen seconds of it; nothing is, with the library switched off.
+    /// fourteen seconds of it; nothing is, with the library switched off.
     #[test]
     fn a_track_is_recognised_from_the_library_before_rekordbox_logs_it() {
         let dir = temp("finder");
@@ -436,10 +438,10 @@ mod tests {
             }
             got
         };
-        assert_eq!(run(&lib, 100 + 350), None, "fourteen seconds: three windows");
-        let r = run(&lib, 100 + 400).expect("sixteen seconds: four");
+        assert_eq!(run(&lib, 100 + 300), None, "twelve seconds: two windows");
+        let r = run(&lib, 100 + 350).expect("fourteen seconds: three");
         assert_eq!(r.id, "t5");
-        assert!((r.found.end_s - 499.0 / soundprint::RATE).abs() < 0.05, "{r:?}");
+        assert!((r.found.end_s - 449.0 / soundprint::RATE).abs() < 0.05, "{r:?}");
         lib.lock().unwrap().on = false;
         assert_eq!(run(&lib, 100 + 600), None, "switched off");
         let _ = std::fs::remove_dir_all(&dir);
