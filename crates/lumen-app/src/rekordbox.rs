@@ -623,6 +623,10 @@ pub(crate) fn next_lock(tracking: Option<&Lock>, t: &Loaded, f: Fit, pitch: f32,
     }
 }
 
+/// How far the lock's own speed may be from the one the sound is found at
+/// (which goes in hundredths) before it is no longer believed.
+const SPEEDS_AGREE: f32 = 0.012;
+
 /// The lock on a track recognised by its sound, and the beat matcher's fit
 /// there. The sound says where to within a picture (a 25th of a second) and
 /// names the beat; where the kicks are clear the beat matcher then sets the
@@ -634,7 +638,10 @@ pub(crate) fn sound_lock(prev: Option<&Lock>, h: &Heard, t: &Loaded, r: &Recogni
     let beat_s = if bpm > 20.0 { 60.0 / bpm } else { 0.4 };
     // The lock before, if it is on this track and this beat: its speed is the finer one.
     let before = prev.filter(|p| p.track.content_id == t.content_id && (p.pos_s(h.at, 0.0) - said).abs() < 0.4 * beat_s);
-    let speed = before.map_or(r.found.speed, |p| p.pitch);
+    // (While the two agree, to the hundredth the sound's is good to. A deck
+    // slides back to a track's own tempo over some ten seconds after a blend
+    // at a matched one, and with no kick to measure by the lock's stood still.)
+    let speed = before.map(|p| p.pitch).filter(|p| (p - r.found.speed).abs() < SPEEDS_AGREE).unwrap_or(r.found.speed);
     let (heard, track) = match &t.bass {
         Some(b) if h.bass.len() == h.curve.len() => (&h.bass, b.as_ref()),
         _ => (&h.curve, t.curve.as_ref()),
@@ -1124,6 +1131,25 @@ mod tests {
         assert!(l.place_known && l.bar_known && l.by_sound);
         assert!(l.confirmed.elapsed().as_secs_f32() < 0.5);
         assert_eq!(tried.map(|t| t.0), Some("Atlantis_320k".to_string()));
+    }
+
+    /// From the set recorded at 9:37 on 25 December 2026: Bella Ciao came in
+    /// at 0.95 of its speed, matched to the track before, and over ten seconds
+    /// the deck slid back to its own 158 BPM. The sound was followed all the
+    /// way, but the lights went on at 150 for nineteen seconds: the lock kept
+    /// its first speed until there was a kick to measure it by.
+    #[test]
+    fn a_lock_does_not_keep_a_speed_the_sound_says_is_wrong() {
+        let t = track_165();
+        let mut h = heard_now(165.0, false);
+        heard_sound(&mut h, 500);
+        let now = Instant::now();
+        let at = |pitch: f32| Lock { track: t.clone(), end_s: 100.0, at: now, pitch, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: now, by_sound: true };
+        let next = |pitch: f32, says: f32| match_heard(Some(&at(pitch)), &h, std::slice::from_ref(&t), Some(&by_sound("a", 100.0, says, 500))).unwrap().0.unwrap().pitch;
+        assert_eq!(next(0.95, 1.0), 1.0);
+        // Within the hundredth the sound is good to, the lock's own is the finer.
+        assert_eq!(next(1.004, 1.0), 1.004);
+        assert_eq!(next(0.992, 1.0), 0.992);
     }
 
     /// From a set on the rig: with the new track playing, the beat matcher
