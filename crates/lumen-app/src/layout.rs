@@ -44,6 +44,67 @@ impl Layout {
     }
 }
 
+/// Seconds a window keeps its size before a drag of its edge counts as over.
+const SETTLED: f64 = 0.35;
+/// How far the window is moved, and moved back, in pixels of the screen.
+const NUDGE: f32 = 1.0;
+
+/// Reported on Windows 10: after the window's corner was dragged, everything in
+/// it was drawn about a title bar's height too high, with an empty strip along
+/// the bottom, until the window was maximised and restored. The page itself is
+/// laid out for the right size; it is where Windows puts the finished picture
+/// that is off. Other programs drawing the same way have it
+/// (github.com/glfw/glfw/issues/2533), and there moving the window by one pixel
+/// puts it right. So once a change of size has settled, move it one pixel and back.
+#[derive(Debug, Default)]
+pub struct Nudge {
+    size: egui::Vec2,
+    changed_at: Option<f64>,
+    /// Where the window was, while it is a pixel to the side.
+    back_to: Option<egui::Pos2>,
+}
+
+impl Nudge {
+    /// Where the window should be moved to now, if anywhere. `at` and `size`
+    /// are its place and size; `floating` is false while it is maximised,
+    /// full screen or minimised, when it must be left where it is.
+    fn step(&mut self, time: f64, at: egui::Pos2, size: egui::Vec2, pixel: f32, floating: bool) -> Option<egui::Pos2> {
+        if let Some(home) = self.back_to.take() {
+            // (Unless it has been moved somewhere else, or maximised, in between.)
+            return (floating && (at - home).length() < 3.0 * pixel).then_some(home);
+        }
+        if self.size != size {
+            // (The first size seen is the window opening, not a drag.)
+            self.changed_at = (self.size != egui::Vec2::ZERO).then_some(time);
+            self.size = size;
+            return None;
+        }
+        if time - self.changed_at? < SETTLED {
+            return None;
+        }
+        self.changed_at = None;
+        if !floating {
+            return None;
+        }
+        self.back_to = Some(at);
+        Some(at + egui::vec2(NUDGE * pixel, 0.0))
+    }
+
+    /// Call every frame. Does nothing but on Windows.
+    pub fn watch(&mut self, ctx: &egui::Context) {
+        if !cfg!(windows) {
+            return;
+        }
+        let (time, window, pixel) = ctx.input(|i| (i.time, i.viewport().clone(), 1.0 / i.pixels_per_point()));
+        let (Some(outer), Some(inner)) = (window.outer_rect, window.inner_rect) else { return };
+        let is = |x: Option<bool>| x.unwrap_or(false);
+        let floating = !is(window.maximized) && !is(window.fullscreen) && !is(window.minimized);
+        if let Some(to) = self.step(time, outer.min, inner.size(), pixel, floating) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(to));
+        }
+    }
+}
+
 /// Where eframe keeps the window and everything egui remembers.
 pub fn saved_file() -> std::path::PathBuf {
     crate::paths::data_dir().join("window.ron")
@@ -105,6 +166,33 @@ mod tests {
         let junk = parse("play_side=wide\nnav=-4\n=3\nstage=300");
         assert_eq!(junk.len(), 1);
         assert_eq!(Layout { widths: junk, dirty: false }.width("play_side", 400.0), 400.0);
+    }
+
+    /// After the corner is dragged and let go the window moves a pixel and
+    /// straight back, once; not while it is being dragged, not on opening,
+    /// and never when it is maximised.
+    #[test]
+    fn a_resized_window_is_nudged_once_and_put_back() {
+        use egui::{pos2, vec2};
+        let mut n = Nudge::default();
+        let at = pos2(100.0, 50.0);
+        let mut moves = Vec::new();
+        let mut step = |n: &mut Nudge, t: f64, w: f32, floating: bool| moves.push(n.step(t, at, vec2(w, 800.0), 1.0, floating));
+        step(&mut n, 0.0, 1280.0, true);
+        step(&mut n, 5.0, 1280.0, true);
+        for k in 0..10 {
+            step(&mut n, 6.0 + k as f64 * 0.1, 1270.0 - k as f32, true);
+        }
+        step(&mut n, 7.0, 1261.0, true);
+        assert!(moves.iter().all(|m| m.is_none()), "{moves:?}");
+        let mut step = |t: f64, w: f32, floating: bool| n.step(t, at, vec2(w, 800.0), 1.0, floating);
+        assert_eq!(step(7.4, 1261.0, true), Some(pos2(101.0, 50.0)));
+        assert_eq!(step(7.43, 1261.0, true), Some(at), "and back");
+        assert_eq!(step(9.0, 1261.0, true), None, "once");
+        // Maximised: a new size, but it stays where it is.
+        assert_eq!(step(10.0, 1920.0, false), None);
+        assert_eq!(step(11.0, 1920.0, false), None);
+        assert_eq!(step(12.0, 1920.0, false), None);
     }
 
     #[test]

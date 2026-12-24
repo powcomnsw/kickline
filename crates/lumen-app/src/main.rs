@@ -146,6 +146,8 @@ pub struct LumenApp {
     pub page: Page,
     /// Panel widths the user dragged.
     pub layout: layout::Layout,
+    /// Puts the picture right after the window is resized, on Windows.
+    pub nudge: layout::Nudge,
     /// What rekordbox is playing, read from its library.
     pub rekordbox: Arc<Mutex<rekordbox::Status>>,
     pub play: clips::State,
@@ -237,6 +239,7 @@ impl LumenApp {
             guide: guide::Guide::starting(first_run),
             mode: Mode::Play,
             layout: layout::Layout::load(),
+            nudge: Default::default(),
             rekordbox: rekordbox_status,
             page: Page::Output,
             play: Default::default(),
@@ -977,6 +980,7 @@ impl eframe::App for LumenApp {
             }
         }
         v.s.layout.save_when_idle(&ctx);
+        v.s.nudge.watch(&ctx);
         guide::ui(&mut v, &ctx);
         recent_card(&mut v, &ctx);
         v.route_windows();
@@ -1077,6 +1081,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
+            // (Smaller than this the pages have no room for their buttons.)
+            .with_min_inner_size([1060.0, 660.0])
             .with_title("Kickline"),
         // The window's size and place, panel widths, open sections: all back next launch.
         persistence_path: Some(layout::saved_file()),
