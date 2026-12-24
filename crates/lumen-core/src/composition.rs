@@ -1114,26 +1114,27 @@ mod tests {
         };
         let total = |c: &Composition| c.auto.iter().map(|l| l.opacity).sum::<f32>();
         // (120 BPM: 22 ticks a beat.)
-        let play = |c: &mut Composition, beats: u32, low: f32| {
+        // (`kick`: how far the low end swings inside each beat, a kick going.)
+        let play = |c: &mut Composition, beats: u32, low: f32, kick: f32| {
             let mut most = (0.0f32, Section::Pause);
-            for _ in 0..beats * 22 {
+            for k in 0..beats * 22 {
                 c.tick(1.0 / 44.0);
-                c.set_audio(heard(low));
+                c.set_audio(heard(if k % 22 < 6 { low + kick } else { low - kick * 6.0 / 16.0 }));
                 if total(c) > most.0 {
                     most = (total(c), c.sections.current());
                 }
             }
             most
         };
-        play(&mut c, 64, 1.0);
+        play(&mut c, 64, 1.0, 0.0);
         assert_eq!(c.sections.current(), Section::Drop);
-        // A groove with the low end half in, then a bar without it.
-        play(&mut c, 32, 0.45);
+        // A groove with the low end half in and its kick going, then a bar without it.
+        play(&mut c, 32, 0.45, 0.4);
         assert_eq!(c.sections.current(), Section::Groove);
-        play(&mut c, 4, 0.1);
+        play(&mut c, 4, 0.1, 0.0);
         let calm = total(&c);
         // Full power: within the beat the lights are up, the part still the one it was.
-        let (lit, part) = play(&mut c, 1, 1.0);
+        let (lit, part) = play(&mut c, 1, 1.0, 0.0);
         assert_ne!(part, Section::Drop, "the hit comes before the part");
         assert!(lit > calm * 1.15, "hit {lit} against {calm}");
     }

@@ -118,10 +118,15 @@ const DROP_HOLDS: f32 = 0.6;
 const DROP_HOLDS_OF_ITS_OWN: f32 = 0.8;
 /// Beats under that which end the drop (with the bar it is taken over: a bar and a half).
 const DROP_ENDS_BEATS: u32 = 4;
-/// Short of full, the highs over a bar (against their fullest) that make a groove...
+/// Short of full, the highs over a bar (against their fullest) that make a groove over a light kick...
 const GROOVE_HIGH: f32 = 0.6;
 /// ...or the kick's swing in the low end (a beat's highest less its lowest, likewise).
-const GROOVE_KICK: f32 = 0.5;
+const GROOVE_KICK: f32 = 0.4;
+/// Bright highs make a groove only over at least this much of a kick: with
+/// none it is a breakdown, however bright. (Eleven of the DJ's tracks, the
+/// kick taken from each music file: where there was none, by ear said groove
+/// 22% of the time before, 15% after; right overall 83% before, 87% after.)
+const GROOVE_LIGHT_KICK: f32 = 0.2;
 /// Bars a groove or a breakdown by ear lasts before it may swap for the
 /// other: a look needs that long to be seen. (From a recorded mix: at two
 /// bars, less the beats the part took to show, they swapped every two seconds.
@@ -194,7 +199,7 @@ impl LowEnd {
         }
         self.full = std::array::from_fn(|k| HEARD_FULL * self.bars.iter().map(|b| b[k]).fold(0.0, f32::max));
         let against = |x: f32, k: usize| if self.full[k] > 1e-9 { x / self.full[k] } else { 0.0 };
-        let heard = Heard { low: against(low, 0), lively: against(bar[1], 1) >= GROOVE_HIGH || against(bar[2], 2) >= GROOVE_KICK };
+        let heard = Heard { low: against(low, 0), lively: against(bar[2], 2) >= GROOVE_KICK || against(bar[1], 1) >= GROOVE_HIGH && against(bar[2], 2) >= GROOVE_LIGHT_KICK };
         if music {
             self.full_run = if heard.low >= full_low { self.full_run + 1 } else { 0 };
             self.in_run = if heard.low >= LOW_IN { self.in_run + 1 } else { 0 };
@@ -1378,7 +1383,7 @@ mod tests {
     /// Groove: the kick running short of full, or the highs up without the
     /// bass (as the track's own parts have it). Breakdown: neither.
     #[test]
-    fn short_of_full_a_running_kick_or_bright_highs_make_a_groove_and_neither_a_breakdown() {
+    fn short_of_full_a_running_kick_makes_a_groove_and_no_kick_a_breakdown() {
         let (mut d, mut a, mut beat) = hard_dance();
         play_shaped(&mut d, &mut a, &mut beat, 64, kicked(1.6, 0.8, 0.6, 1.0));
         assert_eq!(d.current(), Section::Drop);
@@ -1388,9 +1393,14 @@ mod tests {
         // As much low end held under soft pads, no kick.
         let ch = play(&mut d, &mut a, &mut beat, 32, hd(0.325, 0.1, 0.5));
         assert_eq!(parts(&ch), [Section::Melodic], "{ch:?}");
-        // Hats and a lead over no bass at all.
-        let ch = play(&mut d, &mut a, &mut beat, 32, hd(0.1, 0.5, 0.6));
+        // Hats and a bright riff over a light kick: the rhythm is running.
+        let ch = play_shaped(&mut d, &mut a, &mut beat, 32, kicked(0.3, 0.1, 0.5, 0.6));
         assert_eq!(parts(&ch), [Section::Groove], "{ch:?}");
+        // The same hats and riff with no kick at all are a breakdown, however
+        // bright. (Measured against eleven of the DJ's tracks: with no kick in
+        // the track, by ear said groove a fifth of the time, on the highs alone.)
+        let ch = play(&mut d, &mut a, &mut beat, 32, hd(0.1, 0.5, 0.6));
+        assert_eq!(parts(&ch), [Section::Melodic], "{ch:?}");
     }
 
     /// The moment that matters most. After a break the low end back at full
@@ -1530,7 +1540,7 @@ mod tests {
         // short for a break), then full power.
         play(&mut d, &mut a, &mut beat, 31, sound(DROP));
         play(&mut d, &mut a, &mut beat, 32, hd(0.45, 0.5, 0.6));
-        assert_eq!(d.current(), Section::Groove);
+        assert_eq!(d.current(), Section::Melodic);
         play(&mut d, &mut a, &mut beat, 4, hd(0.1, 0.5, 0.6));
         d.take_landed();
         let start = beat;
@@ -1547,10 +1557,10 @@ mod tests {
     fn one_full_beat_out_of_a_groove_is_not_a_drop() {
         let (mut d, mut a, mut beat) = hard_dance();
         play(&mut d, &mut a, &mut beat, 64, sound(DROP));
-        play(&mut d, &mut a, &mut beat, 32, hd(0.45, 0.5, 0.6));
+        play_shaped(&mut d, &mut a, &mut beat, 32, kicked(0.9, 0.3, 0.5, 0.6));
         assert_eq!(d.current(), Section::Groove);
         let mut ch = play(&mut d, &mut a, &mut beat, 1, sound(DROP));
-        ch.extend(play(&mut d, &mut a, &mut beat, 8, hd(0.45, 0.5, 0.6)));
+        ch.extend(play_shaped(&mut d, &mut a, &mut beat, 8, kicked(0.9, 0.3, 0.5, 0.6)));
         assert!(ch.is_empty(), "{ch:?}");
         let start = beat;
         let ch = play(&mut d, &mut a, &mut beat, 4, sound(DROP));
@@ -1566,7 +1576,7 @@ mod tests {
         let (mut d, mut a, mut beat) = hard_dance();
         play(&mut d, &mut a, &mut beat, 64, sound(DROP));
         play(&mut d, &mut a, &mut beat, 200, hd(0.3, 0.5, 0.6));
-        assert_eq!(d.current(), Section::Groove, "a third of what full was");
+        assert_eq!(d.current(), Section::Melodic, "a third of what full was");
         play(&mut d, &mut a, &mut beat, 150, hd(0.3, 0.5, 0.6));
         assert_eq!(d.current(), Section::Drop, "the loud track is two minutes gone: this is what full is now");
     }
@@ -1578,7 +1588,7 @@ mod tests {
         play(&mut d, &mut a, &mut beat, 64, sound(DROP));
         play(&mut d, &mut a, &mut beat, 400, |a, _| beat_bands(0, 0, 0.0, 0.0, 0.0)(a));
         let ch = play(&mut d, &mut a, &mut beat, 32, hd(0.3, 0.5, 0.6));
-        assert_eq!(d.current(), Section::Groove, "{ch:?}");
+        assert_eq!(d.current(), Section::Melodic, "{ch:?}");
         assert!(!ch.iter().any(|c| c.1 == Section::Drop), "{ch:?}");
     }
 
@@ -1594,7 +1604,7 @@ mod tests {
         // (As `PlaceCheck::full_level` gives it: 0.8 of the fullest heard.)
         d.remember_full(0.8);
         play(&mut d, &mut a, &mut beat, 32, hd(0.3, 0.5, 0.6));
-        assert_eq!(d.current(), Section::Groove);
+        assert_eq!(d.current(), Section::Melodic);
     }
 
     /// The silence before a drop is a pause, and the low end landing after

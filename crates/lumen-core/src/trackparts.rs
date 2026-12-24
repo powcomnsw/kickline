@@ -14,10 +14,10 @@
 //!   Not the kick: where the bass fills the beat the kick stands out less
 //!   than in a stretch of kick alone, so a strong kick isn't the sign.
 //! - **Build-up**: up to eight bars leading into a drop.
-//! - **Groove**: the rhythm running without the drop's weight: the highs
-//!   (hats, percussion, a bright riff) in, or a kick going. In the confirmed
-//!   track the groove had no kick at all: what set it apart from the
-//!   breakdown was the highs.
+//! - **Groove**: the rhythm running without the drop's weight: a kick
+//!   going, or the highs (hats, percussion, a bright riff) in over at least
+//!   a light kick. In the confirmed track the groove's kick was light: what
+//!   set it apart from the breakdown was the highs.
 //! - **Melodic**: neither: a melody over little else.
 
 use crate::sections::Section;
@@ -39,7 +39,11 @@ const FULL_LEVEL: f32 = 0.6;
 /// The highs, against the track's fullest, from which the rhythm is running.
 const BRIGHT: f32 = 0.55;
 /// The kick, likewise, from which one is running (well short of a drop's).
-const KICKED: f32 = 0.35;
+const KICKED: f32 = 0.45;
+/// Bright highs make a groove only over at least this much of a kick. (The
+/// kick taken from eleven of the DJ's music files: with none there, these
+/// rules said groove 16% of the time before and 6% after.)
+const LIGHT_KICK: f32 = 0.2;
 /// Where a track's drops differ, the heaviest bass sets the scale and a drop
 /// that leans on its kick falls short of it: this loud, with this much kick
 /// and bass, it is one all the same.
@@ -133,7 +137,7 @@ impl TrackParts {
                 full[run].fill(false);
             }
         }
-        let mut parts: Vec<Section> = (0..nb).map(|i| if full[i] { Section::Drop } else if high[i] >= BRIGHT || kick[i] >= KICKED { Section::Groove } else { Section::Melodic }).collect();
+        let mut parts: Vec<Section> = (0..nb).map(|i| if full[i] { Section::Drop } else if kick[i] >= KICKED || high[i] >= BRIGHT && kick[i] >= LIGHT_KICK { Section::Groove } else { Section::Melodic }).collect();
         // What leads into a drop is its build-up.
         for i in 1..nb {
             if full[i] && !full[i - 1] {
@@ -725,7 +729,10 @@ mod tests {
         // The one-bar fill at 1:02 doesn't break the drop, and nothing flickers:
         // nine parts in all, none shorter than two bars.
         let runs = stretches(&p);
-        assert_eq!(runs.iter().map(|r| r.1).collect::<Vec<_>>(), [Melodic, Groove, BuildUp, Drop, Melodic, Groove, BuildUp, Drop, Melodic], "{runs:?}");
+        // (The second groove's last three seconds have no kick under the highs
+        // and now read as a breakdown before the build-up: the price of bright
+        // breakdowns no longer counting as grooves.)
+        assert_eq!(runs.iter().map(|r| r.1).collect::<Vec<_>>(), [Melodic, Groove, BuildUp, Drop, Melodic, Groove, Melodic, BuildUp, Drop, Melodic], "{runs:?}");
         assert!(p.bars.chunk_by(|a, b| a.1 == b.1).all(|run| run.len() >= 2), "{runs:?}");
         assert_eq!(p.at(-1.0), None);
         assert_eq!(p.at(1000.0), None, "past the end of what was measured");
@@ -761,7 +768,8 @@ mod tests {
     #[test]
     fn a_drop_is_kick_and_bass_together_and_a_build_is_what_leads_into_it() {
         use Section::*;
-        let hats = (0.1, 0.3, 0.8);
+        // (Hats over a light kick: with no kick at all they would be a breakdown.)
+        let hats = (0.4, 0.3, 0.8);
         let mut bars = vec![MELODY; 16];
         bars.extend([hats; 16]);
         bars.extend([DROP; 16]);
