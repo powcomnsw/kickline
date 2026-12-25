@@ -215,6 +215,9 @@ pub struct Engine {
     pub place_ok: bool,
     /// The part playing by the track's own parts, while they are followed.
     pub part_by_track: Option<lumen_core::Section>,
+    /// The track followed last (its content id), and the part kept from it into the next.
+    followed: Option<String>,
+    handover: lumen_core::trackparts::Handover,
     /// Seconds until the track's parts say another one starts.
     part_in_s: Option<f64>,
     /// Where in the playing track Kickline found the DJ (set by the screen from the rekordbox matcher).
@@ -294,6 +297,8 @@ impl Engine {
             place_check: Default::default(),
             place_ok: false,
             part_by_track: None,
+            followed: None,
+            handover: Default::default(),
             part_in_s: None,
             impacts: 0,
             track_lock: None,
@@ -718,7 +723,13 @@ impl Engine {
         let part = self.part_by_the_track(dt, now);
         // (A style auto-detect guessed doesn't overrule the playing track's own parts.)
         self.comp.sections.follow_map_in_every_style(self.comp.director.auto_style);
-        self.comp.sections.follow_map(part);
+        // Between two tracks the part stays until the next one is recognised.
+        let playing = self.track_lock.as_ref().map(|l| &l.track.content_id);
+        if part.is_some() && self.followed.as_ref() != playing {
+            self.followed = playing.cloned();
+        }
+        let same_track = playing.is_some() && self.followed.as_ref() == playing;
+        self.comp.sections.follow_map(self.handover.tick(dt, part, same_track));
         // (Kept only where it is followed: not every style goes by the track's parts.)
         self.part_by_track = part.filter(|_| self.comp.sections.following_map());
         let lookahead = (self.sync.lookahead_ms / 1000.0) as f64;
@@ -2888,6 +2899,52 @@ mod hearing_tests {
         assert!(!believed_after(false, 5.0), "the beat matcher's place in a track rekordbox doesn't show: not in five seconds");
         assert!(believed_after(true, 5.0), "the sound's place");
         assert!(believed_after(true, 0.1), "the sound's place needs no proving");
+    }
+
+    /// From a set on 25 December: between a track's end and the next one being
+    /// recognised, four parts in four seconds. Whatever is heard in between,
+    /// the lights stay with the part they were in, for as long as a mix takes.
+    #[test]
+    fn the_lights_keep_the_part_between_two_tracks() {
+        use lumen_core::anlz::{Analysis, GridBeat};
+        use lumen_core::{AudioBand as B, Section};
+        let grid: Vec<GridBeat> = (0..400).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 165.0, ms: (b as f64 * 363.64) as u32 }).collect();
+        let track = crate::rekordbox::Loaded::new("77".into(), "Going out".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 140], low: vec![20; 150 * 140] });
+        track.parts.set(std::sync::Arc::new(lumen_core::trackparts::TrackParts { bars: (0..100).map(|b| (b as f64 * 1.4546, Section::Melodic)).collect(), end_s: 145.0 })).unwrap();
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
+        e.rekordbox = Some(rb.clone());
+        e.comp.director.genre = lumen_core::Genre::HardDance;
+        let dt = 1.0 / 44.0;
+        let step = |e: &mut Engine, pos: Option<f64>, loud: f32| {
+            let now = Instant::now();
+            rb.lock().unwrap().lock = pos.map(|pos| {
+                let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
+                crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: true }
+            });
+            let mut a = lumen_core::AudioBands::default();
+            a.raw[B::Sub.index()] = loud;
+            a.raw[B::Bass.index()] = loud;
+            a.raw[B::Level.index()] = loud * 1.5;
+            e.bands_for_test = Some(a);
+            e.step(dt, false, now);
+            e.comp.sections.current()
+        };
+        for k in 0..(12.0 / dt) as usize {
+            step(&mut e, Some(20.0 + k as f64 * dt), 0.1);
+        }
+        assert!(e.part_by_track.is_some() && e.comp.sections.current() == Section::Melodic, "followed first");
+        // The track goes; a gap, then something full comes in.
+        for k in 0..(6.0 / dt) as usize {
+            let part = step(&mut e, None, if (k as f64 * dt) < 2.0 { 0.002 } else { 0.2 });
+            assert_eq!(part, Section::Melodic, "{:.1} s into the mix", k as f64 * dt);
+        }
+        assert!(e.part_by_track.is_none(), "and nothing says a track is followed");
+        for _ in 0..(3.0 / dt) as usize {
+            step(&mut e, None, 0.2);
+        }
+        assert!(!e.comp.sections.following_map(), "then listening decides again");
     }
 
     /// The matcher is handed the sound as well as the beat: a sound-print

@@ -828,7 +828,11 @@ impl SectionDetector {
         // Two bars of the part before, so gaps in a roll can't bounce it in and out of pauses.
         let pause = matches!(self.current, Section::BuildUp | Section::Drop | Section::Groove)
             && self.beats_in >= 2 * self.profile.beats_per_bar.clamp(2, 12)
-            && self.quiet_from.is_some_and(|t| beat - t >= if self.profile.drop_high > 0.0 { FULL_PAUSE_BEATS } else { FAST_PAUSE_BEATS });
+            && self.quiet_from.is_some_and(|t| {
+                // (While the track's own parts are followed only a whole bar without music counts.)
+                let least = if self.following_map() { self.profile.bar_beats() as f64 } else if self.profile.drop_high > 0.0 { FULL_PAUSE_BEATS } else { FAST_PAUSE_BEATS };
+                beat - t >= least
+            });
         let to = if drop {
             Section::Drop
         } else if pause {
@@ -1761,8 +1765,15 @@ mod tests {
         d.follow_map(Some(Section::Groove));
         let ch = play(&mut d, &mut a, &mut beat, 16, &full);
         assert_eq!(ch.iter().map(|c| c.1).collect::<Vec<_>>(), [Section::Groove]);
-        // Real silence is still a pause, and when the music is back, the track's part again.
+        // A gap of three beats in the track is part of the music: from the
+        // recordings, 8 of 9 pauses called there were over within a beat or
+        // so, one after 20 ms, and changed the look twice each.
         let ch = play(&mut d, &mut a, &mut beat, 3, |a, _| beat_bands(0, 0, 0.0, 0.0, 0.0)(a));
+        assert!(ch.is_empty(), "{ch:?}");
+        let ch = play(&mut d, &mut a, &mut beat, 8, &full);
+        assert!(ch.is_empty(), "{ch:?}");
+        // Real silence is still a pause, and when the music is back, the track's part again.
+        let ch = play(&mut d, &mut a, &mut beat, 6, |a, _| beat_bands(0, 0, 0.0, 0.0, 0.0)(a));
         assert_eq!(ch.iter().map(|c| c.1).collect::<Vec<_>>(), [Section::Pause], "{ch:?}");
         let ch = play(&mut d, &mut a, &mut beat, 2, &full);
         assert_eq!(ch.first().map(|c| c.1), Some(Section::Groove), "{ch:?}");

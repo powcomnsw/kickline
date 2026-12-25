@@ -292,7 +292,7 @@ fn switch(ui: &mut egui::Ui, rect: Rect, id: egui::Id, item: &Item, blocked: boo
 /// it: only while the lights follow the track, whose own parts say so.
 pub fn part_soon(v: &View) -> Option<Coming> {
     match v.e.sight(std::time::Instant::now()) {
-        Sight::Track(a) if !v.e.comp.idle => ahead::coming(&a.parts, a.pos_s).first().copied().filter(|c| c.bars <= ahead::SOON_BARS || v.e.comp.director_rt.next_in_bars.is_none()),
+        Sight::Track(a) if !v.e.comp.idle => ahead::coming(&a.parts, a.pos_s, a.end_s()).first().copied().filter(|c| c.bars <= ahead::SOON_BARS || v.e.comp.director_rt.next_in_bars.is_none()),
         _ => None,
     }
 }

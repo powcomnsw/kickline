@@ -32,6 +32,8 @@ const DEPTH_DB: f32 = 40.0;
 /// either: loud is at least this close (dB) to the track's loudest.
 const AROUND: usize = 30 * RATE as usize;
 const QUIET_DB: f32 = 24.0;
+/// The least height that counts as sound (of 255): what is left of a last echo doesn't.
+const HEARD: u8 = 25;
 /// The level only a fiftieth of the looks are louder than.
 const LOUD_SHARE: f32 = 0.98;
 
@@ -68,6 +70,12 @@ impl Outline {
         }
         let half = SPECTRUM_WINDOW as f64 / lumen_audio::soundprint::FILE_RATE as f64 / 2.0;
         Outline { rows: out, first_s: first_s as f64 - half }
+    }
+
+    /// The place in the track its sound stops: files can go on in silence.
+    pub fn sound_ends_s(&self) -> f64 {
+        let last = self.rows.iter().rposition(|r| r.iter().any(|v| *v >= HEARD)).map_or(0, |i| i + 1);
+        self.first_s + last as f64 / RATE as f64
     }
 
     /// The looks from one place in the track to another: each one's place
@@ -112,6 +120,13 @@ pub struct Ahead {
     pub grid: Arc<lumen_core::anlz::Analysis>,
 }
 
+impl Ahead {
+    /// The place in the track it ends: with its sound, if that stops before its file does.
+    pub fn end_s(&self) -> f64 {
+        self.outline.as_ref().map_or(self.parts.end_s, |o| o.sound_ends_s().min(self.parts.end_s))
+    }
+}
+
 /// What can be said of the music still to come.
 #[derive(Clone, Debug)]
 pub enum Sight {
@@ -122,22 +137,24 @@ pub enum Sight {
     Track(Ahead),
 }
 
-/// The parts after the place `pos_s`, in order, and the end of the track last.
-pub fn coming(parts: &TrackParts, pos_s: f64) -> Vec<Coming> {
-    if pos_s >= parts.end_s {
+/// The parts after the place `pos_s`, in order, and the end of the track last, at `end_s`.
+pub fn coming(parts: &TrackParts, pos_s: f64, end_s: f64) -> Vec<Coming> {
+    if pos_s >= end_s {
         return Vec::new();
     }
     // The bar playing now (one past it: the first that is still to come).
     let next = parts.bars.partition_point(|b| b.0 <= pos_s);
     let mut now = next.checked_sub(1).map(|i| parts.bars[i].1);
     let mut out = Vec::new();
-    for (i, &(at_s, part)) in parts.bars.iter().enumerate().skip(next) {
+    // (The bars the sound reaches into.)
+    let bars = parts.bars.partition_point(|b| b.0 < end_s);
+    for (i, &(at_s, part)) in parts.bars[..bars].iter().enumerate().skip(next) {
         if now != Some(part) {
             out.push(Coming { part: Some(part), at_s, bars: (i - next + 1) as u32 });
             now = Some(part);
         }
     }
-    out.push(Coming { part: None, at_s: parts.end_s, bars: (parts.bars.len() - next + 1) as u32 });
+    out.push(Coming { part: None, at_s: end_s, bars: (bars + 1 - next) as u32 });
     out
 }
 
@@ -171,7 +188,7 @@ mod tests {
     #[test]
     fn the_next_parts_are_counted_down_in_whole_bars() {
         let (p, bar) = (bella(), 240.0 / 158.0);
-        let next = |bars_in: f64| coming(&p, bars_in * bar).iter().map(|c| (c.part, c.bars)).collect::<Vec<_>>();
+        let next = |bars_in: f64| coming(&p, bars_in * bar, p.end_s).iter().map(|c| (c.part, c.bars)).collect::<Vec<_>>();
         let drop = Some(Section::Drop);
         assert_eq!(next(9.0), [(Some(Section::BuildUp), 8), (drop, 16), (None, 32)]);
         assert_eq!(next(21.01)[0], (drop, 4));
@@ -180,6 +197,21 @@ mod tests {
         assert_eq!(next(25.01), [(None, 16)], "in the drop only the end is left");
         assert_eq!(next(-0.5)[0], (Some(Section::Melodic), 1), "before the first bar");
         assert!(next(50.0).is_empty(), "past the end there is nothing");
+    }
+
+    /// Wildstylez - Timeless has six silent bars at its end, and "Track ends
+    /// in 6 bars" stood there with the music gone already.
+    #[test]
+    fn the_track_ends_where_its_sound_does() {
+        let row = |v: u8| [v; SPECTRUM_BANDS];
+        let mut all = vec![row(200); 25 * 40];
+        all.extend(vec![row(0); 25 * 10]);
+        let o = Outline::new(&Picture::from_pictures(&all, 0.0853));
+        assert!((o.sound_ends_s() - 40.0).abs() < 0.1, "{}", o.sound_ends_s());
+        // 25 bars of two seconds: the sound stops with the twentieth.
+        let parts = TrackParts { bars: (0..25).map(|b| (b as f64 * 2.0, if b < 21 { Section::Drop } else { Section::Melodic })).collect(), end_s: 50.0 };
+        assert_eq!(coming(&parts, 30.1, 40.0), [Coming { part: None, at_s: 40.0, bars: 5 }], "and no part starts after it");
+        assert!(coming(&parts, 41.0, 40.0).is_empty());
     }
 
     #[test]
