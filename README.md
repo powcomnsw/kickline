@@ -533,7 +533,7 @@ crash reports and (if you choose) your project. Nothing is uploaded.
 | Saving | Autosave, reopens your last show, recent shows, rolling backups, New / Open / Save as, undo and redo (⌘Z / ⌘⇧Z) that never stops what's playing |
 | Look | Three dark themes (Tungsten, Gel, Stage) for dark venues, Atkinson Hyperlegible font, live clip thumbnails, a colour per layer |
 | Live page | The stage first, Auto in one column, scenes drawn on your own lights, your layers on top of Auto or alone, Performance mode, a Watch page |
-| Auto | A lighting director that follows the song, 50 built-in looks to choose from by sight, stars, Hold / Skip / Never use, style auto-detect, calm looks between tracks |
+| Auto | A lighting director that follows the song, 53 built-in looks to choose from by sight, stars, Hold / Skip / Never use, style auto-detect, calm looks between tracks |
 | Composition | Layers × clip grid, column triggers, opacity / blend / bypass / effects per layer, master, BPM clock, right-click clip editing |
 | Generators | Solid, Rainbow, Strobe, Chase, Plasma, Audio flash, Bands, Palette wash |
 | Strip effects | Run along every strip on its own, at any angle: Meteor (and bounce), Fill, Kick burst, Segments, Sparkle, Meter, Dashes, Alternate. Reverse, from-the-middle and a ripple across strips. Shown live in the preview |

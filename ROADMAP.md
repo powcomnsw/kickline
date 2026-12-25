@@ -2,6 +2,134 @@
 
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
+**Now:** v0.15.0, for Mac and Windows (25 December 2026).
+**Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md)
+
+- [Next](#next)
+- [Later](#later)
+- [Not planned](#not-planned)
+- [Known limitations](#known-limitations)
+- [Done](#done)
+- [Architecture](#architecture)
+
+## Next
+
+In this order, unless a night on the rig says otherwise.
+
+**Fixes**
+- [ ] With DMX on in a small window, the show's name covers the **Setup** button
+- [ ] The tempo after a matched blend: still 12 to 14 seconds more than 2% out while the deck slides back to its own speed
+
+**Prove it**
+- [ ] A recorded set of an hour or more on the Mac with rekordbox and the rig, without touching the app
+
+**Auto VJ** ([plan](docs/design/auto-vj.md#next))
+- [ ] Build-ups that peak on the drop, whatever their length (today they always ramp over 8 bars)
+- [ ] A second drop that builds on the first, with modifiers on top of a look
+- [ ] Signature looks for a stage, saved in its profile
+- [ ] Check whether the headphone cue leaks into the sound captured from rekordbox; if so, capture only the main outputs
+
+**On screen**
+- [ ] The next part of the track shown ahead on the waveform
+- [ ] A waveform strip in Performance mode
+
+**Effects** ([plan](docs/design/effects.md#next))
+- [ ] Modifiers that work on any effect: mirror, tile, trails, strobe gate, zoom
+- [ ] Search in the effect browser
+- [ ] Images and GIFs as clips
+
+## Later
+
+**Playing by hand**
+- [ ] Drag clips to reorder them; reorder layers; add columns
+- [ ] Clip changes that wait for the beat or the bar
+- [ ] Solo a layer
+- [ ] Cue list: palette, clips and master saved and recalled
+- [ ] Parameters driven by LFOs, envelopes, audio and MIDI
+- [ ] Skip and Never use from a MIDI pad
+
+**Auto**
+- [ ] Looks in an order of your own, and rules for each group
+- [ ] By ear: tell a build-up from a breakdown, and a heavy groove from a drop
+- [ ] Kick detection on loud tracks over 170 BPM (hard dance now goes by how full the low end is, so this matters less)
+
+**Lights**
+- [ ] Moving heads: pan and tilt, colour wheels, gobos and strobe (held at safe values today), and aiming them from the canvas
+- [ ] Gamma, white point and colour calibration for each fixture
+- [ ] Smoother sampling for lights that cover many canvas pixels
+- [ ] Strip effects in Output's "Show pixel colours"
+- [ ] sACN priority and merge, DDP, serial DMX and USB adapters
+
+**Music**
+- [ ] Pro DJ Link (CDJs, rekordbox Export mode)
+
+**The app**
+- [ ] Signing and notarising for Mac (needs an Apple Developer account), and signing for Windows
+- [ ] Linux installer
+- [ ] Graphics-card compositor for large canvases
+- [ ] Shader effects: a test first, then a decision
+- [ ] Plugins for effects
+
+## Not planned
+
+Video files and codecs, video plugins (FFGL/ISF), and NDI / Syphon / Spout. Kickline
+is for lights, not video screens.
+
+## Known limitations
+
+- Imported moving heads light up but don't move: pan and tilt are held centred.
+- A track is recognised only if it's the same recording as in your rekordbox library. Another edit or master is followed by ear.
+- By ear, a build-up can't be told from a breakdown.
+- On macOS, rekordbox is captured directly from 14.2. Other apps need BlackHole or Loopback. On Windows, loopback is built in.
+- The Windows build has had less use than the Mac one, and we haven't tested it on real lights yet.
+
+## Done
+
+### v0.15.0: the new Live page, and blends
+- [x] The stage first, Auto in one column, scenes drawn on your own lights, Performance mode
+- [x] The next track found under the one playing; the lights go over with the bass
+- [x] A track recognised about 7 seconds in, was 14
+- [x] Looks and colours wait for a part change they can see coming
+- [x] Looks page: everything Auto may play, with stars, a close-up and Try it on the lights; calm looks between tracks
+- [x] Style goes by the track that's heard
+- [x] After a freeze the lights are back in time at once, and the recording says what held it up
+- [x] Build numbers in the title, the log and every recording
+- [x] Windows: resizing and dragging the window
+
+### v0.14: tracks and effects
+- [x] Set recorder, and song parts worked out from each track's music file and followed bar by bar
+- [x] Tracks recognised by their sound, from the whole rekordbox library
+- [x] A new by-ear rule for hard dance, and looks that don't flicker
+- [x] Effects library: new effects with no app update; 25 so far
+- [x] Effect maker, and effect files Auto may play
+- [x] Windows installer
+
+### v0.13: following rekordbox
+- [x] Auto only / With my layers; a Watch page; resizable panels
+- [x] Playbook of looks for each part, stage roles, layout suggestions, the face and dragon examples
+- [x] Show mode, a ready-or-not check, a 20-minute run in every Mac build, recovery from an engine error
+- [x] Beat, bar and tempo from the audio; Link leads only while it agrees with the music
+- [x] The playing track read from rekordbox: title, BPM, genre, beat grid, phrases, waveform (phrases seen on 150 of 155 track loads in recorded sets)
+- [x] Hard dance style and style auto-detect
+- [x] MIDI with learn mode, and OSC in and out
+- [x] Kickline watches itself: alerts with saved evidence, and a live status file
+
+### v0.12: Auto mode
+- [x] Auto picks effects, colours and changes from the part of the song and its energy; Hold freezes the look
+- [x] Styles of music, flash-safe, a motion effect for each group
+- [x] Waveform strip with BPM and part
+
+### v0.11 and before
+- [x] Clips, layers, blend modes, transitions, A / B crossfader, blackout, tap tempo
+- [x] Undo and redo, autosave, setup guide, Test this light
+- [x] Output: fixtures dragged, resized and rotated; array tool; per-controller protocol, address and network port; automatic reconnect
+- [x] Art-Net node discovery, ArtSync, refresh caps, DMX values, diagnostics report
+- [x] 1,781 built-in fixtures, `.qxf` import, 16-bit channels, per-pixel heads, RGBW
+- [x] Addressing for H807SA, H802RA and H803SA
+- [x] Audio input, drum detection tuned on loud mastered tracks, Ableton Link, rekordbox captured directly on macOS 14.2+
+- [x] Groups, song sections with a look each, stage profiles
+- [x] Strip effects, palettes with crossfade, effect browser
+
 ## Architecture
 
 ```
@@ -22,141 +150,3 @@ Key decisions:
   optimisation, only needed for video clips and heavy shaders.
 - **Engine is headless.** `lumen-core` / `lumen-fixtures` / `lumen-output` never touch the GUI.
 - **Project = JSON.** Serde on composition and patch.
-
-## Milestones
-
-### M1 — Usable for small shows
-- [x] Clip editing in UI (right-click: source, parameters, rename) — drag to reorder still to do
-- [x] Add / remove layers — reorder layers, add columns still to do
-- [x] Advanced Output: lumiverses, fixtures placed by dragging/resizing/rotating, Fixture Editor, DMX Monitor
-- [x] Tap tempo (beat-phase nudge, beat-quantised triggering still to do)
-- [x] Per-clip speed multiplier and transport (loop / one-shot)
-- [x] Blackout (per-layer solo still to do)
-- [x] File dialogs, autosave, undo/redo
-
-### M2 — Control surfaces
-- [x] MIDI input with learn mode (faders, pads, column launch)
-- [x] OSC in/out (TouchOSC, Lemur and similar apps)
-- [x] Crossfader / A-B decks
-- [x] Clip and layer transition times (fade in/out)
-
-### M3 — Real fixture support
-- [x] Fixture library: 1,781 built-in QLC+ fixtures, `.qxf` import (covers Open Fixture Library and GDTF via OFL)
-- [x] Multi-mode profiles, 16-bit fine channels, per-pixel heads, CMY/UV
-- [ ] Drive pan/tilt, colour wheels, gobos and strobe from Lumen (currently held at safe values)
-- [ ] Moving-head positioning from canvas (or XY pad layer)
-- [ ] Gamma / white-point / per-fixture colour calibration
-- [ ] Bilinear sampling and area-averaged sampling for fixtures that cover many pixels
-- [x] Per-lumiverse protocol and target IP
-- [x] Choose network interface per lumiverse, automatic reconnect
-- [x] Array tool (rows/columns, zig-zag, universe per strip), RGBW white mode
-
-### M4 — Media and audio
-- [ ] Video / image / GIF clips (ffmpeg or GStreamer), loop and scrub
-- [x] Audio input (incl. Windows loopback), 5 bands + level, kick/snare/hat detection, per-layer routing
-- [x] Auto-BPM from the music (beat tracker; Link and typed BPM are helpers). Beat-quantised clip changes still to do
-- [x] Ableton Link tempo/beat sync (rekordbox Performance mode); followed only while it agrees with the music
-- [x] rekordbox direct capture on macOS 14.2+ (process tap)
-- [ ] Pro DJ Link (CDJs / rekordbox Export mode)
-- [x] Colour palettes with automatic changes and crossfade
-- [ ] Cue list / scenes (palette + clips + master saved and recalled)
-- [ ] Parameter modulation: LFOs, envelopes, audio and MIDI as sources
-- [ ] Shader generators/effects (WGSL via wgpu) with hot reload
-- [ ] NDI / Syphon / Spout input
-
-### M5 — Performance and polish
-- [ ] wgpu compositor for large canvases
-- [x] Output thread decoupled from UI (fixed-rate DMX, instant send on hits)
-- [x] Art-Net node discovery (ArtPoll): Find nodes with one-click setup, live node status per lumiverse
-- [ ] sACN priority and merge, DDP, serial DMX / USB adapters
-- [ ] Plugin API for generators and effects
-- [x] Diagnostics probe, crash capture and exportable report
-- [x] macOS .app/.dmg build script + CI workflow
-- [ ] Developer ID signing + notarisation (needs an Apple Developer account)
-- [x] Windows installer
-- [ ] Linux installer
-
-## Beginner batch (done)
-
-- [x] Undo / redo, autosave, reopen last show, New / Open / Save as
-- [x] First-run setup guide, Test this light, jargon hover help
-
-## Lighting feel (done)
-
-- [x] Kick detection rebuilt: level-independent, tuned on loud mastered tracks with rolling basslines; snare false hits fixed
-- [x] Sensitivity per drum with a live meter
-- [x] ArtSync and per-lumiverse refresh cap
-
-## Strip effects (done)
-
-- [x] Strip clips in the normal grid: meteor, fill, burst, segments, sparkle, meter, dashes, alternate
-- [x] Reverse, mirror (from the middle), ripple across strips; palette colours; audio triggers
-- [ ] Strip effects in Advanced Output's "Show pixel colours"
-
-## Decluttered screens, groups and song sections (v0.11, done)
-
-- [x] Play / Set up modes with an inspector panel ([design](docs/design/ui-redesign.md)); no floating windows
-- [x] Blackout button (and the B key); preview shows exactly what each pixel is sent
-- [x] Effect browser with live tiles, colour picked separately; new effects: radar, left↔right, up↕down, sweep in/out, wipe, beat pulse, twinkle
-- [x] Groups ("slices"): aim any layer at a group; effects spread across the group's area, strip effects ripple across its fixtures
-- [x] Controller-aware addressing: pick H807SA / H802RA / H803SA / generic, enter LEDs per output, Kickline addresses it the way the controller counts
-- [x] Song sections from the music (groove, melodic, build-up, pause, drop) with per-section looks switched on the beat
-- [x] Stage profiles: rig + groups + colours + looks in one file; an example DJ stage (2 panels, matrix, triangle, square)
-- [x] Sections from rekordbox's own phrase analysis, read from its library (v0.13.5) — phrases not yet seen on a real library; the report says why
-
-## Auto mode (v0.12, done)
-
-- [x] Auto mode: Kickline picks effects, colours and changes by itself from the song section and energy; crossfades on the bar; your own layers always sit on top (Auto steps back while one plays); Hold freezes the look; keys A and H
-- [x] Style of music: house, techno, EDM, trance, drum & bass, hip-hop (drum & bass and hip-hop count two kicks a bar as a groove), with pace and energy to match
-- [x] Choose what Auto may use: effects (each tagged with its role, energy and song parts), palettes, groups; flash-safe by default
-- [x] Per-group motion: each group gets its own effect
-- [x] Section confidence ("sure 80%") next to the section name
-- [x] Tap tempo (shift-tap on the 1 starts the bar); Link is on by default and the clock runs on the BPM when nobody is in the session
-- [x] Waveform strip on Play (bass, mids, highs, beat and bar lines, song sections) with big BPM and section readouts
-- [x] Tempo and downbeat estimated from the audio (for sets without Link), guided by the track's BPM from rekordbox
-- [ ] Per-effect weights and per-group rules in Auto
-- [x] Style detected per track from rekordbox's genre tag, else tempo and kick pattern (v0.13.8)
-- [x] MIDI input with learn mode, so a pad can hold, release or switch Auto
-
-## Following rekordbox (v0.13, done)
-
-- [x] Auto only / With my layers: run Auto alone, or with your own layers on top (v0.13.2)
-- [x] Watch page (just the lights), resizable panels, zoom on the stage and output (v0.13.4)
-- [x] Visual look picker; shape-aware Auto picks motion that suits lines, loops, panels and spots (v0.13.4)
-- [x] Reads the playing track from rekordbox's library: title, BPM, genre, beat grid, phrases, waveform (v0.13.5)
-- [x] Link leads only while it agrees with the music; a song part holds 8 bars before changing (v0.13.6, v0.13.8)
-- [x] Track lock: matches what it hears to rekordbox's waveform to find the beat, bar and place in the track (v0.13.7)
-- [x] Hard dance style (hardstyle, hard techno, rave) and style auto-detect (v0.13.8)
-- [x] Diagnostics report with a per-second sync trace, settings, set log and rekordbox analysis files
-- [x] Steadier following on fast hard techno: the beat holds the music's tempo when unsure, no look flicker, track lock searches the speed, style from titles and kick placement, drops don't flip to breakdowns while the bass pounds (v0.13.9)
-- [x] Track lock compares the bass with rekordbox's 3-band low band; the report records each comparison (v0.13.10)
-- [x] Kickline watches itself: alerts with saved evidence, a live status file, OSC for Link, hold and style (v0.13.10)
-- [x] Only good matches start or keep a track lock; rekordbox and controllers followed with Kickline in the background (v0.13.11)
-- [x] Set recorder, song parts worked out from each track's music file and followed bar by bar, a new by-ear rule for hard dance, looks that don't flicker (v0.14.0)
-- [x] Tracks recognised by their sound, from the whole rekordbox library, before rekordbox logs them (v0.14.0)
-- [x] Effects library: new effects arrive as small files, with no app update; ten to begin with (v0.14.1)
-- [x] Auto uses the library effects you tick
-- [x] Effect maker: make your own effects by picking a shape, movement and colours
-- [x] Track lock: find the track and the place in it by its sound
-- [ ] Capture only rekordbox's main outputs, not the headphone cue (check whether the cue leaks in first)
-- [ ] Kick detection on loud 170+ BPM tracks (about half the kicks missed; needs a recording to tune)
-- [ ] Confirm phrases are read on a real library (re-analyse tracks if the report says none)
-- [x] Two decks playing at once: the next track is found under the one playing, and the lights go over with the bass (v0.15.0)
-- [ ] Effects plan E1–E5
-
-## Known limitations
-- Imported moving heads light up but don't move yet: pan/tilt are held centred.
-- Style auto-detect is tuned on the demo track; check it on real sets.
-- Loopback capture is built in on Windows; on macOS, rekordbox is captured directly (14.2+), other apps need BlackHole/Loopback.
-- Video plugins (FFGL/ISF), the DXV video codec and NDI are out of scope.
-
-## Auto VJ
-
-The plan for running a whole set by itself is in
-[docs/design/auto-vj.md](docs/design/auto-vj.md). Built: session recorder and
-replay tests (Phase 0); beat tracker, two clocks, phrase and set memory
-(1); a playbook of ten-plus looks per section (2, 4); stage roles, path
-order, layout suggestions, the role editor and the face and dragon examples
-(3); soak test, fail-soft idle look, engine panic recovery, Show mode and a
-before-the-show check (5). Still to do: signature looks per stage, and
-validating tempo and section accuracy on the user's own recordings.
