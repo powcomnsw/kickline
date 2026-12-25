@@ -16,7 +16,7 @@
 //! (`soundprint::Print`, shapes alone) no longer has: hence a track's `Picture`.
 
 use crate::soundprint::{Found, RATE, RIVAL_S};
-use crate::spectrum::{SPECTRUM_BANDS, SPECTRUM_DB_STEP};
+use crate::spectrum::{spectrum_of, SPECTRUM_BANDS, SPECTRUM_DB_STEP, SPECTRUM_WINDOW};
 
 /// Bands a picture is kept in: pairs of the spectrum picture's 64. (Four
 /// seconds of what is left, 6 to 8 s into eight-second crossfades: the
@@ -51,7 +51,12 @@ pub struct Picture {
     rows: Vec<Row>,
     /// The place in the track the first one ends at.
     first_s: f32,
+    /// Rows to one of the `RATE` a second (0 is 1): see `Picture::fine`.
+    to_one: u8,
 }
+
+/// Rows of a fine picture to one ordinary one: 100 a second.
+const FINE: u8 = 4;
 
 /// What a saved picture starts with.
 const SAVED: &[u8; 4] = b"KPI1";
@@ -62,7 +67,25 @@ pub const ROUGH: usize = 3;
 impl Picture {
     /// From spectrum pictures `RATE` a second, the first one ending `first_s` into the track.
     pub fn from_pictures(pictures: &[[u8; SPECTRUM_BANDS]], first_s: f32) -> Picture {
-        Picture { rows: pictures.iter().map(row_of).collect(), first_s }
+        Picture { rows: pictures.iter().map(row_of).collect(), first_s, to_one: 1 }
+    }
+
+    /// A track's picture four times as fine, from its sound (mono, `fs`
+    /// samples a second), for taking it out of what is heard (`Left::of`).
+    /// The music is heard at any moment between two ordinary pictures, 40 ms
+    /// apart, and a kick rises 40 dB in less: heard halfway, 22 music files
+    /// taken out of themselves left a fifth of the sound over as a rule and
+    /// up to 0.46, as much as another track coming in; with
+    /// this one, none of it at any moment. (Not to be searched through, nor kept on disk.)
+    pub fn fine(samples: &[f32], fs: f32) -> Picture {
+        let hop = fs as f64 / RATE as f64 / FINE as f64;
+        let ends = (0..).map(|i| SPECTRUM_WINDOW + (i as f64 * hop).round() as usize).take_while(|end| *end <= samples.len());
+        Picture { rows: ends.map(|end| row_of(&spectrum_of(&samples[end - SPECTRUM_WINDOW..end], fs))).collect(), first_s: SPECTRUM_WINDOW as f32 / fs, to_one: FINE }
+    }
+
+    /// Rows to an ordinary one.
+    fn finer(&self) -> f32 {
+        self.to_one.max(1) as f32
     }
 
     /// As bytes, for keeping on disk (800 a second of music).
@@ -81,7 +104,7 @@ impl Picture {
         if bytes.get(..4)? != SAVED || values.len() % BANDS != 0 || !first_s.is_finite() {
             return None;
         }
-        Some(Picture { rows: values.chunks_exact(BANDS).map(|r| r.try_into().unwrap()).collect(), first_s })
+        Some(Picture { rows: values.chunks_exact(BANDS).map(|r| r.try_into().unwrap()).collect(), first_s, to_one: 1 })
     }
 
     pub fn len(&self) -> usize {
@@ -100,11 +123,11 @@ impl Picture {
 
     /// The place in the track row `k`'s picture ends at, and the row (and part of one) at a place.
     fn end_s(&self, k: f32) -> f32 {
-        self.first_s + k / RATE
+        self.first_s + k / RATE / self.finer()
     }
 
     fn row_at(&self, s: f32) -> f32 {
-        (s - self.first_s) * RATE
+        (s - self.first_s) * RATE * self.finer()
     }
 
     /// Every three pictures as one, their power averaged (what is left of
@@ -112,7 +135,7 @@ impl Picture {
     /// quick first search of many tracks.
     pub fn rough(&self) -> Rough {
         let one = |c: &[Row]| std::array::from_fn(|b| (level(c.iter().map(|r| power(r[b] as f32 * SPECTRUM_DB_STEP)).sum::<f32>() / ROUGH as f32) / SPECTRUM_DB_STEP).round() as u8);
-        Rough(Picture { rows: self.rows.chunks_exact(ROUGH).map(one).collect(), first_s: self.first_s })
+        Rough(Picture { rows: self.rows.chunks_exact(ROUGH).map(one).collect(), first_s: self.first_s, to_one: 1 })
     }
 }
 
@@ -139,6 +162,10 @@ const LEAST_SHARE: f32 = 0.3;
 const TOGETHER: f32 = 3.0;
 const AS_ALONE: f32 = 2.0;
 const FEWEST_SHARE: f32 = 0.1;
+/// See `Left::still_there`.
+const STILL_DB: f32 = 1.5;
+const STILL_SPREAD_DB: f32 = 2.0;
+const STILL: usize = 3;
 /// Louder than the held track by this much (dB) is something else: alone, a
 /// track lies within 1 to 2 dB of its file (seven changes of track in the
 /// set of 24 December 2026, 1 s at a time).
@@ -166,6 +193,16 @@ pub const WINDOWS_S: [f32; 2] = [4.0, 10.0];
 pub const SCORE: f32 = 0.4;
 pub const LEAD: f32 = 0.2;
 pub const OWN_LEAD: f32 = 0.15;
+/// Or it is the likeliest at `LIKELIEST_FOR` looks running, each time where the
+/// look before leads, with these leads on average. (A track that opens with
+/// a loop fits a beat out nearly as well: its own lead stayed under 0.1 for
+/// half a minute, though it was first and in the same place every second.
+/// In thirteen mixes made of the DJ's own tracks this named eight of the nine
+/// that were named at all, three of them 17 to 60 s sooner; nothing wrong was, nor
+/// with only two thirds of these leads.)
+pub const LIKELIEST_FOR: usize = 3;
+pub const LIKELIEST_LEAD: f32 = 0.15;
+pub const LIKELIEST_OWN_LEAD: f32 = 0.05;
 /// How far (seconds) the second look may be from where the first leads.
 pub const IN_STEP_S: f32 = 0.15;
 /// The least alike it may be where it leads to be followed on.
@@ -178,6 +215,10 @@ pub const SOMETHING: f32 = 0.12;
 /// bass is this much louder (dB) than the held track's: the moment a DJ
 /// swaps the basses, or a crossfade passes its middle.
 pub const OVER_DB: f32 = 3.0;
+/// The held track's own bass is having a pause when, over the newest second,
+/// its file has this much less of it (dB) than over the whole window: a
+/// second without a kick handed the lights over ten seconds before the swap.
+const PAUSE_DB: f32 = 8.0;
 /// It must be bass, though: no more than this (dB) under everything
 /// together, and the next track no more than `OVER_DB` quieter over all. (A
 /// kick with its bass cut still thumps a little; under a breakdown that
@@ -201,6 +242,11 @@ pub struct Left {
     held: Vec<Levels>,
     /// The held track's level in each stretch of bands over the newest second (dB against its file).
     pub level: [f32; GROUPS],
+    /// How far apart (dB) the lowest cells of each stretch lie over the newest
+    /// second (see `TOGETHER`): close together, they are the held track's.
+    pub spread: [f32; GROUPS],
+    /// Its bass has stopped for a moment in the track itself, by its file: that is no swap of the basses.
+    pub pausing: bool,
     /// The held track's place at the newest row and its speed, finer than they were given.
     pub at: (f32, f32),
 }
@@ -224,6 +270,7 @@ impl Left {
         let (file, at) = on_the_spot(&heard, held, at);
         let mut level = vec![[f32::NAN; GROUPS]; n];
         let mut apart: Vec<f32> = Vec::new();
+        let mut spread = [f32::INFINITY; GROUPS];
         for g in 0..GROUPS {
             let bands = g * GROUP..(g + 1) * GROUP;
             let loudest: Levels = std::array::from_fn(|b| file.iter().map(|r| r[b]).fold(0.0, f32::max));
@@ -238,6 +285,7 @@ impl Left {
                     let (lowest, own, _) = apart.select_nth_unstable_by(k, f32::total_cmp);
                     last = *own;
                     let few = *lowest.select_nth_unstable_by((k as f32 * FEWEST_SHARE / LEAST_SHARE) as usize, f32::total_cmp).1;
+                    spread[g] = last - few;
                     if last - few > TOGETHER && alone.is_none_or(|a| (last - a).abs() > AS_ALONE) {
                         last = few;
                     }
@@ -251,10 +299,21 @@ impl Left {
             let first = level.iter().map(|l| l[g]).find(|v| !v.is_nan()).unwrap_or(-90.0);
             level.iter_mut().filter(|l| l[g].is_nan()).for_each(|l| l[g] = first);
         }
+        let bass = |rows: &[Levels]| self::level(rows.iter().flat_map(|r| &r[..LOW]).map(|v| power(*v)).sum::<f32>() / rows.len() as f32);
+        let pausing = bass(&file[n - 2 * AROUND..]) < bass(&file) - PAUSE_DB;
         let held: Vec<Levels> = file.iter().zip(&level).map(|(f, l)| std::array::from_fn(|b| f[b] + l[b / GROUP])).collect();
         let clear: Vec<Levels> = heard.iter().zip(&held).map(|(h, p)| std::array::from_fn(|b| (h[b] > p[b] + LOUDER && h[b] > FAINT) as u8 as f32)).collect();
         let rows = heard.iter().zip(&held).map(|(h, p)| std::array::from_fn(|b| self::level(power(h[b]) - power(p[b])))).collect();
-        Some(Left { rows, clear, heard, held, level: level[n - 1], at })
+        Some(Left { rows, clear, heard, held, level: level[n - 1], spread, pausing, at })
+    }
+
+    /// Whether the held track can still be made out under whatever else plays:
+    /// in some stretches of bands the lowest cells lie close together, just at
+    /// the level it had when it last played `alone`. (In two mixes of 32 bars,
+    /// a look a second: three to six stretches of the eight while it was up,
+    /// none or one from when it was faded down or its bass was gone.)
+    pub fn still_there(&self, alone: f32) -> bool {
+        self.level.iter().zip(&self.spread).filter(|(l, s)| (*l - alone).abs() <= STILL_DB && **s <= STILL_SPREAD_DB).count() >= STILL
     }
 
     /// The share of the newest `n` rows' cells where something else is heard (of those with any sound).
@@ -284,7 +343,7 @@ impl Left {
     pub fn has_taken_over(&self) -> bool {
         let second = RATE as usize;
         let (bass, all) = (self.sides(second, true), self.sides(second, false));
-        let with_bass = bass.left >= bass.held + OVER_DB && bass.left >= all.held.max(all.left) - REAL_BASS_DB && all.left >= all.held - OVER_DB;
+        let with_bass = !self.pausing && bass.left >= bass.held + OVER_DB && bass.left >= all.held.max(all.left) - REAL_BASS_DB && all.left >= all.held - OVER_DB;
         with_bass || all.left >= all.held + GONE_DB
     }
 
@@ -322,8 +381,8 @@ fn on_the_spot(heard: &[Levels], held: &Picture, at: Found) -> (Vec<Levels>, (f3
     let alike = |a: &[Levels], b: &[Levels]| a.iter().flatten().zip(b.iter().flatten()).map(|(x, y)| x * y).sum::<f32>();
     let h = less_average(heard);
     let read = |by: f32, speed: f32| -> Vec<Levels> {
-        let end = held.row_at(at.end_s) + by;
-        (0..n).map(|j| held.level_at(end - (n - 1 - j) as f32 * speed)).collect()
+        let end = held.row_at(at.end_s) + by * held.finer();
+        (0..n).map(|j| held.level_at(end - (n - 1 - j) as f32 * speed * held.finer())).collect()
     };
     let mut best = (f32::NEG_INFINITY, 0.0, at.speed);
     for ds in [-0.004, -0.002, 0.0, 0.002, 0.004] {
@@ -503,6 +562,13 @@ pub fn stands_out(found: &[(String, Found)]) -> Option<&(String, Found)> {
     let same = |f: &Found| (f.end_s - best.1.end_s).abs() < 0.5 && (f.speed - best.1.speed).abs() < 0.015;
     let next = found.iter().filter(|(id, f)| *id != best.0 && !same(f)).map(|(_, f)| f.score).fold(0.0, f32::max);
     (best.1.score >= SCORE && best.1.score - next >= LEAD && best.1.score - best.1.rival >= OWN_LEAD).then_some(best)
+}
+
+/// Whether a track with these leads at looks running (over every other track
+/// and over every other place in its own) is the one coming in: see `LIKELIEST_FOR`.
+pub fn likeliest_long_enough(leads: &[(f32, f32)]) -> bool {
+    let n = leads.len().max(1) as f32;
+    leads.len() >= LIKELIEST_FOR && leads.iter().map(|l| l.0).sum::<f32>() / n >= LIKELIEST_LEAD && leads.iter().map(|l| l.1).sum::<f32>() / n >= LIKELIEST_OWN_LEAD
 }
 
 impl Search {

@@ -130,6 +130,8 @@ pub struct Loaded {
     /// The track's own waveform, for drawing what is still to come, once the
     /// background thread has it.
     pub outline: Arc<std::sync::OnceLock<Arc<crate::ahead::Outline>>>,
+    /// Its picture, fine enough to take it out of what is heard (`Picture::fine`), likewise.
+    pub fine: Arc<std::sync::OnceLock<Arc<Picture>>>,
 }
 
 /// The sample rate the music file is measured at.
@@ -145,7 +147,7 @@ impl Loaded {
         let cues = lumen_core::impact::DropCues::new(&a.grid, &a.wave, &a.low, &drop_phrases).map(Arc::new);
         let beats: Vec<f64> = a.grid.iter().map(|b| b.ms as f64 / 1000.0).collect();
         let fullness = lumen_core::trackparts::Fullness::from_waveform(&beats, &a.low, anlz::WAVE_RATE as f64).map(Arc::new);
-        Loaded { content_id, label, analysis: Arc::new(a), curve, bass, bars, cues, fullness, file: None, map: Default::default(), parts: Default::default(), own_fullness: Default::default(), print: Default::default(), outline: Default::default() }
+        Loaded { content_id, label, analysis: Arc::new(a), curve, bass, bars, cues, fullness, file: None, map: Default::default(), parts: Default::default(), own_fullness: Default::default(), print: Default::default(), outline: Default::default(), fine: Default::default() }
     }
 
     /// How full the track's low end has been over the couple of seconds
@@ -163,7 +165,7 @@ impl Loaded {
     /// where the library keeps its picture, when it has one ready.
     pub fn measuring(mut self, file: Result<PathBuf, String>, picture: Option<PathBuf>) -> Self {
         self.file = file.clone().ok();
-        let (map, parts, own_fullness, analysis, print, outline) = (self.map.clone(), self.parts.clone(), self.own_fullness.clone(), self.analysis.clone(), self.print.clone(), self.outline.clone());
+        let (map, parts, own_fullness, analysis, print, outline, fine) = (self.map.clone(), self.parts.clone(), self.own_fullness.clone(), self.analysis.clone(), self.print.clone(), self.outline.clone(), self.fine.clone());
         let file = match file {
             Ok(f) => f,
             Err(e) => {
@@ -191,12 +193,14 @@ impl Loaded {
                 }
             }
             let _ = map.set(made.map(Arc::new));
-            // And its sound print, for recognising it when it plays, and its
-            // waveform (unless the library had them ready).
-            if print.get().is_some() && outline.get().is_some() {
-                return;
-            }
             if let Ok(s) = lumen_audio::trackfile::decode_mono(&file, lumen_audio::soundprint::FILE_RATE) {
+                // Its fine picture, for hearing another track over it.
+                let _ = fine.set(Arc::new(Picture::fine(&s, lumen_audio::soundprint::FILE_RATE as f32)));
+                // And its sound print, for recognising it when it plays, and its
+                // waveform (unless the library had them ready).
+                if print.get().is_some() && outline.get().is_some() {
+                    return;
+                }
                 let (pictures, first_s) = lumen_audio::soundprint::pictures_of(&s, lumen_audio::soundprint::FILE_RATE as f32);
                 let _ = outline.set(Arc::new(Outline::new(&Picture::from_pictures(&pictures, first_s))));
                 let p = Print::from_pictures(&pictures, first_s);
@@ -272,6 +276,15 @@ pub struct Lock {
     /// The track and the place were recognised by the sound (`soundprint`),
     /// not by the beat alone.
     pub by_sound: bool,
+    pub kicks: Kicks,
+}
+
+/// How a lock has been going by the track's kicks (`tracklock::by_kicks`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Kicks {
+    /// Times the kicks set the place, and when they last did.
+    pub times: u32,
+    pub last: Option<Instant>,
 }
 
 impl Lock {
@@ -346,6 +359,9 @@ pub struct Status {
     pub sound: Option<Recognised>,
     /// The track found coming in under it, before it takes over.
     pub sound_next: Option<Recognised>,
+    /// The same, its analysis loaded and its file being measured, so that the
+    /// lights can go by it from the moment it takes over.
+    pub next_lock: Option<Lock>,
     /// Every track in rekordbox's library and how far reading them has got.
     pub library: Arc<Mutex<crate::library::Library>>,
     /// How long the last look for the playing track took (ms).
@@ -451,7 +467,13 @@ fn until_the_next_window(status: &Mutex<Status>, looked_at: u64, step: u64, most
     let from = Instant::now();
     // (Never sooner than half a second: rekordbox's library is read at every look.)
     std::thread::sleep(Duration::from_millis(500));
+    let mut n = 0;
     while from.elapsed() < most && pictures_heard(status) / step <= looked_at / step {
+        // (What was heard is handed over four times a second.)
+        if n % 5 == 0 {
+            keep_on_the_kicks(status);
+        }
+        n += 1;
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -539,21 +561,28 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &m
         Err(_) => return Ok(()),
     };
     // Which track the sound says is playing, and where: one of those two, or any in the library.
+    if let (Some(h), Some(p)) = (&heard, &prev) {
+        tell_the_finder(by_sound, h, p);
+    }
+    by_sound.fine = status.lock().map(|s| s.loaded.iter().chain(s.next_lock.as_ref().map(|l| &l.track)).filter_map(|t| Some((t.content_id.clone(), t.fine.get()?.clone()))).collect()).unwrap_or_default();
     let sound = heard.as_ref().and_then(|h| by_sound.step(h, &loaded, &library));
     // A track recognised before rekordbox logged it is loaded like a logged
     // one (its analysis, its file measured), and kept while it is followed.
     if let Some(r) = sound.as_ref().filter(|r| !loaded.iter().any(|l| l.content_id == r.id)) {
-        let kept = status.lock().ok().and_then(|s| s.loaded.iter().find(|l| l.content_id == r.id).cloned());
-        let track = library.lock().ok().and_then(|l| l.tracks.get(&r.id).cloned());
-        loaded.extend(kept.or_else(|| load_track(&track?, by_sound.print(&r.id, &library), &library)));
+        loaded.extend(track_ready(status, &r.id, by_sound, &library));
     }
     let (look_ms, next) = (by_sound.look_ms, by_sound.next().cloned());
+    let next_lock = next.as_ref().zip(heard.as_ref()).and_then(|(r, h)| {
+        let track = loaded.iter().find(|l| l.content_id == r.id).cloned().or_else(|| track_ready(status, &r.id, by_sound, &library))?;
+        Some(said_lock(h, &track, r))
+    });
     let found = heard.as_ref().and_then(|h| match_heard(prev.as_ref(), h, &loaded, sound.as_ref()));
     set(&|s| {
         s.loaded = loaded.clone();
         s.sound = sound.clone();
         s.sound_look_ms = look_ms;
         s.sound_next = next.clone();
+        s.next_lock = next_lock.clone();
         if let Some((lock, tried)) = &found {
             s.lock = lock.clone();
             s.last_fit = tried.clone();
@@ -567,6 +596,22 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &m
         }
     });
     Ok(())
+}
+
+/// A track of the library ready to lock onto: as it is kept already, playing
+/// or coming in, else loaded now.
+fn track_ready(status: &Mutex<Status>, id: &str, by_sound: &mut crate::library::Finder, library: &Mutex<crate::library::Library>) -> Option<Loaded> {
+    let kept = status.lock().ok().and_then(|s| s.loaded.iter().chain(s.next_lock.as_ref().map(|l| &l.track)).find(|l| l.content_id == id).cloned());
+    let track = library.lock().ok().and_then(|l| l.tracks.get(id).cloned());
+    kept.or_else(|| load_track(&track?, by_sound.print(id, library), library))
+}
+
+/// The lock on track `t` just where its sound was found.
+fn said_lock(h: &Heard, t: &Loaded, r: &Recognised) -> Lock {
+    let since = h.sound.total().saturating_sub(r.mark) as f32 / lumen_audio::soundprint::RATE + h.sound_age_s;
+    let end_s = r.found.end_s + since * r.found.speed;
+    let fit = Fit { end_s, score: r.found.score, rival_beat: 0.0, rival_bar: 0.0, rival_place: r.found.rival };
+    Lock { track: t.clone(), end_s, at: h.at, pitch: r.found.speed, fit, bar_known: true, place_known: true, confirmed: h.at, by_sound: true, kicks: Kicks::default() }
 }
 
 /// A track of the library made ready to lock onto: its analysis loaded and
@@ -629,10 +674,10 @@ pub(crate) fn still_held(p: &Lock, h: &Heard) -> bool {
 pub(crate) fn next_lock(tracking: Option<&Lock>, t: &Loaded, f: Fit, pitch: f32, h: &Heard) -> Option<Lock> {
     match tracking {
         // Following: a good match confirms (and can teach the bar and place).
-        Some(p) if f.sure_of_beat() && f.score >= MIN_FOLLOW_SCORE => Some(Lock { end_s: f.end_s, at: h.at, pitch, fit: f, confirmed: h.at, place_known: p.place_known || f.sure_of_place(), bar_known: p.bar_known || f.sure_of_bar(), track: t.clone(), by_sound: false }),
+        Some(p) if f.sure_of_beat() && f.score >= MIN_FOLLOW_SCORE => Some(Lock { end_s: f.end_s, at: h.at, pitch, fit: f, confirmed: h.at, place_known: p.place_known || f.sure_of_place(), bar_known: p.bar_known || f.sure_of_bar(), track: t.clone(), by_sound: false, kicks: Default::default() }),
         // A weak one (a breakdown) just carries on counting, unconfirmed.
         Some(p) => Some(Lock { end_s: p.pos_s(h.at, 0.0), at: h.at, ..p.clone() }),
-        None if f.sure_of_beat() && f.score >= MIN_NEW_SCORE => Some(Lock { end_s: f.end_s, at: h.at, pitch, fit: f, confirmed: h.at, place_known: f.sure_of_place(), bar_known: f.sure_of_bar() || f.sure_of_place(), track: t.clone(), by_sound: false }),
+        None if f.sure_of_beat() && f.score >= MIN_NEW_SCORE => Some(Lock { end_s: f.end_s, at: h.at, pitch, fit: f, confirmed: h.at, place_known: f.sure_of_place(), bar_known: f.sure_of_bar() || f.sure_of_place(), track: t.clone(), by_sound: false, kicks: Default::default() }),
         None => None,
     }
 }
@@ -641,31 +686,69 @@ pub(crate) fn next_lock(tracking: Option<&Lock>, t: &Loaded, f: Fit, pitch: f32,
 /// (which goes in hundredths) before it is no longer believed.
 const SPEEDS_AGREE: f32 = 0.012;
 
-/// The lock on a track recognised by its sound, and the beat matcher's fit
-/// there. The sound says where to within a picture (a 25th of a second) and
-/// names the beat; where the kicks are clear the beat matcher then sets the
-/// place on that beat to the hundredth.
+/// The lock on a track recognised by its sound, and how it fits. The sound
+/// says where to within a picture (a 25th of a second) and names the beat;
+/// where there are kicks, they then set the place on it to the hundredth.
 pub(crate) fn sound_lock(prev: Option<&Lock>, h: &Heard, t: &Loaded, r: &Recognised) -> (Lock, Fit) {
-    let since = h.sound.total().saturating_sub(r.mark) as f32 / lumen_audio::soundprint::RATE + h.sound_age_s;
-    let said = r.found.end_s + since * r.found.speed;
+    let there = said_lock(h, t, r);
+    let said = there.end_s;
     let bpm = t.bpm();
     let beat_s = if bpm > 20.0 { 60.0 / bpm } else { 0.4 };
     // The lock before, if it is on this track and this beat: its speed is the finer one.
     let before = prev.filter(|p| p.track.content_id == t.content_id && (p.pos_s(h.at, 0.0) - said).abs() < 0.4 * beat_s);
-    // (While the two agree, to the hundredth the sound's is good to. A deck
-    // slides back to a track's own tempo over some ten seconds after a blend
-    // at a matched one, and with no kick to measure by the lock's stood still.)
     let speed = before.map(|p| p.pitch).filter(|p| (p - r.found.speed).abs() < SPEEDS_AGREE).unwrap_or(r.found.speed);
+    // Going by the kicks, that lock knows the place better than the sound does.
+    let kept = before.filter(|p| p.by_sound && p.kicks.last.is_some_and(|t| h.at.saturating_duration_since(t) < KICKS_LAST));
+    let (end_s, pitch, kicks) = kept.map_or((said, speed, Kicks::default()), |p| (p.pos_s(h.at, 0.0), p.pitch, p.kicks));
+    let lock = Lock { end_s, pitch, kicks, ..there };
+    let fit = Fit { end_s, ..lock.fit };
+    let lock = on_its_kicks(&lock, &h.curve, &h.bass, h.at).unwrap_or(lock);
+    let fit = Fit { end_s: lock.end_s, ..fit };
+    (Lock { fit, ..lock }, fit)
+}
+
+/// How long the kicks' last word on the place is better than the sound's (a
+/// breakdown has none, and a deck can change speed in it).
+const KICKS_LAST: Duration = Duration::from_secs(3);
+/// How often the place is set by the kicks.
+const KICKS_EVERY: Duration = Duration::from_millis(450);
+
+/// The lock with its place and speed by the newest kicks heard up to `at`
+/// (`curve`, `bass`: what was heard, as in `Heard`). None without any to go by.
+pub(crate) fn on_its_kicks(lock: &Lock, curve: &[f32], bass: &[f32], at: Instant) -> Option<Lock> {
+    let t = &lock.track;
     let (heard, track) = match &t.bass {
-        Some(b) if h.bass.len() == h.curve.len() => (&h.bass, b.as_ref()),
-        _ => (&h.curve, t.curve.as_ref()),
+        Some(b) if bass.len() == curve.len() => (bass, b.as_ref()),
+        _ => (curve, t.curve.as_ref()),
     };
-    let fine = tracklock::fit_pitch(heard, track, speed, 4.0 * beat_s, Some((said, 0.4 * beat_s))).filter(|(f, _)| f.sure_of_beat() && f.score >= MIN_FOLLOW_SCORE);
-    let (end_s, pitch, fit) = match fine {
-        Some((f, pitch)) => (f.end_s, pitch, f),
-        None => (said, speed, Fit { end_s: said, score: r.found.score, rival_beat: 0.0, rival_bar: 0.0, rival_place: r.found.rival }),
+    let beat_s = Some(t.bpm()).filter(|b| *b > 20.0).map(|b| 60.0 / b)?;
+    let (end_s, pitch, _) = tracklock::by_kicks(heard, track, lock.pos_s(at, 0.0), lock.pitch, beat_s, lock.kicks.times)?;
+    Some(Lock { end_s, at, pitch, kicks: Kicks { times: lock.kicks.times + 1, last: Some(at) }, ..lock.clone() })
+}
+
+/// What the kicks said of the place, for the next look by the sound.
+pub(crate) fn tell_the_finder(finder: &mut crate::library::Finder, h: &Heard, lock: &Lock) {
+    if lock.by_sound && lock.kicks.last.is_some_and(|t| h.at.saturating_duration_since(t) < KICKS_LAST) {
+        let now = lock.pos_s(h.at, 0.0);
+        let ago = |mark: u64| h.sound.total().saturating_sub(mark) as f32 / lumen_audio::soundprint::RATE + h.sound_age_s;
+        finder.recogniser.correct(&lock.track.content_id, |mark| now - ago(mark) * lock.pitch, lock.pitch);
+    }
+}
+
+/// Between two looks for the track: the place in the one that is known, by
+/// what has been heard since.
+fn keep_on_the_kicks(status: &Mutex<Status>) {
+    let Some((lock, curve, bass, at)) = status.lock().ok().and_then(|s| {
+        let (l, h) = (s.lock.as_ref()?, s.heard.as_ref()?);
+        (l.by_sound && h.at.saturating_duration_since(l.at) >= KICKS_EVERY).then(|| (l.clone(), h.curve.clone(), h.bass.clone(), h.at))
+    }) else {
+        return;
     };
-    (Lock { track: t.clone(), end_s, at: h.at, pitch, fit, bar_known: true, place_known: true, confirmed: h.at, by_sound: true }, fit)
+    if let Some(better) = on_its_kicks(&lock, &curve, &bass, at) {
+        if let Ok(mut s) = status.lock() {
+            s.lock = Some(better);
+        }
+    }
 }
 
 /// Find the DJ's place: near where the last lock says (once known, it holds
@@ -1101,7 +1184,7 @@ mod tests {
         let t = track_165();
         let lock = |ago: f32| {
             let at = Instant::now() - Duration::from_secs_f32(ago);
-            Lock { track: t.clone(), end_s: 60.0, at, pitch: 1.0, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: at, by_sound: false }
+            Lock { track: t.clone(), end_s: 60.0, at, pitch: 1.0, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: at, by_sound: false, kicks: Default::default() }
         };
         assert!(still_held(&lock(3.0), &heard_now(165.0, true)), "recently confirmed");
         assert!(!still_held(&lock(10.0), &heard_now(165.0, true)), "10 s of clear beat without a match");
@@ -1158,7 +1241,7 @@ mod tests {
         let mut h = heard_now(165.0, false);
         heard_sound(&mut h, 500);
         let now = Instant::now();
-        let at = |pitch: f32| Lock { track: t.clone(), end_s: 100.0, at: now, pitch, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: now, by_sound: true };
+        let at = |pitch: f32| Lock { track: t.clone(), end_s: 100.0, at: now, pitch, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: now, by_sound: true, kicks: Default::default() };
         let next = |pitch: f32, says: f32| match_heard(Some(&at(pitch)), &h, std::slice::from_ref(&t), Some(&by_sound("a", 100.0, says, 500))).unwrap().0.unwrap().pitch;
         assert_eq!(next(0.95, 1.0), 1.0);
         // Within the hundredth the sound is good to, the lock's own is the finer.
@@ -1177,7 +1260,7 @@ mod tests {
         let mut h = heard_now(165.0, true);
         heard_sound(&mut h, 500);
         let now = Instant::now();
-        let following = Lock { track: b.clone(), end_s: 60.0, at: now, pitch: 1.0, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: now, by_sound: false };
+        let following = Lock { track: b.clone(), end_s: 60.0, at: now, pitch: 1.0, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: now, by_sound: false, kicks: Default::default() };
         let (lock, _) = match_heard(Some(&following), &h, &[b, a], Some(&by_sound("a", 100.0, 1.0, 500))).unwrap();
         let l = lock.expect("a lock");
         assert_eq!(l.track.content_id, "a");
@@ -1233,7 +1316,7 @@ mod tests {
             t.content_id = id.into();
             t.label = label.into();
             let now = Instant::now();
-            Lock { track: t, end_s: 60.0, at: now, pitch: 1.0, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: now, by_sound }
+            Lock { track: t, end_s: 60.0, at: now, pitch: 1.0, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: now, by_sound, kicks: Default::default() }
         };
         assert_eq!(lock("n", "Newest", true).on_which(&recent), "locked to this track (place, by its sound)");
         assert_eq!(lock("o", "The one before", false).on_which(&recent), "locked to the other deck (place)");
@@ -1269,7 +1352,7 @@ mod tests {
         assert!(match_heard(None, &h, std::slice::from_ref(&track), None).unwrap().0.is_none(), "locked by the beat alone");
         // Nor is a lock already held carried on, once the print is there and the sound doesn't know the track.
         let now = Instant::now();
-        let held = Lock { track: track.clone(), end_s: 49.98, at: now, pitch: 1.0, fit: fit(0.8, 0.2), bar_known: true, place_known: false, confirmed: now, by_sound: false };
+        let held = Lock { track: track.clone(), end_s: 49.98, at: now, pitch: 1.0, fit: fit(0.8, 0.2), bar_known: true, place_known: false, confirmed: now, by_sound: false, kicks: Default::default() };
         assert!(match_heard(Some(&held), &h, std::slice::from_ref(&track), None).unwrap().0.is_none());
     }
 

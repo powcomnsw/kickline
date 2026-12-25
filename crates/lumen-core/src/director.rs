@@ -352,6 +352,9 @@ pub struct Director {
     impact_until: f64,
     /// A drop the sound just confirmed (see `hit`), until the next step takes it.
     hit: bool,
+    /// The next track took over: the beats its look has to come in (`new_track`).
+    new_track: Option<f32>,
+    mixing: bool,
     /// The beat the current section started on, for ramps.
     pub look_name: String,
     /// Why the look that is showing came on, in words (set recordings keep it).
@@ -409,6 +412,8 @@ impl Default for Director {
             bars_in_look: 0,
             impact_until: -1.0,
             hit: false,
+            new_track: None,
+            mixing: false,
             look_name: String::new(),
             why: "",
             picked: 0,
@@ -777,7 +782,7 @@ impl Director {
         }
     }
 
-    fn pick_palette(&mut self, s: &DirectorSettings, palettes: &mut Palettes, beat: f64) {
+    fn pick_palette(&mut self, s: &DirectorSettings, palettes: &mut Palettes, beat: f64, over: Option<f32>) {
         let e = self.mood;
         let weights: Vec<f32> = palettes
             .list
@@ -786,7 +791,7 @@ impl Director {
             .map(|(i, p)| if s.off_palettes.contains(&p.name) { 0.0 } else { fit(scenes::palette_energy(&p.name), e) * if i == palettes.active { 0.1 } else { 1.0 } })
             .collect();
         if let Some(i) = self.weighted(&weights) {
-            palettes.select(i, beat);
+            palettes.select_over(i, beat, over);
             self.palette_name = palettes.list[i].name.clone();
         }
     }
@@ -889,6 +894,17 @@ impl Director {
     /// now, whatever part is showing (unless one is already running).
     pub fn hit(&mut self) {
         self.hit = true;
+    }
+
+    /// Another track has taken over: it gets a look and colours of its own,
+    /// coming in over this many beats (to its bar line).
+    pub fn new_track(&mut self, beats: f32) {
+        self.new_track = Some(beats);
+    }
+
+    /// The next track is coming in under this one: the look waits for it.
+    pub fn mixing(&mut self, on: bool) {
+        self.mixing = on;
     }
 
     /// The layers this stage needs, a pair for each slot; kept as they are while the groups stay the same.
@@ -1038,7 +1054,8 @@ impl Director {
             self.held_over = self.shown != Some(inp.section);
         }
         // Another part is about to start and brings its own look: not two changes running.
-        let part_soon = inp.part_ahead.is_some_and(|bars| bars < PART_SOON_BARS);
+        // (So is another track, whose look comes in with it.)
+        let part_soon = self.mixing || inp.part_ahead.is_some_and(|bars| bars < PART_SOON_BARS);
         let want_new = (idle_changed && !inp.idle) || (!inp.idle && (self.look.is_none() || stale || part_due || skip || (!self.hold && line && self.bars_in_look >= min_bars && long_section && !part_soon)));
         // How long until the look changes by itself: its time, then the next eight-bar line.
         self.next_in_bars = (!self.hold && !inp.idle && !matches!(inp.section, Section::Pause)).then(|| {
@@ -1053,15 +1070,20 @@ impl Director {
         });
         // (Never by itself, if the next part comes first or right after.)
         self.next_in_bars = self.next_in_bars.filter(|n| inp.part_ahead.is_none_or(|part| part - (*n as f32 - inp.phrase.in_bar) >= PART_SOON_BARS));
+        // Another track took over: a look of its own, whatever its part.
+        let mix = self.new_track.take().filter(|_| !self.hold && !inp.idle);
+        let want_new = want_new || mix.is_some();
         let mut look_changed = false;
         if want_new {
             // Back to a part left under `BACK_BEATS` ago (a short pause, a
             // drop that was given up): the look it had, not a new one.
-            let back = self.left.clone().filter(|l| part_due && l.0 == inp.section && beat - l.3 < BACK_BEATS && self.look_ok(s, l.1, inp.steady));
+            let back = self.left.clone().filter(|l| part_due && mix.is_none() && l.0 == inp.section && beat - l.3 < BACK_BEATS && self.look_ok(s, l.1, inp.steady));
             self.why = if idle_changed {
                 "the music is back"
             } else if self.look.is_none() {
                 "first look"
+            } else if mix.is_some() {
+                "the next track"
             } else if part_due && self.held_over {
                 "hold released"
             } else if back.is_some() {
@@ -1105,6 +1127,15 @@ impl Director {
                 self.bars_in_look = 0;
             }
         }
+        if let Some(beats) = mix {
+            look_changed = true;
+            // (A drop or a pause comes at once, mix or not.)
+            if !matches!(inp.section, Section::Pause | Section::Drop) {
+                for sl in &mut self.slots {
+                    sl.fade_beats = beats.max(role_fade(sl.role));
+                }
+            }
+        }
         if changed && inp.section == Section::Drop && !inp.idle && !self.hold && self.look.is_some() && beat >= self.impact_until {
             // A drop lands with a one-bar impact before its look settles
             // (unless its hit has already landed: by ear it comes first).
@@ -1138,7 +1169,8 @@ impl Director {
 
         if s.palettes && !self.hold && (look_changed && inp.section != Section::Pause || (bar_crossed && !part_soon && beat - self.last_palette >= 64.0)) {
             self.last_palette = beat;
-            self.pick_palette(s, palettes, beat);
+            let over = mix.filter(|_| inp.section != Section::Drop);
+            self.pick_palette(s, palettes, beat, over);
         }
 
         // Levels and the crossfade.
@@ -1250,6 +1282,62 @@ mod tests {
         r.play(Section::Groove, 1);
         assert_eq!(r.auto.len(), 8);
         assert_eq!(r.auto.iter().filter(|l| l.target.as_deref() == Some("Left")).count(), 2);
+    }
+
+    /// A mix is part of the show: the next track brings a look and colours of
+    /// its own, whatever part it is in, and they come in over the beats given
+    /// (to the new track's bar line), the old look going out as they do.
+    #[test]
+    fn the_next_tracks_look_comes_in_over_the_mix() {
+        let mut r = Rig::new();
+        r.s.palettes = true;
+        r.play(Section::Melodic, 24);
+        let (old, colours, layers) = (r.d.look_name.clone(), r.pal.active, r.d.slots.iter().map(|s| s.cur).collect::<Vec<_>>());
+        r.d.new_track(6.0);
+        r.play_from(Section::Melodic, 24, 1);
+        assert_ne!(r.d.look_name, old, "the same part, but another track");
+        assert_eq!(r.d.why, "the next track");
+        assert_ne!(r.pal.active, colours);
+        let lit = |r: &Rig, old: bool| (0..r.d.slots.len()).map(|i| r.auto[i * 2 + if old { layers[i] } else { 1 - layers[i] }].opacity).fold(0.0f32, f32::max);
+        assert!(lit(&r, true) > 3.0 * lit(&r, false), "a beat in, mostly the old one: {} and {}", lit(&r, true), lit(&r, false));
+        r.play_from(Section::Melodic, 25, 2);
+        // (The two looks need not be equally bright.)
+        assert!((0.4..2.5).contains(&(lit(&r, true) / lit(&r, false))), "half way: {} and {}", lit(&r, true), lit(&r, false));
+        r.play_from(Section::Melodic, 27, 4);
+        assert_eq!(lit(&r, true), 0.0, "landed");
+        let landed = r.d.look_name.clone();
+        r.play_from(Section::Melodic, 31, 4);
+        assert_eq!(r.d.look_name, landed, "and it stays");
+    }
+
+    /// A drop is a drop, mix or not: it hits at once.
+    #[test]
+    fn a_track_that_comes_in_with_its_drop_hits_at_once() {
+        let mut r = Rig::new();
+        r.play(Section::Melodic, 24);
+        r.d.new_track(6.0);
+        r.play(Section::Drop, 1);
+        assert!(r.d.slots.iter().all(|s| s.fade >= 1.0), "{:?}", r.d.slots.iter().map(|s| s.fade).collect::<Vec<_>>());
+    }
+
+    /// While the next track is coming in, the look isn't changed for having
+    /// had its time: the mix brings the next one. And a look held by hand stays.
+    #[test]
+    fn a_look_waits_for_the_mix() {
+        let mut r = Rig::new();
+        r.play(Section::Groove, 8);
+        let look = r.d.look_name.clone();
+        r.d.mixing(true);
+        r.play_from(Section::Groove, 8, 160);
+        assert_eq!(r.d.look_name, look);
+        r.d.hold = true;
+        r.d.new_track(6.0);
+        r.play_from(Section::Groove, 168, 8);
+        assert_eq!(r.d.look_name, look, "held");
+        r.d.hold = false;
+        r.d.mixing(false);
+        r.play_from(Section::Groove, 176, 64);
+        assert_ne!(r.d.look_name, look);
     }
 
     #[test]

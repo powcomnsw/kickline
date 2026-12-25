@@ -328,7 +328,7 @@ impl View<'_> {
                     let (now, end_s) = (std::time::Instant::now(), at as f32 / rate as f32);
                     let fit = lumen_core::tracklock::Fit { end_s, score: 1.0, rival_beat: 0.0, rival_bar: 0.0, rival_place: 0.0 };
                     if let Ok(mut rb) = rekordbox.lock() {
-                        rb.lock = Some(rekordbox::Lock { track: track.clone(), end_s, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: true });
+                        rb.lock = Some(rekordbox::Lock { track: track.clone(), end_s, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: true, kicks: Default::default() });
                     }
                 }
                 std::thread::sleep((started + Duration::from_millis(10 * (k + 1))).saturating_duration_since(std::time::Instant::now()));

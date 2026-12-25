@@ -556,7 +556,7 @@ pub(crate) mod tests {
         // The DJ is found a little into bar 16 (each bar is 1.4545 s).
         let end_s = (16.0 * 4.0 * beat_ms / 1000.0) as f32 + 0.2;
         let fit = lumen_core::tracklock::Fit { end_s, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-        let lock = crate::rekordbox::Lock { track, end_s, at: t0, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: t0, by_sound: false };
+        let lock = crate::rekordbox::Lock { track, end_s, at: t0, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: t0, by_sound: false, kicks: Default::default() };
         rb.lock().unwrap().lock = Some(lock.clone());
         e.track_lock = Some(lock);
         e.step(1.0 / 44.0, false, t0);
@@ -651,7 +651,7 @@ pub(crate) mod tests {
             let pos = bar_s + k as f64 * dt;
             let now = Instant::now();
             let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-            let lock = crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false };
+            let lock = crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false, kicks: Default::default() };
             rb.lock().unwrap().lock = Some(lock.clone());
             e.track_lock = Some(lock);
             let full = !held_back(pos / bar_s);
@@ -1523,6 +1523,103 @@ pub(crate) mod tests {
         }
         std::fs::write(out, lines).unwrap();
         let _ = std::fs::remove_dir_all(&kept);
+    }
+
+    /// A recorded set through the app's whole path from sound to lock, as it
+    /// runs: the library search, what is under the held track, and the kicks
+    /// between looks. A line every half second: time, the lock's track ("-":
+    /// none), its place and speed, how it was found, and the next track once
+    /// it is found under it. KICKLINE_SET, KICKLINE_FILES and KICKLINE_OUT
+    /// as above; KICKLINE_NO_KICKS leaves the kicks out.
+    #[test]
+    #[ignore]
+    fn replay_the_blends() {
+        use crate::library::{kept_of, Finder, Library};
+        use crate::rekordbox::{match_heard, on_its_kicks, tell_the_finder, Heard, Loaded, Lock, Played};
+        use lumen_audio::soundprint::{Listening, RATE};
+        use lumen_core::tracklock::onsets;
+        use std::time::Duration;
+        let (Ok(set), Ok(files), Ok(out)) = (std::env::var("KICKLINE_SET"), std::env::var("KICKLINE_FILES"), std::env::var("KICKLINE_OUT")) else { return };
+        let with_kicks = std::env::var("KICKLINE_NO_KICKS").is_err();
+        let s = SetFile::read(Path::new(set.trim())).unwrap();
+        let plain = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).take(8).collect::<String>();
+        let kept = std::env::temp_dir().join("kickline-study-prints");
+        let lib = std::sync::Mutex::new(Library::default());
+        lib.lock().unwrap().on = true;
+        let mut ready: Vec<Loaded> = Vec::new();
+        for (k, f) in files.split(',').enumerate() {
+            let path = Path::new(f.trim());
+            let name: String = path.file_name().unwrap().to_string_lossy().get(9..).unwrap_or("").chars().take(36).collect();
+            let file = kept_of(path, &format!("f{k}"), &kept).unwrap();
+            let (print, at) = file.print;
+            let recorded = s.tracks.iter().find(|t| t["title"].as_str().is_some_and(|title| plain(title) == plain(&name)));
+            let bpm = recorded.and_then(|t| t["grid"][0][2].as_f64()).unwrap_or(0.0) as f32;
+            let id = recorded.and_then(|t| t["content_id"].as_str()).map_or(format!("f{k}"), String::from);
+            let mut l = lib.lock().unwrap();
+            l.tracks.insert(id.clone(), Played { content_id: id.clone(), title: name.clone(), bpm, ..Default::default() });
+            l.add(&id, &print, at);
+            l.add_picture(&id, &file.picture.0, file.picture.1);
+            if let Some(t) = recorded {
+                let grid: Vec<lumen_core::anlz::GridBeat> = t["grid"].as_array().unwrap().iter().filter_map(|b| Some(lumen_core::anlz::GridBeat { ms: b[0].as_u64()? as u32, in_bar: b[1].as_u64()? as u16, bpm: b[2].as_f64()? as f32 })).collect();
+                let a = lumen_core::anlz::Analysis { grid, phrases: None, wave: serde_json::from_value(t["wave"].clone()).unwrap_or_default(), low: serde_json::from_value(t["low"].clone()).unwrap_or_default() };
+                let loaded = Loaded::new(id, name.clone(), a);
+                let _ = loaded.print.set(std::sync::Arc::new(print));
+                ready.push(loaded);
+            }
+        }
+        println!("{}; {} of the set's tracks have their file here", lib.lock().unwrap().status(), ready.len());
+        let r = s.to_recording();
+        let rate = lumen_core::tracklock::RATE as f64;
+        let start = Instant::now();
+        let (mut heard, mut finder, mut lock) = (Listening::default(), Finder::default(), None::<Lock>);
+        let (mut level, mut bass): (Vec<f32>, Vec<f32>) = (Vec::new(), Vec::new());
+        let end = s.spectra.last().map_or(0.0, |x| x.0);
+        let (mut j, mut fi, mut n) = (0usize, 0usize, 0u64);
+        let mut lines = String::new();
+        while (n as f64) / (RATE as f64) < end {
+            let t = n as f64 / RATE as f64;
+            while j + 1 < s.spectra.len() && s.spectra[j + 1].0 <= t {
+                j += 1;
+            }
+            let mut p = [0u8; lumen_audio::SPECTRUM_BANDS];
+            p.copy_from_slice(&s.spectra[j].1);
+            heard.push(&p);
+            n += 1;
+            while (level.len() as f64 + 1.0) / rate <= t {
+                while fi + 1 < r.frames.len() && r.frames[fi + 1].t <= (level.len() as f64 + 0.5) / rate {
+                    fi += 1;
+                }
+                let b = &r.frames[fi].bands.raw;
+                level.push(b[lumen_core::AudioBand::Level.index()]);
+                bass.push(b[lumen_core::AudioBand::Sub.index()] + b[lumen_core::AudioBand::Bass.index()]);
+            }
+            let (look, half) = (heard.total() % finder.every() == 0, n % 25 == 0 || n % 25 == 13);
+            if level.len() < (12.0 * rate) as usize || !look && !half {
+                continue;
+            }
+            let from = level.len().saturating_sub((20.0 * rate) as usize);
+            let tempo = r.frames[fi].tempo;
+            let at = start + Duration::from_secs_f64(level.len() as f64 / rate);
+            let h = Heard { curve: onsets(&level[from..]), bass: onsets(&bass[from..]), level_env: Vec::new(), bass_env: Vec::new(), at, tracker_tempo: tempo, beat_clear: tempo > 20.0, tempo, sound: heard.clone(), sound_age_s: (level.len() as f64 / rate - t) as f32 };
+            if look {
+                if let Some(l) = lock.as_ref().filter(|_| with_kicks) {
+                    tell_the_finder(&mut finder, &h, l);
+                }
+                let sound = finder.step(&h, &[], &lib);
+                lock = match_heard(lock.as_ref(), &h, &ready, sound.as_ref()).and_then(|m| m.0);
+                if !with_kicks {
+                    lock.iter_mut().for_each(|l| l.kicks = Default::default());
+                }
+            } else if let Some(better) = lock.as_ref().filter(|l| with_kicks && h.at.saturating_duration_since(l.at) >= Duration::from_millis(450)).and_then(|l| on_its_kicks(l, &h.curve, &h.bass, h.at)) {
+                lock = Some(better);
+            }
+            if half {
+                let next = finder.next().map_or("-".into(), |n| n.id.clone());
+                let l = lock.as_ref().map_or("-\t0\t0\t0".into(), |l| format!("{}\t{:.3}\t{:.4}\t{}", l.track.content_id, l.pos_s(h.at, 0.0), l.pitch, l.kicks.times));
+                lines += &format!("{:.2}\t{l}\t{next}\t{:.0}\n", level.len() as f64 / rate, finder.look_ms);
+            }
+        }
+        std::fs::write(out, lines).unwrap();
     }
 
     /// Could a quick rough search pick the likely tracks out of a whole
