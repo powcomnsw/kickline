@@ -497,7 +497,7 @@ fn replay_the_finder() {
             if heard.total() % finder.every() != 0 {
                 continue;
             }
-            let h = Heard { curve: Vec::new(), bass: Vec::new(), level_env: Vec::new(), bass_env: Vec::new(), at: std::time::Instant::now(), tracker_tempo: 0.0, beat_clear: false, tempo: 0.0, sound: heard.clone(), sound_age_s: 0.0 };
+            let h = Heard { curve: Vec::new(), bass: Vec::new(), level_env: Vec::new(), bass_env: Vec::new(), at: std::time::Instant::now(), tracker_tempo: 0.0, beat_clear: false, tempo: 0.0, sound: heard.clone(), sound_age_s: 0.0, mixed: false };
             let got = finder.step(&h, &[], &lib);
             let mut t = times.lock().unwrap();
             *t = (t.0.max(finder.look_ms), t.1 + finder.look_ms as f64, t.2);

@@ -123,7 +123,8 @@ pub struct Ahead {
 impl Ahead {
     /// The place in the track it ends: with its sound, if that stops before its file does.
     pub fn end_s(&self) -> f64 {
-        self.outline.as_ref().map_or(self.parts.end_s, |o| o.sound_ends_s().min(self.parts.end_s))
+        let end_s = if self.parts.bars.is_empty() { f64::INFINITY } else { self.parts.end_s };
+        self.outline.as_ref().map_or(self.parts.end_s, |o| o.sound_ends_s().min(end_s))
     }
 }
 
@@ -139,7 +140,7 @@ pub enum Sight {
 
 /// The parts after the place `pos_s`, in order, and the end of the track last, at `end_s`.
 pub fn coming(parts: &TrackParts, pos_s: f64, end_s: f64) -> Vec<Coming> {
-    if pos_s >= end_s {
+    if pos_s >= end_s || parts.bars.is_empty() {
         return Vec::new();
     }
     // The bar playing now (one past it: the first that is still to come).
@@ -181,6 +182,21 @@ mod tests {
         }
         let end_s = bars.len() as f64 * bar;
         TrackParts { bars, end_s }
+    }
+
+    /// The next track is drawn as soon as it is heard: its waveform is ready
+    /// at once, its parts some seconds later, when its file has been measured.
+    #[test]
+    fn a_track_whose_parts_are_not_ready_ends_with_its_sound() {
+        let outline = Arc::new(Outline { rows: vec![[200; 3]; 100 * RATE as usize], first_s: 0.0 });
+        let grid = Arc::new(lumen_core::anlz::Analysis { grid: Vec::new(), phrases: None, wave: Vec::new(), low: Vec::new() });
+        let mut a = Ahead { pos_s: 5.0, pitch: 1.0, parts: Default::default(), outline: Some(outline), grid };
+        assert_eq!(a.end_s(), 100.0);
+        assert!(coming(&a.parts, a.pos_s, a.end_s()).is_empty(), "nothing is counted down that isn't known");
+        a.parts = Arc::new(bella());
+        assert!((a.end_s() - bella().end_s).abs() < 0.01);
+        a.outline = None;
+        assert!((a.end_s() - bella().end_s).abs() < 0.01);
     }
 
     /// The bars are counted as a DJ does: with the first beat of the fourth

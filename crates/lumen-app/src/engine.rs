@@ -1020,6 +1020,7 @@ impl Engine {
             beat_clear: self.tracker_seen.1,
             sound: self.heard_sound.clone(),
             sound_age_s: (self.heard_sound_age - filling) as f32,
+            mixed: false,
         })
     }
 

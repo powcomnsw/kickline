@@ -117,12 +117,14 @@ const KICKS_REACH: f32 = 0.4;
 /// `pitch`. Returns the place at the end of what was heard, the speed and how
 /// alike they are; None without kicks to go by. `times`: how often
 /// they have said so already; the first few, the speed may be well off.
+/// `mixed`: another track plays over it, whose kicks would pull at the speed:
+/// at its own speed it then stays.
 ///
 /// A deck brought in at the tempo of the track before is let go back to its
 /// own within a few seconds. In 13 recorded changes the lock went on at the
 /// old speed for 10 to 20 s, up to a quarter of a second off the beat (31% of
 /// the first half minute over 40 ms off); like this, 3% of it is.
-pub fn by_kicks(heard: &[f32], track: &[f32], end_s: f32, pitch: f32, beat_s: f32, times: u32) -> Option<(f32, f32, f32)> {
+pub fn by_kicks(heard: &[f32], track: &[f32], end_s: f32, pitch: f32, beat_s: f32, times: u32, mixed: bool) -> Option<(f32, f32, f32)> {
     const STEP_S: f32 = 0.005;
     let reach = KICKS_REACH * beat_s;
     // (Not from before the track began.)
@@ -173,9 +175,13 @@ pub fn by_kicks(heard: &[f32], track: &[f32], end_s: f32, pitch: f32, beat_s: f3
     // decks change speed, only better); its own is the likeliest of the others.
     let young = times < KICKS_YOUNG;
     let (kept_for, own_for) = if young { (0.0, 0.04) } else { (0.04, 0.02) };
+    let steady = mixed && (pitch - 1.0).abs() < 0.002;
     let mut speeds = vec![(1.0, own_for), (pitch - 0.02, 0.0), (pitch - 0.01, 0.0), (pitch + 0.01, 0.0), (pitch + 0.02, 0.0)];
     if young {
         speeds.extend([0.25, 0.5, 0.75].map(|part| (pitch + (1.0 - pitch) * part, 0.0)));
+    }
+    if steady {
+        speeds.clear();
     }
     let mut best = best_at(pitch).map(|(d, s)| (pitch, d, s, s + kept_for));
     for (v, for_it) in speeds {
@@ -185,7 +191,7 @@ pub fn by_kicks(heard: &[f32], track: &[f32], end_s: f32, pitch: f32, beat_s: f3
     }
     let (v, d, score, _) = best.filter(|b| b.2 > KICKS_SCORE)?;
     // Most of the way there each time (all of it is as unsteady as one look), the speed half of it.
-    let speed = if (v - pitch).abs() > 1e-4 { pitch + 0.5 * (v - pitch) } else { pitch + (0.2 * d).clamp(-0.006, 0.006) };
+    let speed = if steady { pitch } else if (v - pitch).abs() > 1e-4 { pitch + 0.5 * (v - pitch) } else { pitch + (0.2 * d).clamp(-0.006, 0.006) };
     let speed = if (speed - 1.0).abs() < 0.002 { 1.0 } else { speed };
     Some((end_s + if times == 0 { d } else { 0.7 * d }, speed, score))
 }
@@ -437,7 +443,7 @@ mod tests {
         let mut off = Vec::new();
         for k in 10..28 {
             let end = (k as f32 * 0.5 * RATE) as usize;
-            let (p, v, score) = by_kicks(&all[..end], &curve, at, speed, beat, k - 10).expect("kicks to go by");
+            let (p, v, score) = by_kicks(&all[..end], &curve, at, speed, beat, k - 10, false).expect("kicks to go by");
             assert!(score > 0.5);
             off.push((p - (108.0 + k as f32 * 0.5)).abs());
             (at, speed) = (p + 0.5 * v, v);
@@ -455,20 +461,46 @@ mod tests {
         let (mut at, mut speed) = (108.0 + 5.0 * 1.03 + 0.03, 1.02);
         for k in 10..60 {
             let end = (k as f32 * 0.5 * RATE) as usize;
-            let (p, v, _) = by_kicks(&all[..end], &curve, at, speed, bar_s() / 4.0, 10).expect("kicks to go by");
+            let (p, v, _) = by_kicks(&all[..end], &curve, at, speed, bar_s() / 4.0, 10, false).expect("kicks to go by");
             let want = 108.0 + k as f32 * 0.5 * 1.03;
             assert!(k < 14 || (p - want).abs() < 0.03 && (v - 1.03).abs() < 0.012, "{k}: {p} for {want} at {v}");
             (at, speed) = (p + 0.5 * v, v);
         }
     }
 
+    /// From a mix of two of the DJ's tracks, both at 150 BPM: as the next one
+    /// came in over the first, the tempo shown went to 151.5 and back. The
+    /// other one's hits pull at it; a track at its own speed stays there while another plays over it.
+    #[test]
+    fn another_track_over_it_does_not_pull_the_speed() {
+        let wave = waveform(240.0);
+        let curve = track_curve(&wave);
+        let (own, other) = (heard(&wave, 108.0, 24.0, 1.0), heard(&wave, 144.1, 24.0, 1.02));
+        let all: Vec<f32> = own.iter().zip(&other).map(|(a, b)| a + 0.9 * b).collect();
+        let run = |mixed: bool| {
+            let (mut at, mut speed, mut worst) = (108.0 + 5.0, 1.0f32, (0.0f32, 0.0f32));
+            for k in 10..46 {
+                let end = (k as f32 * 0.5 * RATE) as usize;
+                if let Some((p, v, _)) = by_kicks(&all[..end], &curve, at, speed, bar_s() / 4.0, 40, mixed) {
+                    (at, speed) = (p, v);
+                }
+                worst = (worst.0.max((speed - 1.0).abs()), worst.1.max((at - (108.0 + k as f32 * 0.5)).abs()));
+                at += 0.5 * speed;
+            }
+            worst
+        };
+        assert!(run(false).0 > 0.005, "it is pulled about: {:?}", run(false));
+        let (speed, place) = run(true);
+        assert!(speed == 0.0 && place < 0.05, "{speed} {place}");
+    }
+
     #[test]
     fn without_kicks_nothing_is_said() {
         let curve = track_curve(&waveform(240.0));
-        assert_eq!(by_kicks(&[0.0; 400], &curve, 60.0, 1.0, 0.41, 10), None, "silence");
+        assert_eq!(by_kicks(&[0.0; 400], &curve, 60.0, 1.0, 0.41, 10, false), None, "silence");
         let noise: Vec<f32> = (0..400u32).map(|k| (k.wrapping_mul(2246822519) >> 26) as f32).collect();
-        assert_eq!(by_kicks(&noise, &curve, 60.0, 1.0, 0.41, 10), None, "something else");
-        assert_eq!(by_kicks(&[0.0; 40], &curve, 60.0, 1.0, 0.41, 10), None, "too little");
+        assert_eq!(by_kicks(&noise, &curve, 60.0, 1.0, 0.41, 10, false), None, "something else");
+        assert_eq!(by_kicks(&[0.0; 40], &curve, 60.0, 1.0, 0.41, 10, false), None, "too little");
     }
 
     #[test]

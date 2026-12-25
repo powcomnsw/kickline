@@ -96,6 +96,8 @@ pub struct Heard {
     pub sound: Listening,
     /// Seconds from the newest of those rows to `at`.
     pub sound_age_s: f32,
+    /// More than the track followed is heard (set after a look for it).
+    pub mixed: bool,
 }
 
 /// A track rekordbox analysed, ready to match against.
@@ -285,6 +287,8 @@ pub struct Kicks {
     /// Times the kicks set the place, and when they last did.
     pub times: u32,
     pub last: Option<Instant>,
+    /// Another track plays over this one.
+    pub mixed: bool,
 }
 
 impl Lock {
@@ -556,7 +560,7 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &m
             loaded.extend(load_track(p, by_sound.print(&p.content_id, &library), &library));
         }
     }
-    let (heard, prev) = match status.lock() {
+    let (mut heard, prev) = match status.lock() {
         Ok(s) => (s.heard.clone(), s.lock.clone()),
         Err(_) => return Ok(()),
     };
@@ -566,6 +570,7 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &m
     }
     by_sound.fine = status.lock().map(|s| s.loaded.iter().chain(s.next_lock.as_ref().map(|l| &l.track)).filter_map(|t| Some((t.content_id.clone(), t.fine.get()?.clone()))).collect()).unwrap_or_default();
     let sound = heard.as_ref().and_then(|h| by_sound.step(h, &loaded, &library));
+    heard.iter_mut().for_each(|h| h.mixed = by_sound.under.busy());
     // A track recognised before rekordbox logged it is loaded like a logged
     // one (its analysis, its file measured), and kept while it is followed.
     if let Some(r) = sound.as_ref().filter(|r| !loaded.iter().any(|l| l.content_id == r.id)) {
@@ -700,7 +705,7 @@ pub(crate) fn sound_lock(prev: Option<&Lock>, h: &Heard, t: &Loaded, r: &Recogni
     // Going by the kicks, that lock knows the place better than the sound does.
     let kept = before.filter(|p| p.by_sound && p.kicks.last.is_some_and(|t| h.at.saturating_duration_since(t) < KICKS_LAST));
     let (end_s, pitch, kicks) = kept.map_or((said, speed, Kicks::default()), |p| (p.pos_s(h.at, 0.0), p.pitch, p.kicks));
-    let lock = Lock { end_s, pitch, kicks, ..there };
+    let lock = Lock { end_s, pitch, kicks: Kicks { mixed: h.mixed, ..kicks }, ..there };
     let fit = Fit { end_s, ..lock.fit };
     let lock = on_its_kicks(&lock, &h.curve, &h.bass, h.at).unwrap_or(lock);
     let fit = Fit { end_s: lock.end_s, ..fit };
@@ -722,8 +727,8 @@ pub(crate) fn on_its_kicks(lock: &Lock, curve: &[f32], bass: &[f32], at: Instant
         _ => (curve, t.curve.as_ref()),
     };
     let beat_s = Some(t.bpm()).filter(|b| *b > 20.0).map(|b| 60.0 / b)?;
-    let (end_s, pitch, _) = tracklock::by_kicks(heard, track, lock.pos_s(at, 0.0), lock.pitch, beat_s, lock.kicks.times)?;
-    Some(Lock { end_s, at, pitch, kicks: Kicks { times: lock.kicks.times + 1, last: Some(at) }, ..lock.clone() })
+    let (end_s, pitch, _) = tracklock::by_kicks(heard, track, lock.pos_s(at, 0.0), lock.pitch, beat_s, lock.kicks.times, lock.kicks.mixed)?;
+    Some(Lock { end_s, at, pitch, kicks: Kicks { times: lock.kicks.times + 1, last: Some(at), ..lock.kicks }, ..lock.clone() })
 }
 
 /// What the kicks said of the place, for the next look by the sound.
@@ -1105,7 +1110,7 @@ mod tests {
         let hear = |start: f32| {
             let level: Vec<f32> = (0..(20.0 * rate) as usize).map(|k| 0.9 + 0.01 * ((k * 7) % 5) as f32).collect();
             let bass: Vec<f32> = (0..(20.0 * rate) as usize).map(|k| 0.05 + kick(start + k as f32 / rate)).collect();
-            Heard { curve: tracklock::onsets(&level), bass: tracklock::onsets(&bass), level_env: level, bass_env: bass, at: Instant::now(), tempo: bpm as f64, tracker_tempo: bpm as f64, beat_clear: true, sound: Default::default(), sound_age_s: 0.0 }
+            Heard { curve: tracklock::onsets(&level), bass: tracklock::onsets(&bass), level_env: level, bass_env: bass, at: Instant::now(), tempo: bpm as f64, tracker_tempo: bpm as f64, beat_clear: true, sound: Default::default(), sound_age_s: 0.0, mixed: false }
         };
         // Steady kicks: the beat, but it doesn't claim to know the place.
         let start = 20.0;
@@ -1134,7 +1139,7 @@ mod tests {
         let track = Loaded::new("t9".into(), "Hard one".into(), Analysis { grid, phrases: None, wave, low });
         let level: Vec<f32> = (0..1000).map(|k| (k % 17) as f32 / 17.0).collect();
         let bass: Vec<f32> = (0..1000).map(|k| (k % 9) as f32 / 9.0).collect();
-        let h = Heard { curve: tracklock::onsets(&level), bass: tracklock::onsets(&bass), level_env: level.clone(), bass_env: bass.clone(), at: Instant::now(), tempo: 175.0, tracker_tempo: 175.0, beat_clear: true, sound: Default::default(), sound_age_s: 0.0 };
+        let h = Heard { curve: tracklock::onsets(&level), bass: tracklock::onsets(&bass), level_env: level.clone(), bass_env: bass.clone(), at: Instant::now(), tempo: 175.0, tracker_tempo: 175.0, beat_clear: true, sound: Default::default(), sound_age_s: 0.0, mixed: false };
         let (_, _) = match_heard(None, &h, std::slice::from_ref(&track), None).unwrap();
         let c = compared(&h, &track);
         let j = compared_json(&c, std::slice::from_ref(&track));
@@ -1156,7 +1161,7 @@ mod tests {
     }
 
     fn heard_now(tracker_tempo: f64, beat_clear: bool) -> Heard {
-        Heard { curve: vec![0.0; 1000], bass: vec![0.0; 1000], level_env: Vec::new(), bass_env: Vec::new(), at: Instant::now(), tempo: 165.0, tracker_tempo, beat_clear, sound: Default::default(), sound_age_s: 0.0 }
+        Heard { curve: vec![0.0; 1000], bass: vec![0.0; 1000], level_env: Vec::new(), bass_env: Vec::new(), at: Instant::now(), tempo: 165.0, tracker_tempo, beat_clear, sound: Default::default(), sound_age_s: 0.0, mixed: false }
     }
 
     fn fit(score: f32, rival: f32) -> Fit {
@@ -1373,7 +1378,7 @@ mod tests {
         let hear = move |start: f32| {
             let level: Vec<f32> = (0..(20.0 * rate) as usize).map(|k| 0.9 + 0.01 * ((k * 7) % 5) as f32).collect();
             let bass: Vec<f32> = (0..(20.0 * rate) as usize).map(|k| 0.05 + kick(start + k as f32 / rate)).collect();
-            Heard { curve: tracklock::onsets(&level), bass: tracklock::onsets(&bass), level_env: level, bass_env: bass, at: Instant::now(), tempo: bpm as f64, tracker_tempo: bpm as f64, beat_clear: true, sound: Default::default(), sound_age_s: 0.0 }
+            Heard { curve: tracklock::onsets(&level), bass: tracklock::onsets(&bass), level_env: level, bass_env: bass, at: Instant::now(), tempo: bpm as f64, tracker_tempo: bpm as f64, beat_clear: true, sound: Default::default(), sound_age_s: 0.0, mixed: false }
         };
         (track, Box::new(hear), beat_s)
     }

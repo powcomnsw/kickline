@@ -1353,6 +1353,7 @@ pub(crate) mod tests {
                 tempo: r.frames[fi].tempo,
                 sound: heard.clone(),
                 sound_age_s: 0.0,
+                mixed: false,
             };
             let lock = match_heard(None, &h, &loaded, sound.as_ref()).and_then(|x| x.0);
             let was = s.active_track[fi].map(|a| s.tracks[a]["title"].as_str().unwrap_or("").chars().take(30).collect::<String>()).unwrap_or_default();
@@ -1508,7 +1509,7 @@ pub(crate) mod tests {
             let newest: Vec<&String> = logged.iter().filter(|l| l.0 <= t).map(|l| &l.1).rev().take(2).collect();
             let offered: Vec<Loaded> = ready.iter().filter(|(name, _)| newest.contains(&name)).map(|(_, l)| l.clone()).collect();
             let tempo = r.frames[fi].tempo;
-            let h = Heard { curve: Vec::new(), bass: Vec::new(), level_env: Vec::new(), bass_env: Vec::new(), at: Instant::now(), tracker_tempo: tempo, beat_clear: tempo > 20.0, tempo, sound: heard.clone(), sound_age_s: 0.0 };
+            let h = Heard { curve: Vec::new(), bass: Vec::new(), level_env: Vec::new(), bass_env: Vec::new(), at: Instant::now(), tracker_tempo: tempo, beat_clear: tempo > 20.0, tempo, sound: heard.clone(), sound_age_s: 0.0, mixed: false };
             let got = finder.step(&h, &offered, &lib);
             let name = |id: &str| lib.lock().unwrap().tracks.get(id).map(|t| t.title.clone()).unwrap_or_default();
             let g = got.as_ref().map(|g| format!("{}\t{:.2}\t{:.2}\t{:.2}\t{}", name(&g.id), g.found.end_s as f64 + (n - g.mark) as f64 / RATE as f64 * g.found.speed as f64, g.found.speed, g.found.score, offered.iter().any(|l| l.content_id == g.id) as u8)).unwrap_or_else(|| "-\t\t\t\t".into());
@@ -1564,6 +1565,8 @@ pub(crate) mod tests {
                 let a = lumen_core::anlz::Analysis { grid, phrases: None, wave: serde_json::from_value(t["wave"].clone()).unwrap_or_default(), low: serde_json::from_value(t["low"].clone()).unwrap_or_default() };
                 let loaded = Loaded::new(id, name.clone(), a);
                 let _ = loaded.print.set(std::sync::Arc::new(print));
+                let sound = lumen_audio::trackfile::decode_mono(path, lumen_audio::soundprint::FILE_RATE).unwrap();
+                let _ = loaded.fine.set(std::sync::Arc::new(lumen_audio::blend::Picture::fine(&sound, lumen_audio::soundprint::FILE_RATE as f32)));
                 ready.push(loaded);
             }
         }
@@ -1572,6 +1575,7 @@ pub(crate) mod tests {
         let rate = lumen_core::tracklock::RATE as f64;
         let start = Instant::now();
         let (mut heard, mut finder, mut lock) = (Listening::default(), Finder::default(), None::<Lock>);
+        finder.fine = ready.iter().filter_map(|t| Some((t.content_id.clone(), t.fine.get()?.clone()))).collect();
         let (mut level, mut bass): (Vec<f32>, Vec<f32>) = (Vec::new(), Vec::new());
         let end = s.spectra.last().map_or(0.0, |x| x.0);
         let (mut j, mut fi, mut n) = (0usize, 0usize, 0u64);
@@ -1600,12 +1604,13 @@ pub(crate) mod tests {
             let from = level.len().saturating_sub((20.0 * rate) as usize);
             let tempo = r.frames[fi].tempo;
             let at = start + Duration::from_secs_f64(level.len() as f64 / rate);
-            let h = Heard { curve: onsets(&level[from..]), bass: onsets(&bass[from..]), level_env: Vec::new(), bass_env: Vec::new(), at, tracker_tempo: tempo, beat_clear: tempo > 20.0, tempo, sound: heard.clone(), sound_age_s: (level.len() as f64 / rate - t) as f32 };
+            let h = Heard { curve: onsets(&level[from..]), bass: onsets(&bass[from..]), level_env: Vec::new(), bass_env: Vec::new(), at, tracker_tempo: tempo, beat_clear: tempo > 20.0, tempo, sound: heard.clone(), sound_age_s: (level.len() as f64 / rate - t) as f32, mixed: false };
             if look {
                 if let Some(l) = lock.as_ref().filter(|_| with_kicks) {
                     tell_the_finder(&mut finder, &h, l);
                 }
                 let sound = finder.step(&h, &[], &lib);
+                let h = Heard { mixed: finder.under.busy(), ..h };
                 lock = match_heard(lock.as_ref(), &h, &ready, sound.as_ref()).and_then(|m| m.0);
                 if !with_kicks {
                     lock.iter_mut().for_each(|l| l.kicks = Default::default());
