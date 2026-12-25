@@ -710,7 +710,7 @@ pub(crate) fn sound_lock(prev: Option<&Lock>, h: &Heard, t: &Loaded, r: &Recogni
     let speed = before.filter(|p| settled(p) || (p.pitch - r.found.speed).abs() < SPEEDS_AGREE).map_or(r.found.speed, |p| p.pitch);
     // Going by the kicks, that lock knows the place better than the sound does.
     let kept = before.filter(|p| p.by_sound && p.kicks.last.is_some_and(|t| h.at.saturating_duration_since(t) < KICKS_LAST));
-    let (end_s, pitch, kicks) = kept.map_or((said, speed, Kicks::default()), |p| (p.pos_s(h.at, 0.0), p.pitch, p.kicks));
+    let (end_s, pitch, kicks) = kept.map_or((said, speed, Kicks { times: before.map_or(0, |p| p.kicks.times), ..Default::default() }), |p| (p.pos_s(h.at, 0.0), p.pitch, p.kicks));
     let lock = Lock { end_s, pitch, kicks: Kicks { mixed: h.mixed, ..kicks }, ..there };
     let fit = Fit { end_s, ..lock.fit };
     let lock = on_its_kicks(&lock, &h.curve, &h.bass, h.at).unwrap_or(lock);
@@ -1278,6 +1278,23 @@ mod tests {
         assert_eq!(next(60, 1.02, 100.04), 1.0, "where it should be");
         assert_eq!(next(60, 1.02, 100.09), 1.02, "it has moved on: the deck was sped up");
         assert_eq!(next(3, 1.02, 100.04), 1.02, "just come in, it may be on its way");
+    }
+
+    /// In one run of three through that mix the tempo still went to 153: three
+    /// seconds without a kick, and the track counted as one just come in, its
+    /// speed free to go anywhere. What it has settled to it keeps; another track starts afresh.
+    #[test]
+    fn a_stretch_without_kicks_does_not_unsettle_a_track() {
+        let t = track_165();
+        let mut h = heard_now(165.0, false);
+        heard_sound(&mut h, 500);
+        let now = Instant::now();
+        let kicks = Kicks { times: 60, last: now.checked_sub(Duration::from_secs(5)), mixed: false };
+        let l = Lock { track: t.clone(), end_s: 100.0, at: now, pitch: 1.0, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: now, by_sound: true, kicks };
+        let next = |found_at: f32| match_heard(Some(&l), &h, std::slice::from_ref(&t), Some(&by_sound("a", found_at, 1.0, 500))).unwrap().0.unwrap();
+        let on = next(100.03);
+        assert_eq!((on.kicks.times, on.end_s), (60, 100.03), "settled still, at the place the sound gives");
+        assert_eq!(next(130.0).kicks.times, 0, "somewhere else in it: afresh");
     }
 
     /// From a set on the rig: with the new track playing, the beat matcher
