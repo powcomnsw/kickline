@@ -343,8 +343,14 @@ impl Left {
     pub fn has_taken_over(&self) -> bool {
         let second = RATE as usize;
         let (bass, all) = (self.sides(second, true), self.sides(second, false));
-        let with_bass = !self.pausing && bass.left >= bass.held + OVER_DB && bass.left >= all.held.max(all.left) - REAL_BASS_DB && all.left >= all.held - OVER_DB;
-        with_bass || all.left >= all.held + GONE_DB
+        let with_bass = bass.left >= bass.held + OVER_DB && bass.left >= all.held.max(all.left) - REAL_BASS_DB && all.left >= all.held - OVER_DB;
+        !self.pausing && (with_bass || all.left >= all.held + GONE_DB)
+    }
+
+    /// Whether the held track is too quiet by now to matter under what is left.
+    pub fn is_drowned(&self) -> bool {
+        let all = self.sides(RATE as usize, false);
+        all.left >= all.held + GONE_DB
     }
 
     /// The newest `n` rows, as they are searched for.
@@ -658,6 +664,52 @@ mod tests {
         assert!(left.share(50) < SOMETHING, "{}", left.share(50));
         assert!((left.level[6] + 9.0).abs() < 1.5 && (left.level[0] + 29.0).abs() < 2.5, "{:?}", left.level);
         assert!(!left.has_taken_over());
+    }
+
+    /// From a mix made of two of the DJ's tracks: the first one's own kick
+    /// stopped for a second while the next came in over it without its bass,
+    /// and the lights went over ten seconds before the basses were swapped.
+    #[test]
+    fn a_moment_without_a_kick_is_no_takeover() {
+        let mut a = music(8, 1500);
+        for (i, p) in a.iter_mut().enumerate() {
+            p[..20].iter_mut().for_each(|v| *v = if (822..850).contains(&i) { 40 } else { v.saturating_add(60) });
+        }
+        let b = music(9, 1500);
+        let pa = Picture::from_pictures(&a, 0.0);
+        let heard = both(250, |i, k| a[600 + i][k] as f32, |i, k| b[i][k] as f32 + if k < 8 { 0.0 } else { 20.0 });
+        let left = Left::of(&heard, &pa, at(849), Some(0.0)).unwrap();
+        let (bass, all) = (left.sides(25, true), left.sides(25, false));
+        assert!(bass.left > bass.held + OVER_DB && all.left > all.held, "what is left is louder just then: {bass:?} {all:?}");
+        assert!(left.pausing && !left.has_taken_over());
+        // Where the track itself has its kick, and another's is heard instead, it is.
+        a.iter_mut().skip(820).for_each(|p| p[..20].iter_mut().for_each(|v| *v = 230));
+        let pa = Picture::from_pictures(&a, 0.0);
+        let heard = both(250, |i, k| if k < 20 && i > 200 { 0.0 } else { a[600 + i][k] as f32 }, |i, k| b[i][k] as f32 + if k < 20 { 60.0 } else { 20.0 });
+        let left = Left::of(&heard, &pa, at(849), Some(0.0)).unwrap();
+        assert!(!left.pausing && left.has_taken_over(), "{} {:?} {:?}", left.pausing, left.sides(25, true), left.sides(25, false));
+    }
+
+    /// Kicks last less than the 40 ms between two pictures. Heard halfway
+    /// between, a track taken out of itself with the ordinary picture leaves
+    /// something that isn't there; with the fine one, nothing.
+    #[test]
+    fn heard_between_two_pictures_a_track_still_leaves_nothing_of_itself() {
+        let fs = 48_000.0f32;
+        let kicks: Vec<f32> = (0..(20.0 * fs) as usize)
+            .map(|i| {
+                let t = (i as f32 / fs) % 0.4;
+                (std::f32::consts::TAU * 55.0 * t).sin() * (-t * 30.0).exp() + 0.2 * (i as f32 * 12.9898).sin() * (-t * 90.0).exp()
+            })
+            .collect();
+        let (rows, first_s) = crate::soundprint::pictures_of(&kicks, fs);
+        let off = (0.02 * fs) as usize;
+        let (later, _) = crate::soundprint::pictures_of(&kicks[off..], fs);
+        let heard: Vec<Row> = later[150..400].iter().map(row_of).collect();
+        let there = Found { end_s: first_s + 399.0 / RATE + 0.02, speed: 1.0, score: 1.0, rival: 0.0 };
+        let left = |p: &Picture| Left::of(&heard, p, there, None).unwrap().share(50);
+        let (coarse, fine) = (left(&Picture::from_pictures(&rows, first_s)), left(&Picture::fine(&kicks, fs)));
+        assert!(coarse > SOMETHING && fine < 0.02, "{coarse} and {fine}");
     }
 
     /// A track that has stopped is not taken to play on under what plays now.
