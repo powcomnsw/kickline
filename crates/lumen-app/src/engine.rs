@@ -217,6 +217,9 @@ pub struct Engine {
     pub part_by_track: Option<lumen_core::Section>,
     /// The track followed last (its content id), and the part kept from it into the next.
     followed: Option<String>,
+    mixing: Mixing,
+    /// The track heard coming in under the one playing, and where it is.
+    pub next_up: Option<crate::rekordbox::Lock>,
     handover: lumen_core::trackparts::Handover,
     /// Seconds until the track's parts say another one starts.
     part_in_s: Option<f64>,
@@ -298,6 +301,8 @@ impl Engine {
             place_ok: false,
             part_by_track: None,
             followed: None,
+            mixing: Mixing::default(),
+            next_up: None,
             handover: Default::default(),
             part_in_s: None,
             impacts: 0,
@@ -730,6 +735,13 @@ impl Engine {
         }
         let same_track = playing.is_some() && self.followed.as_ref() == playing;
         self.comp.sections.follow_map(self.handover.tick(dt, part, same_track));
+        // The next track has taken over: the look goes over to one of its own. Until then it stays.
+        let of = self.track_lock.as_ref().filter(|_| part.is_some());
+        if self.mixing.tick(dt, of.map(|l| l.track.content_id.as_str())) {
+            let beats = of.map_or(4.0, |l| beats_to_land(l, now));
+            self.comp.director_rt.new_track(beats);
+        }
+        self.comp.director_rt.mixing(self.next_up.is_some());
         // (Kept only where it is followed: not every style goes by the track's parts.)
         self.part_by_track = part.filter(|_| self.comp.sections.following_map());
         let lookahead = (self.sync.lookahead_ms / 1000.0) as f64;
@@ -995,17 +1007,19 @@ impl Engine {
         }
         let env: Vec<f32> = self.heard_env.iter().copied().collect();
         let bass: Vec<f32> = self.heard_bass.iter().copied().collect();
+        // (The newest slot is still filling: what is handed over ends where the last full one did.)
+        let filling = self.heard_bin.0.clamp(0.0, 0.1);
         Some(crate::rekordbox::Heard {
             curve: lumen_core::tracklock::onsets(&env),
             bass: lumen_core::tracklock::onsets(&bass),
             level_env: env,
             bass_env: bass,
-            at: self.heard_at?,
+            at: self.heard_at?.checked_sub(Duration::from_secs_f64(filling))?,
             tempo: self.clock_out.tempo,
             tracker_tempo: self.tracker_seen.0,
             beat_clear: self.tracker_seen.1,
             sound: self.heard_sound.clone(),
-            sound_age_s: self.heard_sound_age as f32,
+            sound_age_s: (self.heard_sound_age - filling) as f32,
         })
     }
 
@@ -1035,6 +1049,7 @@ impl Engine {
             self.track_genre = tag;
         }
         self.track_lock = rb.lock.clone();
+        self.next_up = rb.next_lock.clone();
         let known = rb.sound.as_ref().filter(|r| r.sure()).and_then(|r| {
             let of = |p: &crate::rekordbox::Played| Heard { label: p.label(), bpm: Some(p.bpm as f64).filter(|b| *b > 20.0), genre: p.genre.clone() };
             rb.recent.iter().find(|p| p.content_id == r.id).map(of).or_else(|| rb.library.lock().ok()?.tracks.get(&r.id).map(of))
@@ -1285,17 +1300,26 @@ impl Engine {
     /// What is known of the music still to come: the playing track from here
     /// on, while the lights follow its parts.
     pub fn sight(&self, now: Instant) -> crate::ahead::Sight {
-        use crate::ahead::{Ahead, Sight};
+        use crate::ahead::Sight;
         let Some(l) = self.track_lock.as_ref().filter(|l| l.place_known) else { return Sight::ByEar };
         match (self.part_by_track, l.track.parts.get()) {
-            (Some(_), Some(parts)) => Sight::Track(Ahead {
-                pos_s: l.pos_s(now, self.metrics.input_latency_ms / 1000.0) as f64,
-                pitch: l.pitch as f64,
-                parts: parts.clone(),
-                outline: l.track.outline.get().cloned(),
-                grid: l.track.analysis.clone(),
-            }),
+            (Some(_), Some(parts)) => Sight::Track(self.ahead_of(l, parts.clone(), now)),
             _ => Sight::Checking,
+        }
+    }
+
+    /// The track heard coming in under the one playing: its name, and what is to come of it.
+    pub fn next_sight(&self, now: Instant) -> Option<(String, crate::ahead::Ahead)> {
+        self.next_up.as_ref().map(|l| (l.track.label.clone(), self.ahead_of(l, l.track.parts.get().cloned().unwrap_or_default(), now)))
+    }
+
+    fn ahead_of(&self, l: &crate::rekordbox::Lock, parts: std::sync::Arc<lumen_core::trackparts::TrackParts>, now: Instant) -> crate::ahead::Ahead {
+        crate::ahead::Ahead {
+            pos_s: l.pos_s(now, self.metrics.input_latency_ms / 1000.0) as f64,
+            pitch: l.pitch as f64,
+            parts,
+            outline: l.track.outline.get().cloned(),
+            grid: l.track.analysis.clone(),
         }
     }
 
@@ -2000,6 +2024,41 @@ mod health_tests {
     }
 }
 
+/// Tells one track taking over from another.
+#[derive(Debug, Default)]
+struct Mixing {
+    last: Option<String>,
+    since_s: f64,
+}
+
+/// The most seconds between two tracks for the second to have followed on
+/// from the first. (In the recorded sets the next one was known within 10 s
+/// of the one before being let go, or it took minutes.)
+const FOLLOWS_ON_S: f64 = 12.0;
+
+impl Mixing {
+    /// `playing`: the track whose parts are followed now. True when it has just taken over from another.
+    fn tick(&mut self, dt: f64, playing: Option<&str>) -> bool {
+        self.since_s += dt;
+        let Some(id) = playing else { return false };
+        let another = self.last.as_deref().is_some_and(|l| l != id) && self.since_s < FOLLOWS_ON_S;
+        if self.last.as_deref() != Some(id) {
+            self.last = Some(id.to_string());
+        }
+        self.since_s = 0.0;
+        another
+    }
+}
+
+/// Beats from now until a look coming in lands on the new track's own bar
+/// line: the second one to come, so that it takes a bar at least and two at most.
+fn beats_to_land(l: &crate::rekordbox::Lock, now: Instant) -> f32 {
+    let pos = l.pos_s(now, 0.0) as f64;
+    let bar = crate::ahead::beats(&l.track.analysis.grid, pos + 0.02, pos + 20.0).filter(|b| b.1).nth(1);
+    let beats = bar.map_or(4.0, |(at, _)| (at - pos) * l.track.bpm() as f64 / 60.0);
+    beats.clamp(4.0, 8.0) as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2610,7 +2669,7 @@ mod hearing_tests {
                 let pos = 11.0 * bar_s + k as f64 * dt;
                 let now = Instant::now();
                 let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known, confirmed: now, by_sound: false };
+                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known, confirmed: now, by_sound: false, kicks: Default::default() };
                 rb.lock().unwrap().lock = Some(lock.clone());
                 e.track_lock = Some(lock);
                 let dropped = bass_lands && pos >= 16.0 * bar_s;
@@ -2685,7 +2744,7 @@ mod hearing_tests {
                 let pos = bar_s + k as f64 * dt;
                 let now = Instant::now();
                 let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false };
+                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false, kicks: Default::default() };
                 rb.lock().unwrap().lock = Some(lock.clone());
                 e.track_lock = Some(lock);
                 let full = !heard_is_the_track || !held_back(pos / bar_s);
@@ -2776,7 +2835,7 @@ mod hearing_tests {
                 let pos = from_bar * bar_s + k as f64 * dt;
                 let now = Instant::now();
                 let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false };
+                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false, kicks: Default::default() };
                 e.rekordbox.as_ref().unwrap().lock().unwrap().lock = Some(lock.clone());
                 e.track_lock = Some(lock);
                 let full = !held_back(pos / bar_s);
@@ -2884,7 +2943,7 @@ mod hearing_tests {
                 let pos = 20.0 + k as f64 * dt;
                 let now = Instant::now();
                 let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-                let lock = crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound };
+                let lock = crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound, kicks: Default::default() };
                 rb.lock().unwrap().lock = Some(lock.clone());
                 e.track_lock = Some(lock);
                 let mut a = lumen_core::AudioBands::default();
@@ -2921,7 +2980,7 @@ mod hearing_tests {
             let now = Instant::now();
             rb.lock().unwrap().lock = pos.map(|pos| {
                 let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-                crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: true }
+                crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: true, kicks: Default::default() }
             });
             let mut a = lumen_core::AudioBands::default();
             a.raw[B::Sub.index()] = loud;
@@ -2947,6 +3006,90 @@ mod hearing_tests {
         assert!(!e.comp.sections.following_map(), "then listening decides again");
     }
 
+    /// A track that plays one part all through, at 150 BPM, and the lock on it at a place.
+    fn one_part_track(id: &str, part: lumen_core::Section) -> crate::rekordbox::Loaded {
+        use lumen_core::anlz::{Analysis, GridBeat};
+        let grid: Vec<GridBeat> = (0..400).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 150.0, ms: b * 400 }).collect();
+        let track = crate::rekordbox::Loaded::new(id.into(), format!("Track {id}"), Analysis { grid, phrases: None, wave: vec![20; 150 * 160], low: vec![20; 150 * 160] });
+        track.parts.set(std::sync::Arc::new(lumen_core::trackparts::TrackParts { bars: (0..100).map(|b| (b as f64 * 1.6, part)).collect(), end_s: 160.0 })).unwrap();
+        track
+    }
+
+    fn lock_at(track: &crate::rekordbox::Loaded, pos: f64, now: Instant) -> crate::rekordbox::Lock {
+        let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
+        crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: true, kicks: Default::default() }
+    }
+
+    /// The next track takes over in the same part as the one before: it gets
+    /// a look of its own all the same, landing on a bar line of its own; and
+    /// while it is only heard coming in, the look stays.
+    #[test]
+    fn a_track_that_takes_over_brings_a_look_of_its_own() {
+        let (a, b) = (one_part_track("1", lumen_core::Section::Groove), one_part_track("2", lumen_core::Section::Groove));
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
+        e.rekordbox = Some(rb.clone());
+        e.comp.director.genre = lumen_core::Genre::HardDance;
+        e.comp.director.on = true;
+        let dt = 1.0 / 44.0;
+        // `next_from`: how long before the takeover the next one is heard; `gap`: seconds with neither.
+        let mut run = |track: &crate::rekordbox::Loaded, from: f64, seconds: f64, next: Option<(&crate::rekordbox::Loaded, f64)>| {
+            let mut looks: Vec<(f64, String, String)> = Vec::new();
+            for k in 0..(seconds / dt) as usize {
+                let (now, t) = (Instant::now(), k as f64 * dt);
+                {
+                    let mut s = rb.lock().unwrap();
+                    s.lock = Some(lock_at(track, from + t, now));
+                    s.next_lock = next.filter(|(_, at)| t >= *at).map(|(n, at)| lock_at(n, t - at, now));
+                }
+                let mut bands = lumen_core::AudioBands::default();
+                (bands.raw[lumen_core::AudioBand::Sub.index()], bands.raw[lumen_core::AudioBand::Bass.index()], bands.raw[lumen_core::AudioBand::Level.index()]) = (0.12, 0.12, 0.2);
+                // (A kick on every beat: this is music.)
+                bands.hits[0] = ((from + t) / 0.4) as _;
+                e.bands_for_test = Some(bands);
+                e.step(dt, false, now);
+                let (look, why) = (e.comp.director_rt.look_name.clone(), e.comp.director_rt.why);
+                if looks.last().is_none_or(|l| l.1 != look) {
+                    looks.push((t, look, why.to_string()));
+                }
+            }
+            looks
+        };
+        run(&a, 40.0, 30.0, None);
+        // Heard under the first one for the 40 s its look would have been up in.
+        let during = run(&a, 70.0, 40.0, Some((&b, 0.5)));
+        assert!(during.len() <= 2 && during.iter().skip(1).all(|l| l.0 < 1.0), "the look waits for the mix: {during:?}");
+        let after = run(&b, 39.5, 6.0, None);
+        assert_eq!(after.len(), 2, "one new look, for the new track: {after:?}");
+        assert!(after[1].0 < 1.0 && after[1].2.contains("the next track"), "{after:?}");
+    }
+
+    /// The first track of a night, and one found after minutes by ear, change nothing by themselves.
+    #[test]
+    fn only_a_track_that_follows_another_is_a_mix() {
+        let track = one_part_track("1", lumen_core::Section::Groove);
+        let now = Instant::now();
+        assert!((beats_to_land(&lock_at(&track, 0.0, now), now) - 8.0).abs() < 0.01, "two bars from a bar line");
+        let b = beats_to_land(&lock_at(&track, 1.0, now), now);
+        assert!((b - 5.5).abs() < 0.05, "a beat and a half to the next one, and a bar more: {b}");
+        let mut m = Mixing::default();
+        assert!(!m.tick(0.1, Some("1")), "the first one");
+        assert!(!m.tick(0.1, Some("1")));
+        for _ in 0..50 {
+            assert!(!m.tick(0.1, None), "nothing followed for five seconds");
+        }
+        assert!(m.tick(0.1, Some("2")), "the next one");
+        for _ in 0..50 {
+            m.tick(0.1, None);
+        }
+        assert!(!m.tick(0.1, Some("2")), "the same one again");
+        for _ in 0..200 {
+            m.tick(0.1, None);
+        }
+        assert!(!m.tick(0.1, Some("3")), "twenty seconds by ear: the lights have been with it for long");
+    }
+
     /// The matcher is handed the sound as well as the beat: a sound-print
     /// row 25 times a second, whatever the engine's own pace.
     #[test]
@@ -2960,7 +3103,7 @@ mod hearing_tests {
         let h = e.heard().expect("heard enough to match");
         assert!((h.sound.total() as i64 - 14 * 25).abs() <= 1, "{} pictures in 14 s", h.sound.total());
         assert!(h.sound.window(h.sound.total()).is_some_and(|w| w.iter().any(|v| *v > 0.0)), "the demo beat leaves a picture");
-        assert!((0.0..0.04).contains(&h.sound_age_s), "{}", h.sound_age_s);
+        assert!((-0.02..0.04).contains(&h.sound_age_s), "{}", h.sound_age_s);
     }
 
     /// The Play screen names the track Kickline hears, and how far into it,
@@ -2979,7 +3122,7 @@ mod hearing_tests {
         let grid: Vec<GridBeat> = (0..400).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 165.0, ms: b * 364 }).collect();
         let t = crate::rekordbox::Loaded::new("77".into(), "Ran-D - Zombie".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 140], low: vec![20; 150 * 140] });
         let fit = lumen_core::tracklock::Fit { end_s: 83.0, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-        e.track_lock = Some(crate::rekordbox::Lock { track: t, end_s: 83.0, at: now, pitch: 1.0, fit, bar_known: true, place_known: false, confirmed: now, by_sound: true });
+        e.track_lock = Some(crate::rekordbox::Lock { track: t, end_s: 83.0, at: now, pitch: 1.0, fit, bar_known: true, place_known: false, confirmed: now, by_sound: true, kicks: Default::default() });
         assert_eq!(e.now_playing(now).as_deref(), Some("Now playing: Ran-D - Zombie"));
         e.track_lock.as_mut().unwrap().place_known = true;
         assert_eq!(e.now_playing(now).as_deref(), Some("Now playing: Ran-D - Zombie  ·  1:23"));
@@ -2997,7 +3140,7 @@ mod hearing_tests {
         let t = crate::rekordbox::Loaded::new("77".into(), "Atlantis_320k".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 140], low: vec![20; 150 * 140] });
         let now = Instant::now();
         let fit = lumen_core::tracklock::Fit { end_s: 30.0, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-        e.track_lock = Some(crate::rekordbox::Lock { track: t.clone(), end_s: 30.0, at: now, pitch: 1.0, fit, bar_known: true, place_known: false, confirmed: now, by_sound: false });
+        e.track_lock = Some(crate::rekordbox::Lock { track: t.clone(), end_s: 30.0, at: now, pitch: 1.0, fit, bar_known: true, place_known: false, confirmed: now, by_sound: false, kicks: Default::default() });
         assert_eq!(e.parts_note(), None, "only the beat or the bar known: the parts come from listening, as ever");
         assert!(matches!(e.sight(now), crate::ahead::Sight::ByEar));
         e.track_lock.as_mut().unwrap().place_known = true;
@@ -3018,6 +3161,13 @@ mod hearing_tests {
         // From then on the track is seen from the very place it is at, waveform or not yet.
         let crate::ahead::Sight::Track(a) = e.sight(now + Duration::from_secs(2)) else { panic!("followed") };
         assert!((a.pos_s - 32.0).abs() < 0.2 && a.outline.is_none(), "{}", a.pos_s);
+        // The track heard coming in under it is seen the same way, with its name.
+        assert!(e.next_sight(now).is_none());
+        let next = one_part_track("2", lumen_core::Section::Groove);
+        e.next_up = Some(lock_at(&next, 6.0, now));
+        let (name, a) = e.next_sight(now + Duration::from_secs(2)).expect("the next one");
+        assert_eq!((name.as_str(), a.parts.bars.len()), ("Track 2", 100));
+        assert!((a.pos_s - 8.0).abs() < 0.2, "{}", a.pos_s);
         // And the live status file carries the same.
         let st = e.status_json();
         assert_eq!((st["lock"]["place_ok"].as_bool(), st["lock"]["part_by_track"].as_str()), (Some(true), Some("Build-up")));

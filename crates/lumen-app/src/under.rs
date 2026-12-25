@@ -10,6 +10,7 @@ use crate::library::{likeliest, Finder, Library, FEWEST_TRACKS};
 use crate::rekordbox::Heard;
 use lumen_audio::blend::{self, Left, Picture, Rough};
 use lumen_audio::soundprint::{Found, How, Recognised, RATE};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 /// Pictures between two looks: a second.
@@ -25,6 +26,14 @@ const AFTER: u64 = 12 * RATE as u64;
 /// but for one time in ten.)
 const CLOSER: usize = 24;
 const CLOSEST: usize = 8;
+/// Looks running the sound must belong to what isn't the held track for the
+/// lights to leave that, while it can still be made out.
+const OVER_FOR: u32 = 2;
+/// Pictures before a track may come in again under the one it was left for: a
+/// minute. It plays on under that one for as long as the mix takes, and the
+/// lights went back to it and over again in three mixes of thirteen. (When
+/// the DJ does go back, the one held goes, and then the whole library is searched as ever.)
+const BACK_AFTER: u64 = 60 * RATE as u64;
 /// Looks running the next track may be missing where it leads before it is forgotten.
 const MISSES: u32 = 4;
 
@@ -61,12 +70,18 @@ pub(crate) struct Under {
     handed: Option<u64>,
     /// What stood out at the look before.
     before: Vec<(u64, String, Found)>,
+    /// The likeliest track by each window at the newest looks, and its lead over every other one.
+    likeliest: VecDeque<(u64, Vec<(String, Found, f32)>)>,
     /// The next track, known from two looks that agree, and looks it was missing at since.
     next: Option<Recognised>,
     missed: u32,
     looked_at: u64,
     /// More than the held track was heard at the last look.
     busy: bool,
+    /// The track handed over from last, and when: it isn't the next one again so soon (`BACK_AFTER`).
+    left_behind: Option<(String, u64)>,
+    /// Looks running at which the sound belonged to what isn't the held track.
+    over: u32,
 }
 
 impl Under {
@@ -79,10 +94,16 @@ impl Under {
         self.busy
     }
 
+    /// Whether `id` was left for the held track only a moment ago.
+    fn left_just_now(&self, id: &str, mark: u64) -> bool {
+        self.left_behind.as_ref().is_some_and(|(i, at)| i == id && mark < at + BACK_AFTER)
+    }
+
     fn forget_next(&mut self) {
         self.next = None;
         self.missed = 0;
         self.before.clear();
+        self.likeliest.clear();
     }
 }
 
@@ -104,10 +125,41 @@ fn speeds(tempo: f64, bpm: f32) -> Vec<f32> {
 }
 
 impl Finder {
+    /// The held track `was`, if the whole sound no longer looks like it but it
+    /// can still be made out there, as loud as when it played alone, and has not lost the bass.
+    fn still_there(&mut self, h: &Heard, was: &Recognised, lib: &Mutex<Library>) -> Option<Recognised> {
+        let mark = h.sound.total() / EVERY * EVERY;
+        let out = self.under.out.clone().filter(|o| o.id == was.id && self.under.handed.is_none() && mark < o.held_at + AFTER)?;
+        let alone = out.alone?;
+        let file = self.fine.get(&out.id).cloned().or_else(|| self.picture(&out.id, lib))?;
+        let left = Left::of(&h.sound.pictures(mark, ROWS)?, &file, out.by(mark), Some(alone))?;
+        let over = left.has_taken_over() as u32 * (self.under.over + 1);
+        if over >= OVER_FOR || !left.still_there(alone) {
+            return None;
+        }
+        let r = Recognised { found: Found { score: was.found.score, rival: was.found.rival, end_s: left.at.0, speed: out.at.speed }, mark, ..was.clone() };
+        self.recogniser.take(r.clone());
+        Some(r)
+    }
+
+    /// The look at what is under the held track, `was` before this look and
+    /// `now` after it. Returns the track to hold instead of `now`, if that changes.
+    pub(crate) fn look_under(&mut self, h: &Heard, was: Option<&Recognised>, now: Option<&Recognised>, lib: &Mutex<Library>) -> Option<Recognised> {
+        let kept = was.filter(|w| now.is_none_or(|n| n.id != w.id)).and_then(|w| self.still_there(h, w, lib));
+        if let (Some(_), Some(n)) = (&kept, now) {
+            // (The whole sound fits another track already: that is the next one.)
+            if self.under.next.is_none() && !self.under.left_just_now(&n.id, n.mark) {
+                self.under.next = Some(Recognised { how: How::Blend, borne_out: 1, ..n.clone() });
+                self.under.missed = 0;
+            }
+        }
+        self.look_under_the_held(h, was, kept.as_ref().or(now), lib).or(kept)
+    }
+
     /// The look at what is under the held track. `was` and `now`: the held
     /// track before this look and after it. Returns the track to hold
     /// instead of `now`, if that changes.
-    pub(crate) fn look_under(&mut self, h: &Heard, was: Option<&Recognised>, now: Option<&Recognised>, lib: &Mutex<Library>) -> Option<Recognised> {
+    fn look_under_the_held(&mut self, h: &Heard, was: Option<&Recognised>, now: Option<&Recognised>, lib: &Mutex<Library>) -> Option<Recognised> {
         let mark = h.sound.total() / EVERY * EVERY;
         if mark == self.under.looked_at {
             return None;
@@ -138,10 +190,13 @@ impl Finder {
             None => {}
         }
         let mut out = self.under.out.clone().filter(|o| mark < o.held_at.max(self.under.handed.unwrap_or(0)) + AFTER)?;
-        let file = self.picture(&out.id, lib)?;
+        let file = self.fine.get(&out.id).cloned().or_else(|| self.picture(&out.id, lib))?;
         let heard = h.sound.pictures(mark, ROWS)?;
         let left = Left::of(&heard, &file, out.by(mark), out.alone)?;
         let share = left.share(2 * RATE as usize);
+        self.under.over = left.has_taken_over() as u32 * (self.under.over + 1);
+        // (Once is a blip while the held track can still be made out.)
+        let taken_over = self.under.over >= if out.alone.is_some_and(|a| left.still_there(a)) { OVER_FOR } else { 1 };
         if share < blend::SOMETHING && now.is_some() {
             // It plays alone: a good moment to learn its level, its place and its true speed.
             let mut levels = left.level.to_vec();
@@ -180,9 +235,10 @@ impl Finder {
             self.look_for_the_next(&left, &out, mark, now.is_some(), lib);
         } else {
             self.under.before.clear();
+            self.under.likeliest.clear();
         }
         let next = self.under.next.clone()?;
-        if !left.has_taken_over() {
+        if !taken_over {
             // The held track isn't made out in the whole sound any more, but
             // only for what is known to lie over it: it is still the one to follow.
             let old = was.filter(|w| now.is_none() && w.id == out.id)?;
@@ -194,6 +250,7 @@ impl Finder {
         let r = Recognised { how: How::Blend, from, mark, borne_out: 0, ..next };
         self.recogniser.take(r.clone());
         self.under.forget_next();
+        self.under.left_behind = Some((out.id, mark));
         self.under.handed = Some(mark);
         Some(r)
     }
@@ -216,12 +273,13 @@ impl Finder {
             let bpm = |id: &str| l.tracks.get(id).map_or(0.0, |t| t.bpm);
             let tempo = (bpm(&out.id) * out.at.speed) as f64;
             // (Let go of, the track itself may be playing on from another place.)
-            l.pictures.iter().filter(|(id, _)| !held || **id != out.id).map(|(id, p)| (id.clone(), p.rough.clone(), speeds(tempo, bpm(id)))).collect()
+            l.pictures.iter().filter(|(id, _)| !held || **id != out.id && !self.under.left_just_now(id, mark)).map(|(id, p)| (id.clone(), p.rough.clone(), speeds(tempo, bpm(id)))).collect()
         };
         if tracks.len() < FEWEST_TRACKS {
             return;
         }
         let mut stood_out = Vec::new();
+        let mut likeliest_now = Vec::new();
         for seconds in blend::WINDOWS_S {
             let n = (seconds * RATE) as usize;
             let Some(search) = left.search(n) else { continue };
@@ -233,16 +291,32 @@ impl Finder {
                 let Some(file) = self.picture(&id, lib) else { continue };
                 found.extend(left.find(n, &file, &[f.speed - 0.01, f.speed, f.speed + 0.01], Some((f.end_s, 0.3))).map(|f| (id, f)));
             }
-            // The one that stands out, looked for all through its track: is it only a loop that fits anywhere?
-            let Some((id, f)) = blend::stands_out(&found).cloned() else { continue };
+            // The best of them, looked for all through its track: is it only a loop that fits anywhere?
+            let Some((id, f)) = found.iter().filter(|(_, f)| f.score >= blend::SCORE).max_by(|a, b| a.1.score.total_cmp(&b.1.score)).cloned() else { continue };
             let Some(all) = self.picture(&id, lib).and_then(|p| left.find(n, &p, &[f.speed], None)) else { continue };
             found.iter_mut().filter(|(i, _)| *i == id).for_each(|(_, f)| *f = all);
+            let next = found.iter().filter(|(i, _)| *i != id).map(|(_, f)| f.score).fold(0.0, f32::max);
             stood_out.extend(blend::stands_out(&found).cloned());
+            likeliest_now.push((id, all, all.score - next));
         }
         let again = stood_out.iter().find(|(id, f)| {
             self.under.before.iter().any(|(m, i, b)| i == id && *m + EVERY >= mark - EVERY && (f.end_s - b.end_s - (mark - m) as f32 / RATE * f.speed).abs() <= blend::IN_STEP_S)
         });
-        if let Some((id, f)) = again.cloned() {
+        // Or likeliest for long enough, by either window at each look.
+        self.under.likeliest.push_back((mark, likeliest_now));
+        while self.under.likeliest.len() > blend::LIKELIEST_FOR || self.under.likeliest.front().is_some_and(|l| l.0 + 2 * EVERY * (blend::LIKELIEST_FOR as u64 - 1) < mark) {
+            self.under.likeliest.pop_front();
+        }
+        let long = self.under.likeliest.back().and_then(|(_, now)| {
+            now.iter().find(|(id, f, _)| {
+                let leads: Vec<(f32, f32)> = self.under.likeliest.iter().filter_map(|(m, then)| {
+                    let there = |x: &&(String, Found, f32)| x.0 == *id && (f.end_s - x.1.end_s - (mark - m) as f32 / RATE * f.speed).abs() <= blend::IN_STEP_S;
+                    then.iter().filter(there).max_by(|a, b| a.2.total_cmp(&b.2)).map(|x| (x.2, x.1.score - x.1.rival))
+                }).collect();
+                blend::likeliest_long_enough(&leads)
+            })
+        }).map(|(id, f, _)| (id.clone(), *f));
+        if let Some((id, f)) = again.cloned().or(long) {
             self.under.next = Some(Recognised { id, found: f, mark, how: How::Blend, from: mark, borne_out: 1 });
             self.under.missed = 0;
         }

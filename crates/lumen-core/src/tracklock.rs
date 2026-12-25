@@ -99,7 +99,101 @@ pub fn fit_pitch(heard: &[f32], track: &[f32], pitch: f32, bar_s: f32, near: Opt
     best_of(&mut (-4..=4).map(|k| coarse.1 * (1.0 + k as f32 * 0.001))).or(Some(coarse))
 }
 
+/// The least alike the newest kicks must be to the track's to go by them.
+const KICKS_SCORE: f32 = 0.45;
+/// The seconds of sound they are taken from: long enough for eight kicks or
+/// more, short enough to hear a deck change speed. (Tried on 13 recorded
+/// changes of track: 4 and 5 did best of 2 to 6.)
+const KICKS_S: f32 = 4.0;
+/// Times in a row (at two a second) a track has been followed by its kicks
+/// before its speed is taken to have settled.
+const KICKS_YOUNG: u32 = 30;
+/// How far a place may be from where it was expected, in beats: any further
+/// and the next kick along looks as good.
+const KICKS_REACH: f32 = 0.4;
+
+/// Where the track is by its newest kicks: `heard` (onsets at `RATE`, the
+/// newest last) held against `track`'s where it should be, `end_s` at speed
+/// `pitch`. Returns the place at the end of what was heard, the speed and how
+/// alike they are; None without kicks to go by. `times`: how often
+/// they have said so already; the first few, the speed may be well off.
+///
+/// A deck brought in at the tempo of the track before is let go back to its
+/// own within a few seconds. In 13 recorded changes the lock went on at the
+/// old speed for 10 to 20 s, up to a quarter of a second off the beat (31% of
+/// the first half minute over 40 ms off); like this, 3% of it is.
+pub fn by_kicks(heard: &[f32], track: &[f32], end_s: f32, pitch: f32, beat_s: f32, times: u32) -> Option<(f32, f32, f32)> {
+    const STEP_S: f32 = 0.005;
+    let reach = KICKS_REACH * beat_s;
+    // (Not from before the track began.)
+    let long = KICKS_S.min(end_s / pitch.max(0.5) - 0.3);
+    let n = (long * RATE) as usize;
+    if long < 2.0 || heard.len() < n || !(0.05..1.0).contains(&reach) {
+        return None;
+    }
+    let heard = &heard[heard.len() - n..];
+    let mean = heard.iter().sum::<f32>() / n as f32;
+    let h: Vec<f32> = heard.iter().map(|x| x - mean).collect();
+    let loud = h.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if loud < 1e-6 {
+        return None;
+    }
+    let steps = (reach / STEP_S) as i32;
+    // How alike the two are with the track playing at `v`, `d` steps further on than expected.
+    let alike = |v: f32, d: i32| {
+        let (mut st, mut tm, mut tt) = (0.0f32, 0.0f32, 0.0f32);
+        for (k, x) in h.iter().enumerate() {
+            let at = (end_s + d as f32 * STEP_S - (n as f32 - k as f32 - 0.5) / RATE * v) * RATE - 0.5;
+            if at < 0.0 {
+                continue;
+            }
+            let i = at as usize;
+            let (Some(a), Some(b)) = (track.get(i), track.get(i + 1)) else { return 0.0 };
+            let t = a + (b - a) * (at - i as f32);
+            st += x * t;
+            tm += t;
+            tt += t * t;
+        }
+        let var = tt - tm * tm / n as f32;
+        if var < 1e-9 { 0.0 } else { st / (loud * var.sqrt()) }
+    };
+    // The best place at a speed: how much further on (s), and how alike there. None at the edge of the search.
+    let best_at = |v: f32| {
+        let scores: Vec<f32> = (-steps..=steps).map(|d| alike(v, d)).collect();
+        let (i, &score) = scores.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
+        if i == 0 || i + 1 == scores.len() {
+            return None;
+        }
+        let (a, c) = (scores[i - 1], scores[i + 1]);
+        let bend = a - 2.0 * score + c;
+        let between = if bend < 0.0 { 0.5 * (a - c) / bend } else { 0.0 };
+        Some(((i as i32 - steps) as f32 * STEP_S + between * STEP_S, score))
+    };
+    // Its speed so far, unless another is plainly better (just after a mix, when
+    // decks change speed, only better); its own is the likeliest of the others.
+    let young = times < KICKS_YOUNG;
+    let (kept_for, own_for) = if young { (0.0, 0.04) } else { (0.04, 0.02) };
+    let mut speeds = vec![(1.0, own_for), (pitch - 0.02, 0.0), (pitch - 0.01, 0.0), (pitch + 0.01, 0.0), (pitch + 0.02, 0.0)];
+    if young {
+        speeds.extend([0.25, 0.5, 0.75].map(|part| (pitch + (1.0 - pitch) * part, 0.0)));
+    }
+    let mut best = best_at(pitch).map(|(d, s)| (pitch, d, s, s + kept_for));
+    for (v, for_it) in speeds {
+        if let Some((d, s)) = best_at(v).filter(|(_, s)| best.is_none_or(|b| s + for_it > b.3)) {
+            best = Some((v, d, s, s + for_it));
+        }
+    }
+    let (v, d, score, _) = best.filter(|b| b.2 > KICKS_SCORE)?;
+    // Most of the way there each time (all of it is as unsteady as one look), the speed half of it.
+    let speed = if (v - pitch).abs() > 1e-4 { pitch + 0.5 * (v - pitch) } else { pitch + (0.2 * d).clamp(-0.006, 0.006) };
+    let speed = if (speed - 1.0).abs() < 0.002 { 1.0 } else { speed };
+    Some((end_s + if times == 0 { d } else { 0.7 * d }, speed, score))
+}
+
 fn fit_in(heard: &[f32], track: &[f32], pitch: f32, bar_s: f32, near: Option<(f32, f32)>) -> Option<Fit> {
+    // (Only what can be this track's: at 12 s in, what was heard before that was another.)
+    let own = near.map_or(heard.len(), |(end_s, r)| ((end_s - r).max(0.0) * RATE / pitch.max(0.1)) as usize);
+    let heard = &heard[heard.len().saturating_sub(own)..];
     if heard.len() < (RATE * 8.0) as usize || !(0.7..1.4).contains(&pitch) || !(bar_s > 0.5) {
         return None;
     }
@@ -309,6 +403,72 @@ mod tests {
             })
             .collect();
         onsets(&env)
+    }
+
+    /// From the recordings: in a track's first twenty seconds, part of what is
+    /// compared is still the track before. Asked near 12 s, the match answered
+    /// 20.5 s, and the lights jumped a bar and more ahead for a second or two.
+    #[test]
+    fn a_place_near_the_start_of_a_track_is_never_pushed_further_on() {
+        let wave = waveform(240.0);
+        let curve = track_curve(&wave);
+        // Eight seconds of something else, then twelve of the track from its start.
+        let mut h = heard(&wave[(100.0 * WAVE_RATE) as usize..], 0.37, 8.0, 1.0);
+        h.extend(heard(&wave, 0.0, 12.0, 1.0));
+        for near in [6.0, 9.0, 12.0, 15.0, 19.0] {
+            if let Some((f, _)) = fit_pitch(&h, &curve, 1.0, bar_s(), Some((near, 0.16))) {
+                assert!((f.end_s - near).abs() < 0.2, "asked near {near}: {}", f.end_s);
+            }
+        }
+        let (f, _) = fit_pitch(&h, &curve, 1.0, bar_s(), Some((12.0, 0.16))).expect("twelve seconds of it are enough");
+        assert!((f.end_s - 11.98).abs() < 0.03, "{f:?}");
+    }
+
+    /// A deck let go from 0.95 to its own speed: half a second at a time the
+    /// kicks bring the place and the speed back, and never a beat out.
+    #[test]
+    fn the_kicks_bring_back_a_deck_that_changed_speed() {
+        let wave = waveform(240.0);
+        let curve = track_curve(&wave);
+        let beat = bar_s() / 4.0;
+        // Ten seconds of it at its own speed; believed at 0.95 and 80 ms behind.
+        let all = heard(&wave, 108.0, 14.0, 1.0);
+        let (mut at, mut speed) = (108.0 + 5.0 - 0.08, 0.95);
+        let mut off = Vec::new();
+        for k in 10..28 {
+            let end = (k as f32 * 0.5 * RATE) as usize;
+            let (p, v, score) = by_kicks(&all[..end], &curve, at, speed, beat, k - 10).expect("kicks to go by");
+            assert!(score > 0.5);
+            off.push((p - (108.0 + k as f32 * 0.5)).abs());
+            (at, speed) = (p + 0.5 * v, v);
+        }
+        assert!(off[4..].iter().all(|o| *o < 0.04), "two seconds on: {off:?}");
+        assert!((speed - 1.0).abs() < 0.005, "{speed}");
+    }
+
+    /// One the DJ keeps 3% up stays 3% up, and steady.
+    #[test]
+    fn the_kicks_follow_a_deck_that_stays_pitched() {
+        let wave = waveform(240.0);
+        let curve = track_curve(&wave);
+        let all = heard(&wave, 108.0, 30.0, 1.03);
+        let (mut at, mut speed) = (108.0 + 5.0 * 1.03 + 0.03, 1.02);
+        for k in 10..60 {
+            let end = (k as f32 * 0.5 * RATE) as usize;
+            let (p, v, _) = by_kicks(&all[..end], &curve, at, speed, bar_s() / 4.0, 10).expect("kicks to go by");
+            let want = 108.0 + k as f32 * 0.5 * 1.03;
+            assert!(k < 14 || (p - want).abs() < 0.03 && (v - 1.03).abs() < 0.012, "{k}: {p} for {want} at {v}");
+            (at, speed) = (p + 0.5 * v, v);
+        }
+    }
+
+    #[test]
+    fn without_kicks_nothing_is_said() {
+        let curve = track_curve(&waveform(240.0));
+        assert_eq!(by_kicks(&[0.0; 400], &curve, 60.0, 1.0, 0.41, 10), None, "silence");
+        let noise: Vec<f32> = (0..400u32).map(|k| (k.wrapping_mul(2246822519) >> 26) as f32).collect();
+        assert_eq!(by_kicks(&noise, &curve, 60.0, 1.0, 0.41, 10), None, "something else");
+        assert_eq!(by_kicks(&[0.0; 40], &curve, 60.0, 1.0, 0.41, 10), None, "too little");
     }
 
     #[test]

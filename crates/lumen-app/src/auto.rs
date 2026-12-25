@@ -18,14 +18,32 @@ fn allow(list: &mut Vec<String>, name: &str, on: bool) {
     }
 }
 
+/// Less air around the style's name than a button has: its box is a narrow one.
+fn tighter(ui: &mut egui::Ui) {
+    let s = ui.spacing_mut();
+    (s.button_padding.x, s.icon_spacing) = (6.0, 3.0);
+}
+
+/// The size a style's name is written at in a box `width` wide: smaller where
+/// it wouldn't fit. ("Hard dance" pushed everything in Auto's column off its
+/// right edge at 1280 points.)
+fn style_size(ui: &egui::Ui, name: &str, width: f32, size: f32) -> f32 {
+    let s = ui.spacing();
+    let room = width - 2.0 * s.button_padding.x - s.icon_width - s.icon_spacing;
+    let wide = ui.painter().layout_no_wrap(name.to_string(), theme::bold(size), egui::Color32::WHITE).size().x;
+    (size * (room / wide).min(1.0)).floor().max(11.0)
+}
+
 pub fn genre_combo(v: &mut View, ui: &mut egui::Ui, width: f32) {
     let t = theme::current();
     // (Just the style: "Auto-detect (Hard dance)" was wider than the column, and pushed it wider.)
-    let label = RichText::new(v.e.comp.director.genre.name()).font(theme::bold(t.text_size));
+    let name = v.e.comp.director.genre.name();
+    tighter(ui);
+    let label = RichText::new(name).font(theme::bold(style_size(ui, name, width, t.text_size)));
     let why = v.e.style_why.clone();
     let d = &mut v.e.comp.director;
     let auto_style = d.auto_style;
-    egui::ComboBox::from_id_salt("auto_genre").selected_text(label).width(width).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt("auto_genre").selected_text(label).width(width).truncate().show_ui(ui, |ui| {
         if ui
             .selectable_label(d.auto_style, "Auto-detect")
             .on_hover_text(match &why {
@@ -281,5 +299,31 @@ mod badge_tests {
         assert_eq!(trust_note("By ear", true), "");
         assert_eq!(trust_note("Between tracks", true), "a calm look plays");
         assert_eq!(trust_note("Between tracks", false), "", "with Auto off no calm look comes");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// From a picture of the Live page in the DJ's own style: "Hard dance"
+    /// was wider than its box, and took the whole column 20 points off the page.
+    #[test]
+    fn every_style_fits_its_box_beside_the_two_buttons() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        theme::apply(&ctx);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            tighter(ui);
+            for g in Genre::ALL {
+                let size = style_size(ui, g.name(), 101.0, 15.0);
+                let wide = ui.painter().layout_no_wrap(g.name().to_string(), theme::bold(size), egui::Color32::WHITE).size().x;
+                let s = ui.spacing();
+                // (The two names too long even at the smallest size are cut short.)
+                assert!(["EDM / Festival", "Hip-hop / R&B"].contains(&g.name()) || wide <= 101.0 - 2.0 * s.button_padding.x - s.icon_width - s.icon_spacing + 1.0, "{} at {size}: {wide}", g.name());
+                assert!(size >= 11.0, "still to be read");
+            }
+        });
+        out.textures_delta.clear();
     }
 }

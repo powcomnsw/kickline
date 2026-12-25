@@ -85,6 +85,9 @@ pub struct Palettes {
     from: Option<[Rgb; 4]>,
     #[serde(skip)]
     fade_start: f64,
+    /// Beats the running fade takes, when it isn't `fade_beats` (a mix of two tracks).
+    #[serde(skip)]
+    fade_over: Option<f32>,
     #[serde(skip)]
     seen_hits: Option<u64>,
     #[serde(skip)]
@@ -108,6 +111,7 @@ impl Default for Palettes {
             fade_beats: 0.5,
             from: None,
             fade_start: 0.0,
+            fade_over: None,
             seen_hits: None,
             counted: 0,
         }
@@ -123,7 +127,8 @@ impl Palettes {
     pub fn current(&self, beat: f64) -> [Rgb; 4] {
         let to = self.target();
         let Some(from) = self.from else { return to };
-        let k = if self.fade_beats <= 0.0 { 1.0 } else { ((beat - self.fade_start) / self.fade_beats as f64).clamp(0.0, 1.0) as f32 };
+        let beats = self.fade_over.unwrap_or(self.fade_beats);
+        let k = if beats <= 0.0 { 1.0 } else { ((beat - self.fade_start) / beats as f64).clamp(0.0, 1.0) as f32 };
         let mut out = to;
         for i in 0..4 {
             for c in 0..3 {
@@ -135,12 +140,18 @@ impl Palettes {
 
     /// Switch to palette `i`, fading from whatever is showing now.
     pub fn select(&mut self, i: usize, beat: f64) {
+        self.select_over(i, beat, None);
+    }
+
+    /// The same, taking `beats` for the fade (None: as set).
+    pub fn select_over(&mut self, i: usize, beat: f64, beats: Option<f32>) {
         if self.list.is_empty() {
             return;
         }
         let i = i % self.list.len();
         self.from = Some(self.current(beat));
         self.fade_start = beat;
+        self.fade_over = beats;
         self.active = i;
     }
 
@@ -154,6 +165,7 @@ impl Palettes {
         self.active = old.active.min(self.list.len().saturating_sub(1));
         self.from = old.from;
         self.fade_start = old.fade_start;
+        self.fade_over = old.fade_over;
         self.seen_hits = old.seen_hits;
         self.counted = old.counted;
     }
@@ -162,7 +174,8 @@ impl Palettes {
     pub fn update(&mut self, audio: &AudioBands, beat: f64) {
         if let Some(from) = self.from {
             let _ = from;
-            if self.fade_beats <= 0.0 || beat - self.fade_start >= self.fade_beats as f64 {
+            let beats = self.fade_over.unwrap_or(self.fade_beats);
+            if beats <= 0.0 || beat - self.fade_start >= beats as f64 {
                 self.from = None;
             }
         }

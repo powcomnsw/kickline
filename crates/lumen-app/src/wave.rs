@@ -3,7 +3,8 @@
 //! lines and the song's parts underneath. Up to the white line it is what has
 //! been heard; beyond it, dimmed, the playing track's own waveform still to
 //! come, with a tag where each part starts. By ear nothing is known ahead,
-//! and nothing is drawn there.
+//! and nothing is drawn there. During a mix that side is shared: the track
+//! playing above, the next one, as soon as it is heard, below it.
 
 use crate::ahead::{self, Coming, Sight};
 use crate::{stage, theme, View};
@@ -63,8 +64,9 @@ const LINE_ROOM: f32 = 11.0;
 /// line, a third of the way across, and what is still to come goes on from it.
 struct Place {
     rect: Rect,
-    /// The waveform's part of it.
+    /// The waveform's part of it, and where the line of parts under that ends.
     area: Rect,
+    floor: f32,
     now_x: f32,
     /// Points across for a second of music as it plays.
     second: f32,
@@ -73,7 +75,18 @@ struct Place {
 impl Place {
     fn new(rect: Rect, bpm: f64) -> Place {
         let span = (BEHIND + AHEAD) * 4.0 * 60.0 / bpm.max(20.0);
-        Place { rect, area: Rect::from_min_max(rect.min + Vec2::new(0.0, 4.0), rect.max - Vec2::new(0.0, LINE_ROOM)), now_x: (rect.left() + rect.width() * (BEHIND / (BEHIND + AHEAD)) as f32).round(), second: (rect.width() as f64 / span) as f32 }
+        Place { rect, area: Rect::from_min_max(rect.min + Vec2::new(0.0, 4.0), rect.max - Vec2::new(0.0, LINE_ROOM)), floor: rect.bottom() - 3.0, now_x: (rect.left() + rect.width() * (BEHIND / (BEHIND + AHEAD)) as f32).round(), second: (rect.width() as f64 / span) as f32 }
+    }
+
+    /// The strip shared by two tracks: the upper half and the lower one, a gap between them.
+    fn halves(&self) -> [Place; 2] {
+        let middle = ((self.rect.top() + self.floor) / 2.0).round();
+        [(self.rect.top(), middle - 2.0), (middle + 2.0, self.floor)].map(|(top, floor)| Place {
+            rect: Rect::from_min_max(Pos2::new(self.rect.left(), top), Pos2::new(self.rect.right(), floor)),
+            area: Rect::from_min_max(Pos2::new(self.rect.left(), top + 2.0), Pos2::new(self.rect.right(), floor - 6.0)),
+            floor,
+            ..*self
+        })
     }
 
     /// Where it is `in_s` seconds from now (less than none: ago).
@@ -100,7 +113,7 @@ impl Place {
 
     /// A stretch of the line of parts along the bottom.
     fn part(&self, p: &egui::Painter, from: f32, to: f32, high: f32, c: Color32) {
-        p.rect_filled(Rect::from_min_max(Pos2::new(from, self.rect.bottom() - 3.0 - high), Pos2::new(to, self.rect.bottom() - 3.0)), 0.0, c);
+        p.rect_filled(Rect::from_min_max(Pos2::new(from, self.floor - high), Pos2::new(to, self.floor)), 0.0, c);
     }
 }
 
@@ -164,7 +177,7 @@ fn draw(v: &mut View, ui: &mut egui::Ui, kind: Kind) {
     if kind == Kind::Live {
         readouts(v, ui, &p, &at);
     }
-    resp.on_hover_text(format!("Left of the white line: the last {BEHIND:.0} bars, as Kickline heard them. Right of it: the next {AHEAD:.0}, from the track's own file, while the lights follow the track. Blue is bass, orange the mids, white the highs; the line underneath is the song's parts."));
+    resp.on_hover_text(format!("Left of the white line: the last {BEHIND:.0} bars, as Kickline heard them. Right of it: the next {AHEAD:.0}, from the track's own file, while the lights follow the track; in a mix the next track is under it. Blue is bass, orange the mids, white the highs; the line underneath is the song's parts."));
 }
 
 /// How far back a look at `x` is drawn: to the one before it, at `before`.
@@ -232,6 +245,26 @@ fn ahead(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place, kind: Kind) {
         Sight::ByEar => return note("Waiting for music"),
     };
     let p = &p.with_clip_rect(side.intersect(p.clip_rect()));
+    let big = kind == Kind::Perform;
+    let Some((next, b)) = v.e.next_sight(std::time::Instant::now()) else {
+        return to_come(ui, p, at, &a, if big { (18.0, 28.0) } else { (14.0, 22.0) }, 8.0);
+    };
+    let [above, below] = at.halves();
+    let tags = if big { (15.0, 20.0) } else { (13.0, 18.0) };
+    to_come(ui, p, &above, &a, tags, 5.0);
+    to_come(ui, p, &below, &b, tags, 5.0);
+    p.rect_filled(Rect::from_min_max(Pos2::new(at.now_x, above.floor + 1.5), Pos2::new(at.rect.right(), below.rect.top() - 1.5)), 0.0, t.line);
+    // Its name, under its tags.
+    let font = theme::bold(if big { 15.0 } else { 13.0 });
+    let words = egui::WidgetText::from(RichText::new(format!("Next: {next}")).font(font.clone()).color(t.text)).into_galley(ui, Some(egui::TextWrapMode::Truncate), (at.rect.right() - at.now_x) * 0.45, font);
+    let place = Rect::from_min_size(Pos2::new(at.now_x + 8.0, below.area.bottom() - words.size().y), words.size() + Vec2::new(12.0, 0.0));
+    p.rect_filled(place, t.radius, t.panel.gamma_multiply(0.86));
+    p.galley(place.min + Vec2::new(6.0, 0.0), words, t.text);
+}
+
+/// One track from here on: its waveform, its beats and its parts, with a tag
+/// (`size` of the words, `high`) where each one starts and a line `thick` under them.
+fn to_come(ui: &egui::Ui, p: &egui::Painter, at: &Place, a: &ahead::Ahead, (size, high): (f32, f32), thick: f32) {
     let pitch = a.pitch.max(0.1);
     // Where a place in the track is on the strip, and the last place drawn.
     let x_of = |s: f64| at.x((s - a.pos_s) / pitch);
@@ -253,14 +286,13 @@ fn ahead(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place, kind: Kind) {
     for c in &coming {
         let x = x_of(c.at_s);
         if let Some(part) = from.1 {
-            at.part(p, from.0, x.min(at.rect.right() + 2.0) - 2.0, 8.0, stage::section_color(part));
+            at.part(p, from.0, x.min(at.rect.right() + 2.0) - 2.0, thick, stage::section_color(part));
         }
         from = (x, c.part);
         if x > at.rect.right() {
             break;
         }
     }
-    let (size, high) = if kind == Kind::Live { (14.0, 22.0) } else { (18.0, 28.0) };
     let shown: Vec<(f32, Color32, std::sync::Arc<egui::Galley>)> = coming
         .iter()
         .map(|c| (x_of(c.at_s), c))
@@ -385,6 +417,22 @@ mod tests {
             assert!((at.now_x - (16.0 + wide / 3.0)).abs() <= 0.5);
             assert!((at.x(16.0 * bar) - (16.0 + wide)).abs() < 1.0, "{wide} at {bpm}: {}", at.x(16.0 * bar));
             assert!((at.x(-8.0 * bar) - 16.0).abs() < 1.0);
+        }
+    }
+
+    /// In a mix two tracks share the strip, which gets no taller: both halves
+    /// lie in it, one over the other, each with its own line of parts, at the same scale.
+    #[test]
+    fn two_tracks_share_the_strip_in_a_mix() {
+        for high in [88.0, 78.0] {
+            let at = Place::new(Rect::from_min_size(Pos2::new(16.0, 100.0), Vec2::new(1248.0, high)), 150.0);
+            let [a, b] = at.halves();
+            assert!(at.rect.contains_rect(a.rect) && at.rect.contains_rect(b.rect) && a.floor < b.rect.top());
+            assert!((a.rect.height() - b.rect.height()).abs() <= 3.0, "{} and {}", a.rect.height(), b.rect.height());
+            for half in [&a, &b] {
+                assert!(half.area.height() >= 25.0 && half.area.bottom() <= half.floor - 5.0, "room for a line under it: {:?}", half.area);
+                assert_eq!((half.now_x, half.x(4.0)), (at.now_x, at.x(4.0)));
+            }
         }
     }
 

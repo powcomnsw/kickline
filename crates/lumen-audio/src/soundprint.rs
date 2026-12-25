@@ -635,8 +635,12 @@ pub const LET_GO: u32 = 3;
 pub const TAIL_S: f32 = 4.0;
 pub const TAIL_SCORE: f32 = 0.4;
 
-/// Seconds of sound that name a track in one go, taken less their own average (`find_fresh`).
-pub const ONE_WINDOW_S: f32 = 6.0;
+/// Seconds of sound that name a track in one go, taken less their own
+/// average (`find_fresh`): the shorter one first. (Eight recorded sets of the DJ's, a
+/// look a second for 45 changes of track: three seconds named the next one 7.3 s
+/// after its first beat as a rule, six 10.7 s. In 8,874 looks with the track playing left out,
+/// neither named a wrong one; the nearest was 0.85 alike and 0.13 ahead.)
+pub const ONE_WINDOW_S: [f32; 2] = [3.0, 6.0];
 /// The least alike that window must be, and by how much it must beat every
 /// other track in the library. (Eight recorded sets and 22 music files
 /// against 29 tracks, the one playing left out: in 143,000 searches of a
@@ -720,12 +724,12 @@ pub struct Offered<'a> {
 /// best: the best of them, if it is like enough and no other track comes near.
 /// (The same recording twice in a library is found at the same place in both:
 /// that is no other track.)
-pub fn one_window(found: &[(String, Found)], mark: u64) -> Option<Recognised> {
+pub fn one_window(found: &[(String, Found)], mark: u64, seconds: f32) -> Option<Recognised> {
     let (id, best) = found.iter().max_by(|a, b| a.1.score.total_cmp(&b.1.score))?;
     let same = |f: &Found| (f.end_s - best.end_s).abs() < 0.5 && (f.speed - best.speed).abs() < 0.015 && f.score >= ONE_WINDOW_SCORE;
     let next = found.iter().filter(|(i, f)| i != id && !same(f)).map(|(_, f)| f.score).fold(0.0, f32::max);
     let lead = if best.score - best.rival >= ONE_WINDOW_OWN { ONE_WINDOW_LEAD } else { ONE_WINDOW_LOOP_LEAD };
-    (best.score >= ONE_WINDOW_SCORE && best.score - next >= lead).then(|| Recognised { id: id.clone(), found: *best, mark, how: How::OneWindow, from: mark - (ONE_WINDOW_S * RATE) as u64, borne_out: 0 })
+    (best.score >= ONE_WINDOW_SCORE && best.score - next >= lead).then(|| Recognised { id: id.clone(), found: *best, mark, how: How::OneWindow, from: mark - (seconds * RATE) as u64, borne_out: 0 })
 }
 
 /// Tells which track is playing, and where, from what is heard: see `IN_A_ROW`.
@@ -749,6 +753,19 @@ impl Recogniser {
     /// Or one known from a blend (`crate::blend`).
     pub fn take(&mut self, r: Recognised) {
         *self = Recogniser { held: Some(r), ..Default::default() };
+    }
+
+    /// The held track's place and speed, known better (by its kicks): the next
+    /// window is looked for from there. A deck that changed speed was followed
+    /// at the old one, a hundredth at a time. `place`: where it was at a picture.
+    pub fn correct(&mut self, id: &str, place: impl Fn(u64) -> f32, speed: f32) {
+        if let Some(h) = self.held.as_mut().filter(|h| h.id == id) {
+            let at = place(h.mark);
+            // (Further off than this it would be another beat.)
+            if (at - h.found.end_s).abs() < 0.25 {
+                (h.found.end_s, h.found.speed) = (at, speed);
+            }
+        }
     }
 
     /// Look again, with what has been heard since. `tracks`: each one's name
@@ -1299,13 +1316,13 @@ mod tests {
     #[test]
     fn one_window_names_a_track_only_when_no_other_comes_near() {
         let f = |id: &str, end_s: f32, score: f32| (id.to_string(), Found { end_s, speed: 1.0, score, rival: 0.3 });
-        assert_eq!(one_window(&[f("a", 50.0, 0.9), f("b", 80.0, 0.55)], 500).map(|r| (r.id.clone(), r.sure(), r.from)), Some(("a".into(), false, 350)));
-        assert_eq!(one_window(&[f("a", 50.0, 0.84), f("b", 80.0, 0.75)], 500), None, "the same kick in another track");
-        assert_eq!(one_window(&[f("a", 50.0, 0.74), f("b", 80.0, 0.3)], 500), None, "not like enough");
-        assert!(one_window(&[f("a", 50.0, 0.9), f("again", 50.1, 0.88), f("b", 80.0, 0.5)], 500).is_some(), "the same recording twice");
-        assert_eq!(one_window(&[], 500), None);
+        assert_eq!(one_window(&[f("a", 50.0, 0.9), f("b", 80.0, 0.55)], 500, 6.0).map(|r| (r.id.clone(), r.sure(), r.from)), Some(("a".into(), false, 350)));
+        assert_eq!(one_window(&[f("a", 50.0, 0.84), f("b", 80.0, 0.75)], 500, 6.0), None, "the same kick in another track");
+        assert_eq!(one_window(&[f("a", 50.0, 0.74), f("b", 80.0, 0.3)], 500, 6.0), None, "not like enough");
+        assert!(one_window(&[f("a", 50.0, 0.9), f("again", 50.1, 0.88), f("b", 80.0, 0.5)], 500, 6.0).is_some(), "the same recording twice");
+        assert_eq!(one_window(&[], 500, 6.0), None);
         // A window that fits all over its own track is only a kick: it needs the larger lead.
-        let kick = |lead: f32| one_window(&[("a".into(), Found { rival: 0.85, ..f("a", 50.0, 0.86).1 }), f("b", 80.0, 0.86 - lead)], 500);
+        let kick = |lead: f32| one_window(&[("a".into(), Found { rival: 0.85, ..f("a", 50.0, 0.86).1 }), f("b", 80.0, 0.86 - lead)], 500, 6.0);
         assert!(kick(0.22).is_none() && kick(0.32).is_some());
     }
 
@@ -1321,7 +1338,7 @@ mod tests {
         hear(&mut r, &mut l, &b, (0, 150), &tracks);
         assert_eq!(r.held(), None, "six seconds: too soon for windows in a row");
         let f = find_fresh(&l.shapes(650, 150).unwrap(), &pb.shapes(), &speeds(), None).unwrap();
-        r.take(one_window(&[("b".into(), f)], 650).expect("named"));
+        r.take(one_window(&[("b".into(), f)], 650, 6.0).expect("named"));
         assert!(!r.held().unwrap().sure());
         hear(&mut r, &mut l, &b, (150, 200), &tracks);
         assert!(!r.held().expect("still held").sure());
@@ -1344,7 +1361,7 @@ mod tests {
         let (mut r, mut l) = (Recogniser::default(), Listening::default());
         hear(&mut r, &mut l, &b, (0, 150), &tracks);
         let f = find_fresh(&l.shapes(150, 150).unwrap(), &pb.shapes(), &speeds(), None).unwrap();
-        r.take(one_window(&[("b".into(), f)], 150).unwrap());
+        r.take(one_window(&[("b".into(), f)], 150, 6.0).unwrap());
         for upto in (200..900).step_by(50) {
             hear(&mut r, &mut l, &b, (upto - 50, upto), &tracks);
             assert!(r.held().is_some(), "lost at picture {upto}");
