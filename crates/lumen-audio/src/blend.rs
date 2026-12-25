@@ -233,6 +233,10 @@ pub const WINDOWS_S: [f32; 2] = [4.0, 10.0];
 pub const SCORE: f32 = 0.4;
 pub const LEAD: f32 = 0.2;
 pub const OWN_LEAD: f32 = 0.15;
+/// Or less, for a track within its first `OPENING_S` seconds.
+pub const OPENING_S: f32 = 60.0;
+pub const OPENING_LEAD: f32 = 0.12;
+pub const OPENING_OWN_LEAD: f32 = 0.12;
 /// Or it is the likeliest at `LIKELIEST_FOR` looks running, each time where the
 /// look before leads, with these leads on average. (A track that opens with
 /// a loop fits a beat out nearly as well: its own lead stayed under 0.1 for
@@ -272,6 +276,15 @@ const REAL_BASS_DB: f32 = 10.0;
 /// 64, where the rule before, the newest four seconds fitting the new track
 /// better, took 4, 4 and 3; early by over 3 s in 9 of 71 long ones, where it was in 13.)
 const GONE_DB: f32 = 10.0;
+/// Where the held track has no real bass by now, this much louder is enough.
+const LOUDER_DB: f32 = 4.0;
+/// Once the next track is known, the lights are its own as soon as the held
+/// one goes down: by this much (dB). (Mixxx's own mixes keep the track before
+/// at full until past the middle, and it was the louder one for 23 to 27 s of
+/// 30. Playing alone, a track stays within half a dB of its level.)
+const FADED_DB: f32 = 2.0;
+/// Stretches of bands that are this near (dB) to each other say the same level.
+const AGREE_DB: f32 = 1.0;
 
 /// What is heard with the held track taken out.
 #[derive(Clone, Debug)]
@@ -298,6 +311,14 @@ pub struct Left {
 pub struct Sides {
     pub held: f32,
     pub left: f32,
+}
+
+/// The rule for when the lights go over (see `OVER_DB`, `REAL_BASS_DB`, `LOUDER_DB` and `GONE_DB`).
+fn belongs_to_the_next(bass: Sides, all: Sides) -> bool {
+    let with_bass = bass.left >= bass.held + OVER_DB && bass.left >= all.held.max(all.left) - REAL_BASS_DB && all.left >= all.held - OVER_DB;
+    // (No kick or bass in the held track either: nothing to wait for.)
+    let without = bass.held < all.held - REAL_BASS_DB && all.left >= all.held + LOUDER_DB;
+    with_bass || without || all.left >= all.held + GONE_DB
 }
 
 impl Left {
@@ -386,9 +407,25 @@ impl Left {
     /// Whether the lights belong to what is left now, not to the held track (see `OVER_DB`).
     pub fn has_taken_over(&self) -> bool {
         let second = RATE as usize;
-        let (bass, all) = (self.sides(second, true), self.sides(second, false));
-        let with_bass = bass.left >= bass.held + OVER_DB && bass.left >= all.held.max(all.left) - REAL_BASS_DB && all.left >= all.held - OVER_DB;
-        !self.pausing && (with_bass || all.left >= all.held + GONE_DB)
+        !self.pausing && belongs_to_the_next(self.sides(second, true), self.sides(second, false))
+    }
+
+    /// The held track's level (dB against its file), when most stretches of
+    /// bands say the same: it is made out clearly, whatever else plays.
+    pub fn level_heard(&self) -> Option<f32> {
+        let mut levels = self.level;
+        levels.sort_by(f32::total_cmp);
+        let middle = levels[GROUPS / 2];
+        (levels.iter().filter(|l| (*l - middle).abs() <= AGREE_DB).count() > GROUPS / 2).then_some(middle)
+    }
+
+    /// Whether the held track is being faded out: down by `FADED_DB` from its
+    /// level when it played `alone`, in the middle one of its stretches. (Only
+    /// its bass cut, it isn't: the other stretches stay up.)
+    pub fn is_fading(&self, alone: f32) -> bool {
+        let mut levels = self.level;
+        levels.sort_by(f32::total_cmp);
+        levels[GROUPS / 2] <= alone - FADED_DB
     }
 
     /// Whether the held track is too quiet by now to matter under what is left.
@@ -612,6 +649,16 @@ pub fn stands_out(found: &[(String, Found)]) -> Option<&(String, Found)> {
     let same = |f: &Found| (f.end_s - best.1.end_s).abs() < 0.5 && (f.speed - best.1.speed).abs() < 0.015;
     let next = found.iter().filter(|(id, f)| *id != best.0 && !same(f)).map(|(_, f)| f.score).fold(0.0, f32::max);
     (best.1.score >= SCORE && best.1.score - next >= LEAD && best.1.score - best.1.rival >= OWN_LEAD).then_some(best)
+}
+
+/// The track that is likeliest and in its opening, at about its own speed:
+/// where a track coming in is, so it needs less of a lead (`OPENING_LEAD`).
+pub fn is_coming_in(found: &[(String, Found)]) -> Option<&(String, Found)> {
+    let best = found.iter().max_by(|a, b| a.1.score.total_cmp(&b.1.score))?;
+    let next = found.iter().filter(|(id, _)| *id != best.0).map(|(_, f)| f.score).fold(0.0, f32::max);
+    let f = best.1;
+    let opening = f.end_s <= OPENING_S && (f.speed - 1.0).abs() <= 0.045;
+    (opening && f.score >= SCORE && f.score - next >= OPENING_LEAD && f.score - f.rival >= OPENING_OWN_LEAD).then_some(best)
 }
 
 /// Whether a track with these leads at looks running (over every other track
@@ -839,6 +886,51 @@ mod tests {
         // (Bursts this short fall between two pictures at any speed but the file's own, and leave a third.)
         let (little, much) = (left_at(1.01), left_at(1.06));
         assert!(much < little + 0.1, "{much} left at 6%, {little} at 1%");
+    }
+
+    /// Where a track coming in is: in its opening, at about its own speed.
+    /// Seen there, a smaller lead will do (Hard Beat led by 0.16, 16 s into a
+    /// mix of 26 December); the same lead further in, or at another speed, is
+    /// what any two tracks alike have.
+    #[test]
+    fn a_track_in_its_opening_needs_less_of_a_lead() {
+        let f = |end_s: f32, speed: f32, score: f32, rival: f32| Found { end_s, speed, score, rival };
+        let named = |best: Found| is_coming_in(&[("a".into(), best), ("b".into(), f(90.0, 1.0, 0.34, 0.3))]).map(|b| b.0.clone());
+        assert_eq!(named(f(16.0, 1.0, 0.5, 0.33)).as_deref(), Some("a"));
+        assert_eq!(named(f(116.0, 1.0, 0.5, 0.33)), None, "well into it");
+        assert_eq!(named(f(16.0, 0.92, 0.5, 0.33)), None, "far from its own speed");
+        assert_eq!(named(f(16.0, 1.0, 0.5, 0.42)), None, "as likely elsewhere in it");
+        assert_eq!(named(f(16.0, 1.0, 0.43, 0.3)), None, "no lead to speak of");
+    }
+
+    /// A mix out of a quiet ending, 26 December: neither track had a kick, the
+    /// new one was six decibels the louder, and the lights waited for ten.
+    /// While the old one has its bass, that is worth waiting for.
+    #[test]
+    fn with_no_bass_in_either_the_louder_track_has_the_lights() {
+        let s = |held: f32, left: f32| Sides { held, left };
+        assert!(belongs_to_the_next(s(42.0, 40.0), s(62.0, 68.0)));
+        assert!(!belongs_to_the_next(s(42.0, 40.0), s(65.0, 68.0)), "hardly louder");
+        assert!(!belongs_to_the_next(s(61.0, 40.0), s(62.0, 68.0)), "the old one has the bass");
+        assert!(belongs_to_the_next(s(61.0, 65.0), s(64.0, 66.0)), "the basses are swapped");
+    }
+
+    /// Mixxx keeps the old track at full past the middle of a mix, then fades
+    /// it: that is when it goes. A DJ who only cuts its bass isn't fading it.
+    #[test]
+    fn a_track_faded_down_is_fading_and_one_without_its_bass_is_not() {
+        let file = music(3, 600);
+        let picture = Picture::from_pictures(&file, 0.0);
+        let at = Found { end_s: 600.0 / RATE, speed: 1.0, score: 0.8, rival: 0.2 };
+        let heard = |by: &dyn Fn(usize) -> f32| -> Left {
+            let rows: Vec<Row> = file[350..].iter().map(|p| row_of(&std::array::from_fn(|b| (p[b] as f32 + by(b) / SPECTRUM_DB_STEP).max(0.0) as u8))).collect();
+            Left::of(&rows, &picture, at, None).unwrap()
+        };
+        let alone = heard(&|_| 0.0).level_heard().expect("all of it at one level");
+        assert!(alone.abs() < 0.6, "{alone}");
+        assert!(!heard(&|_| 0.0).is_fading(alone) && !heard(&|_| -1.0).is_fading(alone));
+        assert!(heard(&|_| -3.5).is_fading(alone));
+        assert!(!heard(&|b| if b < 16 { -30.0 } else { 0.0 }).is_fading(alone), "its bass cut");
     }
 
     /// The same recording twice in a library is no other track; one as alike is.

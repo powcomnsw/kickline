@@ -993,6 +993,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// From two sets on 26 December, played in Mixxx: the track before stays
+    /// at full until past the middle, with all of its bass, and is then faded
+    /// out. The lights waited until it was all but gone, 25 to 30 s into
+    /// mixes of 30. They go once it is on its way down.
+    #[test]
+    fn the_lights_go_over_when_the_old_track_is_faded_down() {
+        let dir = temp("faded");
+        let (lib, pictures) = library(10, &dir);
+        let (old, new) = (&pictures[2], &pictures[6]);
+        // Both from 20 s; the old one goes down from 40 s, a decibel a second. The new one has no bass yet.
+        let down = |i: usize| -((i.saturating_sub(1000)) as f32 / 25.0) / lumen_audio::SPECTRUM_DB_STEP;
+        let sound = both(1500, |i, k| old[i][k] as f32 + down(i), |i, k| if i < 500 { 0.0 } else { new[i - 500][k] as f32 - 16.0 + if k < 20 { -80.0 } else { 0.0 } });
+        let got = hear_both(&sound, &lib);
+        assert!(got[7..40].iter().all(|g| g.0 == "t2"), "nothing is faded yet: {got:?}");
+        let over = got.iter().position(|g| g.0 == "t6").expect("the next track") + 1;
+        assert!((42..=46).contains(&over), "{over} s in: {got:?}");
+        assert!(got[over..].iter().all(|g| g.0 == "t6"), "and not back: {got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// From the same sets: Behind These Hazel Eyes was first found at 1.007 of
+    /// its speed, and was taken out of the sound from there on at that for as
+    /// long as it played. Three minutes later it was well out of line, most of
+    /// it was left over, and the next track was not made out under it for 26 s.
+    #[test]
+    fn the_track_taken_out_is_kept_in_line_with_where_it_is_found() {
+        let dir = temp("in-line");
+        let (lib, pictures) = library(10, &dir);
+        let (mut f, mut l) = (Finder::default(), Listening::default());
+        pictures[2][..1000].iter().for_each(|p| l.push(p));
+        let found = |end_s: f32, speed: f32| Recognised { id: "t2".into(), found: soundprint::Found { end_s, speed, score: 0.8, rival: 0.2 }, mark: 1000, how: soundprint::How::InARow, from: 900, borne_out: 3 };
+        let is = found(999.0 / soundprint::RATE, 1.0);
+        f.under.taken_out(Some(&found(is.found.end_s + 0.3, 1.007)), 1000);
+        f.look_under(&heard(&l, 150.0), Some(&is), Some(&is), &lib);
+        let out = f.under.taken_out(None, 1000).unwrap();
+        assert!((out.end_s - is.found.end_s).abs() < 0.03 && (out.speed - 1.0).abs() < 0.005, "{out:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The next track isn't in the library: nothing else is taken for it.
     #[test]
     fn an_unknown_track_blended_in_is_not_taken_for_another() {

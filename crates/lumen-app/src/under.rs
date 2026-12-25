@@ -34,6 +34,10 @@ const OVER_FOR: u32 = 2;
 /// lights went back to it and over again in three mixes of thirteen. (When
 /// the DJ does go back, the one held goes, and then the whole library is searched as ever.)
 const BACK_AFTER: u64 = 60 * RATE as u64;
+/// Pictures back to a look that bears out where a track is found now: ten
+/// seconds. (Its level goes up and down under the one playing: Mozart was
+/// third at one look, far ahead at the next.)
+const IN_LINE_FOR: u64 = 10 * RATE as u64;
 /// Looks running the next track may be missing where it leads before it is forgotten.
 const MISSES: u32 = 4;
 
@@ -47,13 +51,15 @@ struct Out {
     first: (u64, f32),
     /// Its level (dB against its file) when it last played alone.
     alone: Option<f32>,
+    /// The loudest it was made out at, whatever else played: it is being faded when well under this.
+    up: f32,
     /// The newest picture it was the held track at, by the ordinary way of following.
     held_at: u64,
 }
 
 impl Out {
     fn new(r: &Recognised) -> Out {
-        Out { id: r.id.clone(), at: r.found, mark: r.mark, first: (r.mark, r.found.end_s), alone: None, held_at: r.mark }
+        Out { id: r.id.clone(), at: r.found, mark: r.mark, first: (r.mark, r.found.end_s), alone: None, up: f32::NEG_INFINITY, held_at: r.mark }
     }
 
     /// Where it is at picture `mark`.
@@ -68,8 +74,8 @@ pub(crate) struct Under {
     out: Option<Out>,
     /// The track going out was handed over from at this picture, or has last been needed to follow the new one.
     handed: Option<u64>,
-    /// What stood out at the look before.
-    before: Vec<(u64, String, Found)>,
+    /// The tracks looked at closely in the newest looks, each at its likeliest place.
+    lately: VecDeque<Looked>,
     /// The likeliest track by each window at the newest looks, and its lead over every other one.
     likeliest: VecDeque<(u64, Vec<(String, Found, f32)>)>,
     /// The next track, known from two looks that agree, and looks it was missing at since.
@@ -82,6 +88,8 @@ pub(crate) struct Under {
     left_behind: Option<(String, u64)>,
     /// Looks running at which the sound belonged to what isn't the held track.
     over: u32,
+    /// Looks running at which the held track was down from its own level, with the next one known.
+    fading: u32,
 }
 
 impl Under {
@@ -99,10 +107,20 @@ impl Under {
         self.left_behind.as_ref().is_some_and(|(i, at)| i == id && mark < at + BACK_AFTER)
     }
 
+    /// Take `r` as the track being taken out, or say where that is by picture `mark`.
+    #[cfg(test)]
+    pub(crate) fn taken_out(&mut self, r: Option<&Recognised>, mark: u64) -> Option<Found> {
+        if let Some(r) = r {
+            self.out = Some(Out::new(r));
+        }
+        self.out.as_ref().map(|o| o.by(mark))
+    }
+
     fn forget_next(&mut self) {
         self.next = None;
         self.missed = 0;
-        self.before.clear();
+        self.fading = 0;
+        self.lately.clear();
         self.likeliest.clear();
     }
 }
@@ -122,6 +140,27 @@ fn speeds(tempo: f64, bpm: f32) -> Vec<f32> {
         v.push(matched as f32 / 100.0);
     }
     v
+}
+
+/// A track looked at closely: at picture `mark` it was likeliest at `found`, and `stood` out of all the others there or not.
+#[derive(Clone, Debug)]
+struct Looked {
+    mark: u64,
+    id: String,
+    found: Found,
+    stood: bool,
+}
+
+/// Whether the track `id`, found at `f` at picture `mark`, was already where
+/// that leads back to at one of the looks `lately`. One far from its own
+/// speed must have stood out there too, at the look before: some place or
+/// other of a track of loops is always in line with a look a while ago.
+fn in_line(lately: &VecDeque<Looked>, id: &str, f: &Found, mark: u64) -> bool {
+    let near = near_its_own_speed(f.speed);
+    lately.iter().any(|l| {
+        let ago = mark.saturating_sub(l.mark);
+        l.id == id && ago > 0 && if near { ago <= IN_LINE_FOR } else { ago <= 2 * EVERY && l.stood } && (f.end_s - l.found.end_s - ago as f32 / RATE * f.speed).abs() <= blend::IN_STEP_S
+    })
 }
 
 /// How well the whole sound may fit the held track where it leads, at most,
@@ -228,8 +267,8 @@ impl Finder {
                     Some(o) => o.held_at = mark,
                     None => {
                         // (Another place in the same track: just as loud.)
-                        let alone = self.under.out.as_ref().filter(|o| o.id == n.id).and_then(|o| o.alone);
-                        self.under.out = Some(Out { held_at: mark, alone, ..Out::new(n) });
+                        let (alone, up) = self.under.out.as_ref().filter(|o| o.id == n.id).map_or((None, f32::NEG_INFINITY), |o| (o.alone, o.up));
+                        self.under.out = Some(Out { held_at: mark, alone, up, ..Out::new(n) });
                         self.under.forget_next();
                     }
                 }
@@ -239,8 +278,18 @@ impl Finder {
         let mut out = self.under.out.clone().filter(|o| mark < o.held_at.max(self.under.handed.unwrap_or(0)) + AFTER)?;
         let file = self.fine.get(&out.id).cloned().or_else(|| self.picture(&out.id, lib))?;
         let heard = h.sound.pictures(mark, ROWS)?;
-        let left = Left::of(&heard, &file, out.by(mark), out.alone)?;
-        let share = left.share(2 * RATE as usize);
+        let mut left = Left::of(&heard, &file, out.by(mark), out.alone)?;
+        let mut share = left.share(2 * RATE as usize);
+        // Followed since from where it was first found, it can have slid out of
+        // line, and then never comes out clean again: by where it was found lately, too.
+        if let Some(lately) = now.filter(|n| share >= blend::SOMETHING && n.id == out.id).map(|n| Out::new(n).by(mark)) {
+            if let Some(better) = Left::of(&heard, &file, lately, out.alone).filter(|l| l.share(2 * RATE as usize) < share) {
+                share = better.share(2 * RATE as usize);
+                out.at = Found { end_s: better.at.0, speed: better.at.1, ..lately };
+                (out.mark, out.first) = (mark, (mark, better.at.0));
+                left = better;
+            }
+        }
         self.under.over = left.has_taken_over() as u32 * (self.under.over + 1);
         let still_there = out.alone.is_some_and(|a| left.still_there(a));
         if share < blend::SOMETHING && now.is_some() {
@@ -252,6 +301,11 @@ impl Finder {
             let since = (mark - out.first.0) as f32 / RATE;
             out.at.speed = if since >= 10.0 { (left.at.0 - out.first.1) / since } else { left.at.1 };
             out.mark = mark;
+        }
+        if let Some(level) = left.level_heard().filter(|_| now.is_some()) {
+            // (Some files never come out as clean as that. How loud they play shows all the same.)
+            out.alone = out.alone.or(Some(level));
+            out.up = out.up.max(level);
         }
         self.under.out = Some(out.clone());
         self.under.busy = share >= blend::SOMETHING || self.under.next.is_some();
@@ -280,13 +334,15 @@ impl Finder {
         } else if share >= blend::SOMETHING {
             self.look_for_the_next(&left, &out, mark, now.is_some(), lib);
         } else {
-            self.under.before.clear();
+            self.under.lately.clear();
             self.under.likeliest.clear();
         }
         let next = self.under.next.clone()?;
-        let taken_over = goes_over(self.under.over, still_there, 0.0);
-        let fits = if taken_over { self.fits_the_whole(h, &out.id, out.by(mark), mark, lib) } else { 0.0 };
-        if taken_over && !goes_over(self.under.over, still_there, fits) {
+        self.under.fading = left.is_fading(out.up) as u32 * (self.under.fading + 1);
+        let (by_sound, fades) = (goes_over(self.under.over, still_there, 0.0), self.under.fading >= OVER_FOR);
+        let fits = if by_sound || fades { self.fits_the_whole(h, &out.id, out.by(mark), mark, lib) } else { 0.0 };
+        let taken_over = by_sound || fades && fits < FITS_NO_MORE;
+        if taken_over && fits >= FITS_NO_MORE {
             // What is left was never another track: it is not the next one.
             self.under.forget_next();
             return None;
@@ -333,6 +389,7 @@ impl Finder {
         }
         let mut stood_out = Vec::new();
         let mut likeliest_now = Vec::new();
+        let mut looked_at = Vec::new();
         for seconds in blend::WINDOWS_S {
             let n = (seconds * RATE) as usize;
             let Some(search) = left.search(n) else { continue };
@@ -349,12 +406,14 @@ impl Finder {
             let Some(all) = self.picture(&id, lib).and_then(|p| left.find(n, &p, &[f.speed], None)) else { continue };
             found.iter_mut().filter(|(i, _)| *i == id).for_each(|(_, f)| *f = all);
             let next = found.iter().filter(|(i, _)| *i != id).map(|(_, f)| f.score).fold(0.0, f32::max);
-            stood_out.extend(blend::stands_out(&found).cloned());
+            stood_out.extend(blend::stands_out(&found).or_else(|| blend::is_coming_in(&found)).cloned());
             likeliest_now.push((id, all, all.score - next));
+            looked_at.extend(found.into_iter().filter(|(_, f)| f.score >= blend::FOLLOW).map(|(id, found)| Looked { mark, id, found, stood: false }));
         }
-        let again = stood_out.iter().find(|(id, f)| {
-            self.under.before.iter().any(|(m, i, b)| i == id && *m + EVERY >= mark - EVERY && (f.end_s - b.end_s - (mark - m) as f32 / RATE * f.speed).abs() <= blend::IN_STEP_S)
-        });
+        while self.under.lately.front().is_some_and(|l| l.mark + IN_LINE_FOR < mark) {
+            self.under.lately.pop_front();
+        }
+        let again = stood_out.iter().find(|(id, f)| in_line(&self.under.lately, id, f, mark));
         // Or likeliest for long enough, by either window at each look.
         self.under.likeliest.push_back((mark, likeliest_now));
         while self.under.likeliest.len() > blend::LIKELIEST_FOR || self.under.likeliest.front().is_some_and(|l| l.0 + 2 * EVERY * (blend::LIKELIEST_FOR as u64 - 1) < mark) {
@@ -373,9 +432,10 @@ impl Finder {
             self.under.next = Some(Recognised { id, found: f, mark, how: How::Blend, from: mark, borne_out: 1 });
             self.under.missed = 0;
         }
-        self.under.before = stood_out.into_iter().map(|(id, f)| (mark, id, f)).collect();
+        looked_at.extend(stood_out.into_iter().map(|(id, found)| Looked { mark, id, found, stood: true }));
+        self.under.lately.extend(looked_at);
         // (Only the pictures in the running are kept.)
-        let running: Vec<String> = [Some(out.id.clone()), self.under.next.as_ref().map(|n| n.id.clone())].into_iter().flatten().chain(self.under.before.iter().map(|b| b.1.clone())).collect();
+        let running: Vec<String> = [Some(out.id.clone()), self.under.next.as_ref().map(|n| n.id.clone())].into_iter().flatten().chain(self.under.lately.iter().filter(|l| l.mark == mark).map(|l| l.id.clone())).collect();
         self.pictures.retain(|id, _| running.contains(id));
     }
 
@@ -418,6 +478,27 @@ mod tests {
     fn staying_likeliest_does_not_name_a_track_far_from_its_own_speed() {
         assert!(near_its_own_speed(1.0) && near_its_own_speed(0.983) && near_its_own_speed(1.04));
         assert!(!near_its_own_speed(0.92) && !near_its_own_speed(1.07));
+    }
+
+    /// From a set on 26 December: the next track, ten decibels under the one
+    /// playing, was the likeliest and in the right place at a look, not at the
+    /// one after, and again at a third, and went without a name for 14 s.
+    /// Being where an earlier look leads bears it out. But a track of loops
+    /// far off its own speed is in line with some look or other at any time:
+    /// that takes the look before, and standing out at it.
+    #[test]
+    fn a_track_is_borne_out_by_a_look_some_seconds_ago() {
+        let at = |end_s: f32, speed: f32| Found { end_s, speed, score: 0.5, rival: 0.3 };
+        let looks = |mark: u64, end_s: f32, speed: f32, stood: bool| VecDeque::from([Looked { mark, id: "t".into(), found: at(end_s, speed), stood }]);
+        let now = 1000;
+        assert!(in_line(&looks(900, 14.0, 1.0, false), "t", &at(18.0, 1.0), now), "four seconds ago");
+        assert!(!in_line(&looks(900, 14.0, 1.0, false), "u", &at(18.0, 1.0), now), "another track");
+        assert!(!in_line(&looks(900, 14.5, 1.0, false), "t", &at(18.0, 1.0), now), "another place");
+        assert!(!in_line(&looks(1000, 18.0, 1.0, true), "t", &at(18.0, 1.0), now), "this very look");
+        assert!(!in_line(&looks(700, 6.0, 1.0, false), "t", &at(18.0, 1.0), now), "too long ago");
+        let (then, f) = (18.0 - 3.0 * 0.92, at(18.0, 0.92));
+        assert!(!in_line(&looks(925, then, 0.92, true), "t", &f, now), "Hazel Eyes at 0.92, three seconds ago");
+        assert!(in_line(&looks(950, 18.0 - 2.0 * 0.92, 0.92, true), "t", &f, now) && !in_line(&looks(950, 18.0 - 2.0 * 0.92, 0.92, false), "t", &f, now));
     }
 
     /// Seen in the app and not in the studies: once the next track had taken
