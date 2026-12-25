@@ -92,6 +92,12 @@ impl Picture {
         self.rows.is_empty()
     }
 
+    /// How loud each band is, `RATE` rows a second, and the place in the
+    /// track (seconds) the first of them ends at: for drawing the track.
+    pub fn rows(&self) -> (&[Row], f32) {
+        (&self.rows, self.first_s)
+    }
+
     /// The place in the track row `k`'s picture ends at, and the row (and part of one) at a place.
     fn end_s(&self, k: f32) -> f32 {
         self.first_s + k / RATE

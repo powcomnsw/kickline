@@ -94,12 +94,10 @@ pub fn trust(v: &View) -> (&'static str, Color32, bool) {
     }
 }
 
-/// What the badge means, in a few words beside it. Nothing while the track is
-/// followed: the part it is in is on the waveform already.
+/// What the badge means, in a few words beside it. Nothing while music plays:
+/// what is known ahead, or that nothing is, is on the waveform already.
 pub fn trust_note(badge: &str, auto_on: bool) -> &'static str {
     match badge {
-        "Checking the track…" => "checking the place against the sound",
-        "By ear" => "no parts ahead: listening as it plays",
         "Between tracks" if auto_on => "a calm look plays",
         _ => "",
     }
@@ -274,13 +272,13 @@ pub fn look_frame(l: &playbook::Look, beat: f64, audio: &lumen_core::AudioBands,
 mod badge_tests {
     use super::trust_note;
 
-    /// The words beside the badge say how the parts are found, never which
-    /// part it is: that is on the waveform, and saying it twice was asked to go.
+    /// The part, what is known ahead, "Checking the place…" and "Listening"
+    /// are all on the waveform, and saying things twice was asked to go.
     #[test]
     fn the_badge_explains_itself_only_when_there_is_something_to_add() {
         assert_eq!(trust_note("Following the track", true), "");
-        assert_eq!(trust_note("Checking the track…", true), "checking the place against the sound");
-        assert_eq!(trust_note("By ear", true), "no parts ahead: listening as it plays");
+        assert_eq!(trust_note("Checking the track…", true), "");
+        assert_eq!(trust_note("By ear", true), "");
         assert_eq!(trust_note("Between tracks", true), "a calm look plays");
         assert_eq!(trust_note("Between tracks", false), "", "with Auto off no calm look comes");
     }

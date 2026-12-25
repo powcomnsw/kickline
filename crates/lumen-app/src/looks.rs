@@ -8,6 +8,7 @@
 //! test user's page ("Auto's effects"); selecting before switching, the
 //! large preview and the stars follow the mock-up made for the redesign.
 
+use crate::ahead::{self, Coming, Sight};
 use crate::{auto, clips, stage, theme, View};
 use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::fx::registry;
@@ -285,6 +286,15 @@ fn switch(ui: &mut egui::Ui, rect: Rect, id: egui::Id, item: &Item, blocked: boo
         (_, false) => "Off: Auto never picks it. Click to switch it on.",
     };
     r.on_hover_text(says).clicked() && !item.stays_on
+}
+
+/// The song's next part, once it is near, or when no other look comes before
+/// it: only while the lights follow the track, whose own parts say so.
+pub fn part_soon(v: &View) -> Option<Coming> {
+    match v.e.sight(std::time::Instant::now()) {
+        Sight::Track(a) if !v.e.comp.idle => ahead::coming(&a.parts, a.pos_s).first().copied().filter(|c| c.bars <= ahead::SOON_BARS || v.e.comp.director_rt.next_in_bars.is_none()),
+        _ => None,
+    }
 }
 
 /// What comes next, in a line: when the look changes, or why it stays.

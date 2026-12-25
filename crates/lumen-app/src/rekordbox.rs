@@ -13,6 +13,8 @@
 
 use lumen_core::anlz::{self, Analysis};
 use lumen_audio::soundprint::{Listening, Print, Recognised};
+use crate::ahead::Outline;
+use lumen_audio::blend::Picture;
 use lumen_core::tracklock::{self, Fit};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -125,6 +127,9 @@ pub struct Loaded {
     /// The file's sound print, once the background thread has made it: what
     /// the track is recognised by.
     pub print: Arc<std::sync::OnceLock<Arc<Print>>>,
+    /// The track's own waveform, for drawing what is still to come, once the
+    /// background thread has it.
+    pub outline: Arc<std::sync::OnceLock<Arc<crate::ahead::Outline>>>,
 }
 
 /// The sample rate the music file is measured at.
@@ -140,7 +145,7 @@ impl Loaded {
         let cues = lumen_core::impact::DropCues::new(&a.grid, &a.wave, &a.low, &drop_phrases).map(Arc::new);
         let beats: Vec<f64> = a.grid.iter().map(|b| b.ms as f64 / 1000.0).collect();
         let fullness = lumen_core::trackparts::Fullness::from_waveform(&beats, &a.low, anlz::WAVE_RATE as f64).map(Arc::new);
-        Loaded { content_id, label, analysis: Arc::new(a), curve, bass, bars, cues, fullness, file: None, map: Default::default(), parts: Default::default(), own_fullness: Default::default(), print: Default::default() }
+        Loaded { content_id, label, analysis: Arc::new(a), curve, bass, bars, cues, fullness, file: None, map: Default::default(), parts: Default::default(), own_fullness: Default::default(), print: Default::default(), outline: Default::default() }
     }
 
     /// How full the track's low end has been over the couple of seconds
@@ -154,10 +159,11 @@ impl Loaded {
     }
 
     /// Start measuring the track's music file, in the background (a few
-    /// seconds for a track). `file`: where rekordbox says it is.
-    pub fn measuring(mut self, file: Result<PathBuf, String>) -> Self {
+    /// seconds for a track). `file`: where rekordbox says it is. `picture`:
+    /// where the library keeps its picture, when it has one ready.
+    pub fn measuring(mut self, file: Result<PathBuf, String>, picture: Option<PathBuf>) -> Self {
         self.file = file.clone().ok();
-        let (map, parts, own_fullness, analysis, print) = (self.map.clone(), self.parts.clone(), self.own_fullness.clone(), self.analysis.clone(), self.print.clone());
+        let (map, parts, own_fullness, analysis, print, outline) = (self.map.clone(), self.parts.clone(), self.own_fullness.clone(), self.analysis.clone(), self.print.clone(), self.outline.clone());
         let file = match file {
             Ok(f) => f,
             Err(e) => {
@@ -166,6 +172,10 @@ impl Loaded {
             }
         };
         let work = move || {
+            // Its waveform first: that is only reading a small file, when the library has it.
+            if let Some(p) = picture.and_then(|p| std::fs::read(p).ok()).and_then(|b| Picture::from_bytes(&b)) {
+                let _ = outline.set(Arc::new(Outline::new(&p)));
+            }
             let beats: Vec<f64> = analysis.grid.iter().map(|b| b.ms as f64 / 1000.0).collect();
             let made = lumen_audio::trackfile::decode_mono(&file, MEASURE_RATE)
                 .and_then(|s| lumen_audio::trackmap::measure(&s, MEASURE_RATE as f32, &beats).ok_or_else(|| format!("{}: too short to measure", file.display())));
@@ -181,12 +191,15 @@ impl Loaded {
                 }
             }
             let _ = map.set(made.map(Arc::new));
-            // And its sound print, for recognising it when it plays (unless the library had it ready).
-            if print.get().is_some() {
+            // And its sound print, for recognising it when it plays, and its
+            // waveform (unless the library had them ready).
+            if print.get().is_some() && outline.get().is_some() {
                 return;
             }
             if let Ok(s) = lumen_audio::trackfile::decode_mono(&file, lumen_audio::soundprint::FILE_RATE) {
-                let p = Print::from_samples(&s, lumen_audio::soundprint::FILE_RATE as f32);
+                let (pictures, first_s) = lumen_audio::soundprint::pictures_of(&s, lumen_audio::soundprint::FILE_RATE as f32);
+                let _ = outline.set(Arc::new(Outline::new(&Picture::from_pictures(&pictures, first_s))));
+                let p = Print::from_pictures(&pictures, first_s);
                 if p.len() > lumen_audio::soundprint::window_rows() {
                     let _ = print.set(Arc::new(p));
                 }
@@ -518,7 +531,7 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &m
             loaded.push(l);
         } else if !have.contains(&p.content_id) {
             // (Its sound print from the library, when that has read the track already.)
-            loaded.extend(load_track(p, by_sound.print(&p.content_id, &library)));
+            loaded.extend(load_track(p, by_sound.print(&p.content_id, &library), &library));
         }
     }
     let (heard, prev) = match status.lock() {
@@ -532,7 +545,7 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &m
     if let Some(r) = sound.as_ref().filter(|r| !loaded.iter().any(|l| l.content_id == r.id)) {
         let kept = status.lock().ok().and_then(|s| s.loaded.iter().find(|l| l.content_id == r.id).cloned());
         let track = library.lock().ok().and_then(|l| l.tracks.get(&r.id).cloned());
-        loaded.extend(kept.or_else(|| load_track(&track?, by_sound.print(&r.id, &library))));
+        loaded.extend(kept.or_else(|| load_track(&track?, by_sound.print(&r.id, &library), &library)));
     }
     let (look_ms, next) = (by_sound.look_ms, by_sound.next().cloned());
     let found = heard.as_ref().and_then(|h| match_heard(prev.as_ref(), h, &loaded, sound.as_ref()));
@@ -558,9 +571,9 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &m
 
 /// A track of the library made ready to lock onto: its analysis loaded and
 /// its music file being measured in the background. `print`: its sound
-/// print, when the library already has it. None when rekordbox hasn't
-/// analysed the track.
-fn load_track(p: &Played, print: Option<Arc<Print>>) -> Option<Loaded> {
+/// print, when the library already has it (`library` may have its picture
+/// too). None when rekordbox hasn't analysed the track.
+fn load_track(p: &Played, print: Option<Arc<Print>>, library: &Mutex<crate::library::Library>) -> Option<Loaded> {
     let dat = p.anlz.as_deref()?;
     let a = load_analysis(dat).ok().filter(|a| !a.grid.is_empty() && !a.wave.is_empty())?;
     let named = std::fs::read(dat).ok().and_then(|b| anlz::audio_path(&b));
@@ -568,7 +581,8 @@ fn load_track(p: &Played, print: Option<Arc<Print>>) -> Option<Loaded> {
     if let Some(print) = print {
         let _ = track.print.set(print);
     }
-    Some(track.measuring(music_file(&p.path, named)))
+    let picture = library.lock().ok().and_then(|l| l.pictures.get(&p.content_id).map(|k| k.file.clone()));
+    Some(track.measuring(music_file(&p.path, named), picture))
 }
 
 /// The tempo to start a fresh search from: the beat tracker's own when it
