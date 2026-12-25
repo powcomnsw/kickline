@@ -107,7 +107,9 @@ const KICKS_SCORE: f32 = 0.45;
 const KICKS_S: f32 = 4.0;
 /// Times in a row (at two a second) a track has been followed by its kicks
 /// before its speed is taken to have settled.
-const KICKS_YOUNG: u32 = 30;
+pub const KICKS_YOUNG: u32 = 30;
+/// How much better another speed must fit than a settled track's own.
+const KICKS_OWN: f32 = 0.1;
 /// How far a place may be from where it was expected, in beats: any further
 /// and the next kick along looks as good.
 const KICKS_REACH: f32 = 0.4;
@@ -174,7 +176,8 @@ pub fn by_kicks(heard: &[f32], track: &[f32], end_s: f32, pitch: f32, beat_s: f3
     // Its speed so far, unless another is plainly better (just after a mix, when
     // decks change speed, only better); its own is the likeliest of the others.
     let young = times < KICKS_YOUNG;
-    let (kept_for, own_for) = if young { (0.0, 0.04) } else { (0.04, 0.02) };
+    let own = !young && (pitch - 1.0).abs() < 0.002;
+    let (kept_for, own_for) = if young { (0.0, 0.04) } else if own { (KICKS_OWN, 0.0) } else { (0.04, 0.02) };
     let steady = mixed && (pitch - 1.0).abs() < 0.002;
     let mut speeds = vec![(1.0, own_for), (pitch - 0.02, 0.0), (pitch - 0.01, 0.0), (pitch + 0.01, 0.0), (pitch + 0.02, 0.0)];
     if young {
@@ -191,7 +194,7 @@ pub fn by_kicks(heard: &[f32], track: &[f32], end_s: f32, pitch: f32, beat_s: f3
     }
     let (v, d, score, _) = best.filter(|b| b.2 > KICKS_SCORE)?;
     // Most of the way there each time (all of it is as unsteady as one look), the speed half of it.
-    let speed = if steady { pitch } else if (v - pitch).abs() > 1e-4 { pitch + 0.5 * (v - pitch) } else { pitch + (0.2 * d).clamp(-0.006, 0.006) };
+    let speed = if steady || own && v == pitch { pitch } else if (v - pitch).abs() > 1e-4 { pitch + 0.5 * (v - pitch) } else { pitch + (0.2 * d).clamp(-0.006, 0.006) };
     let speed = if (speed - 1.0).abs() < 0.002 { 1.0 } else { speed };
     Some((end_s + if times == 0 { d } else { 0.7 * d }, speed, score))
 }
@@ -468,6 +471,35 @@ mod tests {
         }
     }
 
+    /// Before the next track is even made out its first hits already pull: in
+    /// the same mix the tempo slid to 153 in three seconds. A track long
+    /// settled at its own speed keeps it unless another fits far better; the place is put
+    /// right twice a second anyhow. And a deck that is really moved is still followed.
+    #[test]
+    fn a_settled_track_keeps_its_own_speed_unless_the_deck_moves() {
+        let wave = waveform(240.0);
+        let curve = track_curve(&wave);
+        let follow = |all: &[f32], real: f32| {
+            let (mut at, mut speed, mut most, mut off) = (108.0 + 5.0 * real, 1.0f32, 0.0f32, 0.0);
+            for k in 10..44 {
+                let end = (k as f32 * 0.5 * RATE) as usize;
+                if let Some((p, v, _)) = by_kicks(&all[..end], &curve, at, speed, bar_s() / 4.0, 40, false) {
+                    (at, speed) = (p, v);
+                }
+                most = most.max((speed - 1.0).abs());
+                off = (at - (108.0 + k as f32 * 0.5 * real)).abs();
+                at += 0.5 * speed;
+            }
+            (speed, most, off)
+        };
+        let (own, other) = (heard(&wave, 108.0, 24.0, 1.0), heard(&wave, 144.1, 24.0, 1.02));
+        let faint: Vec<f32> = own.iter().zip(&other).map(|(a, b)| a + 0.6 * b).collect();
+        let (_, most, off) = follow(&faint, 1.0);
+        assert!(most < 0.002 && off < 0.03, "{most} {off}");
+        let (speed, _, off) = follow(&heard(&wave, 108.0, 24.0, 1.03), 1.03);
+        assert!((speed - 1.03).abs() < 0.012 && off < 0.03, "{speed} {off}");
+    }
+
     /// From a mix of two of the DJ's tracks, both at 150 BPM: as the next one
     /// came in over the first, the tempo shown went to 151.5 and back. The
     /// other one's hits pull at it; a track at its own speed stays there while another plays over it.
@@ -481,7 +513,7 @@ mod tests {
             let (mut at, mut speed, mut worst) = (108.0 + 5.0, 1.0f32, (0.0f32, 0.0f32));
             for k in 10..46 {
                 let end = (k as f32 * 0.5 * RATE) as usize;
-                if let Some((p, v, _)) = by_kicks(&all[..end], &curve, at, speed, bar_s() / 4.0, 40, mixed) {
+                if let Some((p, v, _)) = by_kicks(&all[..end], &curve, at, speed, bar_s() / 4.0, 5, mixed) {
                     (at, speed) = (p, v);
                 }
                 worst = (worst.0.max((speed - 1.0).abs()), worst.1.max((at - (108.0 + k as f32 * 0.5)).abs()));

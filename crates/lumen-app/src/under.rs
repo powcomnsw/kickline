@@ -125,6 +125,21 @@ fn speeds(tempo: f64, bpm: f32) -> Vec<f32> {
 }
 
 impl Finder {
+    /// The fine pictures there are now, of the tracks loaded; the one being
+    /// taken out keeps its own, loaded or not.
+    pub(crate) fn finer(&mut self, ready: std::collections::HashMap<String, Arc<Picture>>) {
+        let out = self.under.out.as_ref().and_then(|o| self.fine.remove_entry(&o.id));
+        self.fine = ready;
+        self.fine.extend(out);
+    }
+
+    /// Whether the track being taken out can still be heard where it leads.
+    fn plays_on(&mut self, h: &Heard, mark: u64, lib: &Mutex<Library>) -> bool {
+        let Some(out) = self.under.out.clone() else { return false };
+        let Some(file) = self.fine.get(&out.id).cloned().or_else(|| self.picture(&out.id, lib)) else { return false };
+        h.sound.pictures(mark, ROWS).and_then(|w| Left::of(&w, &file, out.by(mark), out.alone)).is_some_and(|left| !left.is_drowned())
+    }
+
     /// The held track `was`, if the whole sound no longer looks like it but it
     /// can still be made out there, as loud as when it played alone, and has not lost the bass.
     fn still_there(&mut self, h: &Heard, was: &Recognised, lib: &Mutex<Library>) -> Option<Recognised> {
@@ -169,6 +184,12 @@ impl Finder {
         if !lib.lock().is_ok_and(|l| l.on) {
             self.under = Under { looked_at: mark, ..Default::default() };
             return None;
+        }
+        // (The track before can play on for as long as the mix takes: then it is still to be taken out.)
+        if let (Some(at), Some((_, since))) = (self.under.handed, self.under.left_behind.clone()) {
+            if now.is_some_and(|n| n.how == How::Blend) && mark >= at + AFTER && mark < since + BACK_AFTER && self.plays_on(h, mark, lib) {
+                self.under.handed = Some(mark);
+            }
         }
         match now {
             // Just handed over: the track before stays the one taken out, until the new one has done without for a while.
@@ -341,6 +362,23 @@ impl Finder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Seen in the app and not in the studies: once the next track had taken
+    /// over, the one before was no longer among the tracks loaded, its fine
+    /// picture went, and with the ordinary one too much of it was left over: both were lost.
+    #[test]
+    fn the_track_going_out_keeps_its_fine_picture() {
+        let mut f = Finder::default();
+        let p = Arc::new(Picture::default());
+        let r = Recognised { id: "old".into(), found: Found { end_s: 60.0, speed: 1.0, score: 0.8, rival: 0.2 }, mark: 500, how: How::OneWindow, from: 350, borne_out: 3 };
+        f.under.out = Some(Out::new(&r));
+        f.finer([("old".to_string(), p.clone()), ("other".to_string(), p.clone())].into());
+        f.finer([("new".to_string(), p.clone())].into());
+        assert!(f.fine.contains_key("old") && f.fine.contains_key("new") && !f.fine.contains_key("other"));
+        f.under.out = None;
+        f.finer([("new".to_string(), p)].into());
+        assert_eq!(f.fine.len(), 1);
+    }
 
     /// From the recorded sets: tracks at 160 and 150 BPM faded into each
     /// other, each played at its own tempo. A track is looked for at its own

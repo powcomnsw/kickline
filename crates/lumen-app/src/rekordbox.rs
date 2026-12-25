@@ -568,7 +568,7 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &m
     if let (Some(h), Some(p)) = (&heard, &prev) {
         tell_the_finder(by_sound, h, p);
     }
-    by_sound.fine = status.lock().map(|s| s.loaded.iter().chain(s.next_lock.as_ref().map(|l| &l.track)).filter_map(|t| Some((t.content_id.clone(), t.fine.get()?.clone()))).collect()).unwrap_or_default();
+    by_sound.finer(status.lock().map(|s| s.loaded.iter().chain(s.next_lock.as_ref().map(|l| &l.track)).filter_map(|t| Some((t.content_id.clone(), t.fine.get()?.clone()))).collect()).unwrap_or_default());
     let sound = heard.as_ref().and_then(|h| by_sound.step(h, &loaded, &library));
     heard.iter_mut().for_each(|h| h.mixed = by_sound.under.busy());
     // A track recognised before rekordbox logged it is loaded like a logged
@@ -691,6 +691,10 @@ pub(crate) fn next_lock(tracking: Option<&Lock>, t: &Loaded, f: Fit, pitch: f32,
 /// (which goes in hundredths) before it is no longer believed.
 const SPEEDS_AGREE: f32 = 0.012;
 
+/// How far (seconds) from where its speed leads a track may be found for that
+/// speed to stand: a picture is 0.04 long.
+const WHERE_IT_LEADS_S: f32 = 0.06;
+
 /// The lock on a track recognised by its sound, and how it fits. The sound
 /// says where to within a picture (a 25th of a second) and names the beat;
 /// where there are kicks, they then set the place on it to the hundredth.
@@ -701,7 +705,9 @@ pub(crate) fn sound_lock(prev: Option<&Lock>, h: &Heard, t: &Loaded, r: &Recogni
     let beat_s = if bpm > 20.0 { 60.0 / bpm } else { 0.4 };
     // The lock before, if it is on this track and this beat: its speed is the finer one.
     let before = prev.filter(|p| p.track.content_id == t.content_id && (p.pos_s(h.at, 0.0) - said).abs() < 0.4 * beat_s);
-    let speed = before.map(|p| p.pitch).filter(|p| (p - r.found.speed).abs() < SPEEDS_AGREE).unwrap_or(r.found.speed);
+    // (Long settled at the track's own, it stays for as long as the track is found where that leads.)
+    let settled = |p: &Lock| p.kicks.times >= tracklock::KICKS_YOUNG && (p.pitch - 1.0).abs() < 0.002 && (p.pos_s(h.at, 0.0) - said).abs() < WHERE_IT_LEADS_S;
+    let speed = before.filter(|p| settled(p) || (p.pitch - r.found.speed).abs() < SPEEDS_AGREE).map_or(r.found.speed, |p| p.pitch);
     // Going by the kicks, that lock knows the place better than the sound does.
     let kept = before.filter(|p| p.by_sound && p.kicks.last.is_some_and(|t| h.at.saturating_duration_since(t) < KICKS_LAST));
     let (end_s, pitch, kicks) = kept.map_or((said, speed, Kicks::default()), |p| (p.pos_s(h.at, 0.0), p.pitch, p.kicks));
@@ -1252,6 +1258,26 @@ mod tests {
         // Within the hundredth the sound is good to, the lock's own is the finer.
         assert_eq!(next(1.004, 1.0), 1.004);
         assert_eq!(next(0.992, 1.0), 0.992);
+    }
+
+    /// From a mix of two of the DJ's tracks: in a stretch with no kick of its
+    /// own, with the next one coming in over it, the sound was found at 1.02 and the
+    /// lights went to 153 BPM. A track that has long settled at its own speed keeps
+    /// it for as long as it is found where that leads.
+    #[test]
+    fn a_settled_track_keeps_its_own_speed_where_that_leads() {
+        let t = track_165();
+        let mut h = heard_now(165.0, false);
+        heard_sound(&mut h, 500);
+        let now = Instant::now();
+        let next = |times: u32, says: f32, found_at: f32| {
+            let kicks = Kicks { times, ..Default::default() };
+            let l = Lock { track: t.clone(), end_s: 100.0, at: now, pitch: 1.0, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: now, by_sound: true, kicks };
+            match_heard(Some(&l), &h, std::slice::from_ref(&t), Some(&by_sound("a", found_at, says, 500))).unwrap().0.unwrap().pitch
+        };
+        assert_eq!(next(60, 1.02, 100.04), 1.0, "where it should be");
+        assert_eq!(next(60, 1.02, 100.09), 1.02, "it has moved on: the deck was sped up");
+        assert_eq!(next(3, 1.02, 100.04), 1.02, "just come in, it may be on its way");
     }
 
     /// From a set on the rig: with the new track playing, the beat matcher
