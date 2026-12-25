@@ -3,8 +3,10 @@
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 **Now:** v0.15.0, for Mac and Windows (25 December 2026).
+**In testing:** Windows test build 190. Its changes are [listed below](#in-testing), and go out with the next release.
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
+- [In testing](#in-testing)
 - [Next](#next)
 - [Later](#later)
 - [Not planned](#not-planned)
@@ -12,25 +14,48 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 - [Done](#done)
 - [Architecture](#architecture)
 
+## In testing
+
+Built and in the Windows test builds, not in a release yet. None of it has run on
+the Mac or on real lights.
+
+**Mixes**
+- [x] The next track named after about 3 seconds of sound, and its own look and colours faded in over the mix
+- [x] Both tracks followed until the mix is over; a finished track let go of within a second in the Mixxx mixes recorded so far
+- [x] A track playing alone isn't taken for a mix
+- [x] The same bars coming round again in a track don't move the lights to the wrong place
+- [x] The tempo of a pitched deck read from the whole sound, not only the kicks
+- [x] The lights keep the part they were in for up to 7 seconds between two tracks
+
+**Auto**
+- [x] Build-ups of a known track peak on the drop, whatever their length
+- [x] "Drop in 4 bars" in Auto's column
+
+**On screen**
+- [x] The next part of the track shown ahead on the waveform, and the next track's waveform under the one playing
+- [x] A waveform strip in Performance mode
+- [x] The show's name no longer covers the **Setup** button with DMX on
+
+**Mixxx**
+- [x] Sets played from Mixxx are followed by their sound, for tracks that are also in the rekordbox library
+
 ## Next
 
 In this order, unless a night on the rig says otherwise.
 
 **Fixes**
-- [ ] With DMX on in a small window, the show's name covers the **Setup** button
-- [ ] The tempo after a matched blend: still 12 to 14 seconds more than 2% out while the deck slides back to its own speed
+- [ ] Keep the old track until the new one has a name (2 to 4 seconds with no track in one mix)
+- [ ] Show the next track sooner (0 to 15 seconds before the lights go over, in Mixxx)
+- [ ] Freezes while the computer is busy (15 in half a minute while Mixxx analysed tracks)
+- [ ] The tempo in the first half minute after a mix: steadier in the test builds, but it still wobbles on some tracks
 
 **Prove it**
+- [ ] A recorded set on test build 190, to check the mix fixes in real use
 - [ ] A recorded set of an hour or more on the Mac with rekordbox and the rig, without touching the app
 
 **Auto VJ** ([plan](docs/design/auto-vj.md#next))
-- [ ] Build-ups that peak on the drop, whatever their length (today they always ramp over 8 bars)
 - [ ] Signature looks for a stage, saved in its profile
 - [ ] Check whether the headphone cue leaks into the sound captured from rekordbox; if so, capture only the main outputs
-
-**On screen**
-- [ ] The next part of the track shown ahead on the waveform
-- [ ] A waveform strip in Performance mode
 
 ## Later
 
@@ -62,6 +87,7 @@ In this order, unless a night on the rig says otherwise.
 
 **Music**
 - [ ] Pro DJ Link (CDJs, rekordbox Export mode)
+- [ ] Mixxx's own library and history, so tracks needn't be in rekordbox too (researched, nothing decided)
 
 **The app**
 - [ ] Signing and notarising for Mac (needs an Apple Developer account), and signing for Windows
@@ -77,7 +103,7 @@ is for lights, not video screens.
 ## Known limitations
 
 - Imported moving heads light up but don't move: pan and tilt are held centred.
-- A track is recognised only if it's the same recording as in your rekordbox library. Another edit or master is followed by ear.
+- A track is recognised only if it's the same recording as in your rekordbox library, whichever program plays it. Another edit or master is followed by ear.
 - By ear, a build-up can't be told from a breakdown.
 - On macOS, rekordbox is captured directly from 14.2. Other apps need BlackHole or Loopback. On Windows, loopback is built in.
 - The Windows build has had less use than the Mac one, and we haven't tested it on real lights yet.
