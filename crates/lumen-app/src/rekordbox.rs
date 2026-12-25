@@ -761,7 +761,7 @@ pub(crate) fn on_its_kicks(lock: &Lock, h: &Heard) -> Option<Lock> {
         // (Any moment before the first will do to count from.)
         static FROM: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
         let from = *FROM.get_or_init(|| at.checked_sub(Duration::from_secs(60)).unwrap_or(at));
-        trail.speed(at.saturating_duration_since(from).as_secs_f64() - h.sound_age_s as f64, place)
+        trail.speed(at.saturating_duration_since(from).as_secs_f64() - h.sound_age_s as f64, place, k.times < tracklock::KICKS_YOUNG)
     });
     let kicks = Kicks { times: k.times + by_kicks.is_some() as u32, last: by_kicks.map(|_| at).or(k.last), trail, mixed: k.mixed, stood: k.stood };
     match by_kicks {
