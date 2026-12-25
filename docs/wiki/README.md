@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="../brand/banner.png" alt="Kickline: lights and LED pixels that play along with your DJ set" width="100%">
+  <img src="../brand/banner.png" alt="Kickline: sound-reactive DJ lighting and pixel-mapping software" width="100%">
 </p>
 
 <h1 align="center">Kickline user guide</h1>
 
 <p align="center">
-Kickline listens to your set and drives your LED strips, panels and lights in time with it, over Art-Net or sACN.
+Sound-reactive DJ lighting and pixel-mapping software. Kickline listens to your set and drives your LED strips, panels and lights in time with it, over Art-Net or sACN.
 </p>
 
 <p align="center">
@@ -44,80 +44,142 @@ The first time you open Kickline, this is what greets you. **Set up my lights**
 starts the four-step guide. **Just look around** skips it and lets you play with
 the demo show, no lights needed.
 
-![The setup guide opening over the Play screen](images/tour-welcome.png)
+![The setup guide opening over the Live page](images/guide-welcome.png)
 
 ---
 
 ## A tour in pictures
 
-[Play](#1-the-play-screen) ·
-[Auto](#2-auto-mode) ·
-[Watch](#3-watch) ·
-[Add an effect](#4-add-an-effect) ·
-[Effects library](#5-effects-library) ·
-[Make your own](#6-make-your-own-effect) ·
-[Output](#7-set-up--output) ·
-[Stage](#8-set-up--stage) ·
-[Looks](#9-set-up--auto-mode) ·
-[Music](#10-set-up--music)
-
 The blue numbers on each picture match the table under it.
 
-<br>
+**Play the show:** [Live page](#1-the-live-page) · [Auto](#2-auto) · [Scenes](#3-scenes) · [Clips over Auto](#4-your-own-clips-over-auto) · [Auto off](#5-auto-off) · [Performance mode](#6-performance-mode) · [Watch](#7-watch)<br>
+**Effects:** [Add one](#8-add-an-effect) · [Library](#9-effects-library) · [Make your own](#10-make-your-own-effect)<br>
+**Set up:** [Looks](#11-looks) · [Lights](#12-your-lights) · [Groups](#13-groups-and-song-parts) · [Music](#14-music)
 
-### 1. The Play screen
+### 1. The Live page
 
-**This is where you spend the show.** Everything you touch during a set is here.
+**This is where you spend the show.** The lights get the most room, and Auto sits beside them.
 
-![The Play screen with numbered parts](images/tour-play.png)
-
-| # | Part | What it's for |
-|:-:|---|---|
-| 1 | **Tempo** | The BPM. **Link** locks it to rekordbox, **TAP** sets it by hand. The four dots count the beat |
-| 2 | **Output** | **Master** dims everything, **Blackout** kills it. **DMX** must be on before real lights change; the box beside it says whether they're being reached |
-| 3 | **Screens** | Switch between **Watch**, **Play** and **Set up** |
-| 4 | **The music** | A waveform of the last few bars, and the part of the song Kickline hears (**GROOVE** here) with how sure it is |
-| 5 | **Colours** | Click a palette and the whole show recolours. **Change** can move it on by itself |
-| 6 | **Layers and clips** | Each row is a layer, each box an effect. Click to play, right-click to change, **+** to add |
-| 7 | **Scenes** | Ready-made looks, sorted by part of the song. One click plays it |
-| 8 | **State line** | Tells you in plain words what's wrong. Here: DMX is off |
-| 9 | **Auto** | Lets Kickline run the lights for you |
-| 10 | **Mix** | Faders for left, centre and right, an A ↔ B crossfader and the build-and-drop button |
-| 11 | **What the lights get** | A live picture of exactly what your rig is showing |
-
-→ [Find your way around](04-Find-your-way-around.md) · [Clips and layers](05-Clips-and-layers.md) · [Colours](06-Colours.md) · [Performing live](08-Performing-live.md)
-
-<br>
-
-### 2. Auto mode
-
-**Press AUTO (or the A key) and Kickline runs the lights itself,** staying calm
-in a breakdown and going full power on the drop.
-
-![The Play screen with Auto on](images/tour-auto.png)
+![The Live page with numbered parts](images/tour-play.png)
 
 | # | Part | What it's for |
 |:-:|---|---|
-| 1 | **Song part** | What Auto is reacting to right now (**MELODIC**) |
-| 2 | **AUTO ON / HOLD** | Switch Auto off, or freeze the look you like |
-| 3 | **How it behaves** | Style of music, **Flash-safe**, **Calm ↔ Wild**, whether your own layers play too, how often it changes, **Lock colours** |
-| 4 | **What it's doing** | The look, wash, accent, motion for each group and palette it has chosen |
+| 1 | **Pages** | **Live** to play. **Design** for groups and the stage, **Looks** for what Auto may play, **Effects** for new effects, **Setup** for lights and music |
+| 2 | **Show and Master** | The show's name (a tick means saved; click it for New, Open and Undo). **Master** dims everything |
+| 3 | **DMX, Record set, Blackout** | **DMX** must be on before real lights change. **Record set** saves what Kickline heard and did. **Blackout** turns every light off |
+| 4 | **The track** | The track Kickline recognises, how far in it is, and how sure it is: **By ear**, **Checking the track…** or **Following the track** |
+| 5 | **Tempo and menus** | **Link** locks to rekordbox, **Tap** sets the tempo by hand, the dots count the beat. Then **Music**, **Lights**, **Watch** and **Perform** |
+| 6 | **The music** | The last 16 bars, the BPM, and the part of the song: **DROP** here |
+| 7 | **Stage preview** | Your rig, showing what the lights are doing. **Preview only** means DMX is off |
+| 8 | **Colours** | Click a palette and the whole show recolours |
+| 9 | **Stage mix and Scenes** | Faders for left, centre, right and A / B, and every ready-made look |
+| 10 | **Auto** | What Kickline is playing, and how it should behave |
+| 11 | **Hold to build** | Hold it and the lights build. Let go and the drop lands |
+
+→ [Find your way around](04-Find-your-way-around.md) · [Performing live](08-Performing-live.md)
+
+<br>
+
+### 2. Auto
+
+**Press A and Kickline runs the lights itself,** staying calm in a breakdown and
+going full power on the drop.
+
+![The Live page with Auto's column numbered](images/tour-auto.png)
+
+| # | Part | What it's for |
+|:-:|---|---|
+| 1 | **Auto on, style, Looks** | Switch Auto on or off, pick the style of music (or leave it on Auto-detect), and choose which looks it may play |
+| 2 | **Auto only / With my layers** | Auto by itself, or underneath clips you play yourself |
+| 3 | **Live now** | The part of the song, the look that's on, and when the next one comes |
+| 4 | **Hold, Skip, Never use** | Keep this look, move on now, or switch it off for good |
+| 5 | **How it behaves** | **Energy**, **Flash-safe**, **Lock colours**, and how often looks change |
+| 6 | **Set history** | A coloured timeline of what Auto has played |
+| 7 | **What each part of the rig is doing** | Opens a list of the effect on every group |
+| 8 | **Hold to build** | Your own build and drop, whenever you want one |
 
 → [Auto mode](07-Auto-mode.md)
 
 <br>
 
-### 3. Watch
+### 3. Scenes
 
-**Your rig, full screen, and nothing else.** Press **W**. It's handy on a second
-monitor, or for trying a show with no lights plugged in. The bottom line shows
-the song part and tempo. **W** or **Esc** takes you back.
+**Every look, ready to click.** Press **Scenes ›** under the stage.
 
-![The Watch screen showing panels, a matrix, a triangle and a square](images/tour-watch.png)
+![Scenes open under the stage](images/tour-scenes.png)
+
+| # | Part | What it's for |
+|:-:|---|---|
+| 1 | **Part of the song** | Which looks to show |
+| 2 | **The looks** | Each one moves on a small picture of your own lights. Click it to play it now; Auto carries on by itself after a few bars |
+| 3 | **My layers** | Get a column of your own clips ready |
+| 4 | **Close scenes** | Give the stage its room back |
+
+→ [Performing live](08-Performing-live.md#scenes)
 
 <br>
 
-### 4. Add an effect
+### 4. Your own clips over Auto
+
+**Play clips yourself while Auto fills in underneath.** Press **With my layers**.
+
+![Your layers on top of Auto](images/tour-layers.png)
+
+| # | Part | What it's for |
+|:-:|---|---|
+| 1 | **With my layers** | **Auto only** beside it takes you back. **Steps back to** sets how bright Auto stays while a clip of yours plays |
+| 2 | **Your layers** | Each row is a layer, each box a clip. Click to play, right-click to change, **+** to add |
+| 3 | **Columns** | Play a whole column at once |
+| 4 | **One layer** | Click its name for settings. Beside it: which lights it plays on, its level, and **M** to mute |
+| 5 | **Stage mix** | Left, centre, right and A / B faders |
+| 6 | **What's on top of what** | Your clips, and what Auto is playing under them |
+| 7 | **Scenes** | Pick what plays underneath |
+
+→ [Clips and layers](05-Clips-and-layers.md)
+
+<br>
+
+### 5. Auto off
+
+**Everything by hand.** Press **A** again and your layers and the scenes have the page.
+
+![The Live page with Auto off](images/tour-off.png)
+
+| # | Part | What it's for |
+|:-:|---|---|
+| 1 | **Auto off** | Press it (or **A**) to turn Auto on. The badge on the right is the part of the song Kickline hears |
+| 2 | **Your layers** | Click a clip to play it |
+| 3 | **+ Layer** | Add an empty layer |
+| 4 | **Columns** | Play a column on every layer |
+| 5 | **Scenes** | With Auto off, a scene fills your layers with its clips, and you can change them from there |
+| 6 | **Colours** | Palettes |
+| 7 | **Hold to build** | Hold, then let go for the drop |
+
+→ [Clips and layers](05-Clips-and-layers.md)
+
+<br>
+
+### 6. Performance mode
+
+**The show, readable from across the booth.** Press **P**: the part of the song,
+the look, your lights and three big buttons. **P** or **Esc** goes back.
+
+![Performance mode in a drop](images/perform.png)
+
+→ [Performing live](08-Performing-live.md#performance-mode)
+
+<br>
+
+### 7. Watch
+
+**Your rig and nothing else.** Press **W**. Handy on a second monitor, or for
+trying a show with no lights plugged in. **W** or **Esc** goes back.
+
+![The Watch page showing panels, a matrix, a triangle and a square](images/watch.png)
+
+<br>
+
+### 8. Add an effect
 
 **Click + in an empty slot** and this panel opens on the right.
 
@@ -125,16 +187,16 @@ the song part and tempo. **W** or **Esc** takes you back.
 
 | # | Part | What it's for |
 |:-:|---|---|
-| 1 | **Effects library** | Opens the page of new effects you can get. The badge counts the ones you haven't |
+| 1 | **Effects library** | Opens the page of new effects you can get. The badge counts the ones you haven't seen |
 | 2 | **+ Make your own** | Opens the effect maker |
 | 3 | **Colour** | Follow a palette colour, or use a fixed one |
-| 4 | **Kinds** | **Movement**, **On the beat**, **Along strips** and **Washes**. The tiles below move so you can see each one |
+| 4 | **Kinds** | **Movement**, **On the beat**, **Along strips** and **Washes**. The tiles move, so you can see each one |
 
-→ [Clips, layers and effects](05-Clips-and-layers.md)
+→ [Clips, layers and effects](05-Clips-and-layers.md#add-an-effect)
 
 <br>
 
-### 5. Effects library
+### 9. Effects library
 
 **New effects without updating the app.** Nothing is added until you press **Get**.
 
@@ -143,7 +205,7 @@ the song part and tempo. **W** or **Esc** takes you back.
 | # | Part | What it's for |
 |:-:|---|---|
 | 1 | **Search and filters** | Find by name, by what you already have, or by the part of the song it suits. **No strobing effects** hides the flashy ones |
-| 2 | **Effect cards** | A moving preview, what it does, and the song parts it suits. A **Strobes** tag warns you |
+| 2 | **Effect cards** | A moving preview, what it does, and the song parts it suits |
 | 3 | **Get** | Adds the effect to your effect browser |
 | 4 | **+ Make your own** | Jump to the effect maker |
 
@@ -151,7 +213,7 @@ the song part and tempo. **W** or **Esc** takes you back.
 
 <br>
 
-### 6. Make your own effect
+### 10. Make your own effect
 
 **Pick a shape, how it moves and its colours.** No code. It plays to your music
 while you build it.
@@ -167,20 +229,43 @@ while you build it.
 | 5 | **Colour** | The clip's colour, your palette, rainbow or fire |
 | 6 | **Checks** | **Try it on my lights**, a strobing check, and how heavy it is to run |
 
+You don't start from a blank page. Pick the closest starting point, then change anything.
+
+![Starting points for a new effect: shapes across your lights and along each strip](images/effect-maker-start.png)
+
 → [Make your own effects](05-Clips-and-layers.md#make-your-own-effects)
 
 <br>
 
-### 7. Set up › Output
+### 11. Looks
 
-**Tell Kickline where your lights are.** The list down the left is how you reach
-every setup page.
+**Choose what Auto may play.** Every look, every effect you've added, and what
+plays between tracks, all on one page.
 
-![Set up, Output page](images/tour-output.png)
+![The Looks page](images/tour-auto-looks.png)
 
 | # | Part | What it's for |
 |:-:|---|---|
-| 1 | **Setup pages** | Output, Stage, Auto mode, fixtures, effects, music, controllers and more. **Theme** is at the bottom |
+| 1 | **Live now** | What's on, with **Hold**, **Skip** and **Never use** |
+| 2 | **Part of the song** | Show the looks for one part. The number is how many are switched on. **Between tracks** is what plays when the music has stopped |
+| 3 | **Show** | Only the ones that are on, starred, or from the library and made by you. **Turn shown on / off** switches everything in view |
+| 4 | **The looks** | The switch says whether Auto may play it. A **star** makes it come up twice as often |
+| 5 | **Close up** | The one you clicked, on your own lights. **Try it on the lights now** plays it for real |
+
+→ [Choose what Auto plays](07-Auto-mode.md#choose-what-auto-plays)
+
+<br>
+
+### 12. Your lights
+
+**Tell Kickline where your lights are.** Click **Setup**; the list on the left
+reaches every page.
+
+![Setup, Output page](images/tour-output.png)
+
+| # | Part | What it's for |
+|:-:|---|---|
+| 1 | **Setup pages** | Output, stage, looks, Auto, fixtures, effects, music, controllers, DMX values and diagnostics. **Theme** is at the bottom |
 | 2 | **Controllers and fixtures** | **Find nodes** searches the network. Below it, every light and the universes it uses |
 | 3 | **Canvas** | Where each light sits. Drag to move, corner to resize, round handle to rotate |
 | 4 | **Settings** | For the controller or light you've selected: protocol, universe, IP address |
@@ -189,12 +274,12 @@ every setup page.
 
 <br>
 
-### 8. Set up › Stage
+### 13. Groups and song parts
 
 **Split your rig into groups,** so a sweep can run across just the triangle while
-a wash fills the panels.
+a wash fills the panels. Click **Design**.
 
-![Set up, Stage page](images/tour-stage.png)
+![The Design page](images/tour-stage.png)
 
 | # | Part | What it's for |
 |:-:|---|---|
@@ -208,32 +293,17 @@ a wash fills the panels.
 
 <br>
 
-### 9. Set up › Auto mode
+### 14. Music
 
-**Choose what Auto is allowed to play.** Every look moves in its own card.
+**Check Kickline can hear you.** If the bars move, you're connected. It's under
+**Setup › Music**.
 
-![Choosing the looks Auto may use](images/tour-auto-looks.png)
-
-| # | Part | What it's for |
-|:-:|---|---|
-| 1 | **Song part** | Choose which part of the song you're picking for. The numbers show how many looks are on |
-| 2 | **Quick picks** | All on, all off, calm only, or no strobes |
-| 3 | **Looks** | Click to switch one on or off. Right-click to see it on your lights now |
-
-→ [Pick Auto's looks](07-Auto-mode.md#pick-autos-looks)
-
-<br>
-
-### 10. Set up › Music
-
-**Check Kickline can hear you.** If the bars move, you're connected.
-
-![Set up, Music page](images/tour-music.png)
+![Setup, Music page](images/tour-music.png)
 
 | # | Part | What it's for |
 |:-:|---|---|
 | 1 | **Song sections** | The part Kickline hears now, and a timeline of the set so far |
-| 2 | **Source** | Where the sound comes from. On a Mac, use rekordbox directly; **Demo beat** works with no music |
+| 2 | **Source** | Where the sound comes from. **Demo beat** works with no music |
 | 3 | **Track recognition** | Recognises tracks from your rekordbox library by their sound |
 | 4 | **Levels** | **Input gain** and a bar for each part of the sound. Drum hit counters are just below |
 
@@ -253,8 +323,8 @@ a wash fills the panels.
 | **Play a show** | | |
 | 5 | [Clips, layers and effects](05-Clips-and-layers.md) | Launch, add, get and make effects |
 | 6 | [Colours](06-Colours.md) | Palettes |
-| 7 | [Auto mode](07-Auto-mode.md) | Let Kickline run the lights |
-| 8 | [Performing live](08-Performing-live.md) | Faders, drop button, scenes, MIDI and OSC |
+| 7 | [Auto mode](07-Auto-mode.md) | Let Kickline run the lights, and choose its looks |
+| 8 | [Performing live](08-Performing-live.md) | Scenes, the drop, Performance mode, MIDI and OSC |
 | **Your rig** | | |
 | 9 | [Setting up your lights](09-Setting-up-your-lights.md) | Controllers, universes, fixtures |
 | 10 | [Groups and song sections](10-Groups-and-sections.md) | Groups, roles, looks |
@@ -275,9 +345,11 @@ a wash fills the panels.
 | **Fixture** | One light, strip or panel |
 | **Clip** | One effect sitting in a slot |
 | **Layer** | A row of clips. Layers mix on top of each other |
+| **Look** or **scene** | A ready-made mix of effects for one part of a song |
+| **Palette** | Four colours the whole show can follow |
 
 </details>
 
 Hover over almost anything in Kickline and it tells you what it does.
 
-<sub>Pictures on this page are from Kickline 0.14.2, using the built-in example shows.</sub>
+<sub>Pictures in this guide are from Kickline 0.15.0, using the built-in example shows.</sub>

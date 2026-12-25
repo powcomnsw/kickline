@@ -3,14 +3,14 @@
 # 3. Connect your music
 
 Kickline needs to hear the music to react to it. Everything here is in
-**Set up › Music**.
+**Setup › Music**.
 
-![Set up › Music](images/setup-music.png)
+![Setup › Music](images/setup-music.png)
 
 ## rekordbox on macOS 14.2 or newer (easiest)
 
 1. Start **rekordbox** and play a track.
-2. In Kickline, click **Set up** (top bar), then **Music** on the left.
+2. In Kickline, click **Setup** in the top bar, then **Music** on the left.
 3. Click **Use rekordbox (direct)**.
 4. The first time, macOS asks about audio recording. Say **Allow**.
 
@@ -18,6 +18,14 @@ You keep hearing everything through your DJ controller as normal. Nothing else
 to install.
 
 > **"rekordbox not found"?** Start rekordbox, play a track, then click **Refresh**.
+
+## rekordbox on Windows
+
+1. Start **rekordbox** and play a track.
+2. In Kickline, go to **Setup › Music**.
+3. Under **Source**, pick the device rekordbox plays through, marked **(loopback)**.
+
+Kickline hears whatever that device plays, so close other apps that make sound.
 
 ## No music handy?
 
@@ -29,7 +37,6 @@ groove, a build-up and a drop, so you can see everything working.
 | Situation | What to do |
 |---|---|
 | **Older macOS** | Install [BlackHole 2ch](https://existential.audio/blackhole/) (free). In **Audio MIDI Setup**, click **+ › Create Multi-Output Device** and tick your speakers/controller **and** BlackHole. Set rekordbox's output to that device. In Kickline pick **BlackHole 2ch** as the source |
-| **Windows** | Pick the device rekordbox plays through, marked **(loopback)** |
 | **Any computer** | Run a cable from your DJ controller's booth or master out into an audio interface, and pick that interface |
 
 ## Is it working?
@@ -40,12 +47,12 @@ On the Music page you'll see:
 - **Drum hits** – Kick, Snare and Hi-hat counting up.
 - **Song sections** – which part of the song Kickline thinks it is: **Groove**, **Melodic**, **Build-up**, **Pause** or **Drop**.
 
-The waveform at the top of the Play screen fills in too.
+The waveform at the top of the Live page fills in too.
 
 **Recognise tracks from my rekordbox library** (on to begin with) lets
 Kickline read every music file in your rekordbox library once, so it knows a
-track by its sound a quarter minute in. The line under it says how many
-tracks are ready. More in [Auto mode](07-Auto-mode.md).
+track by its sound about 7 seconds in, and can pick up the next one while the old
+one is still playing. The line under it says how many tracks are ready. More in [Auto mode](07-Auto-mode.md).
 
 **Bars barely move?** Raise **Input gain**.
 
@@ -58,14 +65,14 @@ if it fires on the wrong things. Crossing the line on the live bar is a hit.
 Link keeps Kickline on rekordbox's exact tempo and beat, so flashes land on the beat.
 
 1. rekordbox must be in **Performance** mode. Click **LINK** in the global section, and **LINK** on the decks you play.
-2. In Kickline, click **Link** in the top bar. It shows how many peers it found and the BPM.
+2. On the Live page, click **Link**. The **Music ›** menu beside it says how many peers it found and the BPM.
 
 **Lights land a little late?** Open **Timing & sync** on the Music page and
 raise **fire early**. Start around 20 ms. This cancels the delay of your
 controller and LEDs.
 
 **Not using Link?** Kickline finds the tempo from the kick drum by itself. You
-can also tap **TAP** in the top bar on the beat.
+can also click **Tap** on the Live page, on the beat, while nothing else sets the tempo.
 
 ---
 [← The setup guide](02-Setup-guide.md) · [Next: Find your way around →](04-Find-your-way-around.md)

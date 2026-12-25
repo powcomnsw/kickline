@@ -1,6 +1,6 @@
 # Roadmap
 
-Goal: match the parts of Resolume (Avenue/Arena) that matter for lighting, in the open.
+Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 ## Architecture
 
@@ -36,7 +36,7 @@ Key decisions:
 
 ### M2 — Control surfaces
 - [x] MIDI input with learn mode (faders, pads, column launch)
-- [x] OSC in/out (TouchOSC, Lemur, Resolume-compatible address space where practical)
+- [x] OSC in/out (TouchOSC, Lemur and similar apps)
 - [x] Crossfader / A-B decks
 - [x] Clip and layer transition times (fade in/out)
 
@@ -71,9 +71,10 @@ Key decisions:
 - [ ] sACN priority and merge, DDP, serial DMX / USB adapters
 - [ ] Plugin API for generators and effects
 - [x] Diagnostics probe, crash capture and exportable report
-- [x] macOS .app/.dmg build script + CI workflow (needs first run on a real Mac)
+- [x] macOS .app/.dmg build script + CI workflow
 - [ ] Developer ID signing + notarisation (needs an Apple Developer account)
-- [ ] Windows / Linux installers
+- [x] Windows installer
+- [ ] Linux installer
 
 ## Beginner batch (done)
 
@@ -136,18 +137,18 @@ Key decisions:
 - [x] Effects library: new effects arrive as small files, with no app update; ten to begin with (v0.14.1)
 - [x] Auto uses the library effects you tick
 - [x] Effect maker: make your own effects by picking a shape, movement and colours
-- [ ] Track lock: find the place by bar-by-bar energy along the beat grid (kicks alone give the beat, not the place)
+- [x] Track lock: find the track and the place in it by its sound
 - [ ] Capture only rekordbox's main outputs, not the headphone cue (check whether the cue leaks in first)
 - [ ] Kick detection on loud 170+ BPM tracks (about half the kicks missed; needs a recording to tune)
 - [ ] Confirm phrases are read on a real library (re-analyse tracks if the report says none)
-- [ ] Two decks playing at once (Kickline follows the last track loaded)
+- [x] Two decks playing at once: the next track is found under the one playing, and the lights go over with the bass (v0.15.0)
 - [ ] Effects plan E1–E5
 
 ## Known limitations
 - Imported moving heads light up but don't move yet: pan/tilt are held centred.
 - Style auto-detect is tuned on the demo track; check it on real sets.
 - Loopback capture is built in on Windows; on macOS, rekordbox is captured directly (14.2+), other apps need BlackHole/Loopback.
-- Resolume's FFGL/ISF plugins, video codecs (DXV) and NDI are out of scope.
+- Video plugins (FFGL/ISF), the DXV video codec and NDI are out of scope.
 
 ## Auto VJ
 

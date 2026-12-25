@@ -1,7 +1,7 @@
 # Watching a set: alerts, the live status file and remote control
 
 Kickline keeps an eye on itself while you play. When something goes wrong it
-shows an alert on the Play screen (under the tempo), writes it in the log, and
+shows an alert under **Music ›** on the Live page, writes it in the log, and
 saves what it saw at that moment so the problem can be looked at afterwards.
 It also writes a small **live status file** every second, so another program
 on the same computer can follow along. That can be Claude, if you ask it to
@@ -47,12 +47,14 @@ Kickline rewrites it once a second, whole, so it's never half-written. It holds:
 | `track`, `lock` | The track rekordbox is playing, and where Kickline found you in it (`by_sound`: recognised by its sound) |
 | `output` | Output on, blackout, errors in the last second, the network ports |
 | `level` | How loud the music is now |
+| `kickline`, `build` | The version and build running |
+| `recording` | Whether a set is being recorded, and for how long |
 | `alerts` | What's wrong right now (empty when all is well) |
 | `control` | How to change things from outside (below) |
 
 ## Changing things from outside (OSC)
 
-Turn on **OSC in** under Set up → Controllers and pick a port. Kickline then
+Turn on **OSC in** under Setup › Controllers and pick a port. Kickline then
 answers these addresses with no other setup. The status file lists them too:
 
 | Address | Send | Does |
@@ -79,7 +81,7 @@ yes) switch Link off, hold Auto or change the style over OSC.
 
 ## Recording a set
 
-Press **⏺ Record set** in the top bar (next to DMX) before you play; it
+Click **Record set** in the top bar (next to DMX) before you play; it
 turns red and counts the time. Press it again at the end. Kickline saves a file called
 `kickline-set-<date>.json.gz` on your Desktop.
 
@@ -98,6 +100,8 @@ It also notes which track Kickline recognised by its sound and whether
 rekordbox had logged it yet, so the two can be compared afterwards, and how
 far reading your library had got. The sound prints themselves stay on your
 computer (in Kickline's own folder, under `prints`).
+Buttons you press (scenes, Hold, Skip, Auto on and off) are noted, and so is why each
+look came. If the app ever freezes, that is noted with what held it up.
 **The music itself is not recorded.** It takes about 12 MB an hour, and a recording stops
 by itself after 4 hours. If Kickline quits or crashes, what was recorded up
 to then is kept.

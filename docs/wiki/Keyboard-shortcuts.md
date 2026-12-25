@@ -7,13 +7,16 @@
 | Key | Does |
 |---|---|
 | **A** | Auto mode on / off |
-| **H** | Hold: freeze Auto's current look |
+| **H** | Hold: keep Auto's current look, or let it go |
 | **B** | Blackout on / off |
-| **W** | Watch: just the lights, full screen. **W** again to go back |
-| **Esc** | Leave Watch, close the settings panel |
+| **P** | Performance mode: the show in big letters. **P** again to go back |
+| **W** | Watch: just the lights. **W** again to go back |
+| **Esc** | Leave Watch or Performance mode, close the settings panel |
 | **Space** (hold) | Build. Let go to drop |
 
 ## Your show
+
+On Windows, use **Ctrl** where it says **⌘**.
 
 | Key | Does |
 |---|---|
@@ -28,7 +31,7 @@
 | Pinch, or **⌘-scroll** | Zoom into the stage |
 | Scroll, or hold **Space** and drag | Move around when zoomed |
 
-## While recording a session (Diagnostics)
+## While recording a set
 
 | Key | Marks |
 |---|---|

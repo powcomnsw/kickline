@@ -2,12 +2,12 @@
 
 # 5. Clips, layers and effects
 
-The middle of the Play screen is a grid. **Each row is a layer. Each box is a
-clip** (one effect). Layers mix on top of each other, like layers in a photo app:
+Your clips are on the **Live** page when Auto is off, or when Auto is on and set to
+**With my layers**. **Each row is a layer. Each box is a clip** (one effect). Layers mix on top of each other, like layers in a photo app:
 a colour wash on the bottom layer, a chase on top of it, a white flash on the
 kick on top of that.
 
-![Layers and clips](images/play.png)
+![Layers and clips](images/clips.png)
 
 ## Play clips
 
@@ -17,12 +17,26 @@ kick on top of that.
 | Play a whole column on every layer | Click **▶ 1**, **▶ 2**… above the column |
 | Change a clip | **Right-click** it |
 | Add a clip to an empty slot | Click **+** |
-| Mute a layer | Click **M** next to its name |
+| Choose which lights a layer plays on | Click the menu beside its name |
+| Mute a layer | Click **M** beside its slider |
 | Fade a layer | Drag the slider under its name |
-| Add a layer | **+ Layer** under the grid |
+| Change a layer | Click its **name** |
+| Add a layer | **+ Layer** above the grid |
 
-Launching clips during a set never fills up the undo list, so **⌘Z** is always
-there for real mistakes.
+Launching clips during a set never fills up the undo list, so **⌘Z**
+(Ctrl+Z on Windows) is always there for real mistakes.
+
+## Play clips over Auto
+
+Press **With my layers** at the top of Auto's column. Your clips play on top, and
+Auto fills in underneath.
+
+![Your layers on top of Auto](images/layers-on-top.png)
+
+- **Steps back to** sets how bright Auto stays under a clip of yours. Where none
+  of yours plays, Auto shows at full.
+- The two boxes under the stage say what is on top and what is underneath.
+- **Auto only** goes back: your layers pause, ready for next time.
 
 ## Add an effect
 
@@ -31,7 +45,7 @@ previews, sorted by kind:
 
 ![The effect browser](images/effect-browser.png)
 
-- **Movement** – shapes that travel across the lights (left ↔ right, sweeps, radar)
+- **Movement** – shapes that travel across the lights (left / right, sweeps, radar)
 - **On the beat** – flashes, bursts and pulses on the drums
 - **Along strips** – effects that run along each LED strip on its own (meteor, fill, sparkle)
 - **Washes** – colour that fills everything (palette wash, plasma, rainbow)
@@ -41,8 +55,8 @@ to try it, then **Use this effect**.
 
 ## Get more effects
 
-New effects arrive in the **Effects library**, with no update to Kickline. Open
-it from the top of the effect browser, or under **Set up › Effects library**.
+New effects arrive in the **Effects library**, with no update to Kickline. Click
+**Effects** in the top bar, or **Open** at the top of the effect browser.
 
 ![The Effects library](images/effects-library.png)
 
@@ -51,7 +65,7 @@ it from the top of the effect browser, or under **Set up › Effects library**.
 - **Update available** means there's a newer version. It changes how the effect looks in shows that use it, so it's your choice.
 - **Remove** is on the effect's own page.
 
-Effects are kept on your Mac, not in a show, so **every show can use them**,
+Effects are kept on your computer, not in a show, so **every show can use them**,
 the ones you made before too. To try them on a copy of a show, click the show's
 name and choose **Save as…**.
 
@@ -113,7 +127,7 @@ Effects from the library and ones written by hand can't be opened in the maker.
 
 ## Layer settings
 
-Click **⋯** next to a layer's name:
+Click the layer's **name**:
 
 ![Layer settings](images/layer-settings.png)
 
@@ -121,8 +135,8 @@ Click **⋯** next to a layer's name:
 |---|---|
 | **Opacity** | How strong the layer is |
 | **Mix** | How it blends with the layers under it (Add, and others) |
-| **Lights** | Which group it lights. *All fixtures*, or a group like "Centre matrix". Make groups in Set up › Stage |
-| **Deck** | **A**, **B** or **Both**: which side of the A ↔ B crossfader it's on |
+| **Lights** | Which group it lights. *All fixtures*, or a group like "Centre matrix". Make groups on the **Design** page |
+| **Deck** | **A**, **B** or **Both**: which side of the A / B crossfader it's on (under **Stage mix**) |
 | **Reacts to** | Make the layer's opacity follow part of the music, for example the bass |
 | **Next clip on** | Step to the next clip on every **Kick**, **Snare**, **Hi-hat**, **Beat** or **Bar** |
 | **In each part of the song** | Which clip plays in Groove, Melodic, Build-up, Pause and Drop (used when Auto looks is on) |

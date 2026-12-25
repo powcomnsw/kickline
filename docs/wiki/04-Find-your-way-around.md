@@ -2,48 +2,85 @@
 
 # 4. Find your way around
 
-Kickline has three screens. Switch between them with the buttons at the top:
+The top bar is always there. It takes you to every page and holds the controls
+you may need in a hurry.
 
-| Screen | Use it for | Key |
-|---|---|---|
-| **Play** | Running the show | |
-| **Set up** | Your lights, music, groups and settings | |
-| **Watch** | Just the lights, as big as the window | **W** |
+| Page | Use it for |
+|---|---|
+| **Live** | Running the show |
+| **Design** | The stage: groups, what each one does, stage profiles. [Groups and sections](10-Groups-and-sections.md) |
+| **Looks** | Everything Auto may play, each with its picture. [Auto mode](07-Auto-mode.md#choose-what-auto-plays) |
+| **Effects** | New effects to get. The badge counts the ones you haven't seen. [Effects library](05-Clips-and-layers.md#get-more-effects) |
+| **Setup** | Your lights, music, controllers and checks |
 
-## The Play screen
+On the right of the bar:
 
-![The Play screen with numbered parts](images/play-annotated.png)
+| Control | What it does |
+|---|---|
+| **Show name** | A tick means saved. Click it for Undo, New, Open, Save as, the setup guide and backups. See [Saving](11-Saving.md) |
+| **Master** | How bright everything is |
+| **DMX on / off** | Send to the real lights or not. With DMX on, a badge beside it says whether they're being reached |
+| **Record set** | Save what Kickline heard and did, to tune the lights later. See [Watching a set](13-Watching-a-set.md#recording-a-set) |
+| **Blackout** | All lights dark, instantly (**B**) |
+
+## The Live page
+
+![The Live page with numbered parts](images/tour-play.png)
 
 | # | Part | What it does |
 |---|---|---|
-| 1 | **Tempo** | BPM, **Link** to lock to rekordbox, **TAP** to tap the tempo. The dots show the beat |
-| 2 | **Master, Blackout, DMX** | **Master** dims everything. **Blackout** (**B**) turns all lights off. **DMX ON/OFF** sends to the real lights or not |
-| 3 | **Watch / Play / Set up** | Switch screens |
-| 4 | **Show name** | ✓ means saved. Click it for New, Open, Save as, the setup guide and backups. See [Saving](11-Saving.md) |
-| 5 | **Waveform** | The last 16 bars of music (bass blue, mids orange, highs white) and the part of the song: **GROOVE**, **BUILD-UP**, **DROP**… |
-| 6 | **Colours** | Palettes. Click one to recolour the show. See [Colours](06-Colours.md) |
-| 7 | **Layers and clips** | Each row is a layer, each box a clip. Click to play. See [Clips and layers](05-Clips-and-layers.md) |
-| 8 | **Scenes** | Ready-made looks for each part of a song. Click one to play it |
-| 9 | **State line** | Says in plain words what's wrong (no music, DMX off) or that the show is running |
-| 10 | **Auto** | Let Kickline run the show. See [Auto mode](07-Auto-mode.md) |
-| 11 | **Mix** | Left, Centre and Right faders, the A ↔ B crossfader and the drop button. See [Performing live](08-Performing-live.md) |
-| 12 | **What the lights get** | A live picture of your rig, exactly what's going out |
+| 1 | **Pages** | Where you are in the app |
+| 2 | **Show and Master** | The open show, and how bright it is |
+| 3 | **DMX, Record set, Blackout** | See above |
+| 4 | **The track** | What Kickline recognises, how far in it is, and a badge for [how sure it is](#the-badge-beside-the-track) |
+| 5 | **Tempo and menus** | **Link**, **Tap** and the beat. **Music ›** has the source, alerts and song sections; **Lights ›** has your controllers. **Watch** and **Perform** change the page |
+| 6 | **Waveform** | The last 16 bars (bass blue, mids orange, highs white), the BPM and the part of the song |
+| 7 | **Stage preview** | Your rig, exactly as the lights show it. **Preview only** means DMX is off |
+| 8 | **Colours** | Palettes. Click one to recolour the show. See [Colours](06-Colours.md) |
+| 9 | **Stage mix, Scenes** | Faders for the sides of the stage, and ready-made looks. See [Performing live](08-Performing-live.md) |
+| 10 | **Auto** | What's playing, and how Auto behaves. See [Auto mode](07-Auto-mode.md) |
+| 11 | **Hold to build** | Hold for a build-up, let go for the drop |
 
-> **Tip:** drag the edge of the right-hand panel to make it wider or narrower.
+With Auto on, if something is wrong (no music, a controller not answering), a line
+at the top of its column says so in plain words. **Music ›** lists any alerts.
+
+> **Tip:** drag the left edge of Auto's column to make it wider or narrower.
 > Kickline remembers.
 
-## The Set up screen
+### The page changes with Auto
+
+| Auto is… | The page shows |
+|---|---|
+| **On, Auto only** | The stage as large as it will go, with Auto beside it |
+| **On, With my layers** | Your clips in the middle, a smaller stage, and Auto beside them |
+| **Off** | Your clips and the scenes, with a smaller stage |
+
+Press **A** to turn Auto on or off. With Auto on, **Auto only** and **With my
+layers** are always at the top of its column, so you can switch back and forth.
+
+### The badge beside the track
+
+| Badge | Meaning |
+|---|---|
+| **Following the track** | Kickline knows the track and your place in it. The parts come from the track itself |
+| **Checking the track…** | It has a track and a place, and is making sure. It goes by ear meanwhile |
+| **By ear** | It goes by what it hears |
+| **Between tracks** | The music has stopped |
+
+## The Setup page
 
 Pick a page from the list on the left:
 
-![Set up › Output](images/setup-output.png)
+![Setup › Output](images/setup-output.png)
 
 | Page | What's there |
 |---|---|
 | **Output** | Controllers, universes and where each light sits. [Setting up your lights](09-Setting-up-your-lights.md) |
-| **Stage** | Groups, looks for each part of a song, stage profiles. [Groups and sections](10-Groups-and-sections.md) |
-| **Auto mode** | Style of music, mood, which effects and colours Auto may use. [Auto mode](07-Auto-mode.md) |
+| **Stage** | The same page as **Design** |
+| **Looks** | The same page as **Looks** in the top bar |
+| **Auto mode** | Style of music, mood and pace, groups and palettes for Auto. [Auto mode](07-Auto-mode.md#more-auto-settings) |
 | **Fixture library** | 1,781 light types, or make your own |
+| **Effects library** | The same page as **Effects** |
 | **Music** | Audio input and drum detection. [Connect your music](03-Connect-music.md) |
 | **Controllers** | MIDI controllers and OSC. [Performing live](08-Performing-live.md#midi-and-osc-controllers) |
 | **DMX values** | Every channel being sent, live |
@@ -52,10 +89,13 @@ Pick a page from the list on the left:
 **Theme** (bottom left) switches between three dark themes made for dark venues:
 Tungsten, Gel and Stage.
 
-## The Watch screen
+## Watch and Performance mode
 
-Press **W** (or click **Watch**) to see just the lights, as big as the screen.
-Handy on a second monitor or when you step away. Press **W** or **Esc** to go back.
+- **Watch** (**W**) shows just the lights, as big as the window.
+- **Performance mode** (**P**) shows the part of the song, the look, your lights
+  and three big buttons, readable from across the booth.
+
+Press the same key again, or **Esc**, to go back.
 
 ![Watch](images/watch.png)
 

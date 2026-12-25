@@ -3,13 +3,13 @@
 # 9. Setting up your lights
 
 The setup guide covers most rigs. Come here to add more lights, move them
-around, or fix the details. Everything is in **Set up › Output**.
+around, or fix the details. Everything is in **Setup › Output**.
 
-![Set up › Output with numbered parts](images/setup-output-annotated.png)
+![Setup › Output with numbered parts](images/tour-output.png)
 
 | # | Part | |
 |---|---|---|
-| 1 | **Page list** | Every Set up page |
+| 1 | **Page list** | Every Setup page |
 | 2 | **Lumiverses and fixtures** | Your controllers, and every light in the show |
 | 3 | **Canvas** | Where each light sits. The picture is mapped onto it |
 | 4 | **Settings** | For whatever you've selected |
@@ -40,7 +40,7 @@ shape them on the canvas afterwards.
 | **Protocol** | **Art-Net** or **sACN** |
 | **Universe** | The first universe the controller listens on |
 | **Target IP** | The controller's IP address |
-| **Network port** | The Mac's adapter it's plugged into (recommended for live shows) |
+| **Network port** | The network adapter it's plugged into (recommended for live shows) |
 | **Refresh** | Leave on *As fast as Kickline runs*, or slow it if your pixel controller glitches |
 
 The dot next to each lumiverse turns red if its controller stops answering.
@@ -86,7 +86,7 @@ Click a light on the canvas or in the list:
 
 ## The fixture library
 
-**Set up › Fixture library** has **1,781 lights** built in (from QLC+), with every
+**Setup › Fixture library** has **1,781 lights** built in (from QLC+), with every
 channel explained.
 
 ![Searching the fixture library](images/library-search.png)

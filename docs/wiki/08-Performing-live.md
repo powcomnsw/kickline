@@ -2,39 +2,62 @@
 
 # 8. Performing live
 
-Everything you need during a set is on the **Play** screen.
+Everything you need during a set is on the **Live** page.
 
 ## Before the doors open
 
-1. Click **DMX ON** in the top bar. The status next to it should say **OUTPUT LIVE** in green.
-2. Check the **state line** at the top right says the show is running. If it says something is wrong, it says what in plain words.
-3. Play a track and watch the waveform and **What the lights get** move.
-4. Switch **Auto** on (**A**) if you want Kickline to drive.
+1. Click **DMX off** in the top bar. It turns yellow and says **DMX on**, and the badge beside it should say **OUTPUT LIVE** in green.
+2. Play a track and watch the waveform and the **Stage preview** move.
+3. Press **A** if you want Kickline to drive.
+4. Click **Record set** if you'd like to tune the lights afterwards.
 
 > **OUTPUT LIVE / PARTLY FAILING / DEAD** – if a cable gets pulled or a
 > controller stops answering, this turns red and blinks straight away, so you
 > find out before the crowd does. Plug it back in and output **resumes by itself**.
 
-## The Mix card
+## Hold to build
 
-![The Mix card and drop button](images/play.png)
-
-| Control | What it does |
-|---|---|
-| **Left / Centre / Right** | Dim the lights whose group has that role (set in Set up › Stage) |
-| **A ↔ B** | Crossfade between layers on Deck A and Deck B (set each layer's Deck in its settings) |
-| **HOLD TO BUILD, RELEASE TO DROP** | Hold it (or hold **Space**): the lights build up. Let go: the drop lands |
+Hold the big yellow button, or hold **Space**: the lights build up. Let go: the
+drop lands. It works in every mode, whatever Auto is doing.
 
 ## Scenes
 
-**Scenes**, under the clip grid, are the looks Auto knows, grouped by part of the
-song (Groove, Melodic, Build-up, Pause, Drop). Click one to play it now. The
-colour bar on each comes from the look.
+Scenes are the ready-made looks Auto uses, grouped by part of the song (Groove,
+Melodic, Build-up, Pause, Drop). Each one moves on a small picture of your own
+lights. With Auto on, open them with **Scenes ›**.
 
-## Set so far
+![Scenes open under the stage](images/scenes.png)
 
-A coloured timeline of what Auto has played this set, with the drops marked.
-Hover over it to see each look and its colours.
+| Auto is… | Clicking a scene |
+|---|---|
+| **On** | Plays it now. Auto goes back to choosing after a few bars, or with the next part of the song |
+| **Off** | Puts it into your own layers, where you can change it. Nothing of yours is written over |
+
+## Stage mix
+
+![The Stage mix faders](images/stage-mix.png)
+
+| Fader | What it does |
+|---|---|
+| **Left / Centre / Right** | Dim the lights whose group has that role (set on the **Design** page) |
+| **A / B** | Crossfade between layers on Deck A and Deck B (set each layer's Deck in its settings) |
+
+The button says **changed** when any of them isn't at its usual place.
+
+## Performance mode
+
+Press **P** for a page you can read from two metres away.
+
+![Performance mode](images/perform.png)
+
+It shows the part of the song, the look, when the next one comes, the tempo and your
+lights, with **Hold**, **Skip** and **Hold to build** as big buttons. **P** or **Esc**
+takes you back.
+
+## Set history
+
+**Set history ›** in Auto's column is a coloured timeline of what Auto has played
+this set, with the drops marked. Hover over it to see each look and its colours.
 
 ## Quick controls
 
@@ -42,17 +65,19 @@ Hover over it to see each look and its colours.
 |---|---|
 | **Blackout** | **B**, or the Blackout button. Press again to bring the lights back |
 | **Master** | The Master slider in the top bar dims everything |
-| **Hold the look** | **H** freezes Auto on what it's showing |
-| **Tap tempo** | **TAP** in the top bar, on the beat |
-| **Full-screen lights** | **W** for Watch |
+| **Hold the look** | **H** keeps Auto on what it's showing |
+| **Next look** | **Skip** in Auto's column |
+| **Tap tempo** | **Tap** on the Live page, on the beat, while nothing else sets the tempo |
+| **Performance mode** | **P** |
+| **Just the lights** | **W** for Watch |
 
 All shortcuts are on the [Keyboard shortcuts](Keyboard-shortcuts.md) page.
 
 ## MIDI and OSC controllers
 
-Go to **Set up › Controllers**.
+Go to **Setup › Controllers**.
 
-![Set up › Controllers](images/setup-controllers.png)
+![Setup › Controllers](images/setup-controllers.png)
 
 **MIDI controller** (pads, knobs and faders):
 
@@ -73,7 +98,7 @@ Your controller settings are saved with the show.
 ## For safe live shows
 
 - Set each controller's **Network port** to the adapter it's plugged into (in
-  Set up › Output). Kickline then only sends there, and if the adapter is pulled
+  Setup › Output). Kickline then only sends there, and if the adapter is pulled
   out it keeps trying and **resumes by itself** when it's back.
 - Kickline sends to the lights on its own high-priority thread, even when the
   window is hidden.

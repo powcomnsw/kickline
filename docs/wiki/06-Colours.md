@@ -6,16 +6,17 @@ A **palette** is four colours. Clips use "palette colour 1–4" instead of a fix
 colour, so when you pick a new palette **the whole show recolours** with a
 smooth crossfade.
 
-The **Colours** strip sits above the clips on the Play screen.
+The **Colours** row runs along the bottom of the Live page.
 
 ## Change the colours
 
 - **Click a palette** to switch to it.
-- Click **Next ⏵** to move to the next one.
+- Click **Next ›** to move to the next one.
 
 ## Change colours automatically
 
-Set **Change** to how often the palette should move on by itself:
+The menu beside **Next ›** says when the palette moves on by itself. It starts at
+**Only when I pick**:
 
 | Change | When |
 |---|---|
@@ -28,7 +29,7 @@ takes, in beats).
 
 ## Make your own palette
 
-1. Click **Edit** on the Colours strip.
+1. Click **Edit** on the Colours row.
 2. Pick a palette, then click **Duplicate** to copy it.
 3. Give it a **Name** and click each colour to change it.
 4. **Remove** deletes a palette you don't want.
@@ -43,8 +44,8 @@ Right-click a clip and pick one of the four palette swatches under **Colour**.
 Choose a fixed colour instead if that clip should never change (a white strobe,
 say).
 
-> **Using Auto mode?** Auto changes the palette too. Tick **Lock colours** on the
-> Auto card to keep the one you picked. See [Auto mode](07-Auto-mode.md).
+> **Using Auto mode?** Auto changes the palette too. Tick **Lock colours** in
+> Auto's column to keep the one you picked. See [Auto mode](07-Auto-mode.md).
 
 ---
 [← Clips and layers](05-Clips-and-layers.md) · [Next: Auto mode →](07-Auto-mode.md)

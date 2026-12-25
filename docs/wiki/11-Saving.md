@@ -7,27 +7,28 @@ change, and again when you quit.
 
 ## Is it saved?
 
-Look at the show name at the top right:
+Look at the show name in the top bar:
 
 | You see | Meaning |
 |---|---|
-| **✓** | Everything is saved |
-| **•** | Saving now |
-| **⚠** | Saving failed. Click it to see why |
+| A **tick** | Everything is saved |
+| A **dot** | Saving now |
+| **not saved**, in red | Saving failed. Click it to see why |
 
 ## The show menu
 
-Click the **show name** (top right):
+Click the **show name** in the top bar:
 
 ![The show menu](images/show-menu.png)
 
 | Option | What it does |
 |---|---|
+| **Undo / Redo** | Take back the last change, or put it back |
 | **New show** | A fresh show with the demo clips and no lights, then the setup guide |
 | **Open…** | Open another show file |
 | **Open recent** | Shows you've had open lately |
 | **Save as…** | Save a copy under a new name (one per venue, say) and keep working in the copy |
-| **Save now** | Save straight away (**⌘S**) |
+| **Save now** | Save straight away (**⌘S**, or Ctrl+S on Windows) |
 | **Setup guide…** | Run the setup guide again |
 | **Show backups** | Open the backups folder |
 
@@ -40,8 +41,8 @@ shows** for a few seconds so you can switch with one click.
 
 ## Undo and redo
 
-- **Undo:** **⌘Z**, or the **↶** button
-- **Redo:** **⌘⇧Z**, or the **↷** button
+- **Undo:** **⌘Z** (Ctrl+Z on Windows), or **Undo** in the show menu
+- **Redo:** **⌘⇧Z** (Ctrl+Shift+Z), or **Redo** in the show menu
 
 Moving a fixture or deleting a clip can be undone. Launching clips during a set
 never fills the undo list.
@@ -58,7 +59,7 @@ A show that can't be read is never overwritten. It's renamed
 ## Where shows live
 
 Your shows are `.json` files in **Documents › Kickline**. Easy to back up, copy to
-another Mac, or send with a problem report. A show saved by an older version
+another computer, or send with a problem report. A show saved by an older version
 opens in a newer one.
 
 **What's in a show file:** every layer and clip, palettes, controllers, every

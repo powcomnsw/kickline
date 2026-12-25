@@ -11,35 +11,42 @@ Great for long sets, or when you want to focus on the mixing.
 
 ## Switch it on
 
-Press **AUTO** on the Play screen, or press **A** on the keyboard.
+Press **A**, or click **Auto off** on the Live page. It turns yellow and says **Auto on**.
 
-![Auto running on the Play screen](images/auto-play.png)
+![Auto's column on the Live page, numbered](images/tour-auto.png)
 
-The Auto card then shows what it's doing: the **part of the song** (Groove,
-Build-up, Drop…), how sure it is, the **Look** it chose, and the wash, accent
-and motion it's running on each group.
+| # | Control | What it does |
+|:-:|---|---|
+| 1 | **Auto on / off** | Switch Auto on or off (**A**) |
+| 1 | **The style** (House, Techno…) | The style of music. **Auto-detect** works it out for each track; pick one yourself if it guesses wrong |
+| 1 | **Looks ›** | [Choose what Auto may play](#choose-what-auto-plays) |
+| 2 | **Auto only** | Your own layers go quiet while Auto is on, and come back when you switch it off |
+| 2 | **With my layers** | Your clips play on top and Auto fills in underneath. See [Play clips over Auto](05-Clips-and-layers.md#play-clips-over-auto) |
+| 3 | **Live now** | The part of the song, the look, and how many bars until the next one |
+| 4 | **Hold** | Keep this look until you press it again (**H**) |
+| 4 | **Skip** | Move on to another look for this part now |
+| 4 | **Never use** | Switch this look off for good. Auto moves on at once, and **Undo** appears under the buttons |
+| 5 | **Energy** | How energetic Auto is overall |
+| 5 | **Flash-safe** | Never pick strobing effects |
+| 5 | **Lock colours** | Keep the palette you picked instead of letting Auto change it |
+| 5 | **Change about every** | How many bars a look stays in a long part |
+| 6 | **Set history ›** | A timeline of what Auto has played, with the drops marked |
+| 7 | **What each part of the rig is doing** | The wash, the accent, each group's motion and the palette |
+| 8 | **Hold to build** | Hold it for a build-up of your own, let go for the drop |
 
-## The Auto card
+### When looks change
 
-| Control | What it does |
-|---|---|
-| **AUTO ON / OFF** | Switch Auto on or off (**A**) |
-| **HOLD** | Freeze the look Auto is showing now (**H**). Press again to let it move on |
-| **Pick looks…** | Choose which looks Auto may play, by sight |
-| **Style** (House, Techno…) | Tell it the style of music: house, techno, EDM, trance, drum & bass or hip-hop |
-| **Flash-safe** | Never pick strobing effects |
-| **Calm ↔ Wild** | How energetic Auto is overall |
-| **Auto only** | Your own layers go quiet while Auto is on, and come back when you switch it off |
-| **With my layers** | Auto steps back while you play your own clips |
-| **Looks change about every** | How many bars a look stays in a long part. Looks change on eight-bar lines, so it goes in eights; a new part of the song brings a new look at once |
-| **Lock colours** | Keep the palette you picked instead of letting Auto change it |
+A new part of the song brings a new look at once. In a long part, looks change on
+eight-bar lines. When Kickline knows the track and sees a new part coming within
+four bars, it waits for it, so you don't get two changes in a row.
 
 ## Between tracks
 
 When the music has been silent for 12 seconds, the lights go to a calm look
-until it is back. Choose which under **Set up › Looks › Between tracks**: Slow
-breathe is on to begin with, and with several on they take turns, about every
-32 bars at the last tempo. At least one stays on.
+until it is back. Choose which under **Looks › Between tracks**: Slow breathe is on
+to begin with, and with several on they take turns. At least one stays on.
+
+![The Between tracks looks](images/looks-between.png)
 
 ## How Auto knows the part of the song
 
@@ -49,8 +56,8 @@ breakdown, a build-up or a drop.
 With rekordbox running, Kickline does better for **hard dance** (hardstyle,
 hard techno). It reads the music file of each track rekordbox plays and works
 out the track's parts ahead of time, bar by bar. Where the bass and the level
-are both full is a drop. The eight bars leading into a drop are its build-up.
-The rest is groove or breakdown. Once Kickline has found your place in the
+are both full is a drop. The eight bars leading into a drop are its build-up, or up
+to sixteen where the music plainly climbs. The rest is groove or breakdown. Once Kickline has found your place in the
 track, and what it hears is as full as the track is at that place, the lights
 follow those parts: the build-up starts on its bar and the drop lands on its bar.
 
@@ -58,38 +65,52 @@ Kickline finds your place **by the track's sound**. From each music file it
 makes a sound print, and it compares what it heard last with the prints.
 
 - **Tracks in your rekordbox library** are read once, in the background (a
-  second or two a track; the Play screen's Music card shows how far it has
+  second or two a track; **Music ›** on the Live page shows how far it has
   got). A track is then recognised about 7 seconds after you start it, from
   wherever in it you start, before rekordbox has logged it. Now and then it
   takes up to a quarter of a minute: two tracks with the same kick can't be
-  told apart until something else plays. The **rekordbox** line says **locked to** the track's name,
-  **which rekordbox hasn't logged yet (place, by its sound)**. Read the
+  told apart until something else plays. Read the
   library before your set: the first time takes ten minutes or so for a few
-  hundred tracks. Switch it off under **Set up › Music › Recognise tracks from
+  hundred tracks. Switch it off under **Setup › Music › Recognise tracks from
   my rekordbox library** if you'd rather.
 - **With the switch off**, or for a track not read yet, Kickline recognises a
   track once rekordbox has logged it, about half a minute in.
 
-For the first seconds of a track listening decides. In a blend the lights
-stay with the old track until the new one takes over; Kickline listens for the
-new one under it, and if it has made it out by then the lights go straight
-over, else the new one is recognised as after a cut. While neither can be made
-out, listening decides. A track whose music file couldn't be read is found by its
-beat alone, which is slower and less sure. A different version of a song
-(another edit or master) is not the same recording and isn't recognised.
+### Mixing from one track to the next
 
-The Auto card says which is deciding, under the part of the song (the
-**rekordbox** line in the Music card says it too):
+While one track plays, Kickline takes it out of what it hears and looks for the
+next one in what is left. In a blend it can know the new track before you've
+finished bringing it in, and the lights go over to it **when it takes the bass**.
+If it hasn't made the new one out by then, it recognises it as it would after a cut.
+
+If you bring a track in matched to the last one's speed, the lights can be a few
+percent off its tempo for some seconds while the deck slides back to its own.
+
+Until a track is known, listening decides. A track whose music file couldn't be
+read is found by its beat alone, which is slower and less sure. A different version
+of a song (another edit or master) is not the same recording and isn't recognised.
+
+### What the badge says
+
+The badge beside the track's name, at the top of the Live page:
+
+| Badge | Meaning |
+|---|---|
+| **Following the track** | The lights are following the track's own parts |
+| **Checking the track…** | Kickline has a place in the track and is making sure of it. Listening decides meanwhile |
+| **By ear** | Listening decides |
+| **Between tracks** | The music has stopped |
+
+**Music ›** has the details on its **rekordbox** line:
 
 | It says | Meaning |
 |---|---|
-| **parts from the track: Build-up** | The lights are following the track's own parts |
-| **checking the place against the sound** | Kickline has a place in the track but isn't sure of it yet. Listening decides meanwhile |
+| **parts from the track: Build-up** | The part the track's own file gives here |
+| **checking the place against the sound** | Not sure of the place yet |
 | **place confirmed** | Sure of the place, but this style's parts come from listening |
 | **measuring the music file** | The track has just loaded. This takes a few seconds |
 | **music file not read** | The file couldn't be opened (it has moved, or macOS wasn't allowed). Hover over the line to see why |
 | **no parts found in the music file** | The file is too short or silent |
-| **by ear: place in the track not found yet** | Listening decides |
 
 ### By ear (hard dance)
 
@@ -100,8 +121,8 @@ against the fullest your music has been over the last two minutes:
 |---|---|
 | The kick and bass full | **Drop** |
 | The kick and bass back after a break | **Drop**, within the beat, with a hit |
-| The kick running short of full, or bright highs | **Groove** |
-| Neither | **Melodic** (the breakdown) |
+| The kick running, short of full | **Groove** |
+| No kick | **Melodic** (the breakdown) |
 | Silence | **Pause** |
 
 A bar without the kick inside a drop is still the drop, and the kick coming
@@ -111,41 +132,44 @@ By ear a build-up sounds like a breakdown, so builds show as Melodic or
 Groove until the track is followed. A track much quieter than the one before
 can read as a groove until its first drop after a break.
 
-Kickline can only follow a track once rekordbox has logged it and the place
-in it is found, usually well under a minute in. It also needs to know how
-loud your music is when it's full. It learns that from the first drop it
+Kickline also needs to know how loud your music is when it's full. It learns that from the first drop it
 hears and keeps it for next time, so only the very first track after
 installing (or after a big change in level) is judged by ear until its drop.
 
 macOS may ask once whether Kickline may read files in the folder your music
 is in. Nothing is copied, and nothing leaves your Mac.
 
-## Pick Auto's looks
+## Choose what Auto plays
 
-Click **Pick looks…** (or go to **Set up › Auto mode**). Every look plays live
-in its own card.
+Click **Looks** in the top bar, or **Looks ›** in Auto's column. Everything Auto may
+play is here, each with a moving picture.
 
-![Choosing Auto's looks](images/setup-auto.png)
+![The Looks page, numbered](images/tour-auto-looks.png)
 
-1. Choose a part of the song along the top: **Groove**, **Melodic**, **Build-up**, **Pause**, **Drop**. The numbers show how many looks are switched on.
-2. **Click** a look to switch it on or off.
-3. **Right-click** a look to see it on your lights straight away.
-4. Shortcuts: **All on**, **All off**, **Calm only** (gentle looks, no strobes), **No strobes**.
+1. Choose a **part of the song**: Groove, Melodic, Build-up, Pause or Drop. The number is how many looks are switched on.
+2. Use the **switch** on a card to turn a look on or off.
+3. Click the **star** on ones you love: Auto plays them twice as often.
+4. **Click a card** to see it close up on your own lights. **Try it on the lights now** plays it for real.
+5. **Turn shown on** and **Turn shown off** switch everything in view at once. Use them with the filters and the search box.
 
-**Library and home-made effects:** tick **Let Auto use this** on the effect's
-page, or tick it in **Effects Auto may use** further down (**Tick all** does the
-lot). Ticked ones take turns, about one change in three, in the parts of a song
-they suit. The ticks belong to the show, so tick them once in each show. One
-that strobes waits until Flash-safe is off.
+**Library and home-made effects** are on the same page: choose **Library and yours**
+beside **Show**. Switched-on ones take turns with the looks in the parts of a song
+they suit. The switches belong to the show, so set them once in each show. One that
+strobes waits until Flash-safe is off.
+
+If nothing is on for a part, the lights idle there, and the page warns you.
 
 ## More Auto settings
 
-Scroll down on **Set up › Auto mode** for:
+**Setup › Auto mode** has the rest:
 
-- **Style of music** and **Mood and pace** (energy, how often it changes).
-- **While Auto is on** – what happens when you play a layer yourself, Flash-safe, and whether Auto may change the colour palette.
+![Setup › Auto mode](images/setup-auto.png)
+
+- **Style of music**, with what each one means.
+- **Mood and pace** – energy, how often looks change, what happens while your own layers play, Flash-safe, and whether Auto may change the palette.
+- **Show mode** – keeps output and Auto on all night, and keeps looking for the music.
 - **Groups** – untick a group to keep Auto's motion off it.
-- **Effects Auto may use** and **Palettes Auto may use**.
+- **Palettes Auto may use**.
 
 > **Auto knows your rig's shapes.** It reads the shape each group makes (a line,
 > a loop like a triangle, a panel, a small spot) and gives it effects that show

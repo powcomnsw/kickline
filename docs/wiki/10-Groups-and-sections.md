@@ -2,9 +2,9 @@
 
 # 10. Groups and song sections
 
-Everything here is in **Set up › Stage**.
+Click **Design** in the top bar (it's also **Setup › Stage**).
 
-![Set up › Stage](images/setup-stage.png)
+![The Design page, numbered](images/tour-stage.png)
 
 ## Groups
 
@@ -18,12 +18,11 @@ across them. So a sweep runs across just the triangle while a wash fills the pan
 2. Click fixtures on the **Stage** picture to put them in the group. Click again to take them out.
 3. Or use **Add every fixture** / **Empty it**.
 
-**Aim a layer at a group:** on the Play screen, click **⋯** on the layer and set
-**Lights** to the group.
+**Aim a layer at a group:** on the Live page, use the menu beside the layer's name.
 
 ### Roles
 
-Give each group a **Role** so Auto and the Mix faders know what it's for:
+Give each group a **Role** so Auto and the Stage mix faders know what it's for:
 
 | Role | For |
 |---|---|
@@ -56,7 +55,7 @@ Kickline listens for five parts of a song:
 | **Pause** | The silence just before the drop |
 | **Drop** | Everything in |
 
-The current one is shown big on the Play screen. Click a section here to try its
+The current one is shown big on the Live page. Click a section here to try its
 look on the lights.
 
 ## A look for each section
@@ -64,7 +63,7 @@ look on the lights.
 With **Auto looks ON**, the lights change on the beat when the song changes section.
 
 - **Looks** – pick the **Colours** (palette) and **Brightness** for each section. A calm, dim Melodic; a full-power Drop.
-- **Layers in each section** – which clip each layer plays in each section, or *off*. Change them in each layer's settings (Play › **⋯** › *In each part of the song*).
+- **Layers in each section** – which clip each layer plays in each section, or *off*. Change them in each layer's settings (Live › click the layer's name › *In each part of the song*).
 
 ## Stage profiles
 
@@ -75,6 +74,8 @@ colours and looks, in one file.
 - **Load profile…** – load it into any show. It replaces the rig, colours and looks; **your clips stay**.
 
 **Example stages** to explore or start from:
+
+These are at the bottom of the column on the right.
 
 - **Start a show from the example stage** – two LED panels, a centre matrix, a triangle and a square, with groups and a look for every section.
 - **Face example** – a head outline, eyes, brows, nose and mouth.

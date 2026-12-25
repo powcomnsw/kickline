@@ -2,17 +2,23 @@
 
 # 1. Install Kickline
 
-Kickline runs on a Mac with **macOS 11 or newer**. To capture rekordbox directly
-(no extra software) you need **macOS 14.2 or newer**.
+Kickline runs on a **Mac** (macOS 11 or newer) and on **Windows** (64-bit). To
+capture rekordbox directly on a Mac, with no extra software, you need
+**macOS 14.2 or newer**.
 
-## Download and install
+- [On a Mac](#on-a-mac)
+- [On Windows](#on-windows)
+
+## On a Mac
+
+### Download and install
 
 1. Go to the [latest release](https://github.com/powcomnsw/kickline/releases/latest).
 2. Under **Assets**, click the file ending in **`.dmg`** to download it.
 3. Open the downloaded `.dmg`.
 4. Drag **Kickline** into the **Applications** folder.
 
-## Open it the first time
+### Open it the first time
 
 Kickline isn't signed by Apple yet, so macOS stops it the first time.
 
@@ -24,7 +30,7 @@ Kickline isn't signed by Apple yet, so macOS stops it the first time.
 
 You only do this once.
 
-## Say Allow to the permission questions
+### Say Allow to the permission questions
 
 Kickline asks for three things. Say **Allow** to each:
 
@@ -38,6 +44,20 @@ Kickline asks for three things. Say **Allow** to each:
 > turn Kickline on under *Screen & System Audio Recording*, *Microphone* and
 > *Local Network*, then quit and reopen Kickline.
 
+## On Windows
+
+1. Go to the [latest release](https://github.com/powcomnsw/kickline/releases/latest).
+2. Under **Assets**, click the file ending in **`-Setup.exe`** to download it.
+3. Open it. Kickline isn't signed by Microsoft yet, so Windows may say
+   **Windows protected your PC**: click **More info**, then **Run anyway**.
+4. Follow the installer. Kickline is then in the Start menu.
+
+If Windows Firewall asks, let Kickline use your network: that's how it reaches
+your lights.
+
+> **Updating?** Do the same with the new file, on either system. Your shows and
+> settings stay. The window's title shows the version and build you're running.
+
 ## What you'll see
 
 The **setup guide** opens by itself the first time.
@@ -48,7 +68,7 @@ The **setup guide** opens by itself the first time.
   carry on with [the setup guide](02-Setup-guide.md).
 - Just want to look around first? Click **Just look around**. The demo show
   plays on screen, no lights needed. You can open the guide again any time from
-  the show menu (top right).
+  the show menu (click the show's name in the top bar).
 
 > **Used Lumen before?** Kickline used to be called Lumen. It moves your old
 > shows and settings across by itself.
