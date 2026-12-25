@@ -162,6 +162,11 @@ impl Loaded {
         }
     }
 
+    /// Where the track's sound stops (seconds): by its own waveform, else at rekordbox's last beat.
+    fn sound_ends_s(&self) -> f32 {
+        self.outline.get().map(|o| o.sound_ends_s() as f32).or_else(|| self.analysis.grid.last().map(|b| b.ms as f32 / 1000.0)).unwrap_or(0.0)
+    }
+
     /// Start measuring the track's music file, in the background (a few
     /// seconds for a track). `file`: where rekordbox says it is. `picture`:
     /// where the library keeps its picture, when it has one ready.
@@ -583,7 +588,7 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &m
     let (look_ms, next) = (by_sound.look_ms, by_sound.next().cloned());
     let next_lock = next.as_ref().zip(heard.as_ref()).and_then(|(r, h)| {
         let track = loaded.iter().find(|l| l.content_id == r.id).cloned().or_else(|| track_ready(status, &r.id, by_sound, &library))?;
-        Some(said_lock(h, &track, r))
+        Some(said_lock(h, &track, r)).filter(|n| !prev.as_ref().is_some_and(|p| is_itself(p, n)))
     });
     let found = heard.as_ref().and_then(|h| match_heard(prev.as_ref(), h, &loaded, sound.as_ref()));
     set(&|s| {
@@ -730,6 +735,23 @@ pub(crate) fn sound_lock(prev: Option<&Lock>, h: &Heard, t: &Loaded, r: &Recogni
     (Lock { fit, ..lock }, fit)
 }
 
+/// How long a track lost in a mix is still followed while the next has no
+/// name. (Lost for 4.2 and 3.9 s in two of seven mixes on 26 December, for 2
+/// to 4 s in one the night before: meanwhile the lights went by ear, at 140 BPM in one.)
+const PLAYS_OUT: Duration = Duration::from_secs(5);
+
+/// Whether the "next" track is only the one of lock `p`, found again where it
+/// plays on (as it can be once it was let go of).
+fn is_itself(p: &Lock, next: &Lock) -> bool {
+    p.track.content_id == next.track.content_id && (p.pos_s(next.at, 0.0) - next.end_s).abs() < 1.0
+}
+
+/// Whether the lights stay with the track of lock `p` though it is not made
+/// out any more: another was already playing over it, and none has a name yet.
+fn plays_out(p: &Lock, h: &Heard) -> bool {
+    p.by_sound && p.kicks.mixed && h.at.saturating_duration_since(p.confirmed) <= PLAYS_OUT && p.pos_s(h.at, 0.0) < p.track.sound_ends_s()
+}
+
 /// How long the kicks' last word on the place is better than the sound's (a
 /// breakdown has none, and a deck can change speed in it).
 const KICKS_LAST: Duration = Duration::from_secs(3);
@@ -820,6 +842,9 @@ pub(crate) fn match_heard(prev: Option<&Lock>, h: &Heard, loaded: &[Loaded], sou
         let (lock, fit) = sound_lock(prev, h, t, r);
         let tried = (t.label.clone(), fit, lock.pitch);
         return Some((Some(lock), Some(tried)));
+    }
+    if let Some(p) = prev.filter(|p| plays_out(p, h)) {
+        return Some((Some(Lock { end_s: p.pos_s(h.at, 0.0), at: h.at, ..p.clone() }), None));
     }
     if h.tempo <= 20.0 {
         return None;
@@ -1342,6 +1367,31 @@ mod tests {
         assert!((l.end_s - 108.0).abs() < 0.1 && l.kicks.stood, "it plays on: {}", l.end_s);
         let l = next(1250, 50.0);
         assert!((l.end_s - 50.0).abs() < 0.1 && !l.kicks.stood, "the DJ leapt: {}", l.end_s);
+    }
+
+    /// From a set on 26 December: L'amour Toujours was lost under I Like It
+    /// Harder, and for four seconds there was no track and the lights went at
+    /// 140 BPM by ear. It plays on until the next has a name: for five
+    /// seconds, up to where its sound stops, and only out of a mix.
+    #[test]
+    fn a_track_lost_in_a_mix_plays_on_until_the_next_has_a_name() {
+        let t = track_165();
+        let ago = |s: f32| Instant::now().checked_sub(Duration::from_secs_f32(s)).unwrap();
+        let after = |lost_for: f32, mixed: bool, end_s: f32| {
+            let at = ago(lost_for);
+            let kicks = Kicks { mixed, ..Default::default() };
+            let l = Lock { track: t.clone(), end_s, at, pitch: 1.0, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: at, by_sound: true, kicks };
+            let _ = t.print.set(Arc::new(Print::from_pictures(&[[0u8; lumen_audio::SPECTRUM_BANDS]; 200], 0.0)));
+            match_heard(Some(&l), &heard_now(140.0, true), std::slice::from_ref(&t), None).and_then(|m| m.0)
+        };
+        let l = after(4.0, true, 50.0).expect("still that track");
+        assert!((l.end_s - 54.0).abs() < 0.1 && l.pitch == 1.0, "{} at {}", l.end_s, l.pitch);
+        assert!(after(6.0, true, 50.0).is_none(), "not for good");
+        assert!(after(2.0, false, 50.0).is_none(), "a cut to another track: that one is looked for");
+        assert!(after(2.0, true, t.sound_ends_s() - 1.0).is_none(), "it has run out");
+        // Found again meanwhile, it isn't the next one.
+        let next = |end_s: f32| Lock { end_s, ..l.clone() };
+        assert!(is_itself(&l, &next(54.3)) && !is_itself(&l, &next(20.0)));
     }
 
     /// In one run of three through that mix the tempo still went to 153: three
