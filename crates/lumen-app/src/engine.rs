@@ -1271,6 +1271,23 @@ impl Engine {
         Some(format!("Now playing: {}{}", l.track.label, at.map_or(String::new(), |s| format!("  ·  {}:{:02}", s / 60, s % 60))))
     }
 
+    /// What is known of the music still to come: the playing track from here
+    /// on, while the lights follow its parts.
+    pub fn sight(&self, now: Instant) -> crate::ahead::Sight {
+        use crate::ahead::{Ahead, Sight};
+        let Some(l) = self.track_lock.as_ref().filter(|l| l.place_known) else { return Sight::ByEar };
+        match (self.part_by_track, l.track.parts.get()) {
+            (Some(_), Some(parts)) => Sight::Track(Ahead {
+                pos_s: l.pos_s(now, self.metrics.input_latency_ms / 1000.0) as f64,
+                pitch: l.pitch as f64,
+                parts: parts.clone(),
+                outline: l.track.outline.get().cloned(),
+                grid: l.track.analysis.clone(),
+            }),
+            _ => Sight::Checking,
+        }
+    }
+
     /// Where the song's parts come from right now, in a few words, while the
     /// place in the playing track is known (None otherwise: from listening).
     pub fn parts_note(&self) -> Option<String> {
@@ -2925,6 +2942,7 @@ mod hearing_tests {
         let fit = lumen_core::tracklock::Fit { end_s: 30.0, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
         e.track_lock = Some(crate::rekordbox::Lock { track: t.clone(), end_s: 30.0, at: now, pitch: 1.0, fit, bar_known: true, place_known: false, confirmed: now, by_sound: false });
         assert_eq!(e.parts_note(), None, "only the beat or the bar known: the parts come from listening, as ever");
+        assert!(matches!(e.sight(now), crate::ahead::Sight::ByEar));
         e.track_lock.as_mut().unwrap().place_known = true;
         assert_eq!(e.parts_note().as_deref(), Some("measuring the music file"));
         let _ = t.map.set(Err("/Music/a.mp3: No such file or directory".into()));
@@ -2937,8 +2955,12 @@ mod hearing_tests {
         assert_eq!(e.parts_note().as_deref(), Some("checking the place against the sound"));
         e.place_ok = true;
         assert_eq!(e.parts_note().as_deref(), Some("place confirmed"), "confirmed, but this style's parts come from listening");
+        assert!(matches!(e.sight(now), crate::ahead::Sight::Checking), "nothing is drawn ahead until the lights follow it");
         e.part_by_track = Some(lumen_core::Section::BuildUp);
         assert_eq!(e.parts_note().as_deref(), Some("parts from the track: Build-up"));
+        // From then on the track is seen from the very place it is at, waveform or not yet.
+        let crate::ahead::Sight::Track(a) = e.sight(now + Duration::from_secs(2)) else { panic!("followed") };
+        assert!((a.pos_s - 32.0).abs() < 0.2 && a.outline.is_none(), "{}", a.pos_s);
         // And the live status file carries the same.
         let st = e.status_json();
         assert_eq!((st["lock"]["place_ok"].as_bool(), st["lock"]["part_by_track"].as_str()), (Some(true), Some("Build-up")));

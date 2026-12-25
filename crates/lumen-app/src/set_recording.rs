@@ -785,9 +785,9 @@ pub(crate) mod tests {
         let song = dir.join("song.wav");
         write_song(&song);
         let analysis = || Analysis { grid: (0..40).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 120.0, ms: b * 500 }).collect(), phrases: None, wave: vec![12; 150 * 21], low: vec![] };
-        let good = crate::rekordbox::Loaded::new("77".into(), "Song".into(), analysis()).measuring(Ok(song.clone()));
-        let gone = crate::rekordbox::Loaded::new("78".into(), "Gone".into(), analysis()).measuring(Ok(dir.join("moved-away.mp3")));
-        let unnamed = crate::rekordbox::Loaded::new("79".into(), "Unnamed".into(), analysis()).measuring(Err("nowhere".into()));
+        let good = crate::rekordbox::Loaded::new("77".into(), "Song".into(), analysis()).measuring(Ok(song.clone()), None);
+        let gone = crate::rekordbox::Loaded::new("78".into(), "Gone".into(), analysis()).measuring(Ok(dir.join("moved-away.mp3")), None);
+        let unnamed = crate::rekordbox::Loaded::new("79".into(), "Unnamed".into(), analysis()).measuring(Err("nowhere".into()), None);
         // Measured in the background: wait for it (a few seconds at most).
         let t0 = Instant::now();
         while (good.map.get().is_none() || gone.map.get().is_none() || good.print.get().is_none()) && t0.elapsed().as_secs() < 20 {
@@ -796,6 +796,8 @@ pub(crate) mod tests {
         let m = good.map.get().expect("measured").as_ref().expect("a map");
         assert_eq!(m.kick.len(), 40);
         assert!(m.bass[30] > 4.0 * m.bass[10], "the bassline comes in at beat 20: {} vs {}", m.bass[10], m.bass[30]);
+        // The waveform to draw ahead comes with it, though no library had a picture of this one.
+        assert!(good.outline.get().is_some_and(|o| o.between(5.0, 6.0).count() == 25));
         assert!(gone.map.get().unwrap().as_ref().unwrap_err().contains("moved-away.mp3"));
         assert!(unnamed.map.get().unwrap().is_err());
         assert_eq!(good.map_status(), "measured: 40 beats");
@@ -1299,7 +1301,7 @@ pub(crate) mod tests {
             let Some(file) = files.split(',').map(|f| Path::new(f.trim())).find(|f| plain(f.file_name().unwrap().to_string_lossy().get(9..).unwrap_or("")) == plain(title)) else { continue };
             let grid: Vec<lumen_core::anlz::GridBeat> = t["grid"].as_array().unwrap().iter().filter_map(|b| Some(lumen_core::anlz::GridBeat { ms: b[0].as_u64()? as u32, in_bar: b[1].as_u64()? as u16, bpm: b[2].as_f64()? as f32 })).collect();
             let a = lumen_core::anlz::Analysis { grid, phrases: None, wave: serde_json::from_value(t["wave"].clone()).unwrap_or_default(), low: serde_json::from_value(t["low"].clone()).unwrap_or_default() };
-            tracks.push((plain(title), Loaded::new(id.into(), title.into(), a).measuring(Ok(file.to_path_buf()))));
+            tracks.push((plain(title), Loaded::new(id.into(), title.into(), a).measuring(Ok(file.to_path_buf()), None)));
         }
         let waited = std::time::Instant::now();
         while tracks.iter().any(|(_, l)| l.print.get().is_none()) && waited.elapsed().as_secs() < 120 {

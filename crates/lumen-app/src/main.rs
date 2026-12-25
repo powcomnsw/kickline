@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod advanced_output;
+mod ahead;
 mod auto;
 mod backdrop;
 mod audio_panel;
@@ -41,6 +42,7 @@ mod monitor;
 mod set_recording;
 #[cfg(test)]
 mod detect_study;
+mod topbar;
 mod trace;
 mod under;
 mod util;
@@ -284,7 +286,10 @@ impl View<'_> {
 
     /// For trying Kickline without a DJ (`--audio=file:<music file>`, or
     /// `…@90` to start 90 s in): the file is played into Kickline's ears, in
-    /// time and without a sound, as if rekordbox were playing it.
+    /// time and without a sound, as if rekordbox were playing it. With its
+    /// tempo in the file's name before the ending (`Song 158bpm.wav`, its first
+    /// beat at the very start), Kickline also knows the track and the place in
+    /// it from the first moment, as when it has recognised it.
     pub fn start_file_audio(&mut self, what: &str) {
         let (path, from_s) = match what.rsplit_once('@') {
             Some((p, s)) if s.parse::<f32>().is_ok() => (p.to_string(), s.parse::<f32>().unwrap_or(0.0)),
@@ -302,6 +307,14 @@ impl View<'_> {
         self.s.audio_input = None;
         self.e.set_audio(AudioSource::Live(feed.clone()));
         self.s.audio_status = format!("Playing {path} to Kickline only");
+        let song = std::path::PathBuf::from(&path);
+        let name = song.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let known = name.strip_suffix("bpm").and_then(|n| n.rsplit_once(' ')).and_then(|(title, bpm)| Some((title.to_string(), bpm.parse::<f32>().ok().filter(|b| *b > 20.0)?))).map(|(title, bpm)| {
+            let beats = (sound.len() as f32 / rate as f32 * bpm / 60.0) as u32;
+            let grid = (0..beats).map(|b| lumen_core::anlz::GridBeat { in_bar: (b % 4 + 1) as u16, bpm, ms: (b as f32 * 60_000.0 / bpm) as u32 }).collect();
+            let analysis = lumen_core::anlz::Analysis { grid, phrases: None, wave: Vec::new(), low: Vec::new() };
+            (rekordbox::Loaded::new("file".into(), title, analysis).measuring(Ok(song), None), self.s.rekordbox.clone())
+        });
         let play = move || {
             let started = std::time::Instant::now();
             let (chunk, mut at) = (rate as usize / 100, (from_s.max(0.0) * rate as f32) as usize);
@@ -311,6 +324,13 @@ impl View<'_> {
                 }
                 feed.push(&sound[at..at + chunk]);
                 at += chunk;
+                if let Some((track, rekordbox)) = known.as_ref().filter(|_| k % 100 == 0) {
+                    let (now, end_s) = (std::time::Instant::now(), at as f32 / rate as f32);
+                    let fit = lumen_core::tracklock::Fit { end_s, score: 1.0, rival_beat: 0.0, rival_bar: 0.0, rival_place: 0.0 };
+                    if let Ok(mut rb) = rekordbox.lock() {
+                        rb.lock = Some(rekordbox::Lock { track: track.clone(), end_s, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: true });
+                    }
+                }
                 std::thread::sleep((started + Duration::from_millis(10 * (k + 1))).saturating_duration_since(std::time::Instant::now()));
             }
         };
@@ -411,9 +431,10 @@ impl View<'_> {
             for (i, (top, h)) in [(10.0, 10.0), (4.0, 22.0), (0.0, 30.0), (7.0, 16.0), (11.0, 8.0)].into_iter().enumerate() {
                 p.rect_filled(egui::Rect::from_min_size(r.rect.min + Vec2::new(i as f32 * 5.0, top), Vec2::new(3.0, h)), 0.0, t.accent);
             }
-            // In a narrow window the words that say least go first, then the slider's track.
-            let (roomy, slider) = (ui.available_width() > 1180.0, ui.available_width() > 1050.0);
-            if roomy {
+            // What there is room for, by what everything on the bar measures.
+            let new_effects = self.s.fx.shown().new_ones();
+            let fit = self.top_bar_fit(ui, new_effects);
+            if fit.name {
                 ui.label(egui::RichText::new("Kickline").font(theme::bold(t.text_size + 3.0)));
             }
             ui.add_space(8.0);
@@ -425,7 +446,6 @@ impl View<'_> {
                 (Mode::Setup, _) => 4,
                 _ => 0,
             };
-            let new_effects = self.s.fx.shown().new_ones();
             for (i, (name, tip)) in [
                 ("Live", "Play the show"),
                 ("Design", "The stage: groups, what each one does, stage profiles"),
@@ -490,19 +510,58 @@ impl View<'_> {
                     self.e.output_enabled = !on;
                 }
                 if !matches!(self.e.health.state(on), engine::OutputState::Off) || self.e.sweep.is_some() {
-                    self.output_badge(ui);
+                    self.output_badge(ui, fit.badge);
                 }
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(format!("{:.0}%", self.e.comp.master * 100.0)).font(theme::bold(t.text_size - 2.0)));
-                ui.spacing_mut().slider_width = if slider { 90.0 } else { 40.0 };
+                ui.spacing_mut().slider_width = if fit.slider { SLIDER_W.0 } else { SLIDER_W.1 };
                 ui.add(egui::Slider::new(&mut self.e.comp.master, 0.0..=1.0).show_value(false)).on_hover_text("Master: how bright everything is");
-                if roomy {
+                if fit.master {
                     ui.label(egui::RichText::new("Master").font(theme::bold(t.text_size - 2.0)).color(t.weak));
                 }
-                self.show_menu(ui);
+                self.show_menu(ui, fit.show);
             });
         });
         ui.add_space(8.0);
+    }
+
+    /// What the top bar has room for right now.
+    fn top_bar_fit(&self, ui: &egui::Ui, new_effects: usize) -> topbar::Fit {
+        let t = theme::current();
+        let gap = ui.spacing().item_spacing.x;
+        let text = |s: &str, size: f32| ui.painter().layout_no_wrap(s.to_string(), theme::bold(size), t.text).size().x;
+        let pad = ui.spacing().button_padding.x * 2.0;
+        let button = |s: &str, size: f32| text(s, size) + pad + gap;
+        // Always there: the pages' buttons, the slider's knob and number, and the three buttons at the right.
+        let mut needed = 8.0;
+        for (i, page) in ["Live", "Design", "Looks", "Effects", "Setup"].into_iter().enumerate() {
+            needed += (button(page, t.text_size - 0.5)).max(if i == 0 { 77.0 } else { 58.0 } + gap);
+        }
+        if new_effects > 0 {
+            needed += text(&format!("{new_effects} new"), t.text_size - 3.0) + 16.0 + gap;
+        }
+        for word in ["Blackout", if self.e.set_rec.is_some() { "REC 000:00" } else { "Record set" }, "DMX dead"] {
+            needed += button(word, t.text_size - 1.0);
+        }
+        needed += 4.0 + text("100%", t.text_size - 2.0) + gap + SLIDER_W.1 + gap;
+        if self.e.sweep.is_some() {
+            needed += text("Sweep U00000", t.text_size) + gap + button("Stop sweep", t.text_size);
+        }
+        let on = self.e.output_enabled;
+        let state = self.e.health.state(on);
+        let shown = !matches!(state, engine::OutputState::Off) || self.e.sweep.is_some();
+        let badge = |short: bool| if shown { button(output_words(state, short), t.text_size - 2.0) } else { 0.0 };
+        topbar::fit(
+            ui.available_width() - gap,
+            &topbar::Widths {
+                needed,
+                name: text("Kickline", t.text_size + 3.0) + gap,
+                master: text("Master", t.text_size - 2.0) + gap,
+                slider: SLIDER_W.0 - SLIDER_W.1,
+                badge: (badge(false), badge(true)),
+                show: topbar::SHOW_LETTERS.map(|n| button(&show_label(&self.session.name(), n, self.session.save_error.is_some()), t.text_size - 1.0)),
+            },
+        )
     }
 
     /// Tempo: Link, Tap and the beat, and the tempo itself while nothing sets it.
@@ -680,17 +739,18 @@ impl View<'_> {
     }
 
     /// Output health: an unmissable badge, then universes, rate and count.
-    fn output_badge(&mut self, ui: &mut egui::Ui) {
+    fn output_badge(&mut self, ui: &mut egui::Ui, words: topbar::Badge) {
         use engine::OutputState::*;
         let t = theme::current();
         let state = self.e.health.state(self.e.output_enabled);
         let blink = (ui.input(|i| i.time) * 2.0).fract() < 0.6;
-        let (label, fill, fg) = match state {
-            Off => ("OUTPUT OFF", t.raised, t.weak),
-            Idle => ("NOTHING TO SEND", t.raised, t.warn),
-            Live => ("OUTPUT LIVE", theme::dim(t.ok, 0.35), t.ok),
-            Partial => ("OUTPUT PARTLY FAILING", theme::dim(t.warn, 0.35), t.warn),
-            Dead => ("OUTPUT DEAD", if blink { t.err } else { theme::dim(t.err, 0.5) }, Color32::WHITE),
+        let label = output_words(state, words == topbar::Badge::Short);
+        let (fill, fg) = match state {
+            Off => (t.raised, t.weak),
+            Idle => (t.raised, t.warn),
+            Live => (theme::dim(t.ok, 0.35), t.ok),
+            Partial => (theme::dim(t.warn, 0.35), t.warn),
+            Dead => (if blink { t.err } else { theme::dim(t.err, 0.5) }, Color32::WHITE),
         };
         let mut detail = String::new();
         if matches!(state, Live | Partial) {
@@ -730,7 +790,7 @@ impl View<'_> {
     }
 
     /// The show's name, save state and file actions.
-    fn show_menu(&mut self, ui: &mut egui::Ui) {
+    fn show_menu(&mut self, ui: &mut egui::Ui, letters: usize) {
         let t = theme::current();
         let name = self.session.name();
         let state = if self.session.save_error.is_some() {
@@ -740,10 +800,8 @@ impl View<'_> {
         } else {
             "All changes saved"
         };
-        let short: String = if name.chars().count() > 16 { name.chars().take(15).chain(['…']).collect() } else { name.clone() };
         let bad = self.session.save_error.is_some();
-        // (Room after the name for the tick and the triangle, which are drawn.)
-        let label = egui::RichText::new(if bad { format!("{short}: not saved      ") } else { format!("{short}         ") }).font(theme::bold(t.text_size - 1.0));
+        let label = egui::RichText::new(show_label(&name, letters, bad)).font(theme::bold(t.text_size - 1.0));
         let label = if bad { label.color(t.err) } else { label };
         let button = egui::Button::new(label).fill(Color32::TRANSPARENT).min_size(Vec2::new(0.0, 34.0));
         let mut action = None;
@@ -829,7 +887,33 @@ impl View<'_> {
 
 }
 
-/// A titled card on the Play screen's side.
+/// The Master slider's length on the top bar, with room and without.
+const SLIDER_W: (f32, f32) = (90.0, 40.0);
+
+/// The state of the output, in the badge's words.
+fn output_words(state: engine::OutputState, short: bool) -> &'static str {
+    use engine::OutputState::*;
+    match (state, short) {
+        (Off, false) => "OUTPUT OFF",
+        (Off, true) => "OFF",
+        (Idle, false) => "NOTHING TO SEND",
+        (Idle, true) => "NO LIGHTS",
+        (Live, false) => "OUTPUT LIVE",
+        (Live, true) => "LIVE",
+        (Partial, false) => "OUTPUT PARTLY FAILING",
+        (Partial, true) => "FAILING",
+        (Dead, false) => "OUTPUT DEAD",
+        (Dead, true) => "DEAD",
+    }
+}
+
+/// The show's name on its button, cut to so many letters, with room after it
+/// for the tick and the triangle, which are drawn.
+fn show_label(name: &str, letters: usize, bad: bool) -> String {
+    let short: String = if name.chars().count() > letters { name.chars().take(letters.saturating_sub(1)).chain(['…']).collect() } else { name.to_string() };
+    if bad { format!("{short}: not saved      ") } else { format!("{short}         ") }
+}
+
 /// On Windows, ask for a picture whenever none has been drawn for a moment.
 /// While a window is held by its title bar Windows runs a loop of its own, and
 /// the timer the next picture waits for never comes: the preview stood still
@@ -967,7 +1051,7 @@ impl eframe::App for LumenApp {
                 egui::CentralPanel::default().show(ui, |ui| maker_ui::ui(&mut v, ui));
             }
             Mode::Perform => {
-                egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::from_rgb(4, 4, 4)).inner_margin(egui::Margin::same(16))).show(ui, |ui| play::perform_page(&mut v, ui));
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::from_rgb(4, 4, 4)).inner_margin(egui::Margin { left: PAGE_MARGIN, right: PAGE_MARGIN, top: 10, bottom: 16 })).show(ui, |ui| play::perform_page(&mut v, ui));
             }
             Mode::Play => {
                 // (The same margin all round, as the page was drawn.)

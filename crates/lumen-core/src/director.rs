@@ -329,6 +329,8 @@ pub struct Director {
     /// Where the energy is heading (what the section calls for): effects and
     /// palettes are chosen for this, not for the energy still catching up.
     mood: f32,
+    /// How far a build-up has climbed (0 to 1): it sets how fast and how bright.
+    climb: f32,
     live: f32,
     duck: f32,
     last_section: Option<Section>,
@@ -391,6 +393,7 @@ impl Default for Director {
             last_beat: 0.0,
             energy: 0.0,
             mood: 0.0,
+            climb: 0.0,
             live: 0.0,
             duck: 1.0,
             last_section: None,
@@ -427,11 +430,41 @@ impl Default for Director {
     }
 }
 
-fn base_energy(s: Section, beats_in: u32) -> f32 {
-    match s {
+/// Beats a build-up climbs for when nothing says how long it is.
+const CLIMB_BEATS: f32 = 32.0;
+/// The most of a climb done in a beat, unless it would miss the drop: when the
+/// place in a track is found half way up, the lights catch up and don't jump.
+const CLIMB_A_BEAT: f32 = 0.125;
+
+/// How far through its climb a build-up is, 0 to 1: all the way up on the last
+/// beat before the drop where the track's own parts say when that comes, else
+/// after eight bars.
+fn way_up(inp: &Input) -> f32 {
+    let gone = inp.beats_in as f32;
+    match inp.part_ahead {
+        Some(bars) if inp.section == Section::BuildUp => {
+            let left = (bars * 4.0 - 1.0).max(0.0);
+            if left <= 0.0 { 1.0 } else { gone / (gone + left) }
+        }
+        _ => (gone / CLIMB_BEATS).min(1.0),
+    }
+}
+
+/// The climb `dbeat` beats on from `was`: it follows `way_up`, never steps
+/// back, and has no jumps.
+fn climb(was: f32, inp: &Input, dbeat: f32) -> f32 {
+    let left = inp.part_ahead.map_or(f32::INFINITY, |bars| (bars * 4.0 - 1.0).max(0.25));
+    let most = CLIMB_A_BEAT.max((1.0 - was) / left) * dbeat;
+    way_up(inp).clamp(was, was + most)
+}
+
+fn base_energy(inp: &Input, climb: f32) -> f32 {
+    match inp.section {
         Section::Groove => 0.55,
         Section::Melodic => 0.25,
-        Section::BuildUp => 0.55 + 0.025 * beats_in.min(16) as f32,
+        // (By ear it is up after four bars: the drop could come at any time from there.)
+        Section::BuildUp if inp.part_ahead.is_some() => 0.55 + 0.4 * climb,
+        Section::BuildUp => 0.55 + 0.025 * inp.beats_in.min(16) as f32,
         Section::Pause => 0.04,
         Section::Drop => 1.0,
     }
@@ -910,7 +943,7 @@ impl Director {
                 d.apply_look(s, playbook::find_any(what)?, inp, &mut auto, true, false, since);
             }
         }
-        let progress = (inp.beats_in as f32 / 32.0).clamp(0.0, 1.0);
+        let progress = way_up(inp);
         for (si, sl) in d.slots.iter().enumerate() {
             let l = &mut auto[si * 2 + sl.cur];
             l.opacity = role_gain(sl.role) * sl.move_level * sl.ramp.level_at(progress) * d.support_gain(sl, inp);
@@ -945,11 +978,12 @@ impl Director {
         if changed {
             self.last_section = Some(inp.section);
         }
+        self.climb = climb(if changed { 0.0 } else { self.climb }, inp, dbeat as f32);
         let instant = changed && matches!(inp.section, Section::Pause | Section::Drop);
         self.live += (inp.audio.get(AudioBand::Level) - self.live) * (dbeat as f32 * 0.5).min(1.0);
         let shift = (s.energy - 0.5) * 0.5 + s.genre.energy_shift();
         // The pause is dark whatever the (still fading) level says.
-        let target = if inp.idle { 0.4 } else if inp.section == Section::Pause { 0.04 } else { (0.7 * base_energy(inp.section, inp.beats_in) + 0.3 * self.live + shift).clamp(0.0, 1.0) };
+        let target = if inp.idle { 0.4 } else if inp.section == Section::Pause { 0.04 } else { (0.7 * base_energy(inp, self.climb) + 0.3 * self.live + shift).clamp(0.0, 1.0) };
         self.mood = target;
         if instant {
             self.energy = target;
@@ -1082,7 +1116,7 @@ impl Director {
         }
 
         // Ramps: speed and brightness follow how far through the section we are.
-        let progress = (inp.beats_in as f32 / 32.0).clamp(0.0, 1.0);
+        let progress = self.climb;
         for si in 0..self.slots.len() {
             let ramp = self.slots[si].ramp;
             if ramp.is_none() {
@@ -2095,6 +2129,74 @@ mod tests {
         r.d.hold = true;
         r.play_from(Section::Groove, 200, 1);
         assert_eq!(r.d.next_in_bars, None, "held: it doesn't change");
+    }
+
+    /// How far a build-up's climb has got, beat by beat: 0 as it starts, 1 at its top.
+    fn climb_of(bars: u32, known: bool) -> Vec<f32> {
+        let mut r = Rig::new();
+        r.play(Section::Groove, 32);
+        if known {
+            r.part_ahead = Some(bars as f32);
+        }
+        (0..bars * 4)
+            .map(|b| {
+                r.play_from(Section::BuildUp, b, 1);
+                r.d.climb
+            })
+            .collect()
+    }
+
+    /// The climb took eight bars whatever the track did: a four-bar build-up
+    /// was cut off half way up, and a sixteen-bar one stood at its top for its
+    /// whole second half. Where the track's own parts say when the drop comes,
+    /// the lights get to the top with it.
+    #[test]
+    fn a_build_up_peaks_on_the_drop_however_long_it_is() {
+        for bars in [2, 4, 8, 16, 32] {
+            let c = climb_of(bars, true);
+            let (half, end) = (c[c.len() / 2 - 1], *c.last().unwrap());
+            assert!(end > 0.97, "{bars} bars: {end:.2} at the last beat");
+            assert!((0.35..0.65).contains(&half), "{bars} bars: {half:.2} half way");
+            assert!(c.windows(2).all(|w| w[1] >= w[0]), "{bars} bars: it never steps back {c:?}");
+        }
+    }
+
+    /// By ear nothing says how long the build-up is: eight bars, as before.
+    #[test]
+    fn a_build_up_by_ear_climbs_for_eight_bars() {
+        let c = climb_of(16, false);
+        assert!((0.4..0.6).contains(&c[15]) && c[33] > 0.97, "{c:?}");
+    }
+
+    /// The place in the track can be confirmed, or lost, in the middle of a
+    /// build-up: the lights go on climbing from where they are, with no jump.
+    #[test]
+    fn a_climb_has_no_jump_when_the_track_is_recognised_half_way() {
+        for (then, name) in [(Some(2.0), "found late"), (Some(24.0), "found early in a long one")] {
+            let mut r = Rig::new();
+            r.play(Section::BuildUp, 16);
+            r.part_ahead = then;
+            let mut was = r.d.climb;
+            for b in 16..23 {
+                r.play_from(Section::BuildUp, b, 1);
+                assert!((0.0..=0.13).contains(&(r.d.climb - was)), "{name}: {was:.2} to {:.2} in a beat", r.d.climb);
+                was = r.d.climb;
+            }
+        }
+    }
+
+    /// The light itself, not only the count: over a sixteen-bar build-up of a
+    /// known track it is still getting brighter in the last quarter.
+    #[test]
+    fn a_long_build_up_is_still_getting_brighter_at_its_end() {
+        let mut r = Rig::new();
+        r.s.palettes = false;
+        r.play(Section::Groove, 32);
+        r.part_ahead = Some(16.0);
+        r.play_from(Section::BuildUp, 0, 32);
+        let half = r.d.energy;
+        r.play_from(Section::BuildUp, 32, 31);
+        assert!(r.d.energy > half + 0.08, "{half:.2} half way, {:.2} at the end", r.d.energy);
     }
 
     /// From the sets of 25 December: 14 times a look's time was up exactly one

@@ -4,7 +4,8 @@
 //! scenes come to the front beside a smaller stage. Performance mode is the
 //! same show read from two metres: the part, the look, three big buttons.
 
-use crate::{auto, clips, looks, perform, stage, theme, util, Mode, Page, View};
+use crate::ahead::{Coming, SOON_BARS};
+use crate::{auto, clips, looks, perform, stage, theme, util, wave, Mode, Page, View};
 use eframe::egui::{self, Color32, Rect, RichText, Vec2};
 use lumen_core::director::AutoMix;
 
@@ -130,10 +131,6 @@ pub fn track_row(v: &mut View, ui: &mut egui::Ui) {
             Some(line) => {
                 let heard = v.e.track_lock.is_some();
                 let (track, time) = track_and_time(&line);
-                // (Until it is heard, the line says so itself: "rekordbox shows …: not heard yet".)
-                if heard {
-                    ui.label(RichText::new("Now playing").color(t.weak));
-                }
                 // (The time and the badge keep their room: a long title is cut short.)
                 let room = (ui.available_width() - buttons - 250.0).max(120.0);
                 ui.allocate_ui(Vec2::new(room.min(520.0), 26.0), |ui| {
@@ -569,6 +566,30 @@ fn short_name(title: &str, part: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
+/// Bold words in their colours, on one line: at `size`, or as much smaller as
+/// it takes to fit (never under `least`).
+fn one_line(ui: &egui::Ui, words: &[(String, Color32)], size: f32, least: f32) -> std::sync::Arc<egui::Galley> {
+    let galley = |size: f32| {
+        let mut job = egui::text::LayoutJob::default();
+        for (s, c) in words {
+            job.append(s, 0.0, egui::TextFormat::simple(theme::bold(size), *c));
+        }
+        job.wrap = egui::text::TextWrapping::no_max_width();
+        ui.painter().layout_job(job)
+    };
+    let g = galley(size);
+    if g.size().x > ui.available_width() {
+        return galley((size * ui.available_width() / g.size().x).max(least));
+    }
+    g
+}
+
+/// "Drop in 4 bars", the part in its colour.
+fn coming_words(c: &Coming, rest: Color32) -> Vec<(String, Color32)> {
+    let (what, when) = c.words();
+    vec![(what.to_string(), c.part.map_or(rest, stage::section_color)), (format!(" {when}"), rest)]
+}
+
 /// The part of the song and the look, large: "Drop · Flash". On one line
 /// always, smaller where the name is long, so nothing under it moves.
 fn headline(v: &View, ui: &mut egui::Ui, size: f32) {
@@ -582,18 +603,7 @@ fn headline(v: &View, ui: &mut egui::Ui, size: f32) {
         words.extend(part);
         words.push(if name.is_empty() { (" · nothing on".into(), t.warn) } else { (format!(" · {name}"), t.text) });
     }
-    let galley = |size: f32| {
-        let mut job = egui::text::LayoutJob::default();
-        for (s, c) in &words {
-            job.append(s, 0.0, egui::TextFormat::simple(theme::bold(size), *c));
-        }
-        job.wrap = egui::text::TextWrapping::no_max_width();
-        ui.painter().layout_job(job)
-    };
-    let mut g = galley(size);
-    if g.size().x > ui.available_width() {
-        g = galley((size * ui.available_width() / g.size().x).max(14.0));
-    }
+    let g = one_line(ui, &words, size, 14.0);
     let (r, _) = ui.allocate_exact_size(Vec2::new(g.size().x, size * 1.22), egui::Sense::hover());
     ui.painter().galley(egui::pos2(r.left(), r.center().y - g.size().y / 2.0), g, t.text);
 }
@@ -658,11 +668,16 @@ fn auto_switch(v: &mut View, ui: &mut egui::Ui, height: f32) {
     }
 }
 
-/// When the look changes; in the accent colour while it is held, or being tried.
+/// What comes next: the song's next part once it is near, else when the look
+/// changes; in the accent colour while it is held, or being tried.
 fn next_line(v: &View, ui: &mut egui::Ui, size: f32, cut: bool) {
     let t = theme::current();
     let rt = &v.e.comp.director_rt;
     let by_hand = rt.hold || (rt.trying() && !v.e.comp.idle);
+    if let Some(c) = looks::part_soon(v).filter(|_| !by_hand) {
+        ui.label(one_line(ui, &coming_words(&c, t.text), 18.0, 13.0));
+        return;
+    }
     let text = RichText::new(looks::next_words(v)).size(size).color(if by_hand { t.accent } else { theme::mix(t.weak, t.text, 0.4) });
     let label = egui::Label::new(text);
     ui.add(if cut { label.truncate() } else { label.wrap() });
@@ -787,14 +802,20 @@ fn blocks(usual: u32, left: u32) -> (u32, u32) {
     (all, left.min(all))
 }
 
-/// The bars until the next look, as blocks that go out one by one. Nothing is
-/// drawn while it isn't known, but the room for it is kept.
+/// The bars until the next part once it is near, else until the next look, as
+/// blocks that go out one by one. Nothing is drawn while neither is known, but
+/// the room for it is kept.
 fn countdown(v: &View, ui: &mut egui::Ui) {
     let t = theme::current();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), egui::Sense::hover());
     let c = &v.e.comp;
-    let Some(left) = c.director_rt.next_in_bars.filter(|_| c.director.on && !c.idle && !c.director_rt.hold && c.sections.listening()) else { return };
-    let (all, left) = blocks(c.director.bars_between_looks(), left);
+    let (all, left) = match looks::part_soon(v) {
+        Some(c) => blocks(SOON_BARS, c.bars),
+        None => {
+            let Some(left) = c.director_rt.next_in_bars.filter(|_| c.director.on && !c.idle && !c.director_rt.hold && c.sections.listening()) else { return };
+            blocks(c.director.bars_between_looks(), left)
+        }
+    };
     let gap = 6.0;
     let w = (rect.width() - gap * (all - 1) as f32) / all as f32;
     for k in 0..all {
@@ -803,30 +824,19 @@ fn countdown(v: &View, ui: &mut egui::Ui) {
     }
 }
 
-/// Performance mode: for a glance from two metres, mid-set.
+/// Performance mode: for a glance from two metres, mid-set. The waveform with
+/// the track's name on it, the part and what comes next, the set, three buttons.
 pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
+    ui.style_mut().interaction.selectable_labels = false;
     let t = theme::current();
     let on = v.e.comp.director.on;
     let sec = v.e.comp.sections.current();
     let listening = v.e.comp.sections.listening();
-    ui.horizontal(|ui| {
-        match v.e.now_playing(std::time::Instant::now()) {
-            Some(line) => {
-                let (track, time) = track_and_time(&line);
-                ui.label(RichText::new(track).font(theme::bold(24.0)));
-                ui.label(RichText::new(time).size(20.0).color(t.weak));
-            }
-            None => {
-                ui.label(RichText::new("No track recognised").size(22.0).color(t.weak));
-            }
-        }
-        ui.add_space(10.0);
-        badge(v, ui, 16.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new("P or Esc to go back").color(t.weak));
-        });
-    });
-    ui.add_space(8.0);
+    wave::perform_strip(v, ui);
+    // How to get out, small, under the strip's right end.
+    let hint = ui.painter().layout_no_wrap("P or Esc to go back".into(), egui::FontId::proportional(15.0), t.weak);
+    let hint_w = hint.size().x;
+    ui.painter().galley(egui::pos2(ui.max_rect().right() - hint_w, ui.cursor().top() + 8.0), hint, t.weak);
     let room = ui.available_size();
     let (word, colour) = if v.e.comp.idle || !listening { ("BETWEEN TRACKS".to_string(), looks::BETWEEN) } else { (sec.name().to_uppercase(), stage::section_color(sec)) };
     let look = match (on, looks::live(v)) {
@@ -834,18 +844,23 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
         (true, None) => "Nothing on for this part".to_string(),
         (true, Some((_, title))) => short_name(&title, sec.name()),
     };
-    let next = if on { looks::next_words(v) } else { "Auto off · press A".to_string() };
-    let tempo = |v: &View, ui: &mut egui::Ui| {
-        ui.label(RichText::new(format!("{:.1}", v.e.comp.bpm)).font(theme::bold(40.0)));
-        ui.label(RichText::new("BPM").size(18.0).color(t.weak));
+    // What comes next, large: the part, once it is near, whoever plays the lights.
+    let next = match looks::part_soon(v) {
+        Some(c) => coming_words(&c, t.text),
+        None if on => vec![(looks::next_words(v), t.text)],
+        None => vec![("Auto off · press A".to_string(), t.text)],
+    };
+    let auto_word = if v.e.comp.director_rt.hold && on { ("Held", t.accent) } else if on { ("Auto on", t.weak) } else { ("Auto off", t.weak) };
+    let status = |v: &View, ui: &mut egui::Ui| {
+        ui.label(RichText::new(auto_word.0).size(20.0).color(auto_word.1));
+        ui.add_space(8.0);
+        ui.label(RichText::new(format!("{:.1}", v.e.comp.bpm)).font(theme::bold(24.0)));
+        ui.label(RichText::new("BPM").size(20.0).color(t.weak));
         util::beat_dots(ui, v.e.comp.beat);
-        if on {
-            ui.label(RichText::new(format!("Auto on · {}", v.e.comp.director.genre.name())).size(18.0).color(t.weak));
-        }
     };
     if wide_rig(stage::lights_shape(v)) {
         // A wide rig has the full width: the words in a band above it, the buttons in a row under it.
-        egui::Panel::bottom("perform_buttons_row").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8))).show_separator_line(false).show(ui, |ui| {
+        egui::Panel::bottom("perform_buttons_row").frame(egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 8, bottom: 0 })).show_separator_line(false).show(ui, |ui| {
             let w = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).floor();
             ui.horizontal(|ui| {
                 ui.allocate_ui_with_layout(Vec2::new(w, 84.0), egui::Layout::top_down(egui::Align::Min), |ui| three_buttons(v, ui, 84.0, false));
@@ -853,22 +868,29 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
             });
         });
         let size = (room.y * 0.16).clamp(56.0, 130.0).min(room.x * 0.5 / (word.chars().count() as f32 * 0.74));
-        ui.horizontal(|ui| {
-            ui.add(egui::Label::new(RichText::new(word).font(theme::bold(size)).color(colour)).extend());
-            ui.add_space(24.0);
-            ui.vertical(|ui| {
-                ui.add(egui::Label::new(RichText::new(look).font(theme::bold((size * 0.5).max(30.0)))).truncate());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(next).size(24.0));
-                    ui.add_space(16.0);
-                    tempo(v, ui);
-                });
+        let high = (room.y * 0.16).clamp(56.0, 130.0) * 1.17;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let (band, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), high), egui::Sense::hover());
+        let g = ui.painter().layout_no_wrap(word, theme::bold(size), colour);
+        let words_x = band.left() + g.size().x + 28.0;
+        ui.painter().galley(egui::pos2(band.left(), band.center().y - g.size().y / 2.0), g, colour);
+        let words = Rect::from_min_max(egui::pos2(words_x, band.center().y - 46.0), egui::pos2(band.right() - hint_w - 16.0, band.center().y + 46.0));
+        at(ui, words, down(), |ui| {
+            let g = one_line(ui, &next, 46.0, 20.0);
+            let (slot, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), egui::Sense::hover());
+            ui.painter().galley(egui::pos2(slot.left(), slot.center().y - g.size().y / 2.0), g, t.text);
+            ui.horizontal(|ui| {
+                ui.set_height(34.0);
+                ui.label(RichText::new(look).font(theme::bold(24.0)));
+                status(v, ui);
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(2.0);
         let size = ui.available_size();
         stage::paint_close_up(ui, v, &v.e.lights, size);
     } else {
+        ui.add_space(8.0);
+        let room = ui.available_size();
         let left = (room.x * 0.44).floor();
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(Vec2::new(left, room.y), egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -882,13 +904,15 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
                 // (Shrunk to fit on one line: "BETWEEN TRACKS" is three times as long as "DROP".)
                 let size = (room.y * 0.2).clamp(60.0, 170.0).min(left / (word.chars().count() as f32 * 0.74));
                 ui.add(egui::Label::new(RichText::new(word).font(theme::bold(size)).color(colour)).extend());
-                ui.add(egui::Label::new(RichText::new(look).font(theme::bold((room.y * 0.085).clamp(30.0, 64.0)))).truncate());
+                ui.label(one_line(ui, &next, (room.y * 0.085).clamp(30.0, 64.0), 20.0));
                 ui.add_space(4.0);
-                ui.label(RichText::new(next).size(24.0));
                 countdown(v, ui);
-                ui.horizontal(|ui| tempo(v, ui));
+                ui.add(egui::Label::new(RichText::new(look).font(theme::bold(30.0))).truncate());
+                ui.horizontal(|ui| status(v, ui));
             });
             ui.vertical(|ui| {
+                // (Clear of the words at the top right.)
+                ui.add_space(18.0);
                 let size = ui.available_size();
                 stage::paint_close_up(ui, v, &v.e.lights, size);
             });
