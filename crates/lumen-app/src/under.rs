@@ -124,6 +124,24 @@ fn speeds(tempo: f64, bpm: f32) -> Vec<f32> {
     v
 }
 
+/// How well the whole sound may fit the held track where it leads, at most,
+/// for another to have taken over (`Finder::fits_the_whole`).
+const FITS_NO_MORE: f32 = 0.78;
+
+/// Whether the lights go over to the next track: `over` looks running the
+/// sound belonged to it, `still_there`: the held one can still be made out,
+/// `fits`: how well the whole sound fits that.
+fn goes_over(over: u32, still_there: bool, fits: f32) -> bool {
+    // (Once is a blip while the held track can still be made out.)
+    over >= if still_there { OVER_FOR } else { 1 } && fits < FITS_NO_MORE
+}
+
+/// A deck beat-matched further than this from the track's own speed is rare,
+/// and at some speed any two tracks of four kicks to the bar are alike.
+fn near_its_own_speed(speed: f32) -> bool {
+    (speed - 1.0).abs() <= 0.045
+}
+
 impl Finder {
     /// The fine pictures there are now, of the tracks loaded; the one being
     /// taken out keeps its own, loaded or not.
@@ -131,6 +149,14 @@ impl Finder {
         let out = self.under.out.as_ref().and_then(|o| self.fine.remove_entry(&o.id));
         self.fine = ready;
         self.fine.extend(out);
+    }
+
+    /// How well the newest four seconds, all of the sound as it is, fit the
+    /// track `id` where it is at picture `mark`.
+    fn fits_the_whole(&mut self, h: &Heard, id: &str, at: Found, mark: u64, lib: &Mutex<Library>) -> f32 {
+        let around = [at.speed - 0.01, at.speed, at.speed + 0.01];
+        let Some(w) = h.sound.shapes(mark, (blend::WINDOWS_S[0] * RATE) as usize) else { return 0.0 };
+        self.print(id, lib).and_then(|p| lumen_audio::soundprint::find_fresh(&w, &p.shapes(), &around, Some((at.end_s, blend::IN_STEP_S)))).map_or(0.0, |f| f.score)
     }
 
     /// Whether the track being taken out can still be heard where it leads.
@@ -216,8 +242,7 @@ impl Finder {
         let left = Left::of(&heard, &file, out.by(mark), out.alone)?;
         let share = left.share(2 * RATE as usize);
         self.under.over = left.has_taken_over() as u32 * (self.under.over + 1);
-        // (Once is a blip while the held track can still be made out.)
-        let taken_over = self.under.over >= if out.alone.is_some_and(|a| left.still_there(a)) { OVER_FOR } else { 1 };
+        let still_there = out.alone.is_some_and(|a| left.still_there(a));
         if share < blend::SOMETHING && now.is_some() {
             // It plays alone: a good moment to learn its level, its place and its true speed.
             let mut levels = left.level.to_vec();
@@ -259,6 +284,13 @@ impl Finder {
             self.under.likeliest.clear();
         }
         let next = self.under.next.clone()?;
+        let taken_over = goes_over(self.under.over, still_there, 0.0);
+        let fits = if taken_over { self.fits_the_whole(h, &out.id, out.by(mark), mark, lib) } else { 0.0 };
+        if taken_over && !goes_over(self.under.over, still_there, fits) {
+            // What is left was never another track: it is not the next one.
+            self.under.forget_next();
+            return None;
+        }
         if !taken_over {
             // The held track isn't made out in the whole sound any more, but
             // only for what is known to lie over it: it is still the one to follow.
@@ -329,7 +361,7 @@ impl Finder {
             self.under.likeliest.pop_front();
         }
         let long = self.under.likeliest.back().and_then(|(_, now)| {
-            now.iter().find(|(id, f, _)| {
+            now.iter().filter(|n| near_its_own_speed(n.1.speed)).find(|(id, f, _)| {
                 let leads: Vec<(f32, f32)> = self.under.likeliest.iter().filter_map(|(m, then)| {
                     let there = |x: &&(String, Found, f32)| x.0 == *id && (f.end_s - x.1.end_s - (mark - m) as f32 / RATE * f.speed).abs() <= blend::IN_STEP_S;
                     then.iter().filter(there).max_by(|a, b| a.2.total_cmp(&b.2)).map(|x| (x.2, x.1.score - x.1.rival))
@@ -362,6 +394,31 @@ impl Finder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// From a set on 25 December: The Funkiness of You played alone, and for 42
+    /// seconds the lights went by Behind These Hazel Eyes, at 0.92 of its speed.
+    /// The sound as it was fitted the first one at 0.93, and no track does
+    /// that once another has taken over (0.74 at most in 19 real mixes).
+    #[test]
+    fn a_track_that_the_whole_sound_still_fits_has_not_been_taken_over() {
+        for fits in [0.93, 0.83, 0.86] {
+            assert!(!goes_over(1, false, fits), "Funkiness, alone: {fits}");
+            assert!(!goes_over(5, true, fits));
+        }
+        for fits in [0.74, 0.68, 0.02] {
+            assert!(goes_over(1, false, fits), "a real mix: {fits}");
+        }
+        assert!(!goes_over(1, true, 0.3), "still made out: twice running");
+        assert!(goes_over(2, true, 0.3) && !goes_over(0, false, 0.0));
+    }
+
+    /// And it was only named because it stayed likeliest, by a hair over the
+    /// other places in itself. That is enough for a track near its own speed.
+    #[test]
+    fn staying_likeliest_does_not_name_a_track_far_from_its_own_speed() {
+        assert!(near_its_own_speed(1.0) && near_its_own_speed(0.983) && near_its_own_speed(1.04));
+        assert!(!near_its_own_speed(0.92) && !near_its_own_speed(1.07));
+    }
 
     /// Seen in the app and not in the studies: once the next track had taken
     /// over, the one before was no longer among the tracks loaded, its fine

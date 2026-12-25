@@ -757,12 +757,13 @@ impl Recogniser {
 
     /// The held track's place and speed, known better (by its kicks): the next
     /// window is looked for from there. A deck that changed speed was followed
-    /// at the old one, a hundredth at a time. `place`: where it was at a picture.
-    pub fn correct(&mut self, id: &str, place: impl Fn(u64) -> f32, speed: f32) {
+    /// at the old one, a hundredth at a time. `place`: where it was at a picture;
+    /// `far`: it is known to be there and not where the sound had it.
+    pub fn correct(&mut self, id: &str, place: impl Fn(u64) -> f32, speed: f32, far: bool) {
         if let Some(h) = self.held.as_mut().filter(|h| h.id == id) {
             let at = place(h.mark);
             // (Further off than this it would be another beat.)
-            if (at - h.found.end_s).abs() < 0.25 {
+            if far || (at - h.found.end_s).abs() < 0.25 {
                 (h.found.end_s, h.found.speed) = (at, speed);
             }
         }
