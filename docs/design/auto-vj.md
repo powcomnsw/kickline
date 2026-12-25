@@ -1,7 +1,8 @@
 # Auto VJ: Kickline runs the whole set by itself
 
 Status: **built and released, not yet proven on the rig** (25 December 2026,
-v0.15.0). Phases 0 to 5 are in the app except where the table below says so.
+v0.15.0). Phases 0 to 5 are in the app except where the table below says so. Work
+since then is in Windows test builds only, up to build 190, and is marked so here.
 
 This is the working plan: where Auto stands, what's next, and the rules that
 still hold. The first plan (27 November 2026), with its reasoning and the
@@ -30,7 +31,7 @@ His music is hard techno and hardstyle, 145 to 206 BPM.
 | Phase | State | Still open |
 |---|---|---|
 | **0. Evidence** | Done. Session and set recorders, replay tools, and tests that gate the Mac build | |
-| **1. The clock** | Done, and gone further than planned: tracks are recognised by their sound | Tempo while a matched track slides back (next step 2). The first plan's numbers (beat within 30 ms) were never measured as such |
+| **1. The clock** | Done, and gone further than planned: tracks are recognised by their sound | Tempo just after a mix (next step 2). The first plan's numbers (beat within 30 ms) were never measured as such |
 | **2. The playbook** | Done. 53 looks, shuffled so none repeats back to back; stars, previews, Hold, Skip, Never use | Looks can't be put in an order of your own |
 | **3. Stage roles** | Done. Outline, Eyes, Path, Left, Right, Centre, Fill; path order; suggestions; face and dragon examples | Signature looks per stage (next step 4) |
 | **4. Effects** | Done. 31 built-in effects, and 25 more in the effects library | |
@@ -38,7 +39,8 @@ His music is hard techno and hardstyle, 145 to 206 BPM.
 
 ### What the recordings say
 
-22 recorded sets so far. The newest are from the Windows PC, with no lights.
+27 recordings so far. The newest are from the Windows PC, with no lights: the last
+two were played from Mixxx.
 
 | | Measured |
 |---|---|
@@ -47,9 +49,13 @@ His music is hard techno and hardstyle, 145 to 206 BPM.
 | Look changes just before a part change | 18 in one set, then none after the fix |
 | Agreement with the kick, parts from the music file | 91.2% (11 tracks) |
 | Agreement with the kick, by ear | 87.0% (same tracks) |
-| Time more than 2% off the tempo after a matched blend | 12 to 14 s, was 20 to 23 s |
+| Time more than 2% off the tempo after a matched blend | 12 to 14 s, was 20 to 23 s (0.15.0) |
+| Beats more than 40 ms off, four rekordbox sets replayed | 4% of the time (build 190) |
+| Tempo more than 1% off just after a change of track, same sets | 10% of the time (build 190; 8% on 188) |
+| Lights over to the next track, five Mixxx mixes | within 1 s (build 188) |
 
-**Not measured yet:** any of the 0.15 work on the Mac or on real lights.
+**Not measured yet:** any of the 0.15 work, or anything since, on the Mac or on real
+lights. Build 190 has only been checked by replaying recordings.
 
 ## What changed from the first plan
 
@@ -62,7 +68,8 @@ His music is hard techno and hardstyle, 145 to 206 BPM.
   library, makes a sound print of each music file, works out the track's parts
   ahead of time, and finds the place in it by sound. Listening is the fallback.
 - **Blends.** The track that's playing is taken out of the sound, and the next one
-  is looked for in what is left. The lights go over to it when it has the bass.
+  is looked for in what is left. The lights go over to it when it has the bass. In the
+  test builds its look and colours fade in over the mix.
 - **Hard dance has rules of its own**, from the DJ's definitions: a groove is the
   kick running with no big bass or lead; melodic is where the kick stops.
 - **Between tracks** the lights go to calm looks he can choose.
@@ -81,17 +88,18 @@ freeze and no lost output, and he says what looked wrong and when.
 
 **2. The right tempo through a matched blend.** rekordbox brings a track in at the
 old track's speed, then the deck slides back to its own over about 10 seconds.
-Kickline follows about 1% per 2 seconds, so it trails behind.
+0.15.0 follows about 1% per 2 seconds, so it trails behind.
+*In test build 190:* the speed is read from where the whole sound was found over the
+last few seconds. One pitched track wobbles a fifth as much as before; another still
+wobbles in its first half minute.
 *Already tried:* letting the finder jump to whichever speed fits best. It was worse.
 *Done when:* on the recorded blends, the tempo is more than 2% out for under 5
 seconds.
 
-**3. Build-ups that peak on the drop.** A build-up always speeds up over 8 bars
-(`director.rs`, 32 beats). One of 16 bars peaks halfway and waits; one of 4 only
-gets half way up. For a track it knows, Kickline already has the time left until
-the next part (`part_ahead`) and only uses it to hold back look changes.
-*Done when:* for a known track, the ramp reaches its top on the last beat before
-the drop, whatever the length. By ear it stays as it is.
+**3. Build-ups that peak on the drop.** Built, in the test builds since 182. For a
+track it knows, the ramp reaches its top on the last beat before the drop, whatever
+the length. By ear it still takes 8 bars.
+*Left to do:* the DJ sees it on the lights and agrees.
 
 **4. Signature looks.** A few looks that belong to one stage, saved in its stage
 profile and added to a part's list only on that stage.
