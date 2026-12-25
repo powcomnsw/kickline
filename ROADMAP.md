@@ -3,7 +3,7 @@
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 **Now:** v0.15.0, for Mac and Windows (25 December 2026).
-**Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md)
+**Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
 - [Next](#next)
 - [Later](#later)
@@ -25,18 +25,12 @@ In this order, unless a night on the rig says otherwise.
 
 **Auto VJ** ([plan](docs/design/auto-vj.md#next))
 - [ ] Build-ups that peak on the drop, whatever their length (today they always ramp over 8 bars)
-- [ ] A second drop that builds on the first, with modifiers on top of a look
 - [ ] Signature looks for a stage, saved in its profile
 - [ ] Check whether the headphone cue leaks into the sound captured from rekordbox; if so, capture only the main outputs
 
 **On screen**
 - [ ] The next part of the track shown ahead on the waveform
 - [ ] A waveform strip in Performance mode
-
-**Effects** ([plan](docs/design/effects.md#next))
-- [ ] Modifiers that work on any effect: mirror, tile, trails, strobe gate, zoom
-- [ ] Search in the effect browser
-- [ ] Images and GIFs as clips
 
 ## Later
 
@@ -53,6 +47,12 @@ In this order, unless a night on the rig says otherwise.
 - [ ] By ear: tell a build-up from a breakdown, and a heavy groove from a drop
 - [ ] Kick detection on loud tracks over 170 BPM (hard dance now goes by how full the low end is, so this matters less)
 
+**Effects** (new ones keep arriving through the [effects library](docs/design/effects.md))
+- [ ] Modifiers on top of any effect: mirror, tile, trails, strobe gate, zoom
+- [ ] Search in the effect browser
+- [ ] Images and GIFs as clips
+- [ ] Shader effects: a test first, then a decision
+
 **Lights**
 - [ ] Moving heads: pan and tilt, colour wheels, gobos and strobe (held at safe values today), and aiming them from the canvas
 - [ ] Gamma, white point and colour calibration for each fixture
@@ -67,7 +67,6 @@ In this order, unless a night on the rig says otherwise.
 - [ ] Signing and notarising for Mac (needs an Apple Developer account), and signing for Windows
 - [ ] Linux installer
 - [ ] Graphics-card compositor for large canvases
-- [ ] Shader effects: a test first, then a decision
 - [ ] Plugins for effects
 
 ## Not planned

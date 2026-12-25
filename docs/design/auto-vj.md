@@ -5,8 +5,8 @@ v0.15.0). Phases 0 to 5 are in the app except where the table below says so.
 
 This is the working plan: where Auto stands, what's next, and the rules that
 still hold. The first plan (27 November 2026), with its reasoning and the
-approaches turned down, is in this file's git history. The plan for more effects
-is in [effects.md](effects.md).
+approaches turned down, is in this file's git history. The plan for more effects is
+done, through the effects library: [effects.md](effects.md).
 
 ## Intent
 
@@ -32,8 +32,8 @@ His music is hard techno and hardstyle, 145 to 206 BPM.
 | **0. Evidence** | Done. Session and set recorders, replay tools, and tests that gate the Mac build | |
 | **1. The clock** | Done, and gone further than planned: tracks are recognised by their sound | Tempo while a matched track slides back (next step 2). The first plan's numbers (beat within 30 ms) were never measured as such |
 | **2. The playbook** | Done. 53 looks, shuffled so none repeats back to back; stars, previews, Hold, Skip, Never use | Looks can't be put in an order of your own |
-| **3. Stage roles** | Done. Outline, Eyes, Path, Left, Right, Centre, Fill; path order; suggestions; face and dragon examples | Signature looks per stage (next step 5) |
-| **4. Effects** | Done. 31 built-in effects, and 25 more in the effects library | A blink for the eyes; effects that change effects ([effects.md](effects.md)) |
+| **3. Stage roles** | Done. Outline, Eyes, Path, Left, Right, Centre, Fill; path order; suggestions; face and dragon examples | Signature looks per stage (next step 4) |
+| **4. Effects** | Done. 31 built-in effects, and 25 more in the effects library | |
 | **5. Solid** | Built. 20 minutes of music run in every Mac build, idle look, recovery from an engine error, Show mode, a ready-or-not check | One full set on the rig without touching the app |
 
 ### What the recordings say
@@ -93,22 +93,17 @@ the next part (`part_ahead`) and only uses it to hold back look changes.
 *Done when:* for a known track, the ramp reaches its top on the last beat before
 the drop, whatever the length. By ear it stays as it is.
 
-**4. A second drop that builds on the first.** Today variety comes from having more
-looks. Mirror, tile, trails and a strobe gate on top of a look would make drop 2
-differ from drop 1 without a new one. This is step E2 in [effects.md](effects.md).
-*Done when:* Auto can add one to a look, and no two drops in a track are the same.
-
-**5. Signature looks.** A few looks that belong to one stage, saved in its stage
+**4. Signature looks.** A few looks that belong to one stage, saved in its stage
 profile and added to a part's list only on that stage.
 *Done when:* loading the dragon brings its own looks, and loading another stage
 takes them away again.
 
-**6. By ear, for tracks it doesn't know.** Two known weak spots: a build-up can't
+**5. By ear, for tracks it doesn't know.** Two known weak spots: a build-up can't
 be told from a breakdown, and a groove with a heavy kick can read as a drop.
 *Done when:* agreed with the DJ after step 1. If nearly every track is recognised
 on the rig too, this may not be worth doing.
 
-**7. Only what the crowd hears.** Check whether the headphone cue gets into the
+**6. Only what the crowd hears.** Check whether the headphone cue gets into the
 sound captured from rekordbox. If it does, capture only the main outputs.
 *Needs the DJ:* a minute of recording with a track cued in the headphones.
 

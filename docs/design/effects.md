@@ -1,8 +1,8 @@
 # More effects
 
-Status: **partly built** (25 December 2026, v0.15.0). First written on 27 November
-2026 beside [auto-vj.md](auto-vj.md); the original never reached `main`, so this is
-that plan brought up to date.
+Status: **done, through the effects library** (the DJ, 25 December 2026). New effects
+arrive as small files, with no app update. What the first plan (27 November 2026) had
+beyond that is kept below as ideas; none of it is scheduled.
 
 ## Intent
 
@@ -14,26 +14,33 @@ piece of code and an app update.
 
 | Step | State |
 |---|---|
-| **E1. Named presets, browser search and filters** | **Partly.** The effect browser has kinds (Movement, On the beat, Along strips, Washes). The library page has search and filters. The browser still shows one tile per effect, with no search |
-| **E2. Modifiers** | **Not started.** Still the first six, and they only change colour and brightness: brightness, hue shift, invert, pulse, audio brightness, audio hue |
-| **E3. New effects** | **Mostly, by another road.** New effects are small files (`.kickfx`) that arrive with no app update: 25 so far, on top of 31 built in. The effect maker lets anyone make one |
-| **E4. Images and GIFs** | **Not started** |
-| **E5. Shaders** | **Not started.** Less pressing now that effect files exist |
+| **E1. Named presets, browser search and filters** | **Partly, and closed.** The effect browser has kinds (Movement, On the beat, Along strips, Washes). The library page has search and filters. The browser still shows one tile per effect, with no search |
+| **E2. Modifiers** | **Not built; an idea for later.** There are six, which only change colour and brightness: brightness, hue shift, invert, pulse, audio brightness, audio hue |
+| **E3. New effects** | **Done, by the library.** New effects are small files (`.kickfx`) that arrive with no app update: 25 so far, on top of 31 built in. The effect maker lets anyone make one |
+| **E4. Images and GIFs** | **Not built; an idea for later** |
+| **E5. Shaders** | **Not built; an idea for later.** Less pressing now that effect files exist |
 
-56 effects today: 31 built in and 25 in the library. The first target was 150 named
-effects, mostly presets. That target is worth dropping: a few that look different on
-the rig beat many that don't (a proposal, not yet agreed).
+56 effects today: 31 built in and 25 in the library, up from 26. The first plan's
+target of 150 named effects, mostly presets, is dropped.
 
 **In the library:** Aurora, Confetti, Curtain, DNA helix, Fire, Fire along strips,
 Fireworks, Juggle, Kaleidoscope, Lava lamp, Lightning, Pinwheel, Popcorn, Rain,
 Ripples, Riser bars, Searchlights, Shockwave, Spiral, Split flash, Starfield, Strip
 bounce, Strip VU, Theatre chase, Tunnel.
 
-## Next
+## Adding more effects
 
-**1. Modifiers (E2).** The best value: each one multiplies everything already there,
-and gives Auto a cheap way to make drop 2 differ from drop 1. Start with the few that
-matter most, then judge on the rig before doing more.
+Put the `.kickfx` file in `effects/` on `main` and every user gets it, with no build
+([how to write one](../effect-files.md)). Each one gets a preview video, and the DJ's
+yes, before it's published. From the first list, still missing: scan lines, rotating
+gradient, shape outlines, diagonal stripes, heartbeat, orbiting comet, a train of
+meteors, pixels stacking up from one end, two dots that collide.
+
+## Ideas for later
+
+**Modifiers (E2).** Each one multiplies everything already there, and gives Auto a
+cheap way to make drop 2 differ from drop 1. Start with the few that matter most, then
+judge on the rig before doing more.
 
 | First | What it does |
 |---|---|
@@ -54,20 +61,15 @@ shuffle, wave.
 - Each says which parts of a song it suits and how fast it flashes, so Auto and
   Flash-safe can use it.
 
-**2. Search in the effect browser.** Your own and library effects push it past what
+**Search in the effect browser.** Your own and library effects push it past what
 fits on a screen. Search by name, and a filter for what an effect reacts to.
 
-**3. More effect files.** From the first list, still missing: scan lines, rotating
-gradient, shape outlines, diagonal stripes, heartbeat, orbiting comet, a train of
-meteors, pixels stacking up from one end, two dots that collide. Each one gets a
-preview video, and the DJ's yes, before it's published.
-
-**4. Images and GIFs (E4).** Drop a picture on the window and it plays as a clip, for
+**Images and GIFs (E4).** Drop a picture on the window and it plays as a clip, for
 a logo or a moving pattern. Kept in `Documents/Kickline/Media`; the show stores the
 name. A missing file plays nothing and says so. Decoded off the engine thread. A GIF's
 loop can lock to the beat.
 
-**5. Shaders (E5).** A test before any promise: can one run hidden, inside 5 ms, no
+**Shaders (E5).** A test before any promise: can one run hidden, inside 5 ms, no
 more than one tick late, and carry on without a graphics card? Then decide.
 
 ## What effect files can't do
@@ -89,9 +91,3 @@ some of that.
 - Nothing is bundled whose licence isn't clear.
 
 **Not planned:** video files, NDI / Syphon / Spout, FFGL plugins, a node editor.
-
-## Open question for the DJ
-
-What do people say is missing? "It all looks the same after an hour" points at
-modifiers. "There's nothing for my logo" points at pictures. The answer decides
-whether 1 or 4 goes first.
