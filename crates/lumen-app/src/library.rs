@@ -738,7 +738,7 @@ mod tests {
     }
 
     fn heard(sound: &Listening, tempo: f64) -> Heard {
-        Heard { curve: Vec::new(), bass: Vec::new(), level_env: Vec::new(), bass_env: Vec::new(), at: Instant::now(), tracker_tempo: tempo, beat_clear: true, tempo, sound: sound.clone(), sound_age_s: 0.0 }
+        Heard { curve: Vec::new(), bass: Vec::new(), level_env: Vec::new(), bass_env: Vec::new(), at: Instant::now(), tracker_tempo: tempo, beat_clear: true, tempo, sound: sound.clone(), sound_age_s: 0.0, mixed: false }
     }
 
     #[test]
