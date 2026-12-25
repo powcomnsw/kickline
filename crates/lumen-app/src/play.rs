@@ -467,10 +467,6 @@ fn layers_alone(v: &mut View, ui: &mut egui::Ui, room: Rect) {
     let (strip, rest) = split_down(room, 42.0, GAP);
     ui.painter().rect_filled(strip, t.radius + 3, t.panel);
     at(ui, strip.shrink2(Vec2::new(6.0, 4.0)), along(), |ui| {
-        if ui.add(egui::Button::new(RichText::new("Auto off  A").font(theme::bold(t.text_size - 1.0))).min_size(Vec2::new(98.0, 32.0))).on_hover_text("Turn Auto on: Kickline picks effects, colours and changes by itself (A)").clicked() {
-            auto::toggle_auto(v);
-        }
-        ui.label(RichText::new("press A to turn it on").color(theme::mix(t.weak, t.text, 0.4)).size(t.text_size - 1.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let sec = v.e.comp.sections.current();
             let hears = v.e.comp.sections.listening() && !v.e.comp.idle;
@@ -478,6 +474,11 @@ fn layers_alone(v: &mut View, ui: &mut egui::Ui, room: Rect) {
             ui.label(RichText::new("Kickline hears").color(t.weak).size(t.text_size - 2.0));
         });
     });
+    // The switch where Auto's column has it, so it stays under the pointer when it is pressed.
+    let switch = strip.with_min_x(auto_switch_x(strip.right(), v.s.layout.width("auto_column", 332.0)));
+    at(ui, switch.shrink2(Vec2::new(0.0, 4.0)), along(), |ui| auto_switch(v, ui, 34.0));
+    let words = strip.with_max_x(switch.left() - 10.0);
+    ui.painter().text(egui::pos2(words.right(), words.center().y), egui::Align2::RIGHT_CENTER, "press A to turn it on", egui::FontId::proportional(t.text_size - 1.0), theme::mix(t.weak, t.text, 0.4));
     let (rest, foot) = split_down(rest, rest.height() - FOOT_H, 0.0);
     let rest = rest.with_max_y(rest.bottom() - GAP);
     let slot_h = 76.0;
@@ -655,6 +656,12 @@ fn mix_switch(v: &mut View, ui: &mut egui::Ui) {
             }
         }
     });
+}
+
+/// Where Auto's switch starts, by the right edge of the page and the width of
+/// Auto's column (its margin at the right and the card's own padding taken off).
+fn auto_switch_x(right: f32, column: f32) -> f32 {
+    right - (column - crate::PAGE_MARGIN as f32) + 14.0
 }
 
 fn auto_switch(v: &mut View, ui: &mut egui::Ui, height: f32) {

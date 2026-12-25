@@ -546,6 +546,42 @@ impl PlaceCheck {
     }
 }
 
+/// The part kept while one track has gone and the next isn't recognised yet.
+/// In a fading mix listening alone called a pause, a build-up and a groove
+/// within four seconds, and the lights jumped with each of them.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Handover {
+    kept: Option<Section>,
+    left_s: f64,
+}
+
+/// How long the part is kept (seconds). (In the 33 mixes recorded since the
+/// library recognises tracks, the next one was followed after 1 to 6.5 s; a
+/// track the library doesn't have is left to listening from then on.)
+const HANDOVER_S: f64 = 7.0;
+
+impl Handover {
+    /// `part`: by the playing track's own parts, when they are followed.
+    /// `same_track`: the track followed last is still the one playing (its
+    /// place is in doubt, or its parts are over: then listening decides).
+    /// Returns the part to go by.
+    pub fn tick(&mut self, dt: f64, part: Option<Section>, same_track: bool) -> Option<Section> {
+        match part {
+            // (Not a pause: the lights would stay dark into the next track.)
+            Some(p) => (self.kept, self.left_s) = ((p != Section::Pause).then_some(p), HANDOVER_S),
+            None if same_track => self.kept = None,
+            None => {
+                self.left_s -= dt;
+                if self.left_s <= 0.0 {
+                    self.kept = None;
+                }
+                return self.kept;
+            }
+        }
+        part
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -556,6 +592,32 @@ mod tests {
         let times: Vec<f64> = (0..300).map(|i| i as f64 * 0.4).collect();
         let low: Vec<f32> = times.iter().map(|&t| if (40.0..60.0).contains(&t) { 0.02 } else { 0.1 }).collect();
         Fullness::new(&times, &low).expect("fullness")
+    }
+
+    /// From a set on 25 December: a track faded out, and for the four seconds
+    /// before the next was recognised the lights went through four parts.
+    #[test]
+    fn the_part_is_kept_while_the_next_track_is_being_recognised() {
+        let mut h = Handover::default();
+        assert_eq!(h.tick(0.02, None, false), None, "nothing was followed yet: listen");
+        assert_eq!(h.tick(0.02, Some(Section::Groove), true), Some(Section::Groove));
+        for _ in 0..325 {
+            assert_eq!(h.tick(0.02, None, false), Some(Section::Groove), "six and a half seconds");
+        }
+        assert_eq!(h.tick(0.02, Some(Section::Melodic), true), Some(Section::Melodic), "the next one's own part");
+        for _ in 0..360 {
+            h.tick(0.02, None, false);
+        }
+        assert_eq!(h.tick(0.02, None, false), None, "a track nobody knows is left to listening");
+    }
+
+    /// The same track still playing with its place in doubt is no mix.
+    #[test]
+    fn nothing_is_kept_while_the_same_track_plays_on() {
+        let mut h = Handover::default();
+        h.tick(0.02, Some(Section::Drop), true);
+        assert_eq!(h.tick(0.02, None, true), None);
+        assert_eq!(h.tick(0.02, None, false), None, "and it isn't dug up later");
     }
 
     #[test]

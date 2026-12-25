@@ -167,6 +167,11 @@ fn draw(v: &mut View, ui: &mut egui::Ui, kind: Kind) {
     resp.on_hover_text(format!("Left of the white line: the last {BEHIND:.0} bars, as Kickline heard them. Right of it: the next {AHEAD:.0}, from the track's own file, while the lights follow the track. Blue is bass, orange the mids, white the highs; the line underneath is the song's parts."));
 }
 
+/// How far back a look at `x` is drawn: to the one before it, at `before`.
+fn reach(before: Option<f32>, x: f32, step: f32) -> f32 {
+    before.map(|b| x - b + 0.4).filter(|d| *d < 12.0).unwrap_or(step).max(step)
+}
+
 /// What has been heard, and the parts the lights played.
 fn behind(v: &View, p: &egui::Painter, at: &Place, now: f64) {
     let step = (at.second * 0.033).max(1.5);
@@ -191,8 +196,9 @@ fn behind(v: &View, p: &egui::Painter, at: &Place, now: f64) {
                 at.line(p, x, (s.beat.floor() as i64).rem_euclid(4) == 0, 1.0);
             }
         }
+        let wide = reach(before.map(|b| at.x(b.t - now)), x, step);
+        at.look(p, x - (wide - step) / 2.0, wide, [s.low, s.mid, s.high], 1.0);
         before = Some(s);
-        at.look(p, x, step, [s.low, s.mid, s.high], 1.0);
     }
     if let Some((part, from, _)) = stretch {
         at.part(p, from, at.now_x, 5.0, stage::section_color(part));
@@ -230,7 +236,7 @@ fn ahead(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place, kind: Kind) {
     // Where a place in the track is on the strip, and the last place drawn.
     let x_of = |s: f64| at.x((s - a.pos_s) / pitch);
     // (Not past the track's end, which has a tag of its own.)
-    let last_s = (a.pos_s + ((at.rect.right() - at.now_x) / at.second) as f64 * pitch).min(a.parts.end_s);
+    let last_s = (a.pos_s + ((at.rect.right() - at.now_x) / at.second) as f64 * pitch).min(a.end_s());
     for (s, bar) in ahead::beats(&a.grid.grid, a.pos_s, last_s) {
         at.line(p, x_of(s), bar, DIMMED);
     }
@@ -241,7 +247,7 @@ fn ahead(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place, kind: Kind) {
         }
     }
     // The line of parts, and a tag where each one starts.
-    let coming: Vec<Coming> = ahead::coming(&a.parts, a.pos_s);
+    let coming: Vec<Coming> = ahead::coming(&a.parts, a.pos_s, a.end_s());
     let colour = |c: Option<Section>| c.map_or(END, stage::section_color);
     let mut from = (at.now_x, a.parts.at(a.pos_s));
     for c in &coming {
@@ -293,6 +299,14 @@ fn name(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
     p.text(Pos2::new(left, at.rect.top() + 38.0), egui::Align2::LEFT_TOP, word, theme::bold(16.0), colour);
 }
 
+/// How long the part has been on, and by ear how sure that is: with the
+/// track's own parts followed there is nothing to be unsure of ("44% sure"
+/// stood there right on a drop the track itself had announced).
+fn beats_line(beats: u32, sure: Option<f32>) -> String {
+    let beats = format!("{beats} beat{}", if beats == 1 { "" } else { "s" });
+    sure.map_or(beats.clone(), |s| format!("{beats} · {:.0}% sure", s * 100.0))
+}
+
 /// The tempo and the part, big, over what has been: never over what is to come.
 fn readouts(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
     let t = theme::current();
@@ -314,7 +328,7 @@ fn readouts(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
     let sec = v.e.comp.sections.current();
     let listening = v.e.comp.sections.listening() && !matches!(v.e.audio, crate::engine::AudioSource::Off);
     let (name, col) = if listening { (sec.name().to_uppercase(), stage::section_color(sec)) } else { ("LISTENING".to_string(), t.weak) };
-    let sub = if listening { format!("{} beats · {:.0}% sure", v.e.comp.sections.beats_in, v.e.comp.sections.reading.confidence * 100.0) } else { "waiting for music".to_string() };
+    let sub = if listening { beats_line(v.e.comp.sections.beats_in, (!v.e.comp.sections.following_map()).then_some(v.e.comp.sections.reading.confidence)) } else { "waiting for music".to_string() };
     let left = bpm_box.right() + 10.0;
     let sec_box = Rect::from_min_size(Pos2::new(left, bpm_box.top()), Vec2::new((at.now_x - 6.0 - left).min(200.0), 62.0));
     p.rect_filled(sec_box, t.radius, back);
@@ -372,6 +386,22 @@ mod tests {
             assert!((at.x(16.0 * bar) - (16.0 + wide)).abs() < 1.0, "{wide} at {bpm}: {}", at.x(16.0 * bar));
             assert!((at.x(-8.0 * bar) - 16.0).abs() < 1.0);
         }
+    }
+
+    #[test]
+    fn how_sure_it_is_is_only_said_by_ear() {
+        assert_eq!(beats_line(1, None), "1 beat");
+        assert_eq!(beats_line(16, Some(0.62)), "16 beats · 62% sure");
+    }
+
+    /// Seen on the PC: thin black gaps in what had been heard, wherever a
+    /// repaint came late. A look reaches back to the one before it.
+    #[test]
+    fn a_late_repaint_leaves_no_gap_in_the_waveform() {
+        assert_eq!(reach(None, 100.0, 1.5), 1.5, "the first one");
+        assert_eq!(reach(Some(99.0), 100.0, 1.5), 1.5);
+        assert!(reach(Some(94.0), 100.0, 1.5) >= 6.0, "a late one");
+        assert_eq!(reach(Some(20.0), 100.0, 1.5), 1.5, "but nothing is made up for a real stop");
     }
 
     /// A pause of one bar before a drop: its tag would be cut off by the
