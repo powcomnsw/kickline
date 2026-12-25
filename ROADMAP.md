@@ -99,7 +99,7 @@ is for lights, not video screens.
 - [x] Set recorder, and song parts worked out from each track's music file and followed bar by bar
 - [x] Tracks recognised by their sound, from the whole rekordbox library
 - [x] A new by-ear rule for hard dance, and looks that don't flicker
-- [x] Effects library: new effects with no app update; 25 so far
+- [x] Effects library: new effects with no app update; 32 so far
 - [x] Effect maker, and effect files Auto may play
 - [x] Windows installer
 

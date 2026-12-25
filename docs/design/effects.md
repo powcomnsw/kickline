@@ -16,25 +16,26 @@ piece of code and an app update.
 |---|---|
 | **E1. Named presets, browser search and filters** | **Partly, and closed.** The effect browser has kinds (Movement, On the beat, Along strips, Washes). The library page has search and filters. The browser still shows one tile per effect, with no search |
 | **E2. Modifiers** | **Not built; an idea for later.** There are six, which only change colour and brightness: brightness, hue shift, invert, pulse, audio brightness, audio hue |
-| **E3. New effects** | **Done, by the library.** New effects are small files (`.kickfx`) that arrive with no app update: 25 so far, on top of 31 built in. The effect maker lets anyone make one |
+| **E3. New effects** | **Done, by the library.** New effects are small files (`.kickfx`) that arrive with no app update: 32 so far, on top of 31 built in. The effect maker lets anyone make one |
 | **E4. Images and GIFs** | **Not built; an idea for later** |
 | **E5. Shaders** | **Not built; an idea for later.** Less pressing now that effect files exist |
 
-56 effects today: 31 built in and 25 in the library, up from 26. The first plan's
+63 effects today: 31 built in and 32 in the library, up from 26. The first plan's
 target of 150 named effects, mostly presets, is dropped.
 
-**In the library:** Aurora, Confetti, Curtain, DNA helix, Fire, Fire along strips,
-Fireworks, Juggle, Kaleidoscope, Lava lamp, Lightning, Pinwheel, Popcorn, Rain,
-Ripples, Riser bars, Searchlights, Shockwave, Spiral, Split flash, Starfield, Strip
-bounce, Strip VU, Theatre chase, Tunnel.
+**In the library:** Aurora, Collide, Confetti, Curtain, Diagonal stripes, DNA helix,
+Fire, Fire along strips, Fireworks, Heartbeat, Juggle, Kaleidoscope, Lava lamp,
+Lightning, Orbit, Outlines, Pinwheel, Popcorn, Rain, Ripples, Riser bars,
+Searchlights, Shockwave, Spiral, Split flash, Stack up, Starfield, Strip bounce,
+Strip VU, Theatre chase, Tunnel, Turning colours.
 
 ## Adding more effects
 
 Put the `.kickfx` file in `effects/` on `main` and every user gets it, with no build
 ([how to write one](../effect-files.md)). Each one gets a preview video, and the DJ's
-yes, before it's published. From the first list, still missing: scan lines, rotating
-gradient, shape outlines, diagonal stripes, heartbeat, orbiting comet, a train of
-meteors, pixels stacking up from one end, two dots that collide.
+yes, before it's published. From the first list, two were left out:
+scan lines (Riser bars covers it) and a train of meteors (close to Meteor and Theatre
+chase).
 
 ## Ideas for later
 
