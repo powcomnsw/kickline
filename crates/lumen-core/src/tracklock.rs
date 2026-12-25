@@ -199,6 +199,57 @@ pub fn by_kicks(heard: &[f32], track: &[f32], end_s: f32, pitch: f32, beat_s: f3
     Some((end_s + if times == 0 { d } else { 0.7 * d }, speed, score))
 }
 
+/// Where the track was found lately, and when: how fast it plays.
+#[derive(Clone, Debug, Default)]
+pub struct Trail {
+    places: std::collections::VecDeque<(f64, f32)>,
+}
+
+/// The seconds of places a speed is read off: long, and for a deck that has
+/// just been moved, short; and how many there must be.
+const TRAIL_S: f64 = 8.0;
+const SHORT_S: f64 = 3.5;
+const FEWEST: usize = 5;
+/// How far (seconds) half of the places may lie off a line at most.
+const STRAIGHT_S: f32 = 0.012;
+/// Further than this from one to the next, whatever the speed, the track has leapt.
+const LEAP_S: f32 = 0.15;
+
+impl Trail {
+    /// The speed, with the track found at `place` at `t` (seconds): None until that can be said.
+    pub fn speed(&mut self, t: f64, place: f32) -> Option<f32> {
+        if self.places.back().is_some_and(|(at, p)| t <= *at || (place - p - (t - at) as f32).abs() > LEAP_S + 0.1 * (t - at) as f32) {
+            self.places.clear();
+        }
+        self.places.push_back((t, place));
+        while self.places.front().is_some_and(|(at, _)| t - at > TRAIL_S) {
+            self.places.pop_front();
+        }
+        let speed = self.line(t, TRAIL_S).or_else(|| self.line(t, SHORT_S))?;
+        Some(if (speed - 1.0).abs() < 0.0025 { 1.0 } else { speed })
+    }
+
+    /// The slope of the places of the last `long` seconds, if they lie on a line.
+    fn line(&self, now: f64, long: f64) -> Option<f32> {
+        let p: Vec<(f32, f32)> = self.places.iter().filter(|(t, _)| now - t <= long).map(|(t, s)| ((t - now) as f32, *s)).collect();
+        if p.len() < FEWEST || p.last()?.0 - p.first()?.0 < long as f32 * 0.7 {
+            return None;
+        }
+        let middle = |v: &mut Vec<f32>| {
+            v.sort_by(f32::total_cmp);
+            v[v.len() / 2]
+        };
+        // (The middle one of the slopes between them: an odd one out changes nothing.)
+        let pairs = (0..p.len()).flat_map(|i| (i + 1..p.len()).map(move |j| (i, j)));
+        let mut slopes: Vec<f32> = pairs.filter(|&(i, j)| p[j].0 - p[i].0 > long as f32 * 0.4).map(|(i, j)| (p[j].1 - p[i].1) / (p[j].0 - p[i].0)).collect();
+        let slope = middle(&mut slopes);
+        let mut from: Vec<f32> = p.iter().map(|(t, s)| s - slope * t).collect();
+        let level = middle(&mut from);
+        let mut off: Vec<f32> = from.iter().map(|x| (x - level).abs()).collect();
+        (middle(&mut off) <= STRAIGHT_S && (0.7..1.4).contains(&slope)).then_some(slope)
+    }
+}
+
 fn fit_in(heard: &[f32], track: &[f32], pitch: f32, bar_s: f32, near: Option<(f32, f32)>) -> Option<Fit> {
     // (Only what can be this track's: at 12 s in, what was heard before that was another.)
     let own = near.map_or(heard.len(), |(end_s, r)| ((end_s - r).max(0.0) * RATE / pitch.max(0.1)) as usize);
@@ -469,6 +520,30 @@ mod tests {
             assert!(k < 14 || (p - want).abs() < 0.03 && (v - 1.03).abs() < 0.012, "{k}: {p} for {want} at {v}");
             (at, speed) = (p + 0.5 * v, v);
         }
+    }
+
+    /// From a set on 25 December: the deck ran 3.4% fast, the lights stayed at
+    /// 148 BPM (its place put right twice a second hid it), then the track was
+    /// lost. On decks 1.7% slow the tempo went up and down by 2%. The places
+    /// found lately say the speed far better than any one look does.
+    #[test]
+    fn the_speed_is_read_off_the_places_found_lately() {
+        let odd = |k: u32| ((k * 7 + 3) % 5) as f32 * 0.005 - 0.01;
+        for real in [1.034f32, 0.983, 1.0] {
+            let mut t = Trail::default();
+            let speeds: Vec<Option<f32>> = (0..40u32).map(|k| t.speed(k as f64 * 0.45, 108.0 + k as f32 * 0.45 * real + odd(k))).collect();
+            assert!(speeds[..4].iter().all(|s| s.is_none()), "too soon to say");
+            assert!(speeds[20..].iter().all(|s| s.is_some_and(|s| (s - real).abs() < 0.0025)), "{real}: {speeds:?}");
+        }
+    }
+
+    /// Places all over the place are no speed; and after a leap it starts afresh.
+    #[test]
+    fn places_that_do_not_lie_on_a_line_say_nothing() {
+        let mut t = Trail::default();
+        assert!((0..30u32).all(|k| t.speed(k as f64 * 0.45, 50.0 + k as f32 * 0.45 + [0.06, -0.05, 0.02, -0.02, 0.09, -0.08, 0.04][k as usize * 3 % 7]).is_none()));
+        let after: Vec<Option<f32>> = (30..60u32).map(|k| t.speed(k as f64 * 0.45, 90.0 + k as f32 * 0.45 * 0.983)).collect();
+        assert!(after[0].is_none() && after[25].is_some_and(|s| (s - 0.983).abs() < 0.002), "{after:?}");
     }
 
     /// Before the next track is even made out its first hits already pull: in

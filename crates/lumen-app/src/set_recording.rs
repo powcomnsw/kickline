@@ -1615,7 +1615,7 @@ pub(crate) mod tests {
                 if !with_kicks {
                     lock.iter_mut().for_each(|l| l.kicks = Default::default());
                 }
-            } else if let Some(better) = lock.as_ref().filter(|l| with_kicks && h.at.saturating_duration_since(l.at) >= Duration::from_millis(450)).and_then(|l| on_its_kicks(l, &h.curve, &h.bass, h.at)) {
+            } else if let Some(better) = lock.as_ref().filter(|l| with_kicks && h.at.saturating_duration_since(l.at) >= Duration::from_millis(450)).and_then(|l| on_its_kicks(l, &h)) {
                 lock = Some(better);
             }
             if half {

@@ -55,6 +55,9 @@ pub struct Picture {
     to_one: u8,
 }
 
+/// The steps (seconds) a place is looked for in (`Picture::place`).
+const PLACE_STEP_S: f32 = 0.01;
+
 /// Rows of a fine picture to one ordinary one: 100 a second.
 const FINE: u8 = 4;
 
@@ -86,6 +89,43 @@ impl Picture {
     /// Rows to an ordinary one.
     fn finer(&self) -> f32 {
         self.to_one.max(1) as f32
+    }
+
+    /// Where the track is by all of the sound, `heard` being its newest rows
+    /// and `at` where it should be: the place at the newest row, and how alike
+    /// they are there (up to 1). None at the edge of the search. (In sets of 25
+    /// December this put tracks to a hundredth of a second, with or without a
+    /// kick, where the place by the kicks came and went by three.)
+    pub fn place(&self, heard: &[Row], at: Found) -> Option<(f32, f32)> {
+        let n = heard.len();
+        if n < 2 * AROUND || self.len() < 2 {
+            return None;
+        }
+        let less_average = |v: Vec<Levels>| -> Vec<Levels> {
+            let mean: Levels = std::array::from_fn(|b| v.iter().map(|r| r[b]).sum::<f32>() / n as f32);
+            v.iter().map(|r| std::array::from_fn(|b| r[b] - mean[b])).collect()
+        };
+        let h = less_average(heard.iter().map(db).collect());
+        let own = h.iter().flatten().map(|x| x * x).sum::<f32>();
+        let alike = |d: i32, v: f32| {
+            let end = self.row_at(at.end_s + d as f32 * PLACE_STEP_S);
+            let f = less_average((0..n).map(|j| self.level_at(end - (n - 1 - j) as f32 * v * self.finer())).collect());
+            let (both, file) = h.iter().flatten().zip(f.iter().flatten()).fold((0.0f32, 0.0f32), |(a, b), (x, y)| (a + x * y, b + y * y));
+            both / (own * file).sqrt().max(1e-6)
+        };
+        const MOST: i32 = 8;
+        // (Its speed first, roughly placed; then the place at that speed.)
+        let speeds = [-0.03f32, -0.02, -0.01, 0.0, 0.01, 0.02, 0.03].map(|d| at.speed + d);
+        let v = speeds.into_iter().map(|v| (v, (-MOST..=MOST).step_by(2).map(|d| alike(d, v)).fold(f32::MIN, f32::max))).max_by(|a, b| a.1.total_cmp(&b.1))?.0;
+        let scores: Vec<f32> = (-MOST..=MOST).map(|d| alike(d, v)).collect();
+        let (i, &score) = scores.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
+        if i == 0 || i + 1 == scores.len() {
+            return None;
+        }
+        let (a, c) = (scores[i - 1], scores[i + 1]);
+        let bend = a - 2.0 * score + c;
+        let between = if bend < 0.0 { 0.5 * (a - c) / bend } else { 0.0 };
+        Some((at.end_s + ((i as i32 - MOST) as f32 + between) * PLACE_STEP_S, score))
     }
 
     /// As bytes, for keeping on disk (800 a second of music).

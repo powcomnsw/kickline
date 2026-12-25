@@ -282,13 +282,17 @@ pub struct Lock {
 }
 
 /// How a lock has been going by the track's kicks (`tracklock::by_kicks`).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Kicks {
     /// Times the kicks set the place, and when they last did.
     pub times: u32,
     pub last: Option<Instant>,
+    /// Where the sound had the track lately: how fast it plays.
+    pub trail: tracklock::Trail,
     /// Another track plays over this one.
     pub mixed: bool,
+    /// The sound was found elsewhere in the track at the last look, and fits no better there.
+    pub stood: bool,
 }
 
 impl Lock {
@@ -701,19 +705,27 @@ const WHERE_IT_LEADS_S: f32 = 0.06;
 pub(crate) fn sound_lock(prev: Option<&Lock>, h: &Heard, t: &Loaded, r: &Recognised) -> (Lock, Fit) {
     let there = said_lock(h, t, r);
     let said = there.end_s;
+    if let Some(p) = prev.filter(|p| p.by_sound && p.track.content_id == t.content_id && (p.pos_s(h.at, 0.0) - said).abs() > 1.0) {
+        let here = fits_at(t, h, p.pos_s(h.at, 0.0), p.pitch);
+        if here >= PLACE_SCORE && here >= fits_at(t, h, said, r.found.speed) - 0.03 {
+            let stay = on_its_kicks(p, h).unwrap_or_else(|| Lock { end_s: p.pos_s(h.at, 0.0), at: h.at, ..p.clone() });
+            let fit = Fit { end_s: stay.end_s, ..there.fit };
+            return (Lock { fit, confirmed: h.at, kicks: Kicks { mixed: h.mixed, stood: true, ..stay.kicks }, ..stay }, fit);
+        }
+    }
     let bpm = t.bpm();
     let beat_s = if bpm > 20.0 { 60.0 / bpm } else { 0.4 };
     // The lock before, if it is on this track and this beat: its speed is the finer one.
     let before = prev.filter(|p| p.track.content_id == t.content_id && (p.pos_s(h.at, 0.0) - said).abs() < 0.4 * beat_s);
-    // (Long settled at the track's own, it stays for as long as the track is found where that leads.)
-    let settled = |p: &Lock| p.kicks.times >= tracklock::KICKS_YOUNG && (p.pitch - 1.0).abs() < 0.002 && (p.pos_s(h.at, 0.0) - said).abs() < WHERE_IT_LEADS_S;
+    // (Long settled, it stays for as long as the track is found where that leads.)
+    let settled = |p: &Lock| p.kicks.times >= tracklock::KICKS_YOUNG && (p.pos_s(h.at, 0.0) - said).abs() < WHERE_IT_LEADS_S;
     let speed = before.filter(|p| settled(p) || (p.pitch - r.found.speed).abs() < SPEEDS_AGREE).map_or(r.found.speed, |p| p.pitch);
     // Going by the kicks, that lock knows the place better than the sound does.
     let kept = before.filter(|p| p.by_sound && p.kicks.last.is_some_and(|t| h.at.saturating_duration_since(t) < KICKS_LAST));
-    let (end_s, pitch, kicks) = kept.map_or((said, speed, Kicks { times: before.map_or(0, |p| p.kicks.times), ..Default::default() }), |p| (p.pos_s(h.at, 0.0), p.pitch, p.kicks));
-    let lock = Lock { end_s, pitch, kicks: Kicks { mixed: h.mixed, ..kicks }, ..there };
+    let (end_s, pitch, kicks) = kept.map_or((said, speed, Kicks { times: before.map_or(0, |p| p.kicks.times), ..Default::default() }), |p| (p.pos_s(h.at, 0.0), p.pitch, p.kicks.clone()));
+    let lock = Lock { end_s, pitch, kicks: Kicks { mixed: h.mixed, stood: false, ..kicks }, ..there };
     let fit = Fit { end_s, ..lock.fit };
-    let lock = on_its_kicks(&lock, &h.curve, &h.bass, h.at).unwrap_or(lock);
+    let lock = on_its_kicks(&lock, h).unwrap_or(lock);
     let fit = Fit { end_s: lock.end_s, ..fit };
     (Lock { fit, ..lock }, fit)
 }
@@ -721,41 +733,69 @@ pub(crate) fn sound_lock(prev: Option<&Lock>, h: &Heard, t: &Loaded, r: &Recogni
 /// How long the kicks' last word on the place is better than the sound's (a
 /// breakdown has none, and a deck can change speed in it).
 const KICKS_LAST: Duration = Duration::from_secs(3);
+/// Rows of sound the place is found by for its speed (three seconds), and the
+/// least alike they may be: over a mix, the track may be half of what is heard.
+const PLACE_ROWS: usize = 75;
+const PLACE_SCORE: f32 = 0.6;
 /// How often the place is set by the kicks.
 const KICKS_EVERY: Duration = Duration::from_millis(450);
 
 /// The lock with its place and speed by the newest kicks heard up to `at`
 /// (`curve`, `bass`: what was heard, as in `Heard`). None without any to go by.
-pub(crate) fn on_its_kicks(lock: &Lock, curve: &[f32], bass: &[f32], at: Instant) -> Option<Lock> {
+pub(crate) fn on_its_kicks(lock: &Lock, h: &Heard) -> Option<Lock> {
+    let (curve, bass, at) = (&h.curve[..], &h.bass[..], h.at);
     let t = &lock.track;
     let (heard, track) = match &t.bass {
         Some(b) if bass.len() == curve.len() => (bass, b.as_ref()),
         _ => (curve, t.curve.as_ref()),
     };
     let beat_s = Some(t.bpm()).filter(|b| *b > 20.0).map(|b| 60.0 / b)?;
-    let (end_s, pitch, _) = tracklock::by_kicks(heard, track, lock.pos_s(at, 0.0), lock.pitch, beat_s, lock.kicks.times, lock.kicks.mixed)?;
-    Some(Lock { end_s, at, pitch, kicks: Kicks { times: lock.kicks.times + 1, last: Some(at), ..lock.kicks }, ..lock.clone() })
+    let k = &lock.kicks;
+    let by_kicks = tracklock::by_kicks(heard, track, lock.pos_s(at, 0.0), lock.pitch, beat_s, k.times, k.mixed);
+    // How fast it plays, by where all of the sound was found in its file lately.
+    let mut trail = k.trail.clone();
+    let steady = t.fine.get().and_then(|file| {
+        let mark = h.sound.total();
+        let there = lumen_audio::soundprint::Found { end_s: lock.pos_s(at, 0.0) - h.sound_age_s * lock.pitch, speed: lock.pitch, score: 0.0, rival: 0.0 };
+        let (place, _) = file.place(&h.sound.pictures(mark, PLACE_ROWS)?, there).filter(|p| p.1 >= PLACE_SCORE)?;
+        // (Any moment before the first will do to count from.)
+        static FROM: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        let from = *FROM.get_or_init(|| at.checked_sub(Duration::from_secs(60)).unwrap_or(at));
+        trail.speed(at.saturating_duration_since(from).as_secs_f64() - h.sound_age_s as f64, place)
+    });
+    let kicks = Kicks { times: k.times + by_kicks.is_some() as u32, last: by_kicks.map(|_| at).or(k.last), trail, mixed: k.mixed, stood: k.stood };
+    match by_kicks {
+        Some((end_s, pitch, _)) => Some(Lock { end_s, at, pitch: steady.unwrap_or(pitch), kicks, ..lock.clone() }),
+        // (Without kicks the place is the sound's to give; the speed is known all the same.)
+        None => Some(Lock { end_s: lock.pos_s(at, 0.0), at, pitch: steady.unwrap_or(lock.pitch), kicks, ..lock.clone() }),
+    }
+}
+
+/// How well the newest three seconds fit the track's file at `end_s` (0 without the file).
+fn fits_at(t: &Loaded, h: &Heard, end_s: f32, speed: f32) -> f32 {
+    let there = lumen_audio::soundprint::Found { end_s: end_s - h.sound_age_s * speed, speed, score: 0.0, rival: 0.0 };
+    t.fine.get().zip(h.sound.pictures(h.sound.total(), PLACE_ROWS)).and_then(|(file, heard)| file.place(&heard, there)).map_or(0.0, |p| p.1)
 }
 
 /// What the kicks said of the place, for the next look by the sound.
 pub(crate) fn tell_the_finder(finder: &mut crate::library::Finder, h: &Heard, lock: &Lock) {
-    if lock.by_sound && lock.kicks.last.is_some_and(|t| h.at.saturating_duration_since(t) < KICKS_LAST) {
+    if lock.by_sound && (lock.kicks.stood || lock.kicks.last.is_some_and(|t| h.at.saturating_duration_since(t) < KICKS_LAST)) {
         let now = lock.pos_s(h.at, 0.0);
         let ago = |mark: u64| h.sound.total().saturating_sub(mark) as f32 / lumen_audio::soundprint::RATE + h.sound_age_s;
-        finder.recogniser.correct(&lock.track.content_id, |mark| now - ago(mark) * lock.pitch, lock.pitch);
+        finder.recogniser.correct(&lock.track.content_id, |mark| now - ago(mark) * lock.pitch, lock.pitch, lock.kicks.stood);
     }
 }
 
 /// Between two looks for the track: the place in the one that is known, by
 /// what has been heard since.
 fn keep_on_the_kicks(status: &Mutex<Status>) {
-    let Some((lock, curve, bass, at)) = status.lock().ok().and_then(|s| {
+    let Some((lock, h)) = status.lock().ok().and_then(|s| {
         let (l, h) = (s.lock.as_ref()?, s.heard.as_ref()?);
-        (l.by_sound && h.at.saturating_duration_since(l.at) >= KICKS_EVERY).then(|| (l.clone(), h.curve.clone(), h.bass.clone(), h.at))
+        (l.by_sound && h.at.saturating_duration_since(l.at) >= KICKS_EVERY).then(|| (l.clone(), h.clone()))
     }) else {
         return;
     };
-    if let Some(better) = on_its_kicks(&lock, &curve, &bass, at) {
+    if let Some(better) = on_its_kicks(&lock, &h) {
         if let Ok(mut s) = status.lock() {
             s.lock = Some(better);
         }
@@ -1280,6 +1320,30 @@ mod tests {
         assert_eq!(next(3, 1.02, 100.04), 1.02, "just come in, it may be on its way");
     }
 
+    /// From a set on 25 December: for two seconds the lights were 13 s back in
+    /// the track, eight bars exactly, and in another part: the same bars come
+    /// twice in it. The sound fitted where the track had been all along just as
+    /// well. A leap to a place that fits better (a hot cue) is followed at once.
+    #[test]
+    fn a_leap_to_the_same_bars_elsewhere_is_not_followed() {
+        let row = |k: usize| -> [u8; lumen_audio::SPECTRUM_BANDS] { std::array::from_fn(|b| (((k * 7919 + b * 104_729) as u32).wrapping_mul(2_654_435_761) >> 24) as u8) };
+        // Its bars from 100 s on are those from 87 s on, again.
+        let file: Vec<_> = (0..4000).map(|k| row(if (2500..2825).contains(&k) { k - 325 } else { k })).collect();
+        let t = track_165();
+        let _ = t.fine.set(Arc::new(Picture::from_pictures(&file, 0.0)));
+        let next = |playing_at: usize, said_s: f32| {
+            let mut h = heard_now(165.0, false);
+            (playing_at - 300..=playing_at).for_each(|k| h.sound.push(&file[k]));
+            let l = Lock { track: t.clone(), end_s: 108.0, at: h.at, pitch: 1.0, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: h.at, by_sound: true, kicks: Default::default() };
+            let (l, _) = match_heard(Some(&l), &h, std::slice::from_ref(&t), Some(&by_sound("a", said_s, 1.0, 301))).unwrap();
+            l.unwrap()
+        };
+        let l = next(2700, 95.0);
+        assert!((l.end_s - 108.0).abs() < 0.1 && l.kicks.stood, "it plays on: {}", l.end_s);
+        let l = next(1250, 50.0);
+        assert!((l.end_s - 50.0).abs() < 0.1 && !l.kicks.stood, "the DJ leapt: {}", l.end_s);
+    }
+
     /// In one run of three through that mix the tempo still went to 153: three
     /// seconds without a kick, and the track counted as one just come in, its
     /// speed free to go anywhere. What it has settled to it keeps; another track starts afresh.
@@ -1289,7 +1353,7 @@ mod tests {
         let mut h = heard_now(165.0, false);
         heard_sound(&mut h, 500);
         let now = Instant::now();
-        let kicks = Kicks { times: 60, last: now.checked_sub(Duration::from_secs(5)), mixed: false };
+        let kicks = Kicks { times: 60, last: now.checked_sub(Duration::from_secs(5)), ..Default::default() };
         let l = Lock { track: t.clone(), end_s: 100.0, at: now, pitch: 1.0, fit: fit(0.8, 0.2), bar_known: true, place_known: true, confirmed: now, by_sound: true, kicks };
         let next = |found_at: f32| match_heard(Some(&l), &h, std::slice::from_ref(&t), Some(&by_sound("a", found_at, 1.0, 500))).unwrap().0.unwrap();
         let on = next(100.03);
