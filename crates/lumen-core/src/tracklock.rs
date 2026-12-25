@@ -210,14 +210,20 @@ pub struct Trail {
 const TRAIL_S: f64 = 8.0;
 const SHORT_S: f64 = 3.5;
 const FEWEST: usize = 5;
+/// The most the two may differ on a deck that keeps its speed.
+const MOVING: f32 = 0.015;
+/// And on one just come in, which may be on its way back to its own speed.
+const MOVING_YOUNG: f32 = 0.006;
 /// How far (seconds) half of the places may lie off a line at most.
 const STRAIGHT_S: f32 = 0.012;
 /// Further than this from one to the next, whatever the speed, the track has leapt.
 const LEAP_S: f32 = 0.15;
 
 impl Trail {
-    /// The speed, with the track found at `place` at `t` (seconds): None until that can be said.
-    pub fn speed(&mut self, t: f64, place: f32) -> Option<f32> {
+    /// The speed, with the track found at `place` at `t` (seconds): None until
+    /// that can be said, and for a `young` one while its deck seems on the move
+    /// (its kicks say it sooner: `by_kicks`).
+    pub fn speed(&mut self, t: f64, place: f32, young: bool) -> Option<f32> {
         if self.places.back().is_some_and(|(at, p)| t <= *at || (place - p - (t - at) as f32).abs() > LEAP_S + 0.1 * (t - at) as f32) {
             self.places.clear();
         }
@@ -225,7 +231,13 @@ impl Trail {
         while self.places.front().is_some_and(|(at, _)| t - at > TRAIL_S) {
             self.places.pop_front();
         }
-        let speed = self.line(t, TRAIL_S).or_else(|| self.line(t, SHORT_S))?;
+        let (long, short) = (self.line(t, TRAIL_S), self.line(t, SHORT_S));
+        // (Where they differ the deck is on the move: then the newest places count.)
+        let speed = match (long, short) {
+            (Some(l), Some(s)) if young && (l - s).abs() > MOVING_YOUNG => return None,
+            (Some(l), Some(s)) if (l - s).abs() > MOVING => s,
+            _ => long.or(short)?,
+        };
         Some(if (speed - 1.0).abs() < 0.0025 { 1.0 } else { speed })
     }
 
@@ -531,18 +543,34 @@ mod tests {
         let odd = |k: u32| ((k * 7 + 3) % 5) as f32 * 0.005 - 0.01;
         for real in [1.034f32, 0.983, 1.0] {
             let mut t = Trail::default();
-            let speeds: Vec<Option<f32>> = (0..40u32).map(|k| t.speed(k as f64 * 0.45, 108.0 + k as f32 * 0.45 * real + odd(k))).collect();
+            let speeds: Vec<Option<f32>> = (0..40u32).map(|k| t.speed(k as f64 * 0.45, 108.0 + k as f32 * 0.45 * real + odd(k), false)).collect();
             assert!(speeds[..4].iter().all(|s| s.is_none()), "too soon to say");
             assert!(speeds[20..].iter().all(|s| s.is_some_and(|s| (s - real).abs() < 0.0025)), "{real}: {speeds:?}");
         }
+    }
+
+    /// rekordbox lets a deck slide back to its own speed over some ten seconds
+    /// after a mix: read off eight seconds, the speed came four late. While it
+    /// slides a track just come in is left to its kicks.
+    #[test]
+    fn a_deck_sliding_after_a_mix_is_left_to_its_kicks() {
+        let (mut t, mut place, mut worst, mut silent) = (Trail::default(), 20.0f32, 0.0f32, 0);
+        for k in 0..60u32 {
+            let real = (0.95 + (k as f32 * 0.45 - 6.0).clamp(0.0, 10.0) * 0.005).min(1.0);
+            let said = t.speed(k as f64 * 0.45, place + ((k * 7 + 3) % 5) as f32 * 0.002 - 0.004, true);
+            worst = worst.max(said.map_or(0.0, |s| (s - real).abs()));
+            silent += (said.is_none() && (18..36).contains(&k)) as u32;
+            place += 0.45 * real;
+        }
+        assert!(worst < 0.015 && silent >= 12, "{worst}, silent at {silent} of 18");
     }
 
     /// Places all over the place are no speed; and after a leap it starts afresh.
     #[test]
     fn places_that_do_not_lie_on_a_line_say_nothing() {
         let mut t = Trail::default();
-        assert!((0..30u32).all(|k| t.speed(k as f64 * 0.45, 50.0 + k as f32 * 0.45 + [0.06, -0.05, 0.02, -0.02, 0.09, -0.08, 0.04][k as usize * 3 % 7]).is_none()));
-        let after: Vec<Option<f32>> = (30..60u32).map(|k| t.speed(k as f64 * 0.45, 90.0 + k as f32 * 0.45 * 0.983)).collect();
+        assert!((0..30u32).all(|k| t.speed(k as f64 * 0.45, 50.0 + k as f32 * 0.45 + [0.06, -0.05, 0.02, -0.02, 0.09, -0.08, 0.04][k as usize * 3 % 7], false).is_none()));
+        let after: Vec<Option<f32>> = (30..60u32).map(|k| t.speed(k as f64 * 0.45, 90.0 + k as f32 * 0.45 * 0.983, false)).collect();
         assert!(after[0].is_none() && after[25].is_some_and(|s| (s - 0.983).abs() < 0.002), "{after:?}");
     }
 
