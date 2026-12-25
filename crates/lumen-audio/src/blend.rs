@@ -219,6 +219,8 @@ pub const OVER_DB: f32 = 3.0;
 /// its file has this much less of it (dB) than over the whole window: a
 /// second without a kick handed the lights over ten seconds before the swap.
 const PAUSE_DB: f32 = 8.0;
+/// And it is back within these seconds: else the track is in its breakdown, or running out.
+const BACK_IN_S: f32 = 3.0;
 /// It must be bass, though: no more than this (dB) under everything
 /// together, and the next track no more than `OVER_DB` quieter over all. (A
 /// kick with its bass cut still thumps a little; under a breakdown that
@@ -268,6 +270,7 @@ impl Left {
         }
         let heard: Vec<Levels> = heard.iter().map(db).collect();
         let (file, at) = on_the_spot(&heard, held, at);
+        let to_come: Vec<Levels> = (1..=(BACK_IN_S * RATE) as usize).map(|j| held.level_at(held.row_at(at.0) + j as f32 * at.1 * held.finer())).collect();
         let mut level = vec![[f32::NAN; GROUPS]; n];
         let mut apart: Vec<f32> = Vec::new();
         let mut spread = [f32::INFINITY; GROUPS];
@@ -300,7 +303,8 @@ impl Left {
             level.iter_mut().filter(|l| l[g].is_nan()).for_each(|l| l[g] = first);
         }
         let bass = |rows: &[Levels]| self::level(rows.iter().flat_map(|r| &r[..LOW]).map(|v| power(*v)).sum::<f32>() / rows.len() as f32);
-        let pausing = bass(&file[n - 2 * AROUND..]) < bass(&file) - PAUSE_DB;
+        let least = bass(&file) - PAUSE_DB;
+        let pausing = bass(&file[n - 2 * AROUND..]) < least && bass(&to_come) >= least;
         let held: Vec<Levels> = file.iter().zip(&level).map(|(f, l)| std::array::from_fn(|b| f[b] + l[b / GROUP])).collect();
         let clear: Vec<Levels> = heard.iter().zip(&held).map(|(h, p)| std::array::from_fn(|b| (h[b] > p[b] + LOUDER && h[b] > FAINT) as u8 as f32)).collect();
         let rows = heard.iter().zip(&held).map(|(h, p)| std::array::from_fn(|b| self::level(power(h[b]) - power(p[b])))).collect();
@@ -688,6 +692,24 @@ mod tests {
         let heard = both(250, |i, k| if k < 20 && i > 200 { 0.0 } else { a[600 + i][k] as f32 }, |i, k| b[i][k] as f32 + if k < 20 { 60.0 } else { 20.0 });
         let left = Left::of(&heard, &pa, at(849), Some(0.0)).unwrap();
         assert!(!left.pausing && left.has_taken_over(), "{} {:?} {:?}", left.pausing, left.sides(25, true), left.sides(25, false));
+    }
+
+    /// From the recorded sets: a track that runs out has no kick either, and
+    /// for up to nine seconds the lights stayed with one that had ended.
+    /// In a pause the kick comes back, and the file says so.
+    #[test]
+    fn a_track_that_runs_out_is_not_pausing() {
+        let mut a = music(8, 1500);
+        for (i, p) in a.iter_mut().enumerate() {
+            p[..20].iter_mut().for_each(|v| *v = if i >= 822 { 40 } else { v.saturating_add(60) });
+        }
+        let b = music(9, 1500);
+        let heard = both(250, |i, k| a[600 + i][k] as f32, |i, k| b[i][k] as f32 + if k < 8 { 0.0 } else { 20.0 });
+        for rows in [1500, 850] {
+            // (Its last part has no kick; and its file ends.)
+            let left = Left::of(&heard, &Picture::from_pictures(&a[..rows], 0.0), at(849), Some(0.0)).unwrap();
+            assert!(!left.pausing && left.has_taken_over(), "{rows} rows");
+        }
     }
 
     /// Kicks last less than the 40 ms between two pictures. Heard halfway
