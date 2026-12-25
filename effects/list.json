@@ -11,6 +11,16 @@
       "version": 1
     },
     {
+      "added": "2026-12-25",
+      "bytes": 969,
+      "file": "collide.kickfx",
+      "format": 1,
+      "id": "collide",
+      "name": "Collide",
+      "sha256": "1572b3a11acdb2b4a3150e9f4d3c9158ccfa61df8a9f0393a2652e95ea3c41ab",
+      "version": 1
+    },
+    {
       "added": "2026-12-23",
       "bytes": 922,
       "file": "confetti.kickfx",
@@ -28,6 +38,16 @@
       "id": "curtain",
       "name": "Curtain",
       "sha256": "315ac778eda858ce40fe0b657901367170413c85d8e8f5ec323b742da85bb642",
+      "version": 1
+    },
+    {
+      "added": "2026-12-25",
+      "bytes": 934,
+      "file": "diagonal-stripes.kickfx",
+      "format": 1,
+      "id": "diagonal-stripes",
+      "name": "Diagonal stripes",
+      "sha256": "b3b7bdc8e4d89b75b7c44926fe726fbec32621bebc841606d20fb598df36ff6f",
       "version": 1
     },
     {
@@ -58,6 +78,16 @@
       "id": "fireworks",
       "name": "Fireworks",
       "sha256": "e4383156b5103a545a4796a1cfc03253373df7924066199cefea5be53b212dbe",
+      "version": 1
+    },
+    {
+      "added": "2026-12-25",
+      "bytes": 888,
+      "file": "heartbeat.kickfx",
+      "format": 1,
+      "id": "heartbeat",
+      "name": "Heartbeat",
+      "sha256": "d6bc6d71cb421cf47b8c2795c35322bad740397c3c92376e985cedcc9e015655",
       "version": 1
     },
     {
@@ -98,6 +128,26 @@
       "id": "lightning",
       "name": "Lightning",
       "sha256": "8f04f488abc990abf212e8e2a3a016320e20d7ad1c93110ad9c12c6a141cce34",
+      "version": 1
+    },
+    {
+      "added": "2026-12-25",
+      "bytes": 1167,
+      "file": "orbit.kickfx",
+      "format": 1,
+      "id": "orbit",
+      "name": "Orbit",
+      "sha256": "3fc874d06f0fdd25a14155130c3df47d3802911d6de297067a03bcfcb21aa66d",
+      "version": 1
+    },
+    {
+      "added": "2026-12-25",
+      "bytes": 1122,
+      "file": "outlines.kickfx",
+      "format": 1,
+      "id": "outlines",
+      "name": "Outlines",
+      "sha256": "ee494f3142289daa1443198f96d0043714822d72426f47d92c79704336babfbe",
       "version": 1
     },
     {
@@ -191,6 +241,16 @@
       "version": 1
     },
     {
+      "added": "2026-12-25",
+      "bytes": 1004,
+      "file": "stack-up.kickfx",
+      "format": 1,
+      "id": "stack-up",
+      "name": "Stack up",
+      "sha256": "c8d9596050ed4aafe506bdaf525583dfb855939a729c1739eae87446a25dbe21",
+      "version": 1
+    },
+    {
       "added": "2026-12-23",
       "bytes": 821,
       "file": "starfield.kickfx",
@@ -248,6 +308,16 @@
       "id": "tunnel",
       "name": "Tunnel",
       "sha256": "27a06342fcdc9d7002800dc92b040653437e27c267fe5d9f3f33cc4c40c12b62",
+      "version": 1
+    },
+    {
+      "added": "2026-12-25",
+      "bytes": 769,
+      "file": "turning-colours.kickfx",
+      "format": 1,
+      "id": "turning-colours",
+      "name": "Turning colours",
+      "sha256": "f51c23cb9a579623bbc3fa9d11e7e4953f3c4bb0951fcbe4fea6799abda3c86b",
       "version": 1
     }
   ],

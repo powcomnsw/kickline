@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "id": "stack-up",
+  "version": 1,
+  "name": "Stack up",
+  "about": "Blocks land one by one until the strip is full",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "strip",
+  "role": "motion",
+  "energy": [0.3, 1.0],
+  "suits": ["build-up", "groove"],
+  "shapes": ["line", "panel"],
+  "strobe": false,
+  "settings": [
+    {"id": "blocks", "name": "Blocks", "min": 4, "max": 16, "default": 8},
+    {"id": "speed", "name": "Blocks per beat", "min": 0.25, "max": 1, "default": 1}
+  ],
+  "let": [
+    ["n", "floor(blocks + 0.5)"],
+    ["s", "beat * speed"],
+    ["t", "mod(s, n)"],
+    ["k", "floor(t)"],
+    ["f", "fract(t)"],
+    ["b", "floor(x * n * 0.999)"],
+    ["head", "n - (n - k) * f * f"],
+    ["gap", "fract(x * n * 0.999) < 0.88"],
+    ["fall", "(x * n >= head) * (x * n < head + 1)"],
+    ["old", "(s >= n) * (k < 1) * (1 - f) * (1 - f)"]
+  ],
+  "brightness": "max(fall, gap * max((b < k) * 0.75, old))",
+  "colour": {"palette": "mod(if(fall, k, b), 4) * 0.25"}
+}

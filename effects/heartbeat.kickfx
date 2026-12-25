@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "id": "heartbeat",
+  "version": 1,
+  "name": "Heartbeat",
+  "about": "A glow that thumps twice, then rests",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "accent",
+  "energy": [0.0, 0.6],
+  "suits": ["pause", "melodic", "build-up"],
+  "shapes": ["panel", "line", "loop"],
+  "strobe": false,
+  "settings": [
+    {"id": "rest", "name": "Beats between", "min": 2, "max": 8, "default": 2},
+    {"id": "size", "name": "Size", "min": 0.3, "max": 1, "default": 0.7}
+  ],
+  "let": [
+    ["t", "mod(beat, floor(rest + 0.5))"],
+    ["lub", "smooth(0, 0.06, t) * smooth(0.45, 0.06, t)"],
+    ["dub", "smooth(0.42, 0.5, t) * smooth(1.3, 0.5, t) * 0.7"],
+    ["hit", "max(lub, dub)"],
+    ["d", "len(u - 0.5, v - 0.5) * 1.42"],
+    ["far", "size * (0.35 + 0.65 * hit)"]
+  ],
+  "brightness": "smooth(far + 0.12, far * 0.4, d) * (0.1 + 0.9 * hit)"
+}

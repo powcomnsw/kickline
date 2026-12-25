@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "id": "outlines",
+  "version": 1,
+  "name": "Outlines",
+  "about": "Triangles, squares or hexagons grow out from the middle",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "motion",
+  "energy": [0.3, 1.0],
+  "suits": ["groove", "build-up", "drop"],
+  "shapes": ["panel"],
+  "strobe": false,
+  "settings": [
+    {"id": "sides", "name": "Sides", "min": 3, "max": 6, "default": 3},
+    {"id": "speed", "name": "Speed", "min": 0.25, "max": 1, "default": 0.5},
+    {"id": "count", "name": "How many", "min": 1, "max": 5, "default": 2.5},
+    {"id": "turn", "name": "Turning", "min": 0, "max": 1, "default": 0}
+  ],
+  "let": [
+    ["n", "floor(sides + 0.5)"],
+    ["dx", "(u - 0.5) * 1.7"],
+    ["dy", "v - 0.5"],
+    ["wedge", "2 * pi / n"],
+    ["a", "atan2(dx, 0 - dy) + beat * turn * pi / 8"],
+    ["d", "len(dx, dy) * cos(mod(a, wedge) - wedge / 2) * 2"],
+    ["p", "d * count - beat * speed"],
+    ["f", "fract(p)"]
+  ],
+  "brightness": "smooth(0.22, 0.05, abs(f - 0.5)) * smooth(0, 0.15, d) * (0.75 + 0.25 * kick)",
+  "colour": {"palette": "mod(floor(p), 4) * 0.25"}
+}

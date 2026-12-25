@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "id": "collide",
+  "version": 1,
+  "name": "Collide",
+  "about": "Two dots race in from the ends and burst when they meet",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "strip",
+  "role": "accent",
+  "energy": [0.5, 1.0],
+  "suits": ["groove", "build-up", "drop"],
+  "shapes": ["line", "loop", "panel"],
+  "strobe": false,
+  "settings": [
+    {"id": "beats", "name": "Beats to meet", "min": 1, "max": 8, "default": 2},
+    {"id": "size", "name": "Dot size", "min": 0.03, "max": 0.15, "default": 0.07}
+  ],
+  "let": [
+    ["p", "fract(beat / floor(beats + 0.5))"],
+    ["d", "abs(x - 0.5) * 2"],
+    ["at", "1.1 - 1.1 * p * p"],
+    ["dot", "smooth(size, 0, at - d) * smooth(size * 4, 0, d - at) * smooth(0, 0.25, p)"],
+    ["q", "p * floor(beats + 0.5)"],
+    ["boom", "smooth(0.1 + q * 0.9, q * 0.7, d) * smooth(0.8, 0, q)"]
+  ],
+  "brightness": "max(dot, boom)",
+  "colour": {"palette": "if(boom > dot, 0.5, if(x < 0.5, 0, 0.25))"}
+}

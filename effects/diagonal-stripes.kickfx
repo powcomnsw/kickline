@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "diagonal-stripes",
+  "version": 1,
+  "name": "Diagonal stripes",
+  "about": "Slanted stripes in your palette slide across",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "motion",
+  "energy": [0.3, 1.0],
+  "suits": ["groove", "drop", "build-up"],
+  "shapes": ["panel", "line"],
+  "strobe": false,
+  "settings": [
+    {"id": "count", "name": "Stripes", "min": 2, "max": 8, "default": 4},
+    {"id": "speed", "name": "Speed", "min": 0.25, "max": 1, "default": 0.5},
+    {"id": "slant", "name": "Slant", "min": -1.5, "max": 1.5, "default": 0.8},
+    {"id": "width", "name": "Width", "min": 0.2, "max": 0.8, "default": 0.5}
+  ],
+  "let": [
+    ["p", "(u + (v - 0.5) * slant * 0.6) * count - beat * speed"],
+    ["f", "fract(p)"]
+  ],
+  "brightness": "smooth(0, 0.08, f) * smooth(width + 0.08, width, f) * (0.7 + 0.3 * bass)",
+  "colour": {"palette": "mod(floor(p), 4) * 0.25"}
+}

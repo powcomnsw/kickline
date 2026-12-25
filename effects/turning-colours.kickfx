@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "turning-colours",
+  "version": 1,
+  "name": "Turning colours",
+  "about": "The whole palette blends across the stage and slowly turns",
+  "made_by": "Kickline",
+  "licence": "CC0-1.0",
+  "kind": "canvas",
+  "role": "wash",
+  "energy": [0.0, 0.7],
+  "suits": ["melodic", "pause", "groove"],
+  "shapes": ["panel", "line", "loop"],
+  "strobe": false,
+  "settings": [
+    {"id": "beats", "name": "Beats each time round", "min": 8, "max": 64, "default": 32},
+    {"id": "spread", "name": "Spread", "min": 0.3, "max": 1.5, "default": 0.9}
+  ],
+  "let": [
+    ["a", "beat / beats * 2 * pi"],
+    ["q", "(u - 0.5) * cos(a) + (v - 0.5) * sin(a)"]
+  ],
+  "brightness": "0.7 + 0.3 * bass",
+  "colour": {"palette": "clamp(0.375 + q * spread, 0, 0.75)"}
+}
