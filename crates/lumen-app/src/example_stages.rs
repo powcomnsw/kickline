@@ -4,6 +4,7 @@
 //! long chain of strips that an effect has to run along as one line.
 
 use crate::project;
+use lumen_core::stage_look::StageLook;
 use lumen_core::{Composition, Looks, Section, StageRole};
 use lumen_fixtures::{AdvancedOutput, Fixture, FixtureType, Lumiverse};
 use std::collections::BTreeMap;
@@ -70,7 +71,7 @@ impl Builder {
         self.put(name, t, out, x, y, w, h, 0.0, groups)
     }
 
-    fn finish(mut self, roles: &[(&str, StageRole)]) -> project::Project {
+    fn finish(mut self, roles: &[(&str, StageRole)], stage_looks: Vec<StageLook>) -> project::Project {
         self.o.groups = self.o.group_names();
         for (g, r) in roles {
             self.o.roles.set(g, Some(*r));
@@ -78,6 +79,7 @@ impl Builder {
         let mut c = Composition::demo();
         c.layers.clear();
         c.director.on = true;
+        c.director.stage_looks = stage_looks;
         c.looks = Looks { auto: true, palette: [Some(0), Some(1), Some(2), None, Some(0)], level: [0.8, 0.6, 0.9, 0.1, 1.0] };
         c.apply_look(Section::Groove);
         project::Project { composition: c, output: self.o }
@@ -108,7 +110,47 @@ pub fn face_show() -> project::Project {
         let i = b.strip(&format!("Mouth {}", k + 1), 30, 6, mouth[k], mouth[k + 1], &["Mouth"]);
         b.o.fixtures[i].path_order = k as u16 + 1;
     }
-    b.finish(&[("Head", StageRole::Outline), ("Eye left", StageRole::Eyes), ("Eye right", StageRole::Eyes), ("Brow left", StageRole::Left), ("Brow right", StageRole::Right), ("Nose", StageRole::Centre), ("Mouth", StageRole::Path)])
+    b.finish(&[("Head", StageRole::Outline), ("Eye left", StageRole::Eyes), ("Eye right", StageRole::Eyes), ("Brow left", StageRole::Left), ("Brow right", StageRole::Right), ("Nose", StageRole::Centre), ("Mouth", StageRole::Path)], face_looks())
+}
+
+/// The face's own looks, one for each part of a song.
+pub fn face_looks() -> Vec<StageLook> {
+    use Section::*;
+    vec![
+        StageLook::new("shout", "Shout", Drop, &[("Mouth", "Bass throb", 0, 1.0), ("Eye left", "Kick flash", 3, 1.0), ("Eye right", "Kick flash", 3, 1.0), ("Brow left", "Kick burst", 2, 1.0), ("Brow right", "Kick burst", 2, 1.0), ("Head", "Meteor", 1, 0.9), ("Nose", "Bass bloom", 0, 0.8)]),
+        StageLook::new("look-around", "Look around", Groove, &[("Eye left", "Left \u{2194} right", 2, 1.0), ("Eye right", "Left \u{2194} right", 2, 1.0), ("Head", "Dashes", 0, 0.7), ("Mouth", "Meteor bounce", 1, 0.9), ("Brow left", "Beat pulse", 3, 0.7), ("Brow right", "Beat pulse", 3, 0.7)]),
+        StageLook::new("wide-awake", "Wide awake", BuildUp, &[("Head", "Fill to the bar", 1, 1.0), ("Eye left", "Beat pulse", 2, 1.0), ("Eye right", "Beat pulse", 2, 1.0), ("Brow left", "Fill to the bar", 0, 0.8), ("Brow right", "Fill to the bar", 0, 0.8)]),
+        StageLook::new("daydream", "Daydream", Melodic, &[("Eye left", "Breathe", 0, 0.9), ("Eye right", "Breathe", 0, 0.9), ("Head", "Wave across strips", 1, 0.6), ("Mouth", "Breathe", 2, 0.6)]),
+        StageLook::new("wink", "Wink", Pause, &[("Eye left", "Solid", 0, 1.0)]),
+    ]
+}
+
+/// The dragon's own looks, one for each part of a song.
+pub fn dragon_looks() -> Vec<StageLook> {
+    use Section::*;
+    vec![
+        StageLook::new("fire-breath", "Fire breath", Drop, &[("Head", "Bass bloom", 0, 1.0), ("Belly", "Kick burst", 1, 0.9), ("Spine", "Meteor", 0, 0.9), ("Wing left", "Bass throb", 2, 0.8), ("Wing right", "Bass throb", 2, 0.8), ("Eye left", "Kick flash", 3, 1.0), ("Eye right", "Kick flash", 3, 1.0)]),
+        // (The right wing answers the left, half a cycle behind.)
+        StageLook::new("wing-beat", "Wing beat", Groove, &[("Wing left", "Wipe", 0, 1.0), ("Wing right", "Wipe", 0, 1.0), ("Spine", "Meteor", 2, 0.9), ("Head", "Breathe", 1, 0.4), ("Belly", "Breathe", 1, 0.4), ("Eye left", "Solid", 3, 0.8), ("Eye right", "Solid", 3, 0.8)]),
+        StageLook::new("waking-up", "Waking up", BuildUp, &[("Spine", "Fill to the bar", 1, 1.0), ("Wing left", "Fill to the bar", 0, 0.8), ("Wing right", "Fill to the bar", 0, 0.8), ("Eye left", "Beat pulse", 2, 1.0), ("Eye right", "Beat pulse", 2, 1.0)]),
+        StageLook::new("asleep", "Asleep", Melodic, &[("Belly", "Breathe", 0, 1.0), ("Spine", "Wave across strips", 1, 0.5), ("Wing left", "Plasma", 1, 0.35), ("Wing right", "Plasma", 1, 0.35), ("Head", "Breathe", 1, 0.3)]),
+        StageLook::new("only-the-eyes", "Only the eyes", Pause, &[("Eye left", "Solid", 0, 1.0), ("Eye right", "Solid", 0, 1.0)]),
+    ]
+}
+
+/// The looks for a show made from one of the examples before they had any
+/// (its groups are still the example's). None for any other stage.
+pub fn looks_for_an_example(o: &AdvancedOutput) -> Vec<StageLook> {
+    let mut groups = o.group_names();
+    groups.sort();
+    for (looks, show) in [(dragon_looks(), dragon_show()), (face_looks(), face_show())] {
+        let mut theirs = show.output.group_names();
+        theirs.sort();
+        if groups == theirs {
+            return looks;
+        }
+    }
+    Vec::new()
 }
 
 /// A dragon: a long spine that has to be run as one line, wings, a head,
@@ -133,7 +175,7 @@ pub fn dragon_show() -> project::Project {
     b.matrix("Eye left", 8, 8, 5, 0.44, 0.2, 0.05, 0.09, &["Eye left"]);
     b.matrix("Eye right", 8, 8, 6, 0.56, 0.2, 0.05, 0.09, &["Eye right"]);
     b.matrix("Belly", 16, 8, 7, 0.5, 0.56, 0.24, 0.2, &["Belly"]);
-    b.finish(&[("Spine", StageRole::Path), ("Wing left", StageRole::Left), ("Wing right", StageRole::Right), ("Head", StageRole::Centre), ("Eye left", StageRole::Eyes), ("Eye right", StageRole::Eyes), ("Belly", StageRole::Fill)])
+    b.finish(&[("Spine", StageRole::Path), ("Wing left", StageRole::Left), ("Wing right", StageRole::Right), ("Head", StageRole::Centre), ("Eye left", StageRole::Eyes), ("Eye right", StageRole::Eyes), ("Belly", StageRole::Fill)], dragon_looks())
 }
 
 #[cfg(test)]
@@ -142,6 +184,39 @@ mod tests {
 
     fn stages() -> Vec<(&'static str, project::Project)> {
         vec![("face", face_show()), ("dragon", dragon_show())]
+    }
+
+    /// Every piece names a group the stage has and an effect there is, there
+    /// is one look for each part, and each lights something and strobes nowhere.
+    #[test]
+    fn the_examples_own_looks_play_on_them() {
+        for (n, p) in stages() {
+            let groups = p.output.group_names();
+            let looks = &p.composition.director.stage_looks;
+            assert!(Section::ALL.iter().all(|s| looks.iter().filter(|l| l.section == *s).count() == 1), "{n}");
+            let e = crate::engine::Engine::new(p.composition.clone(), p.output.clone());
+            for l in looks {
+                for piece in &l.pieces {
+                    assert!(groups.contains(&piece.group) && piece.there(), "{n}, {}: {piece:?}", l.name);
+                }
+                assert!(!l.strobe(), "{n}: {}", l.name);
+                // (At least over a bar: a flash is dark between kicks.)
+                let quiet = ["Kick flash", "Kick burst", "Bass throb", "Bass bloom"];
+                if l.pieces.iter().any(|p| !quiet.contains(&p.effect.as_str())) {
+                    let lit = e.lights_of_look(l, -1.3).iter().flatten().filter(|c| c.iter().any(|v| *v > 40)).count();
+                    assert!(lit > 0, "{n}: {} is dark", l.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_older_show_of_an_example_gets_its_looks_and_no_other_does() {
+        assert_eq!(looks_for_an_example(&dragon_show().output), dragon_looks());
+        assert_eq!(looks_for_an_example(&face_show().output), face_looks());
+        let mut other = dragon_show().output;
+        other.rename_group("Spine", "Tail");
+        assert!(looks_for_an_example(&other).is_empty());
     }
 
     #[test]
@@ -263,7 +338,7 @@ mod tests {
             t.o.groups = t.o.group_names();
             t.o.suggest_roles()
         };
-        let mut p = b.finish(&[]);
+        let mut p = b.finish(&[], Vec::new());
         if with_roles {
             p.output.roles = suggested;
         }

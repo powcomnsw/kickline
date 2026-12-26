@@ -9,9 +9,10 @@
 //! large preview and the stars follow the mock-up made for the redesign.
 
 use crate::ahead::{self, Coming, Sight};
-use crate::{auto, clips, stage, theme, View};
+use crate::{auto, clips, stage, stage_look_ui, theme, View};
 use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::fx::registry;
+use lumen_core::stage_look::{self, StageLook};
 use lumen_core::{playbook, Director, DirectorSettings, Paint, Section};
 use std::collections::BTreeMap;
 
@@ -31,6 +32,8 @@ pub struct Item {
     pub title: String,
     /// An effect file (from the library, or your own), not a built-in look.
     pub yours: bool,
+    /// One of the stage's own.
+    pub own: bool,
     /// The parts of a song it suits, as `Section::ALL`.
     pub suits: [bool; 5],
     pub strobes: bool,
@@ -74,6 +77,8 @@ pub enum Show {
     On,
     Starred,
     Yours,
+    /// Those that belong to this stage.
+    Stage,
 }
 
 /// What the page remembers while the app is open.
@@ -89,6 +94,10 @@ pub struct State {
     /// The one selected on the Between tracks tab.
     pub calm_selected: Option<String>,
     pub rig: Rig,
+    /// The small pictures of the stage's own looks.
+    pub small: BTreeMap<String, Rig>,
+    /// One of the stage's own being made or changed: it has the page to itself.
+    pub editing: Option<stage_look_ui::Editing>,
     /// The one last switched off with "Never use" (id, title), for Undo.
     pub removed: Option<(String, String)>,
 }
@@ -111,6 +120,7 @@ fn matches(state: &State, item: &Item) -> bool {
             Show::On => item.on,
             Show::Starred => item.fav,
             Show::Yours => item.yours,
+            Show::Stage => item.own,
         }
         && (search.is_empty() || item.title.to_lowercase().contains(&search))
 }
@@ -153,7 +163,15 @@ pub fn allow(d: &mut DirectorSettings, id: &str, on: bool) {
         if on {
             d.library_effects.push(file.to_string());
         }
+    } else if let Some(l) = own_mut(d, id) {
+        l.on = on;
     }
+}
+
+/// One of the stage's own, by its card.
+fn own_mut<'a>(d: &'a mut DirectorSettings, id: &str) -> Option<&'a mut StageLook> {
+    let own = id.strip_prefix(stage_look::PREFIX)?;
+    d.stage_looks.iter_mut().find(|l| l.id == own)
 }
 
 fn star(d: &mut DirectorSettings, id: &str, on: bool) {
@@ -162,6 +180,8 @@ fn star(d: &mut DirectorSettings, id: &str, on: bool) {
         if on {
             d.fav_looks.push(look.to_string());
         }
+    } else if let Some(l) = own_mut(d, id) {
+        l.fav = on;
     }
 }
 
@@ -180,10 +200,26 @@ fn file_inside(e: &lumen_core::fx::EffectFile) -> String {
 
 fn items(v: &View) -> Vec<Item> {
     let d = &v.e.comp.director;
+    // (The stage's own come first: there are few, and they are this stage's.)
+    let groups = v.e.output.group_names();
+    let own = d.stage_looks.iter().filter(|l| l.fits(&groups)).map(|l| Item {
+        id: l.engine_id(),
+        title: l.name.clone(),
+        yours: false,
+        own: true,
+        suits: Section::ALL.map(|s| s == l.section),
+        strobes: l.strobe(),
+        on: l.on,
+        fav: l.fav,
+        calm: false,
+        stays_on: false,
+        inside: stage_look_ui::made_of(l),
+    });
     let looks = playbook::LOOKS.iter().map(|l| Item {
         id: format!("look:{}", l.id),
         title: auto::look_title(l.id),
         yours: false,
+        own: false,
         suits: Section::ALL.map(|s| s == l.section),
         strobes: l.strobe(),
         on: look_on(d, l),
@@ -197,6 +233,7 @@ fn items(v: &View) -> Vec<Item> {
         id: format!("fx:{}", e.id),
         title: e.name.clone(),
         yours: true,
+        own: false,
         suits: Section::ALL.map(|s| e.tags.suits(s)),
         strobes: e.tags.strobe,
         on: d.library_effects.contains(&e.id),
@@ -205,7 +242,7 @@ fn items(v: &View) -> Vec<Item> {
         stays_on: false,
         inside: file_inside(e),
     });
-    looks.chain(files).collect()
+    own.chain(looks).chain(files).collect()
 }
 
 /// What Auto is playing: its card's id and its name in full.
@@ -215,15 +252,23 @@ pub fn live(v: &View) -> Option<(String, String)> {
     if !v.e.comp.director.on || name.is_empty() || (name == playbook::IDLE.id && !v.e.comp.idle && !v.e.comp.director_rt.trying()) {
         return None;
     }
+    let own_or_file = name.starts_with(stage_look::PREFIX) || name.starts_with("fx:");
+    Some((if own_or_file { name.clone() } else { format!("look:{name}") }, named(v, name)?))
+}
+
+/// A look's name in full, from what the engine calls it.
+pub fn named(v: &View, name: &str) -> Option<String> {
     if name == playbook::IDLE.id {
-        return Some((format!("look:{name}"), SLOW_BREATHE.to_string()));
+        return Some(SLOW_BREATHE.to_string());
     }
     if let Some(l) = playbook::find(name) {
-        return Some((format!("look:{}", l.id), look_name(l)));
+        return Some(look_name(l));
+    }
+    if let Some(own) = name.strip_prefix(stage_look::PREFIX) {
+        return Some(v.e.comp.director.stage_looks.iter().find(|l| l.id == own).map_or("New look".to_string(), |l| format!("{} · {}", l.section.name(), l.name)));
     }
     let file = name.strip_prefix("fx:")?;
-    let title = registry::all().iter().find(|e| e.id == file).map_or(file.to_string(), |e| e.name.clone());
-    Some((name.clone(), title))
+    Some(registry::all().iter().find(|e| e.id == file).map_or(file.to_string(), |e| e.name.clone()))
 }
 
 /// "Never use this": switched off for good, and Auto moves on at once. Undo brings it back.
@@ -393,6 +438,8 @@ struct Clicked {
     star: Option<(String, bool)>,
     /// Play it on the lights now.
     try_it: Option<String>,
+    /// Change one of the stage's own.
+    edit: Option<String>,
 }
 
 /// The moment the pictures are drawn for.
@@ -417,6 +464,10 @@ fn engine_id(id: &str) -> &str {
 
 /// Set up › Looks.
 pub fn page(v: &mut View, ui: &mut egui::Ui) {
+    if v.s.looks.editing.is_some() {
+        stage_look_ui::page(v, ui);
+        return;
+    }
     let t = theme::current();
     let items = items(v);
     let flash_safe = v.e.comp.director.flash_safe;
@@ -467,7 +518,19 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         for (show, name) in [(Show::All, "All"), (Show::On, "Only on"), (Show::Starred, "Starred"), (Show::Yours, "Library and yours")] {
             ui.selectable_value(&mut v.s.looks.show, show, name);
         }
+        let own = items.iter().filter(|i| i.own).count();
+        ui.selectable_value(&mut v.s.looks.show, Show::Stage, format!("This stage ({own})")).on_hover_text("Looks made for this stage. They are saved in its stage profile.");
         ui.add(egui::TextEdit::singleline(&mut v.s.looks.search).hint_text("Search").desired_width(130.0));
+        if v.s.looks.show == Show::Stage {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let some = !v.e.output.group_names().is_empty();
+                let b = ui.add_enabled(some, egui::Button::new("+ New look for this stage"));
+                if b.on_disabled_hover_text("This stage has no groups yet. Make them under Design \u{203A} Stage first.").clicked() {
+                    stage_look_ui::start_new(v, v.s.looks.part);
+                }
+            });
+            return;
+        }
         ui.separator();
         if ui.button("Turn shown on").on_hover_text("Switch on every one the filters show, also those further down").clicked() {
             bulk = Some(true);
@@ -502,9 +565,12 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
     if let Some(id) = clicked.try_it {
         try_on_the_lights(v, &id);
     }
+    if let Some(own) = clicked.edit.as_deref().and_then(|id| id.strip_prefix(stage_look::PREFIX)) {
+        stage_look_ui::start_editing(v, own);
+    }
 }
 
-fn try_on_the_lights(v: &mut View, id: &str) {
+pub fn try_on_the_lights(v: &mut View, id: &str) {
     if !v.e.comp.director.on {
         auto::toggle_auto(v);
     }
@@ -521,6 +587,7 @@ fn cards_and_detail(v: &mut View, ui: &mut egui::Ui, all: &[Item], shown: &[&Ite
     let beat = v.e.comp.beat;
     let now = Moment { beat, audio: v.e.bands, pal: v.e.comp.palettes.current(beat), flash_safe: v.e.comp.director.flash_safe, live, selected };
     let height = ui.available_height();
+    let places = (stage::mini_places(&v.e.output), stage::lights_shape(v));
     // As many cards across as fit beside it (with room for the scroll bar), so no strip is left empty.
     let across = ((ui.available_width() - DETAIL_W - 20.0) / (CARD.x + GAP)).floor().max(1.0);
     let grid_w = across * (CARD.x + GAP) + 8.0;
@@ -528,15 +595,19 @@ fn cards_and_detail(v: &mut View, ui: &mut egui::Ui, all: &[Item], shown: &[&Ite
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(Vec2::new(grid_w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
             if shown.is_empty() {
-                ui.label(RichText::new("Nothing matches. Clear the search or the filters.").color(t.weak));
+                let none = v.s.looks.show == Show::Stage && !all.iter().any(|i| i.own);
+                ui.label(RichText::new(if none { "This stage has no looks of its own yet. Press \"New look for this stage\" to make one." } else { "Nothing matches. Clear the search or the filters." }).color(t.weak));
             }
             egui::ScrollArea::vertical().id_salt("looks_grid").auto_shrink([false, false]).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::splat(GAP);
                     for item in shown {
-                        card(ui, item, &now, &mut clicked);
+                        card(v, ui, item, &now, &places, &mut clicked);
                     }
                 });
+                if v.s.looks.show == Show::Stage && !shown.is_empty() {
+                    ui.label(RichText::new("Auto plays these only on this stage, about every third look in their part. They are saved in the stage profile: load another stage and they go with this one.").color(t.weak).size(t.text_size - 2.0));
+                }
             });
         });
         ui.add_space(4.0);
@@ -549,7 +620,17 @@ fn cards_and_detail(v: &mut View, ui: &mut egui::Ui, all: &[Item], shown: &[&Ite
     clicked
 }
 
-fn card(ui: &mut egui::Ui, item: &Item, now: &Moment, clicked: &mut Clicked) {
+/// The stage, small, with one of its own looks on it: worked out ten times a second.
+fn small_picture<'a>(v: &'a mut View, id: &str, section: Section, time: f64) -> &'a Rig {
+    let lights = v.s.looks.small.get(id).is_none_or(|r| time - r.at > 0.1 || r.lights.len() != v.e.output.fixtures.len()).then(|| v.e.lights_of(id, section, 0.0));
+    let rig = v.s.looks.small.entry(id.to_string()).or_default();
+    if let Some(lights) = lights {
+        *rig = Rig { at: time, of: id.to_string(), lights };
+    }
+    rig
+}
+
+fn card(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, places: &(Vec<Vec<(f32, f32)>>, f32), clicked: &mut Clicked) {
     let t = theme::current();
     let (rect, r) = ui.allocate_exact_size(CARD, Sense::click());
     if !ui.is_rect_visible(rect) {
@@ -562,7 +643,11 @@ fn card(ui: &mut egui::Ui, item: &Item, now: &Moment, clicked: &mut Clicked) {
     p.rect_filled(rect, t.radius, t.panel);
     let pic = Rect::from_min_size(rect.min + Vec2::splat(6.0), Vec2::new(CARD.x - 12.0, 66.0));
     p.rect_filled(pic, 3.0, Color32::BLACK);
-    if let Some(f) = frame_of(&item.id, now.beat, &now.audio, &now.pal) {
+    if item.own {
+        let section = shown_in(item, None, Section::Drop);
+        let time = ui.input(|i| i.time);
+        stage::paint_mini(&p, pic, places.1, &places.0, &small_picture(v, &item.id, section, time).lights);
+    } else if let Some(f) = frame_of(&item.id, now.beat, &now.audio, &now.pal) {
         clips::paint_thumb(&p, pic, &f);
     }
     if !item.on || blocked {
@@ -644,6 +729,7 @@ fn detail(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, height: f3
         ui.label(RichText::new(&item.title).font(theme::bold(t.text_size + 3.0)));
         let what = match (item.yours, item.parts()) {
             (true, parts) => format!("Effect file · suits {parts}"),
+            (false, parts) if item.own => format!("{parts} look, only on this stage"),
             (false, parts) => format!("{parts} look"),
         };
         ui.label(RichText::new(what).color(t.weak).size(t.text_size - 2.0));
@@ -664,6 +750,9 @@ fn detail(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, height: f3
                 if r.on_hover_text("A starred look plays twice as often").clicked() {
                     clicked.star = Some((item.id.clone(), !item.fav));
                 }
+            }
+            if item.own && ui.add(egui::Button::new("Edit").min_size(Vec2::new(0.0, 28.0))).clicked() {
+                clicked.edit = Some(item.id.clone());
             }
         });
         ui.add_space(6.0);
@@ -702,7 +791,7 @@ fn calm_items(v: &View) -> Vec<Item> {
     let on = Director::calm_now(&v.e.comp.director);
     let item = |id: String, title: String, suits: [bool; 5], yours: bool, inside: String| {
         let is_on = on.contains(&engine_id(&id));
-        Item { title, yours, suits, strobes: false, on: is_on, fav: false, calm: true, stays_on: is_on && on.len() == 1, inside, id }
+        Item { title, yours, own: false, suits, strobes: false, on: is_on, fav: false, calm: true, stays_on: is_on && on.len() == 1, inside, id }
     };
     let looks = playbook::calm_looks().map(|l| {
         let slow = l.id == playbook::IDLE.id;
@@ -744,7 +833,7 @@ mod tests {
     fn item(id: &str, part: usize, on: bool, strobes: bool) -> Item {
         let mut suits = [false; 5];
         suits[part] = true;
-        Item { id: id.into(), title: id.into(), yours: false, suits, strobes, on, fav: false, calm: false, stays_on: false, inside: String::new() }
+        Item { id: id.into(), title: id.into(), yours: false, own: false, suits, strobes, on, fav: false, calm: false, stays_on: false, inside: String::new() }
     }
 
     #[test]

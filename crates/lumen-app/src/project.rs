@@ -280,7 +280,17 @@ fn write(path: &Path, p: &Project) -> Result<(), String> {
 
 pub fn read(path: &Path) -> Result<Project, String> {
     let s = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    serde_json::from_str::<Project>(&s).map_err(|e| e.to_string())
+    from_text(&s)
+}
+
+fn from_text(s: &str) -> Result<Project, String> {
+    let mut p = serde_json::from_str::<Project>(s).map_err(|e| e.to_string())?;
+    // A show of an example stage saved before stages had looks of their own
+    // gets the example's. (Once saved again it says which it has, none included.)
+    if !s.contains("\"stage_looks\"") {
+        p.composition.director.stage_looks = crate::example_stages::looks_for_an_example(&p.output);
+    }
+    Ok(p)
 }
 
 /// Copy the file as it is now into the show's backup folder, dropping the
@@ -467,6 +477,19 @@ pub fn startup() -> (PathBuf, Project, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The DJ's own "Dragon stage" show was made from the example before it had any looks.
+    #[test]
+    fn an_older_show_of_the_dragon_gets_the_dragons_looks_once() {
+        let p = crate::example_stages::dragon_show();
+        let mut v = serde_json::to_value(&p).unwrap();
+        v["composition"]["director"].as_object_mut().unwrap().remove("stage_looks").unwrap();
+        assert_eq!(from_text(&v.to_string()).unwrap().composition.director.stage_looks.len(), 5);
+        // Deleted since: they stay deleted.
+        v["composition"]["director"]["stage_looks"] = serde_json::json!([]);
+        assert!(from_text(&v.to_string()).unwrap().composition.director.stage_looks.is_empty());
+    }
+
 
     fn demo() -> Project {
         Project { composition: Composition::demo(), output: AdvancedOutput::demo() }

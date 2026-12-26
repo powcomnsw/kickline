@@ -186,6 +186,21 @@ pub fn guess(e: &Evidence) -> Option<(Genre, String)> {
     Some((g, why))
 }
 
+/// The slowest a track without a word on its style is still a slow one in a hard dance set.
+const SLOW_IN_A_HARD_SET: f64 = 132.0;
+
+/// The style the clues point to while `now` is on. On Hard dance a track at
+/// 132 to 144 BPM is a slower one in the same set, unless its tag or its title
+/// says what it is: the tempo and a steady kick alone also fit trance.
+pub fn guess_from(now: Genre, e: &Evidence) -> Option<(Genre, String)> {
+    let (g, why) = guess(e)?;
+    let said = e.tag.as_deref().and_then(from_tag) == Some(g) || e.title.as_deref().and_then(from_title) == Some(g);
+    if now == Genre::HardDance && matches!(g, Genre::Trance | Genre::Edm) && e.tempo.round() >= SLOW_IN_A_HARD_SET && !said {
+        return Some((now, why));
+    }
+    Some((g, why))
+}
+
 /// The style for a track that has just started, when the one that is on is
 /// never played at its tempo: no need to hear it out first. (`e`: its title,
 /// its tag and its tempo.) None when the style that is on could be right.
@@ -196,7 +211,7 @@ pub fn at_once(now: Genre, e: &Evidence) -> Option<(Genre, String)> {
     }
     // (As if heard with a kick on every beat, which most of it has. What it
     // really has is still listened for, and has the last word.)
-    let (g, _) = guess(&Evidence { beats: ENOUGH_BEATS, kicks: ENOUGH_BEATS, on_beat: ENOUGH_BEATS, off_beat: 0.0, ..e.clone() })?;
+    let (g, _) = guess_from(now, &Evidence { beats: ENOUGH_BEATS, kicks: ENOUGH_BEATS, on_beat: ENOUGH_BEATS, off_beat: 0.0, ..e.clone() })?;
     (g != now).then(|| (g, format!("a track at {:.0} BPM", e.tempo)))
 }
 
@@ -327,6 +342,23 @@ mod tests {
         assert_eq!(at_once(Genre::HardDance, &t("The Funkiness of You", 136.0)), None);
         assert_eq!(at_once(Genre::DrumAndBass, &t("Any", 174.0)), None);
         assert_eq!(at_once(Genre::Trance, &t("Any", 0.0)), None, "no tempo yet");
+    }
+
+    /// From two sets of 26 December: The Funkiness of You, at 136 BPM between
+    /// hardstyle tracks, came in at 134.6 for a second and had the lights on
+    /// Trance, until he put them back on Hard dance by hand.
+    #[test]
+    fn a_slower_track_in_a_hard_dance_set_stays_hard_dance() {
+        let e = |title: &str, tempo: f64, beats: f32| Evidence { title: Some(title.into()), tempo, beats, kicks: beats * 0.8, ..Default::default() };
+        let track = "Chaah - The Funkiness of You (Groove Gangsters Mix Edit)";
+        assert_eq!(at_once(Genre::HardDance, &e(track, 134.6, 0.0)), None);
+        assert_eq!(guess_from(Genre::HardDance, &e(track, 136.0, 80.0)).unwrap().0, Genre::HardDance, "nor later on, once it is heard");
+        assert_eq!(guess_from(Genre::HardDance, &Evidence { kicks: 40.0, ..e(track, 136.0, 80.0) }).unwrap().0, Genre::HardDance, "with half its kicks heard");
+        // With any other style on, or a word that says so, it is trance.
+        assert_eq!(guess_from(Genre::House, &e(track, 136.0, 80.0)).unwrap().0, Genre::Trance);
+        assert_eq!(guess_from(Genre::HardDance, &e("Sunrise (Trance Mix)", 136.0, 80.0)).unwrap().0, Genre::Trance);
+        // Well below, it isn't a hard dance track any more.
+        assert_eq!(guess_from(Genre::HardDance, &e(track, 128.0, 80.0)).unwrap().0, Genre::Edm);
     }
 
     /// The user's titles say the style when the genre tag is empty.

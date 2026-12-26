@@ -13,6 +13,7 @@ pub mod mac_tap;
 pub mod pulse;
 pub mod soundprint;
 pub mod spectrum;
+pub mod speeds;
 pub mod trackfile;
 pub mod trackmap;
 

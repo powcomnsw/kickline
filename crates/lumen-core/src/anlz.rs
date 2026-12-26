@@ -113,7 +113,49 @@ pub struct Analysis {
     pub low: Vec<u8>,
 }
 
+/// A stretch of a track whose beats aren't where its grid has them: at
+/// another tempo, or coming back from one out of step (seconds from the
+/// start of the file). Found in the music file itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stretch {
+    pub from_s: f64,
+    pub to_s: f64,
+    /// The first "1" of a bar in it.
+    pub beat_s: f64,
+    pub bpm: f64,
+}
+
 impl Analysis {
+    /// The grid with these stretches' own beats in them. rekordbox gives a
+    /// whole track one tempo, and some hardstyle has two or three. The
+    /// phrases stay where they are in the music, whatever number their beat has now.
+    pub fn with_stretches(mut self, stretches: &[Stretch]) -> Self {
+        for s in stretches.iter().filter(|s| s.bpm > 20.0 && s.to_s > s.from_s) {
+            let was = std::mem::take(&mut self.grid);
+            let (from, to, beat) = (s.from_s * 1000.0, s.to_s * 1000.0, 60_000.0 / s.bpm);
+            // (None close enough to a new one to be the same beat twice.)
+            let mut now: Vec<GridBeat> = was.iter().filter(|b| (b.ms as f64) < from - beat * 0.5).copied().collect();
+            let first = ((from - s.beat_s * 1000.0) / beat - 0.01).ceil() as i64;
+            now.extend((first..).map(|k| (k, s.beat_s * 1000.0 + k as f64 * beat)).take_while(|b| b.1 < to - beat * 0.75).filter(|b| b.1 >= 0.0).map(|(k, ms)| GridBeat { in_bar: k.rem_euclid(4) as u16 + 1, bpm: s.bpm as f32, ms: ms.round() as u32 }));
+            now.extend(was.iter().filter(|b| b.ms as f64 >= to - beat * 0.25));
+            let beat_now = |n: u16| {
+                let ms = was.get((n as usize).saturating_sub(1)).or(was.last()).map_or(0, |b| b.ms);
+                let i = now.partition_point(|b| b.ms < ms);
+                let nearer = if i > 0 && (i == now.len() || ms - now[i - 1].ms <= now[i].ms - ms) { i - 1 } else { i };
+                nearer as u16 + 1
+            };
+            if let Some(p) = &mut self.phrases {
+                p.end_beat = beat_now(p.end_beat);
+                for ph in &mut p.list {
+                    ph.beat = beat_now(ph.beat);
+                    ph.fill_from = ph.fill_from.map(beat_now);
+                }
+            }
+            self.grid = now;
+        }
+        self
+    }
+
     /// Merge what another file of the same track held (.DAT has the grid, .EXT the phrases).
     pub fn merge(&mut self, other: Analysis) {
         if self.grid.is_empty() {
@@ -309,6 +351,30 @@ impl Phrases {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// Teddy Specter's L'amour Toujours is at 150, 170 and 210, all 170 in rekordbox.
+    #[test]
+    fn a_stretch_at_another_tempo_has_its_own_beats_in_the_grid() {
+        let grid: Vec<GridBeat> = (0..200).map(|k| GridBeat { in_bar: k % 4 + 1, bpm: 150.0, ms: k as u32 * 400 }).collect();
+        let phrases = Phrases { mood: Mood::High, end_beat: 200, list: vec![Phrase { beat: 1, kind: PhraseKind::Intro, fill_from: None }, Phrase { beat: 151, kind: PhraseKind::Chorus, fill_from: Some(161) }] };
+        let a = Analysis { grid: grid.clone(), phrases: Some(phrases), ..Default::default() };
+        assert_eq!(a.clone().with_stretches(&[]), a);
+        // 20 s to 40 s at 200 BPM: 300 ms a beat, with a "1" at 20.6.
+        let b = a.with_stretches(&[Stretch { from_s: 20.0, to_s: 40.0, beat_s: 20.6, bpm: 200.0 }]);
+        assert!(b.grid.windows(2).all(|w| w[1].ms - w[0].ms >= 250), "no two beats on top of each other");
+        let at = |ms: u32| b.grid.iter().find(|b| b.ms == ms).copied();
+        assert_eq!(at(19_600), Some(grid[49]), "before it nothing has changed");
+        assert_eq!(at(20_600), Some(GridBeat { in_bar: 1, bpm: 200.0, ms: 20_600 }));
+        assert_eq!(at(20_000), Some(GridBeat { in_bar: 3, bpm: 200.0, ms: 20_000 }));
+        assert_eq!(at(20_400), None);
+        assert_eq!(at(48_000), Some(grid[120]), "nor after it");
+        // The phrase that began at 60.0 s still does.
+        let p = b.phrases.as_ref().unwrap();
+        assert_eq!(b.grid[p.list[1].beat as usize - 1].ms, 60_000);
+        assert_eq!(b.grid[p.list[1].fill_from.unwrap() as usize - 1].ms, 64_000);
+        assert_eq!((p.list[0].beat, p.end_beat as usize), (1, b.grid.len()));
+    }
+
 
     /// rekordbox writes the track's audio file into each analysis file
     /// (the PPTH tag, UTF-16, ending in a NUL): how Kickline finds the music

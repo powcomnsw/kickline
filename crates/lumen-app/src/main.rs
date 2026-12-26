@@ -33,10 +33,12 @@ pub fn version_and_build() -> String {
 }
 
 mod perform;
+mod priority;
 mod play;
 mod project;
 mod rekordbox;
 mod stage;
+mod stage_look_ui;
 mod theme;
 mod monitor;
 mod set_recording;
@@ -1178,6 +1180,7 @@ fn recent_card(v: &mut View, ctx: &egui::Context) {
 
 fn main() -> eframe::Result {
     log::install_panic_hook();
+    priority::before_other_programs();
     log::info(
         "app",
         format!(
@@ -1367,6 +1370,13 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
         } else if let Some(id) = arg.strip_prefix("--look=") {
             v.s.looks.selected = Some(id.to_string());
             v.s.looks.calm_selected = Some(id.to_string());
+        } else if arg == "--looks-show=stage" {
+            v.s.looks.show = looks::Show::Stage;
+        } else if let Some(id) = arg.strip_prefix("--edit-look=") {
+            stage_look_ui::start_editing(&mut v, id);
+            if let Some(ed) = &mut v.s.looks.editing {
+                ed.group = ed.look.pieces.first().map(|p| p.group.clone());
+            }
         } else if arg == "--looks-show=on" {
             v.s.looks.show = looks::Show::On;
         } else if let Some(ids) = arg.strip_prefix("--calm=") {
@@ -1417,8 +1427,8 @@ fn watch_page(v: &mut View, ui: &mut egui::Ui) {
         ui.label(egui::RichText::new(format!("{:.1} BPM", v.e.comp.bpm)).color(t.weak));
         util::beat_dots(ui, v.e.comp.beat);
         if v.e.comp.director.on {
-            let look = &v.e.comp.director_rt.look_name;
-            ui.label(egui::RichText::new(format!("Auto · {}", if look.is_empty() { "waiting" } else { look })).color(t.weak));
+            let look = looks::live(v).map_or("waiting".to_string(), |l| l.1);
+            ui.label(egui::RichText::new(format!("Auto · {look}")).color(t.weak));
         }
         if v.e.blackout {
             ui.colored_label(t.err, "BLACKOUT");

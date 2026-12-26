@@ -103,6 +103,8 @@ pub struct Heard {
 /// A track rekordbox analysed, ready to match against.
 #[derive(Clone, Debug)]
 pub struct Loaded {
+    /// The tempo most of it is at.
+    pub(crate) bpm: f32,
     pub content_id: String,
     pub label: String,
     pub analysis: Arc<Analysis>,
@@ -149,7 +151,8 @@ impl Loaded {
         let cues = lumen_core::impact::DropCues::new(&a.grid, &a.wave, &a.low, &drop_phrases).map(Arc::new);
         let beats: Vec<f64> = a.grid.iter().map(|b| b.ms as f64 / 1000.0).collect();
         let fullness = lumen_core::trackparts::Fullness::from_waveform(&beats, &a.low, anlz::WAVE_RATE as f64).map(Arc::new);
-        Loaded { content_id, label, analysis: Arc::new(a), curve, bass, bars, cues, fullness, file: None, map: Default::default(), parts: Default::default(), own_fullness: Default::default(), print: Default::default(), outline: Default::default(), fine: Default::default() }
+        let bpm = usual_bpm(&a.grid);
+        Loaded { bpm, content_id, label, analysis: Arc::new(a), curve, bass, bars, cues, fullness, file: None, map: Default::default(), parts: Default::default(), own_fullness: Default::default(), print: Default::default(), outline: Default::default(), fine: Default::default() }
     }
 
     /// How full the track's low end has been over the couple of seconds
@@ -258,9 +261,15 @@ impl Loaded {
         }
     }
 
-    /// The track's own tempo (its grid's, at the first beat).
+    /// The track's own tempo: the one most of its beats are at.
     pub fn bpm(&self) -> f32 {
-        self.analysis.grid.first().map_or(0.0, |b| b.bpm)
+        self.bpm
+    }
+
+    /// Its tempo at a place in it (some tracks have more than one).
+    pub fn bpm_at(&self, pos_s: f32) -> f32 {
+        let grid = &self.analysis.grid;
+        grid.get(grid.partition_point(|b| b.ms as f32 / 1000.0 <= pos_s).saturating_sub(1)).map_or(self.bpm, |b| b.bpm)
     }
 }
 
@@ -518,7 +527,7 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &m
     let mut files = None;
     if top.is_some() && top != *last_top {
         let p = &recent[0];
-        analysis = Some(p.anlz.as_deref().map(load_analysis).unwrap_or_else(|| Err("rekordbox hasn't analysed this track".into())).map(|a| (p.content_id.clone(), a)));
+        analysis = Some(p.anlz.as_deref().map(|dat| load_with_stretches(p, dat)).unwrap_or_else(|| Err("rekordbox hasn't analysed this track".into())).map(|a| (p.content_id.clone(), a)));
         files = Some(p.anlz.as_deref().map(inspect_files).unwrap_or_default());
         // The track already playing when Kickline started isn't a change: it
         // says nothing about how quickly rekordbox logs one.
@@ -634,7 +643,7 @@ fn said_lock(h: &Heard, t: &Loaded, r: &Recognised) -> Lock {
 /// too). None when rekordbox hasn't analysed the track.
 fn load_track(p: &Played, print: Option<Arc<Print>>, library: &Mutex<crate::library::Library>) -> Option<Loaded> {
     let dat = p.anlz.as_deref()?;
-    let a = load_analysis(dat).ok().filter(|a| !a.grid.is_empty() && !a.wave.is_empty())?;
+    let a = load_with_stretches(p, dat).ok().filter(|a| !a.grid.is_empty() && !a.wave.is_empty())?;
     let named = std::fs::read(dat).ok().and_then(|b| anlz::audio_path(&b));
     let track = Loaded::new(p.content_id.clone(), p.label(), a);
     if let Some(print) = print {
@@ -668,7 +677,7 @@ pub(crate) fn still_held(p: &Lock, h: &Heard) -> bool {
     if quiet_for > WEAK_DROP_S {
         return false;
     }
-    let lock_tempo = p.track.bpm() as f64 * p.pitch as f64;
+    let lock_tempo = p.track.bpm_at(p.pos_s(h.at, 0.0)) as f64 * p.pitch as f64;
     if lock_tempo > 20.0 && h.tracker_tempo > 20.0 {
         let mut r = h.tracker_tempo / lock_tempo;
         while r > 1.4 {
@@ -718,7 +727,7 @@ pub(crate) fn sound_lock(prev: Option<&Lock>, h: &Heard, t: &Loaded, r: &Recogni
             return (Lock { fit, confirmed: h.at, kicks: Kicks { mixed: h.mixed, stood: true, ..stay.kicks }, ..stay }, fit);
         }
     }
-    let bpm = t.bpm();
+    let bpm = t.bpm_at(said);
     let beat_s = if bpm > 20.0 { 60.0 / bpm } else { 0.4 };
     // The lock before, if it is on this track and this beat: its speed is the finer one.
     let before = prev.filter(|p| p.track.content_id == t.content_id && (p.pos_s(h.at, 0.0) - said).abs() < 0.4 * beat_s);
@@ -771,7 +780,7 @@ pub(crate) fn on_its_kicks(lock: &Lock, h: &Heard) -> Option<Lock> {
         Some(b) if bass.len() == curve.len() => (bass, b.as_ref()),
         _ => (curve, t.curve.as_ref()),
     };
-    let beat_s = Some(t.bpm()).filter(|b| *b > 20.0).map(|b| 60.0 / b)?;
+    let beat_s = Some(t.bpm_at(lock.pos_s(at, 0.0))).filter(|b| *b > 20.0).map(|b| 60.0 / b)?;
     let k = &lock.kicks;
     let by_kicks = tracklock::by_kicks(heard, track, lock.pos_s(at, 0.0), lock.pitch, beat_s, k.times, k.mixed);
     // How fast it plays, by where all of the sound was found in its file lately.
@@ -1061,7 +1070,7 @@ pub(crate) fn read_library(db: &Path, most: usize) -> Result<(Vec<Played>, usize
 const ANLZ_FILES: [&str; 3] = ["DAT", "EXT", "2EX"];
 
 /// The beat grid, phrases and waveform of a track, from all its analysis files.
-fn load_analysis(dat: &Path) -> Result<Analysis, String> {
+pub(crate) fn load_analysis(dat: &Path) -> Result<Analysis, String> {
     let mut a = anlz::parse(&std::fs::read(dat).map_err(|e| format!("{}: {e}", dat.display()))?)?;
     for ext in &ANLZ_FILES[1..] {
         if let Ok(data) = std::fs::read(dat.with_extension(ext)) {
@@ -1071,6 +1080,27 @@ fn load_analysis(dat: &Path) -> Result<Analysis, String> {
         }
     }
     Ok(a)
+}
+
+/// The tempo most of a grid's beats are at (one tempo as a rule: the first beat's).
+fn usual_bpm(grid: &[anlz::GridBeat]) -> f32 {
+    let mut seconds: Vec<(f32, f32)> = Vec::new();
+    for b in grid.iter().filter(|b| b.bpm > 0.0) {
+        match seconds.iter_mut().find(|s| s.0 == b.bpm) {
+            Some(s) => s.1 += 60.0 / b.bpm,
+            None => seconds.push((b.bpm, 60.0 / b.bpm)),
+        }
+    }
+    seconds.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a }).map_or(0.0, |s| s.0)
+}
+
+/// A track's analysis, with the beats of its stretches at another tempo where
+/// they are heard, if the library has gone through its music file for them.
+fn load_with_stretches(p: &Played, dat: &Path) -> Result<Analysis, String> {
+    let a = load_analysis(dat)?;
+    let named = std::fs::read(dat).ok().and_then(|b| anlz::audio_path(&b));
+    let kept = music_file(&p.path, named).ok().and_then(|file| crate::library::stretches_kept(&file, &p.content_id, &a.grid, &crate::paths::data_dir().join("prints")));
+    Ok(a.with_stretches(&kept.unwrap_or_default()))
 }
 
 /// One analysis file, as the report shows it.

@@ -3,7 +3,7 @@
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 **Now:** v0.15.0, for Mac and Windows (25 December 2026).
-**In testing:** Windows test builds, up to 195. Its changes are [listed below](#in-testing), and go out with the next release.
+**In testing:** Windows test builds, up to 196. Its changes are [listed below](#in-testing), and go out with the next release.
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
 - [In testing](#in-testing)
@@ -38,8 +38,14 @@ the Mac or on real lights.
 - [x] Build-ups are shown: about a third of them, none were
 
 **Auto**
+- [x] Looks for one stage, each saying what every group does, saved in the stage profile; Auto plays one about every third look (Looks › This stage)
+- [x] A slower track (132 to 144 BPM) between hard dance tracks no longer turns the style to Trance
 - [x] Build-ups of a known track peak on the drop, whatever their length
 - [x] "Drop in 4 bars" in Auto's column
+
+**On the beat**
+- [x] Tracks that change speed: the stretches at another tempo get their own beats (RAGE 29% to 86% right, Teddy Specter's L'amour Toujours 11% to 82%)
+- [x] On Windows the lights go before other programs, so a busy computer no longer holds them up
 
 **Installing**
 - [x] The Windows installer closes Kickline if it's open, and the show is saved first
@@ -57,17 +63,14 @@ the Mac or on real lights.
 In this order, unless a night on the rig says otherwise.
 
 **Fixes**
-- [ ] Tracks that change speed: rekordbox's beat grid can hold one tempo for all of it
 - [ ] Show the next track sooner still (1 to 12 seconds before the lights go over, in the last Mixxx sets)
-- [ ] Freezes while the computer is busy (15 in half a minute while Mixxx analysed tracks)
 - [ ] The tempo in the first half minute after a mix: steadier in the test builds, but it still wobbles on some tracks
 
 **Prove it**
-- [ ] A recorded set on test build 195, with a few tracks that aren't in rekordbox
+- [ ] A recorded set on test build 196, with a few tracks that aren't in rekordbox
 - [ ] A recorded set of an hour or more on the Mac with rekordbox and the rig, without touching the app
 
 **Auto VJ** ([plan](docs/design/auto-vj.md#next))
-- [ ] Signature looks for a stage, saved in its profile
 - [ ] Check whether the headphone cue leaks into the sound captured from rekordbox; if so, capture only the main outputs
 
 ## Later

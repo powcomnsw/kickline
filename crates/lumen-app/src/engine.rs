@@ -905,7 +905,7 @@ impl Engine {
         }
         // The DJ's own genre tag is taken at its word; anything worked out has to hold for a while.
         let tagged = self.style_ev.tag.as_deref().is_some_and(|t| style::from_tag(t).is_some());
-        let Some((g, why)) = style::guess(&self.style_ev).filter(|_| own || tagged) else { return };
+        let Some((g, why)) = style::guess_from(self.comp.director.genre, &self.style_ev).filter(|_| own || tagged) else { return };
         let beats = if (0.0..1.0).contains(&step) && self.clock_out.steady { step as f32 } else { 0.0 };
         if !tagged && !self.style_settled.hear(self.comp.director.genre, g, beats) {
             return;
@@ -1558,6 +1558,15 @@ impl Engine {
     /// `since` is the beat it started on. Nothing is sent, and nothing that is
     /// playing changes.
     pub fn lights_of(&self, what: &str, section: lumen_core::Section, since: f64) -> Vec<Vec<[u8; 3]>> {
+        self.lights_with(section, &|s, input| lumen_core::Director::picture(s, what, input, since).unwrap_or_default())
+    }
+
+    /// The same for one of the stage's own looks, saved or still being made.
+    pub fn lights_of_look(&self, look: &lumen_core::stage_look::StageLook, since: f64) -> Vec<Vec<[u8; 3]>> {
+        self.lights_with(look.section, &|s, input| lumen_core::Director::picture_of(s, look, input, since))
+    }
+
+    fn lights_with(&self, section: lumen_core::Section, layers: &dyn Fn(&lumen_core::DirectorSettings, &lumen_core::director::Input) -> Vec<lumen_core::Layer>) -> Vec<Vec<[u8; 3]>> {
         let (groups, shapes) = (self.output.group_names(), group_shapes(&self.output));
         let input = lumen_core::director::Input {
             audio: &self.comp.audio,
@@ -1576,7 +1585,7 @@ impl Engine {
             shapes: &shapes,
         };
         let mut show = Composition::new(self.comp.width, self.comp.height, 1);
-        show.auto = lumen_core::Director::picture(&self.comp.director, what, &input, since).unwrap_or_default();
+        show.auto = layers(&self.comp.director, &input);
         show.palettes = self.comp.palettes.clone();
         show.audio = self.comp.audio;
         show.beat = self.comp.beat;
@@ -1928,27 +1937,6 @@ impl FixtureTest {
 /// Minimum gap between packets when a hit triggers an early send.
 const MIN_GAP: Duration = Duration::from_millis(4);
 
-/// macOS delays ("coalesces") timers of ordinary background threads to save
-/// power, which made the engine run at ~20 Hz instead of 44. Marking the
-/// thread user-interactive, like audio and UI threads, keeps its timing tight.
-fn raise_thread_priority() {
-    #[cfg(target_vendor = "apple")]
-    {
-        extern "C" {
-            fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
-        }
-        const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
-        // SAFETY: libSystem call on the current thread with valid arguments.
-        let rc = unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) };
-        if rc != 0 {
-            log::warn(
-                "engine",
-                format!("couldn't raise engine thread priority (error {rc})"),
-            );
-        }
-    }
-}
-
 /// Pictures of the sound made up for after a freeze, at most: half a minute's,
 /// more than is ever compared with a track. (After an hour's sleep the place is gone anyway.)
 const MOST_CAUGHT_UP: usize = 30 * lumen_audio::soundprint::RATE as usize;
@@ -1977,7 +1965,7 @@ pub fn spawn(engine: Arc<Mutex<Engine>>) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("lumen-engine".into())
         .spawn(move || {
-            raise_thread_priority();
+            crate::priority::lights_first();
             run(engine)
         })
         .expect("spawn engine thread")
@@ -2107,7 +2095,7 @@ impl Mixing {
 fn beats_to_land(l: &crate::rekordbox::Lock, now: Instant) -> f32 {
     let pos = l.pos_s(now, 0.0) as f64;
     let bar = crate::ahead::beats(&l.track.analysis.grid, pos + 0.02, pos + 20.0).filter(|b| b.1).nth(1);
-    let beats = bar.map_or(4.0, |(at, _)| (at - pos) * l.track.bpm() as f64 / 60.0);
+    let beats = bar.map_or(4.0, |(at, _)| (at - pos) * l.track.bpm_at(l.pos_s(now, 0.0)) as f64 / 60.0);
     beats.clamp(4.0, 8.0) as f32
 }
 
@@ -2394,7 +2382,7 @@ mod tests {
         fn measure(label: &'static str, raise: bool) {
             std::thread::spawn(move || {
                 if raise {
-                    raise_thread_priority();
+                    crate::priority::lights_first();
                 }
                 let w = Wake::default();
                 let mut v: Vec<f32> = (0..50)

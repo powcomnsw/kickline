@@ -21,6 +21,7 @@ pub mod impact;
 pub mod scenes;
 pub mod set;
 pub mod shape;
+pub mod stage_look;
 pub mod style;
 pub mod tracklock;
 pub mod trackparts;

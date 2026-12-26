@@ -13,6 +13,7 @@
 
 use crate::rekordbox::{Heard, Loaded, Played};
 use lumen_audio::blend::{Picture, Rough};
+use lumen_core::anlz::{GridBeat, Stretch};
 use lumen_audio::soundprint::{self, find, find_fresh, rough_window, Found, Offered, Print, Recognised, Recogniser, Shapes};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -53,6 +54,8 @@ pub struct Library {
     /// Each track's picture, for finding it under another (`under`): its
     /// rough one, and where the full one is kept.
     pub(crate) pictures: HashMap<String, Pictured>,
+    /// The tempos of tracks that have more than one (none: gone through, and it has one).
+    tempos: HashMap<String, Vec<f32>>,
     /// Tracks whose music file couldn't be read.
     pub unread: usize,
     /// Why rekordbox's library couldn't be read, the last time it was tried.
@@ -116,6 +119,12 @@ impl Library {
         s
     }
 
+    /// The tempos a track is at: rekordbox's, and those of its stretches at another.
+    fn tempos_of(&self, id: &str) -> Vec<f32> {
+        let own = self.tracks.get(id).map_or(0.0, |t| t.bpm);
+        std::iter::once(own).chain(self.tempos.get(id).into_iter().flatten().copied()).collect()
+    }
+
     /// Whether a track's print is ready.
     pub fn has(&self, id: &str) -> bool {
         self.rough.contains_key(id)
@@ -139,6 +148,14 @@ pub fn speeds_for(heard_tempo: f64, beat_clear: bool, bpm: f32) -> Vec<f32> {
     }
     let near = speed_for(heard_tempo, bpm);
     (near - TEMPO_SLACK..=near + TEMPO_SLACK).filter(|v| (92..=108).contains(v)).map(|v| v as f32 / 100.0).collect()
+}
+
+/// The same for a track at several tempos: each may be the one that is heard.
+fn speeds_for_any(heard_tempo: f64, beat_clear: bool, tempos: &[f32]) -> Vec<f32> {
+    let mut v: Vec<f32> = tempos.iter().flat_map(|bpm| speeds_for(heard_tempo, beat_clear, *bpm)).collect();
+    v.sort_by(f32::total_cmp);
+    v.dedup();
+    v
 }
 
 /// The playing speed (in hundredths) that makes a track of `bpm` sound at `tempo`.
@@ -244,6 +261,7 @@ pub fn scan_once(lib: &Mutex<Library>, tracks: Vec<Played>, in_rekordbox: usize,
         l.shapes.retain(|id, _| l.tracks.contains_key(id));
         l.files.retain(|id, _| l.tracks.contains_key(id));
         l.pictures.retain(|id, _| l.tracks.contains_key(id));
+        l.tempos.retain(|id, _| l.tracks.contains_key(id));
         failed.retain(|id| l.tracks.contains_key(id));
         l.unread = failed.len();
     }
@@ -286,12 +304,65 @@ pub fn scan_once(lib: &Mutex<Library>, tracks: Vec<Played>, in_rekordbox: usize,
         // (A breath between tracks: this is background work.)
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+    // Last, now that every track can be recognised: which of them change tempo.
+    for t in &tracks {
+        if !on(lib) {
+            return;
+        }
+        if failed.contains(&t.content_id) || lib.lock().is_ok_and(|l| l.tempos.contains_key(&t.content_id)) {
+            continue;
+        }
+        let Some(a) = t.anlz.as_deref().and_then(|dat| crate::rekordbox::load_analysis(dat).ok()) else { continue };
+        let Ok(file) = crate::rekordbox::music_file(&t.path, None) else { continue };
+        let found = stretches_of(&file, &t.content_id, &a.grid, dir).unwrap_or_default();
+        let Ok(mut l) = lib.lock() else { return };
+        l.tempos.insert(t.content_id.clone(), found.iter().map(|s| s.bpm as f32).collect());
+        drop(l);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Which grid a track's stretches were worked out against (it can be put right in rekordbox later).
+fn grid_mark(grid: &[GridBeat]) -> String {
+    let (first, last) = (grid.first(), grid.last());
+    format!("stretches 1 {} {} {}", grid.len(), first.map_or(0, |b| b.ms), last.map_or(0, |b| b.ms))
+}
+
+/// The stretches of a track kept in `dir`, if they were made of this very file and grid.
+pub fn stretches_kept(music: &Path, id: &str, grid: &[GridBeat], dir: &Path) -> Option<Vec<Stretch>> {
+    let text = std::fs::read_to_string(kept_at(music, id, dir).ok()?.with_extension("kst")).ok()?;
+    let mut lines = text.lines();
+    if lines.next()? != grid_mark(grid) {
+        return None;
+    }
+    lines
+        .map(|l| {
+            let v: Vec<f64> = l.split(' ').map(|x| x.parse().ok().filter(|x: &f64| x.is_finite())).collect::<Option<_>>()?;
+            Some(Stretch { from_s: *v.first()?, to_s: *v.get(1)?, beat_s: *v.get(2)?, bpm: *v.get(3)? })
+        })
+        .collect()
+}
+
+/// The stretches of a track at a tempo of their own: as kept, else found in the music file, and kept.
+pub fn stretches_of(music: &Path, id: &str, grid: &[GridBeat], dir: &Path) -> Result<Vec<Stretch>, String> {
+    if let Some(s) = stretches_kept(music, id, grid, dir) {
+        return Ok(s);
+    }
+    const RATE: u32 = 48_000;
+    let sound = lumen_audio::trackfile::decode_mono(music, RATE)?;
+    let beats: Vec<f64> = grid.iter().map(|b| b.ms as f64 / 1000.0).collect();
+    let found = lumen_audio::speeds::stretches(&sound, RATE as f32, &beats);
+    let text = std::iter::once(grid_mark(grid)).chain(found.iter().map(|s| format!("{} {} {} {}", s.from_s, s.to_s, s.beat_s, s.bpm))).collect::<Vec<_>>().join("\n");
+    let at = kept_at(music, id, dir)?.with_extension("kst");
+    std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&at, text)).map_err(|e| format!("{}: {e}", at.display()))?;
+    Ok(found)
 }
 
 /// Read rekordbox's library in the background, now and again every minute
 /// (for tracks added since), while the switch is on.
 pub fn start_scanning(lib: Arc<Mutex<Library>>) {
     let work = move || {
+        crate::priority::can_wait();
         let dir = crate::paths::data_dir().join("prints");
         let mut failed = std::collections::HashSet::new();
         loop {
@@ -427,7 +498,7 @@ impl Finder {
         let mut offered: Vec<(String, Arc<Print>, Vec<f32>, usize)> = logged.iter().filter_map(|l| Some((l.content_id.clone(), l.print.get()?.clone(), all.clone(), soundprint::IN_A_ROW))).collect();
         let held = self.recogniser.held().map(|r| r.id.clone());
         let (on, ready) = match lib.lock() {
-            Ok(l) if l.on && held.is_none() => (true, l.rough.iter().map(|(id, r)| (id.clone(), r.clone(), l.tracks.get(id).map_or(0.0, |t| t.bpm))).collect::<Vec<_>>()),
+            Ok(l) if l.on && held.is_none() => (true, l.rough.iter().map(|(id, r)| (id.clone(), r.clone(), l.tempos_of(id))).collect::<Vec<_>>()),
             Ok(l) => (l.on, Vec::new()),
             Err(_) => (false, Vec::new()),
         };
@@ -451,7 +522,7 @@ impl Finder {
             let marks: Vec<u64> = (0..UNLOGGED_IN_A_ROW as u64).rev().filter_map(|k| newest.checked_sub(k * step)).collect();
             self.lists.retain(|(m, _)| marks.contains(m));
             let tempo = crate::rekordbox::search_tempo(h);
-            let tracks: Vec<(String, Arc<Vec<u8>>, Vec<f32>)> = ready.into_iter().filter(|(id, ..)| !offered.iter().any(|o| o.0 == *id)).map(|(id, r, bpm)| (id, r, speeds_for(tempo, h.beat_clear, bpm))).collect();
+            let tracks: Vec<(String, Arc<Vec<u8>>, Vec<f32>)> = ready.into_iter().filter(|(id, ..)| !offered.iter().any(|o| o.0 == *id)).map(|(id, r, tempos)| (id, r, speeds_for_any(tempo, h.beat_clear, &tempos))).collect();
             for &m in &marks {
                 if self.lists.iter().any(|(lm, _)| *lm == m) {
                     continue;
@@ -500,6 +571,35 @@ impl Finder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A track at two tempos is looked for at both: at 186 BPM, a track rekordbox has at 150 had no speed to try.
+    #[test]
+    fn a_track_that_changes_tempo_is_looked_for_at_each_of_them() {
+        assert!(speeds_for(186.0, true, 150.0).is_empty());
+        assert!(speeds_for_any(186.0, true, &[150.0, 186.0]).contains(&1.0));
+        assert_eq!(speeds_for_any(150.0, true, &[150.0, 186.0]), speeds_for(150.0, true, 150.0));
+    }
+
+    /// Going through a music file takes a second or two: once, until the file or its grid changes.
+    #[test]
+    fn a_tracks_stretches_are_kept_until_its_grid_changes() {
+        let dir = std::env::temp_dir().join(format!("kickline-stretches-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let music = dir.join("song.wav");
+        std::fs::write(&music, b"not really").unwrap();
+        let grid: Vec<GridBeat> = (0..40).map(|k| GridBeat { in_bar: k % 4 + 1, bpm: 150.0, ms: k as u32 * 400 }).collect();
+        assert_eq!(stretches_kept(&music, "7", &grid, &dir), None);
+        let at = kept_at(&music, "7", &dir).unwrap().with_extension("kst");
+        std::fs::write(&at, format!("{}\n1.5 40 2.25 186.02", grid_mark(&grid))).unwrap();
+        assert_eq!(stretches_kept(&music, "7", &grid, &dir), Some(vec![Stretch { from_s: 1.5, to_s: 40.0, beat_s: 2.25, bpm: 186.02 }]));
+        std::fs::write(&at, grid_mark(&grid)).unwrap();
+        assert_eq!(stretches_kept(&music, "7", &grid, &dir), Some(vec![]), "gone through, and it has none");
+        assert_eq!(stretches_kept(&music, "7", &grid[1..], &dir), None, "its grid was put right in rekordbox");
+        std::fs::write(&at, format!("{}\n1.5 forty", grid_mark(&grid))).unwrap();
+        assert_eq!(stretches_kept(&music, "7", &grid, &dir), None, "a file cut short");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use lumen_audio::soundprint::{How, Listening};
     use lumen_audio::SPECTRUM_BANDS;
     use std::time::Instant;

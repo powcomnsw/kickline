@@ -4,6 +4,7 @@
 
 use crate::{project, theme, util, View};
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Sense, Stroke, Vec2};
+use lumen_core::stage_look::StageLook;
 use lumen_core::{Clip, Composition, Generator, LayerLook, Looks, Paint, Palettes, Section, StripClip};
 use lumen_fixtures::{AdvancedOutput, Fixture, FixtureType, Lumiverse, WhiteMode};
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,9 @@ pub struct StageProfile {
     pub output: AdvancedOutput,
     pub palettes: Palettes,
     pub looks: Looks,
+    /// The looks that belong to this stage (a profile from before December 2026 has none).
+    #[serde(default)]
+    pub stage_looks: Vec<StageLook>,
 }
 
 const PROFILE_KIND: &str = "kickline-stage-profile";
@@ -53,13 +57,18 @@ pub fn paint_these_lights(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], 
 
 /// The same, close up: only the part of the stage that has lights on it, as large as fits in `size`, all of which it fills.
 pub fn paint_close_up(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2) -> egui::Response {
+    paint_close_up_outlined(ui, v, lights, size, &|_| None)
+}
+
+/// The same, with some of the fixtures outlined.
+pub fn paint_close_up_outlined(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2, outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
     let mut b = lights_box(&v.e.output);
     // Widened or heightened to the picture's own shape, with the lights in the middle.
     let aspect = v.e.output.aspect.max(0.1);
     let (w, h, want) = ((b[2] - b[0]) * aspect, b[3] - b[1], size.x / size.y.max(1.0));
     let (dw, dh) = ((h * want - w).max(0.0) / aspect / 2.0, (w / want - h).max(0.0) / 2.0);
     b = [b[0] - dw, b[1] - dh, b[2] + dw, b[3] + dh];
-    paint_part_of(ui, v, lights, size, b, &|_| None)
+    paint_part_of(ui, v, lights, size, b, outline)
 }
 
 /// The box the lights sit in, with a little room round it: left, top, right
@@ -353,6 +362,7 @@ fn groups_list(v: &mut View, ui: &mut egui::Ui, groups: &[String]) {
         let to = to.trim().to_string();
         if !to.is_empty() && to != from {
             v.e.output.rename_group(&from, &to);
+            lumen_core::stage_look::rename_group(&mut v.e.comp.director.stage_looks, &from, &to);
             for l in &mut v.e.comp.layers {
                 if l.target.as_deref() == Some(from.as_str()) {
                     l.target = Some(to.clone());
@@ -573,7 +583,7 @@ fn profiles_dir() -> std::path::PathBuf {
 }
 
 fn save_profile(v: &mut View) -> Option<String> {
-    let p = StageProfile { kind: PROFILE_KIND.into(), output: v.e.output.clone(), palettes: v.e.comp.palettes.clone(), looks: v.e.comp.looks.clone() };
+    let p = StageProfile { kind: PROFILE_KIND.into(), output: v.e.output.clone(), palettes: v.e.comp.palettes.clone(), looks: v.e.comp.looks.clone(), stage_looks: v.e.comp.director.stage_looks.clone() };
     let name = format!("{} stage.json", v.s.session.name());
     let path = rfd::FileDialog::new().set_directory(profiles_dir()).set_title("Save stage profile").set_file_name(name).save_file()?;
     let json = serde_json::to_string_pretty(&p).ok()?;
@@ -591,6 +601,8 @@ fn load_profile(v: &mut View) -> Option<String> {
             v.e.output = p.output;
             v.e.comp.palettes = p.palettes;
             v.e.comp.looks = p.looks;
+            // (The stage before takes its own with it.)
+            v.e.comp.director.stage_looks = p.stage_looks;
             Some(format!("Loaded {}", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()))
         }
         _ => Some("That file isn't a Kickline stage profile.".into()),
@@ -770,11 +782,17 @@ mod tests {
 
     #[test]
     fn profile_roundtrip() {
-        let p = example_show();
-        let prof = StageProfile { kind: PROFILE_KIND.into(), output: p.output.clone(), palettes: p.composition.palettes.clone(), looks: p.composition.looks.clone() };
+        let p = crate::example_stages::dragon_show();
+        let prof = StageProfile { kind: PROFILE_KIND.into(), output: p.output.clone(), palettes: p.composition.palettes.clone(), looks: p.composition.looks.clone(), stage_looks: p.composition.director.stage_looks.clone() };
         let s = serde_json::to_string(&prof).unwrap();
         let back: StageProfile = serde_json::from_str(&s).unwrap();
         assert_eq!(back.output.fixtures.len(), p.output.fixtures.len());
         assert_eq!(back.looks, p.composition.looks);
+        assert_eq!(back.stage_looks.len(), 5);
+        assert_eq!(back.stage_looks, p.composition.director.stage_looks);
+        // One saved before there were any still loads.
+        let mut old: serde_json::Value = serde_json::from_str(&s).unwrap();
+        old.as_object_mut().unwrap().remove("stage_looks").unwrap();
+        assert!(serde_json::from_value::<StageProfile>(old).unwrap().stage_looks.is_empty());
     }
 }

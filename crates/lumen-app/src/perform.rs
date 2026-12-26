@@ -100,7 +100,7 @@ pub fn set_strip(v: &mut View, ui: &mut egui::Ui) {
     if let Some(pos) = resp.hover_pos() {
         let at = from + ((pos.x - rect.left()) / rect.width()) as f64 * span;
         if let Some(e) = log.iter().rev().find(|e| e.t <= at) {
-            resp.on_hover_text(format!("{}  {:?}\n{}\n{}", clock(e.t), e.section, e.look, e.palette));
+            resp.on_hover_text(format!("{}  {:?}\n{}\n{}", clock(e.t), e.section, crate::looks::named(v, &e.look).unwrap_or_default(), e.palette));
         }
     }
     let drops = log.iter().filter(|e| e.drop).count();

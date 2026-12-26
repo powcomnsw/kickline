@@ -176,5 +176,19 @@ If nothing is on for a part, the lights idle there, and the page warns you.
 > up well on that shape. Give your groups **roles** to help it more: see
 > [Groups and song sections](10-Groups-and-sections.md).
 
+## Looks for your own stage
+
+Under **Looks › This stage** are looks that belong to one stage. Each says what
+every group does: fire in the head, wings throbbing with the bass, eyes flashing
+on the kick. The dragon and face examples come with five each.
+
+1. Open **Looks** and press **This stage**.
+2. Press **+ New look for this stage**, name it and pick the part of the song.
+3. Give each group an effect, one of the palette's four colours and a brightness.
+4. Press **Save**.
+
+Auto plays one about every third look in its part. They are saved in the stage
+profile: load another stage and they go with the old one.
+
 ---
 [← Colours](06-Colours.md) · [Next: Performing live →](08-Performing-live.md)
