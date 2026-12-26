@@ -3,7 +3,7 @@
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 **Now:** v0.15.0, for Mac and Windows (25 December 2026).
-**In testing:** Windows and Mac test builds, up to 199. Its changes are [listed below](#in-testing), and go out with the next release.
+**In testing:** Windows and Mac test builds, up to 203. Its changes are [listed below](#in-testing), and go out with the next release.
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
 - [In testing](#in-testing)
