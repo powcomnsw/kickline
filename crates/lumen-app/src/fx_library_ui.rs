@@ -158,9 +158,7 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
         ui.label(RichText::new("Effects library").font(theme::bold(t.text_size + 6.0)));
         new_badge(ui, shown.new_ones());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Back to Play").clicked() {
-                v.s.mode = Mode::Play;
-            }
+            crate::util::search_box(ui, &mut v.s.fx_page.query, "Search effects: name or what it does");
             if crate::maker_ui::make_your_own(ui, 150.0) {
                 crate::maker_ui::open(v, None);
             }
@@ -186,7 +184,6 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
     note(ui, &shown.note, &mut asks);
     let st = &mut v.s.fx_page;
     ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut st.query).hint_text("Search effects: name or what it does").desired_width(280.0));
         for (w, name) in Which::ALL {
             let n = shown.items.iter().filter(|i| w.holds(i.status)).count();
             ui.selectable_value(&mut st.filter.which, w, format!("{name} {n}"));

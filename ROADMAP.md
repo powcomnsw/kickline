@@ -18,6 +18,10 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 Built, not in a release yet.
 
+- [x] More room: Design, Looks and Effects have the whole window, and Setup's list fits without scrolling
+- [x] A bigger search on Looks and Effects (Ctrl+F). On Looks it also finds the effects in a look, and the parts of a song
+- [x] One DMX button that says whether the lights are being reached, with Record and Blackout as icons beside it
+- [x] Output and Design show the whole rig, whatever the window's size
 - [x] Looks page: how often each look plays (less, normal, more), and which drops a drop look is for (any, not the biggest, only the biggest)
 - [x] A beat grid that rekordbox lost in the middle of a track goes straight on with the music (Fight For Something: 112 instead of 150 BPM through a whole drop). Real changes of tempo stay
 - [x] With the Mixxx add-on, the lights go calm a second after Mixxx stops, not twelve

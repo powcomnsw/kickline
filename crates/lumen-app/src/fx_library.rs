@@ -576,7 +576,13 @@ pub fn visible<'a>(items: &'a [Item], query: &str, f: &Filter) -> Vec<&'a Item> 
         .iter()
         .filter(|i| f.which.holds(i.status))
         .filter(|i| {
-            let text = format!("{} {}", i.name, i.effect.as_ref().map_or("", |e| e.about.as_str())).to_lowercase();
+            let mut text = format!("{} ", i.name);
+            if let Some(e) = &i.effect {
+                text += &e.about;
+                Section::ALL.iter().filter(|s| e.tags.suits(**s)).for_each(|s| text = format!("{text} {}", s.name()));
+                text += if e.tags.strobe { " strobe" } else { "" };
+            }
+            let text = text.to_lowercase();
             words.iter().all(|w| text.contains(w))
         })
         // What an effect suits is only known once its file is here.

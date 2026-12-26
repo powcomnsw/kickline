@@ -278,7 +278,8 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
     v.s.layout.seen("stage_looks", r.response.rect.width());
     egui::CentralPanel::default().show(ui, |ui| {
         let sel = v.s.stage.group.clone();
-        ui.horizontal(|ui| {
+        let room = ui.available_width();
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Stage").font(theme::bold(t.text_size + 4.0)));
             match &sel {
                 Some(g) => ui.label(RichText::new(format!("Click fixtures to add them to or take them out of \"{g}\"")).color(t.weak)),
@@ -294,7 +295,7 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
         }
         let gi = sel.as_ref().and_then(|g| groups.iter().position(|x| x == g));
         let fixtures = v.e.output.fixtures.clone();
-        let resp = paint_lights(ui, v, ui.available_size() - Vec2::new(0.0, 60.0), &|fi| {
+        let resp = paint_lights(ui, v, Vec2::new(room, ui.available_height() - 60.0), &|fi| {
             let fx = &fixtures[fi];
             match (&sel, gi) {
                 (Some(g), Some(i)) if fx.groups.contains(g) => Some(group_color(i)),

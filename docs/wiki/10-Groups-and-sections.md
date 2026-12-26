@@ -2,7 +2,7 @@
 
 # 10. Groups and song sections
 
-Click **Design** in the top bar (it's also **Setup › Stage**).
+Click **Design** in the top bar.
 
 ![The Design page, numbered](images/tour-stage.png)
 

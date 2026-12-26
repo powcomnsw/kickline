@@ -23,7 +23,7 @@ pub fn state(v: &View) -> (Level, String) {
         return (Level::Warn, "Lights are blacked out. Press B or the Blackout button to bring them back.".into());
     }
     if e.output.fixtures.is_empty() {
-        return (Level::Bad, "No lights set up yet. Add fixtures in Setup › Stage.".into());
+        return (Level::Bad, "No lights set up yet. Add fixtures in Setup › Output.".into());
     }
     match e.health.state(e.output_enabled) {
         engine::OutputState::Off => return (Level::Warn, "DMX output is off. Press DMX ON in the top bar to send to the lights.".into()),
@@ -533,7 +533,7 @@ pub fn mix_faders(v: &mut View, ui: &mut egui::Ui) {
                 1 => &mut g.centre,
                 _ => &mut g.right,
             };
-            ui.add(egui::Slider::new(x, 0.0..=1.0).show_value(false)).on_hover_text("Dims the lights set to this side of the stage (Setup › Stage › roles)");
+            ui.add(egui::Slider::new(x, 0.0..=1.0).show_value(false)).on_hover_text("Dims the lights set to this side of the stage (Design, a group's role)");
         });
     }
     ui.horizontal(|ui| {

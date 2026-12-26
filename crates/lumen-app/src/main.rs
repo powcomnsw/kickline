@@ -87,7 +87,17 @@ pub enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 10] = [Page::Output, Page::Stage, Page::Looks, Page::Auto, Page::Library, Page::Effects, Page::Music, Page::Controllers, Page::Dmx, Page::Diagnostics];
+    /// What Setup lists, by what it is about. The pages with a button of their
+    /// own in the top bar (Design, Looks and Effects) aren't in it: they have the whole window.
+    const LISTED: [(&'static str, &'static [Page]); 3] = [
+        ("Your lights", &[Page::Output, Page::Library, Page::Dmx]),
+        ("The music", &[Page::Music, Page::Auto]),
+        ("Controls and help", &[Page::Controllers, Page::Diagnostics]),
+    ];
+
+    fn listed(self) -> bool {
+        Page::LISTED.iter().any(|(_, pages)| pages.contains(&self))
+    }
 
     fn name(self) -> &'static str {
         match self {
@@ -499,7 +509,7 @@ impl View<'_> {
                         3 => (self.s.mode, self.s.page) = (Mode::Setup, Page::Effects),
                         _ => {
                             // (Back to the page Setup was last on, if it was one of its own.)
-                            if here != 4 && matches!(self.s.page, Page::Stage | Page::Looks | Page::Effects) {
+                            if !self.s.page.listed() {
                                 self.s.page = Page::Output;
                             }
                             self.s.mode = Mode::Setup;
@@ -512,36 +522,28 @@ impl View<'_> {
                     ui.add_space(chrome::BUTTONS_W);
                 }
                 let bo = self.e.blackout;
-                let b = egui::Button::new(egui::RichText::new("Blackout").font(theme::bold(t.text_size - 1.0)).color(if bo { Color32::WHITE } else { theme::mix(t.err, Color32::WHITE, 0.25) }))
-                    .fill(if bo { t.err } else { theme::dim(t.err, 0.25) })
-                    .min_size(Vec2::new(0.0, 34.0));
-                if ui.add(b).on_hover_text("All lights dark, instantly (B)").clicked() {
+                if top_icon(ui, if bo { Some("Blackout") } else { None }, if bo { t.err } else { theme::dim(t.err, 0.25) }, |p, c| paint_dark_bulb(p, c, if bo { Color32::WHITE } else { theme::mix(t.err, Color32::WHITE, 0.25) })).on_hover_text("Blackout: all lights dark, instantly (B)").clicked() {
                     self.e.blackout = !bo;
                 }
                 // Record set, always in reach.
                 let rec = self.e.set_rec.as_ref().map(|r| r.seconds());
-                let label = match rec {
-                    Some(secs) => format!("REC {:.0}:{:02.0}", (secs / 60.0).floor(), secs % 60.0),
-                    None => "Record set".to_string(),
-                };
-                let text = egui::RichText::new(label).font(theme::bold(t.text_size - 1.0));
-                let b = egui::Button::new(if rec.is_some() { text.color(Color32::WHITE) } else { text.color(t.text) }).fill(if rec.is_some() { t.err } else { t.raised }).min_size(Vec2::new(0.0, 34.0));
+                let time = rec.map(|secs| format!("{:.0}:{:02.0}", (secs / 60.0).floor(), secs % 60.0));
                 let tip = if rec.is_some() { "Stop recording (saved on the Desktop). While recording, keys 1-5 mark the part: 1 Groove, 2 Melodic, 3 Build-up, 4 Pause, 5 Drop, 0 none." } else { "Record the set: what Kickline heard and what the lights did, saved on the Desktop when you stop." };
-                if ui.add(b).on_hover_text(tip).clicked() {
+                if top_icon(ui, time.as_deref(), if rec.is_some() { t.err } else { t.raised }, |p, c| {
+                    p.circle_filled(c, 6.5, if rec.is_some() { Color32::WHITE } else { t.err });
+                }).on_hover_text(tip).clicked() {
                     self.toggle_set_recording();
                 }
                 if rec.is_some() {
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
                 }
-                let on = self.e.output_enabled;
-                let dead = self.e.health.state(on) == engine::OutputState::Dead;
-                let label = egui::RichText::new(if dead { "DMX dead" } else if on { "DMX on" } else { "DMX off" }).font(theme::bold(t.text_size - 1.0));
-                let b = egui::Button::new(if on { label.color(t.on_accent) } else { label.color(t.accent) }).fill(if dead { t.err } else if on { t.accent } else { theme::dim(t.accent, 0.2) }).min_size(Vec2::new(0.0, 34.0));
-                if ui.add(b).on_hover_text("Send to your lights").clicked() {
-                    self.e.output_enabled = !on;
-                }
-                if !matches!(self.e.health.state(on), engine::OutputState::Off) || self.e.sweep.is_some() {
-                    self.output_badge(ui, fit.badge);
+                self.dmx_button(ui);
+                if let Some(sw) = self.e.sweep {
+                    if ui.small_button("Stop sweep").clicked() {
+                        self.e.sweep = None;
+                    }
+                    let base = self.e.output.lumiverses.get(sw.lumiverse).map(|l| l.universe).unwrap_or(0);
+                    ui.colored_label(t.warn, format!("Sweep U{}", base + sw.current()));
                 }
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(format!("{:.0}%", self.e.comp.master * 100.0)).font(theme::bold(t.text_size - 2.0)));
@@ -568,17 +570,15 @@ impl View<'_> {
         for (i, page) in ["Live", "Design", "Looks", "Effects", "Setup"].into_iter().enumerate() {
             needed += (button(page, t.text_size - 0.5)).max(if i == 0 { 77.0 } else { 58.0 } + gap);
         }
-        for word in ["Blackout", if self.e.set_rec.is_some() { "REC 000:00" } else { "Record set" }, "DMX dead"] {
-            needed += button(word, t.text_size - 1.0);
+        needed += 2.0 * (44.0 + gap);
+        for word in [self.e.blackout.then_some("Blackout"), self.e.set_rec.is_some().then_some("000:00")].into_iter().flatten() {
+            needed += text(word, t.text_size - 1.0) + 4.0;
         }
+        needed += button(dmx_words(self.e.health.state(self.e.output_enabled)), t.text_size - 1.0);
         needed += 4.0 + text("100%", t.text_size - 2.0) + gap + SLIDER_W.1 + gap;
         if self.e.sweep.is_some() {
             needed += text("Sweep U00000", t.text_size) + gap + button("Stop sweep", t.text_size);
         }
-        let on = self.e.output_enabled;
-        let state = self.e.health.state(on);
-        let shown = !matches!(state, engine::OutputState::Off) || self.e.sweep.is_some();
-        let badge = |short: bool| if shown { button(output_words(state, short), t.text_size - 2.0) } else { 0.0 };
         topbar::fit(
             ui.available_width() - gap - if chrome::own() { chrome::BUTTONS_W + gap } else { 0.0 },
             &topbar::Widths {
@@ -586,7 +586,6 @@ impl View<'_> {
                 name: text("Kickline", t.text_size + 3.0) + gap,
                 master: text("Master", t.text_size - 2.0) + gap,
                 slider: SLIDER_W.0 - SLIDER_W.1,
-                badge: (badge(false), badge(true)),
                 show: topbar::SHOW_LETTERS.map(|n| button(&show_label(&self.session.name(), n, self.session.save_error.is_some()), t.text_size - 1.0)),
             },
         )
@@ -712,39 +711,35 @@ impl View<'_> {
         }
     }
 
-    /// Set up: the list of pages on the left.
+    /// Setup: the list of its pages on the left, all of it in sight.
     fn setup_nav(&mut self, ui: &mut egui::Ui) {
         let t = theme::current();
         ui.add_space(10.0);
         let (_, errs) = log::counts();
-        let new_effects = self.s.fx.shown().new_ones();
-        for p in Page::ALL {
-            let sel = self.s.page == p;
-            let name = if p == Page::Diagnostics && errs > 0 { format!("{} ({errs})", p.name()) } else { p.name().to_string() };
-            let r = egui::Frame::new()
-                .fill(if sel { t.raised } else { Color32::TRANSPARENT })
-                .corner_radius(t.radius)
-                .inner_margin(egui::Margin::symmetric(10, 7))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(name).font(theme::bold(t.text_size)).color(if sel { t.text } else { t.weak }));
-                        if p == Page::Effects {
-                            fx_library_ui::new_badge(ui, new_effects);
-                        }
-                    });
-                    ui.label(egui::RichText::new(p.note()).color(t.weak).size(t.text_size - 3.0));
-                })
-                .response
-                .interact(Sense::click());
-            if sel {
-                let r = r.rect;
-                ui.painter().rect_filled(egui::Rect::from_min_size(r.min, Vec2::new(3.0, r.height())), 1.0, t.accent);
+        for (k, (title, pages)) in Page::LISTED.into_iter().enumerate() {
+            if k > 0 {
+                ui.add_space(14.0);
             }
-            if r.clicked() {
-                self.s.page = p;
-            }
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.label(egui::RichText::new(title).color(t.weak).size(t.text_size - 2.5));
+            });
             ui.add_space(2.0);
+            for &p in pages {
+                let sel = self.s.page == p;
+                let name = if p == Page::Diagnostics && errs > 0 { format!("{} ({errs})", p.name()) } else { p.name().to_string() };
+                let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+                if sel || r.hovered() {
+                    ui.painter().rect_filled(rect, t.radius, if sel { t.raised } else { t.panel });
+                }
+                if sel {
+                    ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())), 1.0, t.accent);
+                }
+                ui.painter().text(rect.left_center() + Vec2::new(12.0, 0.0), egui::Align2::LEFT_CENTER, name, theme::bold(t.text_size), if sel { t.text } else { theme::mix(t.weak, t.text, 0.45) });
+                if r.on_hover_text(p.note()).clicked() {
+                    self.s.page = p;
+                }
+            }
         }
     }
 
@@ -763,18 +758,19 @@ impl View<'_> {
         }
     }
 
-    /// Output health: an unmissable badge, then universes, rate and count.
-    fn output_badge(&mut self, ui: &mut egui::Ui, words: topbar::Badge) {
+    /// Sends to the lights, or stops, and says whether they are being reached.
+    /// (These were two: "OUTPUT LIVE" beside "DMX on" left no room for the rest.)
+    fn dmx_button(&mut self, ui: &mut egui::Ui) {
         use engine::OutputState::*;
         let t = theme::current();
-        let state = self.e.health.state(self.e.output_enabled);
+        let on = self.e.output_enabled;
+        let state = self.e.health.state(on);
         let blink = (ui.input(|i| i.time) * 2.0).fract() < 0.6;
-        let label = output_words(state, words == topbar::Badge::Short);
         let (fill, fg) = match state {
-            Off => (t.raised, t.weak),
-            Idle => (t.raised, t.warn),
-            Live => (theme::dim(t.ok, 0.35), t.ok),
-            Partial => (theme::dim(t.warn, 0.35), t.warn),
+            Off => (theme::dim(t.accent, 0.2), t.accent),
+            Idle => (theme::dim(t.warn, 0.35), t.warn),
+            Live => (t.ok, t.on_accent),
+            Partial => (t.warn, t.on_accent),
             Dead => (if blink { t.err } else { theme::dim(t.err, 0.5) }, Color32::WHITE),
         };
         let mut detail = String::new();
@@ -792,25 +788,22 @@ impl View<'_> {
             let n = art.len() + sacn.len();
             detail = format!("\n\n{} · {n} universe{} · {:.0} Hz", parts.join(" + "), if n == 1 { "" } else { "s" }, self.e.metrics.output_hz());
         }
-        let r = ui.add(egui::Button::new(egui::RichText::new(label).font(theme::bold(t.text_size - 2.0)).color(fg)).fill(fill).corner_radius(t.radius));
+        let b = egui::Button::new(egui::RichText::new(dmx_words(state)).font(theme::bold(t.text_size - 1.0)).color(fg)).fill(fill).min_size(Vec2::new(0.0, 34.0));
         let tip = match state {
-            Off => "DMX output is off. Click DMX in the top bar to send to your lights.".to_string(),
-            Idle => "Output is on, but no fixtures or universes are set up to send yet.".to_string(),
-            Live => "Packets are leaving this computer for every universe. Art-Net doesn't confirm delivery: \"answering\" in the Lights card is the proof the controller is there (some cheap controllers never answer).".to_string(),
+            Off => "Nothing is sent to your lights. Click to send.".to_string(),
+            Idle => "On, but no fixtures or universes are set up to send yet. See Setup \u{203A} Output. Click to stop.".to_string(),
+            Live => "Packets are leaving this computer for every universe. Art-Net doesn't confirm delivery: \"answering\" in the Lights card is the proof the controller is there (some cheap controllers never answer). Click to stop sending.".to_string(),
             Partial | Dead => {
                 let e = self.e.health.last_error.as_ref().map(|(_, e)| e.clone()).unwrap_or_default();
-                format!("{e}\nClick for Diagnostics.")
+                format!("{e}\nRight-click for Diagnostics. Click to stop sending.")
             }
         };
-        if r.on_hover_text(format!("{tip}{detail}")).clicked() && matches!(state, Partial | Dead) {
-            self.s.windows.diagnostics = true;
+        let r = ui.add(b).on_hover_text(format!("{tip}{detail}"));
+        if r.clicked() {
+            self.e.output_enabled = !on;
         }
-        if let Some(sw) = self.e.sweep {
-            let base = self.e.output.lumiverses.get(sw.lumiverse).map(|l| l.universe).unwrap_or(0);
-            ui.colored_label(t.warn, format!("Sweep U{}", base + sw.current()));
-            if ui.small_button("Stop sweep").clicked() {
-                self.e.sweep = None;
-            }
+        if r.secondary_clicked() {
+            self.s.windows.diagnostics = true;
         }
     }
 
@@ -915,21 +908,46 @@ impl View<'_> {
 /// The Master slider's length on the top bar, with room and without.
 const SLIDER_W: (f32, f32) = (90.0, 40.0);
 
-/// The state of the output, in the badge's words.
-fn output_words(state: engine::OutputState, short: bool) -> &'static str {
+/// The state of the output, on the DMX button.
+fn dmx_words(state: engine::OutputState) -> &'static str {
     use engine::OutputState::*;
-    match (state, short) {
-        (Off, false) => "OUTPUT OFF",
-        (Off, true) => "OFF",
-        (Idle, false) => "NOTHING TO SEND",
-        (Idle, true) => "NO LIGHTS",
-        (Live, false) => "OUTPUT LIVE",
-        (Live, true) => "LIVE",
-        (Partial, false) => "OUTPUT PARTLY FAILING",
-        (Partial, true) => "FAILING",
-        (Dead, false) => "OUTPUT DEAD",
-        (Dead, true) => "DEAD",
+    match state {
+        Off => "DMX off",
+        Idle => "DMX no lights",
+        Live => "DMX live",
+        Partial => "DMX failing",
+        Dead => "DMX dead",
     }
+}
+
+/// A button on the top bar that is a picture, with words beside it when there is something to say.
+fn top_icon(ui: &mut egui::Ui, words: Option<&str>, fill: Color32, paint: impl Fn(&egui::Painter, egui::Pos2)) -> egui::Response {
+    let t = theme::current();
+    let g = words.map(|w| ui.painter().layout_no_wrap(w.into(), theme::bold(t.text_size - 1.0), Color32::WHITE));
+    let w = 44.0 + g.as_ref().map_or(0.0, |g| g.size().x + 4.0);
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(w, 34.0), Sense::click());
+    ui.painter().rect_filled(rect, t.radius, if r.hovered() { theme::mix(fill, Color32::WHITE, 0.1) } else { fill });
+    ui.painter().rect_stroke(rect, t.radius, theme::edge(), egui::StrokeKind::Inside);
+    paint(ui.painter(), egui::pos2(rect.left() + 22.0, rect.center().y));
+    if let Some(g) = g {
+        ui.painter().galley(egui::pos2(rect.left() + 37.0, rect.center().y - g.size().y / 2.0), g, Color32::WHITE);
+    }
+    r
+}
+
+/// A light bulb, crossed out.
+fn paint_dark_bulb(p: &egui::Painter, c: egui::Pos2, ink: Color32) {
+    let line = egui::Stroke::new(1.8, ink);
+    let at = |x: f32, y: f32| c + Vec2::new(x, y);
+    let mut glass: Vec<egui::Pos2> = (0..=20).map(|k| {
+        let a = (130.0 + 280.0 * k as f32 / 20.0).to_radians();
+        at(a.cos() * 6.6, a.sin() * 6.6 - 3.0)
+    }).collect();
+    glass.insert(0, at(-3.0, 5.0));
+    glass.push(at(3.0, 5.0));
+    p.add(egui::Shape::closed_line(glass, line));
+    p.line_segment([at(-2.5, 8.6), at(2.5, 8.6)], line);
+    p.line_segment([at(-9.5, -9.5), at(9.5, 9.5)], egui::Stroke::new(2.0, ink));
 }
 
 /// The show's name on its button, cut to so many letters, with room after it
@@ -1107,6 +1125,10 @@ impl eframe::App for LumenApp {
                 egui::CentralPanel::default().frame(edge(2, if column { 12 } else { PAGE_MARGIN }, PAGE_MARGIN)).show(ui, |ui| play::page(&mut v, ui));
             }
             Mode::Setup => {
+                if !v.s.page.listed() {
+                    let m = egui::Margin { left: PAGE_MARGIN, right: PAGE_MARGIN, top: 10, bottom: 10 };
+                    egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::current().bg).inner_margin(m)).show(ui, |ui| v.setup_page(ui));
+                } else {
                 let w = v.s.layout.width("nav", 200.0);
                 let r = egui::Panel::left("nav").default_size(w).min_size(150.0).max_size(360.0).resizable(true).show(ui, |ui| {
                     let room = (ui.available_height() - if chrome::own() { 88.0 } else { 62.0 }).max(100.0);
@@ -1134,6 +1156,7 @@ impl eframe::App for LumenApp {
                 });
                 v.s.layout.seen("nav", r.response.rect.width());
                 egui::CentralPanel::default().show(ui, |ui| v.setup_page(ui));
+                }
             }
         }
         v.s.layout.save_when_idle(&ctx);
@@ -1141,7 +1164,7 @@ impl eframe::App for LumenApp {
         chrome::edges(ui);
         if room {
             guide::ui(&mut v, &ctx);
-            recent_card(&mut v, &ctx);
+            opened_note(&mut v, &ctx);
         }
         v.route_windows();
         let held = since.elapsed().as_secs_f64();
@@ -1176,48 +1199,25 @@ impl eframe::App for LumenApp {
     }
 }
 
-/// For a few seconds after launch: which show was reopened, and one-click
-/// access to the other recent ones.
-fn recent_card(v: &mut View, ctx: &egui::Context) {
-    let Some(until) = v.s.session.recent_card_until else { return };
-    let others: Vec<_> = paths::recent_projects().into_iter().filter(|p| *p != v.s.session.path).take(5).collect();
-    if std::time::Instant::now() > until || others.is_empty() || v.s.guide.is_open {
-        v.s.session.recent_card_until = None;
+/// For a few seconds after launch: which show was reopened. (The other recent
+/// ones are under the show's name. They were in a card here once, over the
+/// top right of every page.)
+fn opened_note(v: &mut View, ctx: &egui::Context) {
+    let Some(until) = v.s.session.opened_note_until else { return };
+    if std::time::Instant::now() > until || v.s.guide.is_open {
+        v.s.session.opened_note_until = None;
         return;
     }
     let t = theme::current();
-    let mut pick = None;
-    let mut close = false;
-    egui::Area::new(egui::Id::unique("recent_card"))
-        .anchor(egui::Align2::RIGHT_TOP, [-12.0, 52.0])
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).inner_margin(12).show(ui, |ui| {
-                ui.set_width(260.0);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(format!("Opened {}", v.s.session.name())).font(theme::bold(t.text_size)));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("×").clicked() {
-                            close = true;
-                        }
-                    });
-                });
-                ui.weak("Recent shows");
-                for p in &others {
-                    let name = p.file_stem().map(|s| s.to_string_lossy().replace("kickline_project", "My show")).unwrap_or_default();
-                    if ui.button(name).on_hover_text(p.display().to_string()).clicked() {
-                        pick = Some(p.clone());
-                    }
-                }
+    egui::Area::new(egui::Id::unique("opened_note")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -18.0]).order(egui::Order::Foreground).interactable(false).show(ctx, |ui| {
+        egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(14, 9)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                util::tick(ui.painter(), r.center(), 12.0, t.ok);
+                ui.label(egui::RichText::new(format!("Opened {}", v.s.session.name())).font(theme::bold(t.text_size)));
             });
         });
-    if close {
-        v.s.session.recent_card_until = None;
-    }
-    if let Some(p) = pick {
-        v.s.session.recent_card_until = None;
-        project::open_path(v, p);
-    }
+    });
 }
 
 fn main() -> eframe::Result {

@@ -116,7 +116,6 @@ pub fn empty_parts(items: &[Item], flash_safe: bool) -> Vec<usize> {
 }
 
 fn matches(state: &State, item: &Item) -> bool {
-    let search = state.search.trim().to_lowercase();
     state.part.is_none_or(|p| item.suits[p])
         && match state.show {
             Show::All => true,
@@ -125,7 +124,31 @@ fn matches(state: &State, item: &Item) -> bool {
             Show::Yours => item.yours,
             Show::Stage => item.own,
         }
-        && (search.is_empty() || item.title.to_lowercase().contains(&search))
+        && words(&state.search).iter().all(|w| on_its_card(item).contains(w) || has(item, w).is_some())
+}
+
+fn words(search: &str) -> Vec<String> {
+    search.to_lowercase().split_whitespace().map(String::from).collect()
+}
+
+/// What its card says of it, to search in.
+fn on_its_card(item: &Item) -> String {
+    format!("{} {} {}{}", item.title, item.parts(), if item.strobes { "strobe " } else { "" }, if item.yours { "library" } else { "" }).to_lowercase()
+}
+
+/// The effect in it with this word in its name ("Meteor" of "Spine: Meteor"),
+/// or for one of the stage's own what a group with that name gets.
+fn has(item: &Item, word: &str) -> Option<String> {
+    item.inside.split(['+', '·']).map(str::trim).filter(|x| x.to_lowercase().contains(word)).map(|x| match x.split_once(": ") {
+        Some((_, effect)) if effect.to_lowercase().contains(word) => effect.to_string(),
+        _ => x.to_string(),
+    }).next()
+}
+
+/// Why a search found it, when its card doesn't say: "has Meteor".
+fn found_by(item: &Item, search: &str) -> Option<String> {
+    // (Of an effect from the library it is a sentence, not a list.)
+    words(search).iter().filter(|_| !item.yours).filter(|w| !on_its_card(item).contains(*w)).find_map(|w| has(item, w)).map(|x| format!("has {x}"))
 }
 
 /// Is this look allowed: neither it nor an effect in it is switched off.
@@ -389,7 +412,7 @@ pub fn next_words(v: &View) -> String {
         (true, _) => "Held: this look stays until you release it".to_string(),
         _ if idle && Director::calm_now(&v.e.comp.director).len() > 1 => format!("Another calm look about every {CALM_BARS} bars, until the music is back"),
         _ if idle => "Until the music is back".to_string(),
-        _ if live(v).is_none() && listening => "Switch something on for this part under Setup › Looks".to_string(),
+        _ if live(v).is_none() && listening => "Switch something on for this part on the Looks page".to_string(),
         (_, Some(n)) if v.e.comp.director_rt.trying() => format!("Trying it: Auto goes on in {n} bar{}, or with the next part", if n == 1 { "" } else { "s" }),
         (_, Some(1)) => "Next look in 1 bar".to_string(),
         (_, Some(n)) => format!("Next look in {n} bars"),
@@ -502,7 +525,7 @@ fn engine_id(id: &str) -> &str {
     id.strip_prefix("look:").unwrap_or(id)
 }
 
-/// Setup › Looks.
+/// The Looks page.
 pub fn page(v: &mut View, ui: &mut egui::Ui) {
     if v.s.looks.editing.is_some() {
         stage_look_ui::page(v, ui);
@@ -511,7 +534,10 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
     let items = items(v);
     let flash_safe = v.e.comp.director.flash_safe;
-    ui.label(RichText::new("Looks").font(theme::bold(t.text_size + 6.0)));
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Looks").font(theme::bold(t.text_size + 6.0)));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| crate::util::search_box(ui, &mut v.s.looks.search, "Search looks: name, effect or part"));
+    });
     ui.label(RichText::new("Auto only plays what is on. Click one to see it large; use its switch to turn it on or off.").color(t.weak));
     ui.add_space(6.0);
     live_bar(v, ui);
@@ -560,12 +586,11 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         }
         let own = items.iter().filter(|i| i.own).count();
         ui.selectable_value(&mut v.s.looks.show, Show::Stage, format!("This stage ({own})")).on_hover_text("Looks made for this stage. They are saved in its stage profile.");
-        ui.add(egui::TextEdit::singleline(&mut v.s.looks.search).hint_text("Search").desired_width(130.0));
         if v.s.looks.show == Show::Stage {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let some = !v.e.output.group_names().is_empty();
                 let b = ui.add_enabled(some, egui::Button::new("+ New look for this stage"));
-                if b.on_disabled_hover_text("This stage has no groups yet. Make them under Design \u{203A} Stage first.").clicked() {
+                if b.on_disabled_hover_text("This stage has no groups yet. Make them under Design first.").clicked() {
                     stage_look_ui::start_new(v, v.s.looks.part);
                 }
             });
@@ -656,7 +681,8 @@ fn cards_and_detail(v: &mut View, ui: &mut egui::Ui, all: &[Item], shown: &[&Ite
         ui.add_space(4.0);
         ui.allocate_ui_with_layout(Vec2::new(detail_w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
             if let Some(item) = now.selected.as_ref().and_then(|s| all.iter().find(|i| &i.id == s)) {
-                detail(v, ui, item, &now, height, &mut clicked);
+                // (In the smallest window it is taller than its room.)
+                egui::ScrollArea::vertical().id_salt("look_detail").show(ui, |ui| detail(v, ui, item, &now, height, &mut clicked));
             }
         });
     });
@@ -709,7 +735,9 @@ fn card(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, places: &(Ve
     let left = rect.left() + 8.0;
     let title = p.layout_no_wrap(item.title.clone(), theme::bold(t.text_size - 1.0), if item.on { t.text } else { t.weak });
     p.with_clip_rect(rect.shrink(6.0)).galley(egui::pos2(left, pic.bottom() + 4.0), title, t.text);
+    let found = found_by(item, &v.s.looks.search);
     let under = match (item.yours, item.calm) {
+        _ if found.is_some() => format!("{} · {}", item.parts(), found.unwrap_or_default()),
         (true, _) => format!("Library · {}", item.parts()),
         (false, true) => item.inside.clone(),
         (false, false) if !item.suits[4] => item.parts(),
@@ -943,6 +971,19 @@ mod tests {
         assert!(!look_on(&d, playbook::find("groove-sweep").unwrap()));
         allow(&mut d, "look:groove-sweep", true);
         assert!(look_on(&d, playbook::find("groove-sweep").unwrap()));
+    }
+
+    /// "a search on the effects or looks pages?" There was one, and it found names only.
+    #[test]
+    fn a_search_finds_a_look_by_what_is_in_it() {
+        let fire = Item { title: "Fire breath".into(), inside: "Head: Bass bloom · Spine: Meteor · Eye left, Eye right: Kick flash".into(), suits: [false, false, false, false, true], ..item("fire", 4, true, false) };
+        let finds = |search: &str| matches(&State { search: search.into(), ..Default::default() }, &fire);
+        assert!(["fire", "METEOR", "drop", " bloom fire ", "spine", ""].iter().all(|s| finds(s)));
+        assert!(!finds("radar") && !finds("fire radar"));
+        let why = |search: &str| found_by(&fire, search);
+        assert_eq!(why("meteor").as_deref(), Some("has Meteor"));
+        assert_eq!(why("spine").as_deref(), Some("has Spine: Meteor"));
+        assert_eq!((why("fire"), why("drop"), why("")), (None, None, None), "its card says so already");
     }
 
     #[test]

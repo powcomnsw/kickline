@@ -66,7 +66,7 @@ The blue numbers on each picture match the table under it.
 |:-:|---|---|
 | 1 | **Pages** | **Live** to play. **Design** for groups and the stage, **Looks** for what Auto may play, **Effects** for new effects, **Setup** for lights and music |
 | 2 | **Show and Master** | The show's name (a tick means saved; click it for New, Open and Undo). **Master** dims everything |
-| 3 | **DMX, Record set, Blackout** | **DMX** must be on before real lights change. **Record set** saves what Kickline heard and did. **Blackout** turns every light off |
+| 3 | **DMX, Record, Blackout** | **DMX** must be on before real lights change, and says whether they're being reached. The **red dot** records the set: what Kickline heard and did. The **crossed-out bulb** is Blackout: every light off |
 | 4 | **The track** | The track Kickline recognises, how far in it is, and how sure it is: **By ear**, **Checking the track…** or **Following the track** |
 | 5 | **Tempo and menus** | **Link** locks to rekordbox, **Tap** sets the tempo by hand, the dots count the beat. Then **Music**, **Lights**, **Watch** and **Perform** |
 | 6 | **The music** | The last 16 bars, the BPM, and the part of the song: **DROP** here |

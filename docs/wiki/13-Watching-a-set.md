@@ -81,7 +81,7 @@ yes) switch Link off, hold Auto or change the style over OSC.
 
 ## Recording a set
 
-Click **Record set** in the top bar (next to DMX) before you play; it
+Click **Record** (the red dot, next to DMX) in the top bar before you play; it
 turns red and counts the time. Press it again at the end. Kickline saves a file called
 `kickline-set-<date>.json.gz` on your Desktop.
 

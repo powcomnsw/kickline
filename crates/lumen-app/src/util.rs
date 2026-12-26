@@ -186,6 +186,40 @@ pub fn two_line_button(ui: &mut egui::Ui, size: Vec2, word: &str, note: &str, bi
     r
 }
 
+/// A page's search: Ctrl+F goes to it, Escape or the cross clears it.
+pub fn search_box(ui: &mut egui::Ui, text: &mut String, hint: &str) {
+    let t = crate::theme::current();
+    let find = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F));
+    let clear = !text.is_empty() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let margin = egui::Margin { left: 34, right: 60, top: 6, bottom: 6 };
+    let r = ui.add_sized(egui::Vec2::new(372.0, 34.0), egui::TextEdit::singleline(text).hint_text(hint).margin(margin).align(egui::Align2::LEFT_CENTER));
+    if find {
+        r.request_focus();
+    }
+    if r.has_focus() {
+        ui.painter().rect_stroke(r.rect, t.radius, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+    }
+    let ink = |c| egui::Stroke::new(1.8, c);
+    let c = r.rect.left_center() + egui::Vec2::new(17.0, -1.0);
+    ui.painter().circle_stroke(c, 5.5, ink(t.weak));
+    ui.painter().line_segment([c + egui::Vec2::splat(4.2), c + egui::Vec2::splat(8.5)], ink(t.weak));
+    if text.is_empty() {
+        if !r.has_focus() {
+            let keys = format!("{} F", CMD);
+            ui.painter().text(r.rect.right_center() - egui::Vec2::new(10.0, 0.0), egui::Align2::RIGHT_CENTER, keys, egui::FontId::proportional(t.text_size - 3.0), t.weak);
+        }
+        return;
+    }
+    let cross = egui::Rect::from_center_size(r.rect.right_center() - egui::Vec2::new(17.0, 0.0), egui::Vec2::splat(26.0));
+    let x = ui.interact(cross, r.id.with("clear"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Clear the search (Esc)");
+    for s in [1.0, -1.0] {
+        ui.painter().line_segment([cross.center() + egui::Vec2::new(-4.5, -4.5 * s), cross.center() + egui::Vec2::new(4.5, 4.5 * s)], ink(if x.hovered() { t.text } else { t.weak }));
+    }
+    if x.clicked() || clear {
+        text.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// What the app's own fonts can draw beyond Latin letters. Anything else

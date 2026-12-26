@@ -19,8 +19,8 @@ On the right of the bar:
 |---|---|
 | **Show name** | A tick means saved. Click it for Undo, New, Open, Save as, the setup guide and backups. See [Saving](11-Saving.md) |
 | **Master** | How bright everything is |
-| **DMX on / off** | Send to the real lights or not. With DMX on, a badge beside it says whether they're being reached |
-| **Record set** | Save what Kickline heard and did, to tune the lights later. See [Watching a set](13-Watching-a-set.md#recording-a-set) |
+| **DMX** | Send to the real lights or not. The button says how it goes: **off**, **live**, **failing** (some of it isn't getting through), **dead** (none of it is) or **no lights** (none are set up). Right-click it for Diagnostics |
+| **Record** (the red dot) | Save what Kickline heard and did, to tune the lights later. See [Watching a set](13-Watching-a-set.md#recording-a-set) |
 | **Blackout** | All lights dark, instantly (**B**) |
 
 ## The Live page
@@ -31,7 +31,7 @@ On the right of the bar:
 |---|---|---|
 | 1 | **Pages** | Where you are in the app |
 | 2 | **Show and Master** | The open show, and how bright it is |
-| 3 | **DMX, Record set, Blackout** | See above |
+| 3 | **DMX, Record, Blackout** | See above |
 | 4 | **The track** | What Kickline recognises, how far in it is, and a badge for [how sure it is](#the-badge-beside-the-track) |
 | 5 | **Tempo and menus** | **Link**, **Tap** and the beat. **Music ›** has the source, alerts and song sections; **Lights ›** has your controllers. **Watch** and **Perform** change the page |
 | 6 | **Waveform** | The last 16 bars (bass blue, mids orange, highs white), the BPM and the part of the song |
@@ -76,11 +76,8 @@ Pick a page from the list on the left:
 | Page | What's there |
 |---|---|
 | **Output** | Controllers, universes and where each light sits. [Setting up your lights](09-Setting-up-your-lights.md) |
-| **Stage** | The same page as **Design** |
-| **Looks** | The same page as **Looks** in the top bar |
 | **Auto mode** | Style of music, mood and pace, groups and palettes for Auto. [Auto mode](07-Auto-mode.md#more-auto-settings) |
 | **Fixture library** | 1,781 light types, or make your own |
-| **Effects library** | The same page as **Effects** |
 | **Music** | Audio input and drum detection. [Connect your music](03-Connect-music.md) |
 | **Controllers** | MIDI controllers and OSC. [Performing live](08-Performing-live.md#midi-and-osc-controllers) |
 | **DMX values** | Every channel being sent, live |

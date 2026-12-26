@@ -205,7 +205,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         section_box(ui, "Groups", |ui| {
             ui.label(RichText::new("Kickline reads the shape each group makes and gives it effects that show on that shape: things run along a line, round a loop, across a panel, and a small spot pulses.").color(t.weak).size(t.text_size - 2.0));
             if groups.is_empty() {
-                ui.label(RichText::new("No groups yet, so Auto's motion covers all your lights. Make groups in Setup › Stage and each one gets its own motion.").color(t.weak).size(t.text_size - 2.0));
+                ui.label(RichText::new("No groups yet, so Auto's motion covers all your lights. Make groups under Design and each one gets its own motion.").color(t.weak).size(t.text_size - 2.0));
             }
             for g in &groups {
                 let mut on = !v.e.comp.director.off_groups.contains(g);

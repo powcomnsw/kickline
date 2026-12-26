@@ -833,7 +833,7 @@ fn fixture_inspector(
         .default_open(true)
         .show(ui, |ui| {
             if all_groups.is_empty() {
-                ui.weak("No groups yet. Make them in Setup › Stage.");
+                ui.weak("No groups yet. Make them under Design.");
             }
             ui.horizontal_wrapped(|ui| {
                 for g in &all_groups {
@@ -1031,8 +1031,10 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
     egui::CentralPanel::default().show(ui, |ui| {
         let mut zoom_by = None;
         let mut fit = false;
-        ui.horizontal(|ui| {
-            ui.label("Drag to move · corner handle to resize · round handle to rotate");
+        // (Before the words: when those were wider than the room, the stage was
+        // drawn as wide as them, and its right side went under the panel there.)
+        let room = ui.available_width();
+        ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut st.show_pixels, "Show pixel colours");
             ui.separator();
             if ui.button("−").on_hover_text(format!("Zoom out (pinch, or {} and scroll)", crate::util::CMD)).clicked() {
@@ -1045,12 +1047,14 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
             if ui.add_enabled(st.zoom() > 1.0, egui::Button::new("Fit")).on_hover_text("Show the whole stage").clicked() {
                 fit = true;
             }
-            if st.zoom() > 1.0 {
+            if st.zoom() <= 1.0 {
+                ui.weak("Drag to move · corner handle to resize · round handle to rotate");
+            } else {
                 ui.weak("Scroll, or drag with the middle button or space held, to move around");
             }
         });
         let avail = ui.available_size() - Vec2::new(0.0, 8.0);
-        let w = avail.x.min(avail.y.max(100.0) * aspect);
+        let w = room.min(avail.y.max(100.0) * aspect);
         let (resp, painter) =
             ui.allocate_painter(Vec2::new(w, w / aspect), Sense::click_and_drag());
         let view = resp.rect;

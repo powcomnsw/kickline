@@ -75,7 +75,7 @@ The blue numbers on each picture match the table under it.
 |:-:|---|---|
 | 1 | **Pages** | **Live** to play. **Design** for groups and the stage, **Looks** for what Auto may play, **Effects** for new effects, **Setup** for lights and music |
 | 2 | **Show and Master** | The show's name (a tick means saved; click it for New, Open and Undo). **Master** dims everything |
-| 3 | **DMX, Record set, Blackout** | **DMX** must be on before real lights change. **Record set** saves what Kickline heard and did. **Blackout** turns every light off |
+| 3 | **DMX, Record, Blackout** | **DMX** must be on before real lights change, and says whether they're being reached. The **red dot** records the set: what Kickline heard and did. The **crossed-out bulb** is Blackout: every light off |
 | 4 | **The track** | The track Kickline recognises, how far in it is, and how sure it is: **By ear**, **Checking the track…** or **Following the track** |
 | 5 | **Tempo and menus** | **Link** locks to rekordbox, **Tap** sets the tempo by hand, the dots count the beat. Then **Music**, **Lights**, **Watch** and **Perform** |
 | 6 | **The music** | The last 16 bars, the BPM, and the part of the song: **DROP** here |
@@ -431,7 +431,7 @@ universe. If it lights one step late, your controller counts from 1. Moving head
 and strobes will move or flash during the sweep.
 
 **Find nodes** lists every Art-Net controller that answers, and with DMX on the top bar
-shows **OUTPUT LIVE** / **OUTPUT DEAD** (hover for the universes going out), so a dropped
+shows **DMX live** / **DMX dead** (hover for the universes going out), so a dropped
 cable shows up straight away, not mid-set.
 
 </details>
@@ -540,7 +540,7 @@ crash reports and (if you choose) your project. Nothing is uploaded.
 | Effects library | New effects without an app update, an effect maker with no code, and effect files to share |
 | Layer effects | Brightness, Hue shift, Invert, Pulse, Audio brightness, Audio hue |
 | Colour palettes | Clips use palette colour 1–4 or a fixed colour; 8 palettes to start, editable; change on Bar / Beat / Kick / Snare / Hi-hat every N, with a crossfade |
-| Output health | Top bar: OUTPUT LIVE / PARTLY FAILING / DEAD (blinks, DMX button turns red), with the universes going out, Art-Net net/sub-net and rate on hover. Universe sweep with no fixtures needed. Live channel values for the selected fixture |
+| Output health | The DMX button on the top bar: live / failing / dead (red, and blinks), with the universes going out, Art-Net net/sub-net and rate on hover. Universe sweep with no fixtures needed. Live channel values for the selected fixture |
 | Smooth output | ArtSync so every universe changes on the same frame, per-controller refresh cap for pixel controllers that glitch when fed too fast |
 | Art-Net nodes | Find nodes (ArtPoll) with one-click setup; live status per lumiverse, wrong-universe warnings, alert when a node drops out |
 | Advanced Output | Art-Net / sACN lumiverses with their own universe, IP and network port; drag / resize / rotate fixtures; snake and reverse wiring; universe spill; overlap warnings; array tool; RGBW white modes |

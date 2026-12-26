@@ -15,7 +15,7 @@ everything Kickline depends on and explains each problem.
 
 Work down this list:
 
-1. **Is DMX on?** The top bar should say **DMX on** and **OUTPUT LIVE** (green). Click **DMX off** to switch it on.
+1. **Is DMX on?** The button in the top bar should be green and say **DMX live**. Click **DMX off** to switch it on.
 2. **Is Master up and Blackout off?** Slide **Master** right. If **Blackout** is lit, press **B**.
 3. **Can the computer see the controller?** Go to **Setup › Output** and click **Find nodes**. If nothing appears, see *"My controller isn't found"* below.
 4. **Is the address right?** Select the lumiverse and check **Target IP** and **Universe** match the controller.

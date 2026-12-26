@@ -62,8 +62,8 @@ pub struct Session {
     pub last_saved: Option<Instant>,
     pub save_error: Option<String>,
     last_backup: Option<Instant>,
-    /// Show the "Recent shows" card until this moment (set at launch).
-    pub recent_card_until: Option<Instant>,
+    /// Say which show was opened until this moment (set at launch).
+    pub opened_note_until: Option<Instant>,
     /// True when no project existed at launch (first run): show the guide.
     pub first_run: bool,
     /// Counts undo, redo, open and save, so autosave work taken earlier in a
@@ -83,7 +83,7 @@ impl Session {
             last_saved: None,
             save_error: None,
             last_backup: None,
-            recent_card_until: (!first_run).then(|| Instant::now() + Duration::from_secs(12)),
+            opened_note_until: (!first_run).then(|| Instant::now() + Duration::from_secs(6)),
             first_run,
             epoch: 0,
         }
