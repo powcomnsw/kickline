@@ -3,7 +3,7 @@
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 **Now:** v0.15.0, for Mac and Windows (25 December 2026).
-**In testing:** Windows test builds, up to 194. Its changes are [listed below](#in-testing), and go out with the next release.
+**In testing:** Windows test builds, up to 195. Its changes are [listed below](#in-testing), and go out with the next release.
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
 - [In testing](#in-testing)
@@ -41,6 +41,9 @@ the Mac or on real lights.
 - [x] Build-ups of a known track peak on the drop, whatever their length
 - [x] "Drop in 4 bars" in Auto's column
 
+**Installing**
+- [x] The Windows installer closes Kickline if it's open, and the show is saved first
+
 **On screen**
 - [x] The next part of the track shown ahead on the waveform, and the next track's waveform under the one playing
 - [x] A waveform strip in Performance mode
@@ -60,7 +63,7 @@ In this order, unless a night on the rig says otherwise.
 - [ ] The tempo in the first half minute after a mix: steadier in the test builds, but it still wobbles on some tracks
 
 **Prove it**
-- [ ] A recorded set on test build 194, with a few tracks that aren't in rekordbox
+- [ ] A recorded set on test build 195, with a few tracks that aren't in rekordbox
 - [ ] A recorded set of an hour or more on the Mac with rekordbox and the rig, without touching the app
 
 **Auto VJ** ([plan](docs/design/auto-vj.md#next))
