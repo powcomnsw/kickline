@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MixxxControllerPreset mixxxVersion="2.4" schemaVersion="1">
+    <info>
+        <name>Kickline</name>
+        <author>Kickline</author>
+        <description>Tells Kickline, the lighting software, what each deck plays: position, speed and faders. It only sends: nothing in Mixxx is changed.</description>
+    </info>
+    <controller id="Kickline">
+        <scriptfiles>
+            <file functionprefix="Kickline" filename="Kickline-scripts.js"/>
+        </scriptfiles>
+        <controls/>
+        <outputs/>
+    </controller>
+</MixxxControllerPreset>
