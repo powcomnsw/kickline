@@ -148,9 +148,10 @@ play is here, each with a moving picture.
 
 1. Choose a **part of the song**: Groove, Melodic, Build-up, Pause or Drop. The number is how many looks are switched on.
 2. Use the **switch** on a card to turn a look on or off.
-3. Click the **star** on ones you love: Auto plays them twice as often.
-4. **Click a card** to see it close up on your own lights. **Try it on the lights now** plays it for real.
-5. **Turn shown on** and **Turn shown off** switch everything in view at once. Use them with the filters and the search box.
+3. **How often** (click a card first): **Less** plays a look half as often as the others, **More** twice as often. The three bars on its card show it, and a click on them changes it.
+4. **In which drops** (drop looks): any drop, not the biggest one of a track, or only the biggest. Kickline keeps the strongest looks for the biggest drop until you say otherwise. It can't tell which drop is the biggest in a track it doesn't know: there, any may play.
+5. **Click a card** to see it close up on your own lights. **Try it on the lights now** plays it for real.
+6. **Turn shown on** and **Turn shown off** switch everything in view at once. Use them with the filters and the search box.
 
 **Library and home-made effects** are on the same page: choose **Library and yours**
 beside **Show**. Switched-on ones take turns with the looks in the parts of a song

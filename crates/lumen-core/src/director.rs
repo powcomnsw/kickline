@@ -13,13 +13,14 @@
 
 use crate::fx::{registry, EffectFile, LibraryClip};
 use crate::generator::Generator;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use crate::audio::{AudioBand, AudioBands};
 use crate::composition::{Clip, Layer};
 use crate::blend::BlendMode;
 use crate::palette::Palettes;
 use crate::scenes::{self, Role};
-use crate::playbook::{self, Bag, Look, Ramp};
+use crate::playbook::{self, Bag, Drops, Look, Often, Ramp};
 use crate::sections::{GenreProfile, Section};
 use crate::stage_look::{self, StageLook};
 use serde::{Deserialize, Serialize};
@@ -183,8 +184,13 @@ pub struct DirectorSettings {
     pub library_effects: Vec<String>,
     /// Looks Auto must not play (by id).
     pub off_looks: Vec<String>,
-    /// Starred looks (by id): Auto plays them twice as often.
+    /// Looks (by id) Auto plays twice as often, and those it plays half as often.
     pub fav_looks: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub less_looks: Vec<String>,
+    /// Drop looks (by id) that play in other drops than Kickline would have them in.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub drop_looks: BTreeMap<String, Drops>,
     /// What plays between tracks, in turn: ids of `playbook::calm_looks`, or
     /// "fx:<id>" for an effect file. With none that can play, Slow breathe does.
     pub calm_looks: Vec<String>,
@@ -196,6 +202,11 @@ pub struct DirectorSettings {
     pub off_groups: Vec<String>,
     /// Show mode: on launch and all night, keep output and Auto on and keep looking for the music.
     pub show_mode: bool,
+}
+
+/// Kickline's own pick of the drops for a drop look.
+fn own_drops(l: &Look) -> Drops {
+    if l.strongest() { Drops::OnlyBiggest } else { Drops::NotBiggest }
 }
 
 impl Default for DirectorSettings {
@@ -214,6 +225,8 @@ impl Default for DirectorSettings {
             library_effects: Vec::new(),
             off_looks: Vec::new(),
             fav_looks: Vec::new(),
+            less_looks: Vec::new(),
+            drop_looks: BTreeMap::new(),
             calm_looks: vec![playbook::IDLE.id.into()],
             stage_looks: Vec::new(),
             off_palettes: Vec::new(),
@@ -233,6 +246,35 @@ const CALM_FADE_BEATS: f32 = 8.0;
 const LINE_BARS: u32 = 8;
 
 impl DirectorSettings {
+    /// How often a built-in look plays.
+    pub fn often(&self, id: &str) -> Often {
+        let has = |l: &[String]| l.iter().any(|x| x == id);
+        if has(&self.less_looks) { Often::Less } else if has(&self.fav_looks) { Often::More } else { Often::Normal }
+    }
+
+    pub fn set_often(&mut self, id: &str, often: Often) {
+        for (list, is) in [(&mut self.less_looks, Often::Less), (&mut self.fav_looks, Often::More)] {
+            list.retain(|x| x != id);
+            if often == is {
+                list.push(id.to_string());
+            }
+        }
+    }
+
+    /// Which drops a built-in drop look plays in: as chosen, else the
+    /// strongest are kept for a track's biggest and the others go before it.
+    pub fn drops(&self, l: &Look) -> Drops {
+        self.drop_looks.get(l.id).copied().unwrap_or(own_drops(l))
+    }
+
+    pub fn set_drops(&mut self, l: &Look, drops: Drops) {
+        if drops == own_drops(l) {
+            self.drop_looks.remove(l.id);
+        } else {
+            self.drop_looks.insert(l.id.to_string(), drops);
+        }
+    }
+
     /// The bars a look has to have had before it may move on.
     fn min_bars(&self) -> u32 {
         ((self.change_bars.max(1) as f64 * 2.0 * self.genre.pace()).round() as u32).max(4)
@@ -588,8 +630,8 @@ impl Director {
     }
 
     /// The next look for a section from its shuffled bag.
-    /// `drop`: how big the drop is, where that is known. The strongest looks
-    /// are its biggest drop's, and the others go without them.
+    /// `drop`: how big the drop is, where that is known: each look has the
+    /// drops it is for (`DirectorSettings::drops`).
     fn pick_look(&mut self, s: &DirectorSettings, section: Section, steady: bool, drop: Option<f32>) -> Option<&'static Look> {
         let allowed = |l: &Look| {
             !s.off_looks.iter().any(|o| o == l.id)
@@ -597,21 +639,26 @@ impl Director {
                 && !(l.needs_beat() && !steady)
                 && !l.moves().any(|m| s.off_effects.iter().any(|o| o == m.effect))
         };
-        // (With few looks left on, every drop has all of them.)
-        let (strong, rest) = playbook::looks_for(section).filter(|l| allowed(l)).fold((0, 0), |(a, b), l| if l.strongest() { (a + 1, b) } else { (a, b + 1) });
-        let drop = drop.filter(|_| section == Section::Drop && strong >= 2 && rest >= 3);
-        let biggest = drop.is_some_and(|d| d >= 1.0);
-        let ok = |l: &Look| allowed(l) && drop.is_none_or(|_| l.strongest() == biggest);
+        // Kickline's own picks give way when they leave a drop with one look, over
+        // and over; the DJ's hold. With nothing at all for it, it has all that is on.
+        let drop = drop.filter(|_| section == Section::Drop);
+        let chosen = |l: &Look| s.drop_looks.contains_key(l.id);
+        let suits = |l: &Look| s.drops(l).suit(drop);
+        let on: Vec<&Look> = playbook::looks_for(section).filter(|l| allowed(l)).collect();
+        let picks = on.iter().filter(|l| suits(l)).count() >= 2 || on.iter().any(|l| chosen(l) && suits(l));
+        let hold = on.iter().any(|l| suits(l) || !chosen(l));
+        let biggest = picks && drop.is_some_and(|d| d >= 1.0);
+        let ok = |l: &Look| allowed(l) && (drop.is_none() || suits(l) || !hold || !picks && !chosen(l));
         let bag = if biggest { &mut self.big } else { &mut self.bags[section.index()] };
         let mut bag = std::mem::take(bag);
-        let starred = |l: &Look| s.fav_looks.iter().any(|f| f == l.id);
-        let mut look = bag.next_starred(section, ok, starred, || self.rand());
+        let often = |l: &Look| s.often(l.id);
+        let mut look = bag.next_by(section, ok, often, || self.rand());
         if look.is_none() && !steady {
             // Never go dark for want of a beat-free look: play a beat look instead.
-            look = bag.next_starred(
+            look = bag.next_by(
                 section,
                 |l| !s.off_looks.iter().any(|o| o == l.id) && !(l.strobe() && s.flash_safe) && !l.moves().any(|m| s.off_effects.iter().any(|o| o == m.effect)),
-                starred,
+                often,
                 || self.rand(),
             );
         }
@@ -942,23 +989,36 @@ impl Director {
         if !inp.steady && !last_resort {
             fits.retain(|l| !l.needs_beat());
         }
-        // (A starred one has a second turn, after all the others have had theirs.)
-        let again: Vec<&StageLook> = fits.iter().filter(|l| l.fav).copied().collect();
-        if again.len() < fits.len() {
-            fits.extend(again);
+        // (When nothing else may play, one that is for other drops still does.)
+        if inp.section == Section::Drop && !(last_resort && fits.iter().all(|l| !l.drops.suit(inp.drop))) {
+            fits.retain(|l| l.drops.suit(inp.drop));
         }
         if fits.is_empty() {
             return None;
         }
+        // One to play more has a second turn, after all the others have had
+        // theirs; with only such ones, they have every other turn of the part.
+        let is = |often: Often| fits.iter().filter(|l| l.often() == often).copied().collect::<Vec<_>>();
+        let (more, less) = (is(Often::More), is(Often::Less));
+        let all_more = more.len() == fits.len();
+        let mut turns: Vec<Option<&StageLook>> = fits.iter().copied().map(Some).collect();
+        if !all_more {
+            turns.extend(more.iter().copied().map(Some));
+        }
+        // One to play less gives every other of its turns to Kickline's looks.
+        if !less.is_empty() && !last_resort {
+            let again: Vec<_> = turns.iter().map(|t| t.filter(|l| l.often() != Often::Less)).collect();
+            turns.extend(again);
+        }
         let (had, own) = &mut self.stage_turns[inp.section.index()];
         if !last_resort {
             *had += 1;
-            if (*had - 1) % STAGE_ONE_IN != 0 {
+            if (*had - 1) % if all_more { 2 } else { STAGE_ONE_IN } != 0 {
                 return None;
             }
         }
         *own += 1;
-        Some(fits[(*own - 1) % fits.len()].clone())
+        turns[(*own - 1) % turns.len()].cloned()
     }
 
     /// What may play between tracks just now, in turn. Never empty.
@@ -2721,10 +2781,10 @@ mod tests {
         }
     }
 
-    /// A starred look plays twice as often as the others of its part, and
+    /// A look to play more plays twice as often as the others of its part, and
     /// still never twice running.
     #[test]
-    fn a_starred_look_plays_twice_as_often() {
+    fn a_look_to_play_more_plays_twice_as_often() {
         let mut r = Rig::new();
         r.s.flash_safe = false;
         r.s.fav_looks = vec!["groove-sweep".into()];
@@ -2739,6 +2799,99 @@ mod tests {
         assert_eq!(count("groove-sweep"), 12, "{grooves:?}");
         assert_eq!(count("groove-meteors"), 6);
         assert!(grooves.windows(2).all(|w| w[0] != w[1]), "{grooves:?}");
+    }
+
+    /// "2 - is it in the roadmap for user to control this sort of stuff?"
+    /// (Fire breath, nine of 24 drop looks in one set.)
+    #[test]
+    fn a_look_can_be_played_less() {
+        let mut r = Rig::new();
+        r.s.flash_safe = false;
+        r.s.set_often("groove-sweep", Often::Less);
+        let n = playbook::looks_for(Section::Groove).count();
+        let mut grooves = Vec::new();
+        for _ in 0..(2 * n - 1) * 4 {
+            r.play(Section::Drop, 8);
+            r.play(Section::Groove, 8);
+            grooves.push(r.d.look_name.clone());
+        }
+        let count = |id: &str| grooves.iter().filter(|g| *g == id).count();
+        assert_eq!((count("groove-sweep"), count("groove-meteors")), (4, 8), "{grooves:?}");
+        assert!(grooves.windows(2).all(|w| w[0] != w[1]), "{grooves:?}");
+        r.s.set_often("groove-sweep", Often::More);
+        assert_eq!((r.s.often("groove-sweep"), r.s.less_looks.len()), (Often::More, 0));
+        r.s.set_often("groove-sweep", Often::Normal);
+        assert!(r.s.fav_looks.is_empty());
+    }
+
+    /// The same for one of the stage's own, which may be the only one its part
+    /// has: less is every sixth drop, more is every other one.
+    #[test]
+    fn a_stages_own_look_can_be_played_less_and_more() {
+        for (often, at) in [(Often::Less, vec![0, 6]), (Often::Normal, vec![0, 3, 6]), (Often::More, vec![0, 2, 4, 6, 8])] {
+            let mut r = Rig::new();
+            dragon(&mut r);
+            r.s.stage_looks[0].set_often(often);
+            let drops = looks_of(&mut r, Section::Drop, 9);
+            let own: Vec<usize> = drops.iter().enumerate().filter(|(_, n)| *n == "stage:fire").map(|x| x.0).collect();
+            assert_eq!(own, at, "{often:?}");
+        }
+    }
+
+    /// Fire breath opened the biggest drop of Mozart and of Fight For Something.
+    #[test]
+    fn a_drop_look_plays_in_the_drops_it_is_for() {
+        let mut r = Rig::new();
+        dragon(&mut r);
+        r.s.stage_looks[0].drops = Drops::NotBiggest;
+        r.s.set_drops(playbook::find("drop-ring").unwrap(), Drops::NotBiggest);
+        r.s.set_drops(playbook::find("drop-chase").unwrap(), Drops::OnlyBiggest);
+        let mut seen = |size: Option<f32>| -> Vec<String> {
+            (0..24)
+                .map(|_| {
+                    r.play(Section::Pause, 8);
+                    r.drop = size;
+                    r.play(Section::Drop, 8);
+                    r.drop = None;
+                    r.d.look_name.clone()
+                })
+                .collect()
+        };
+        let (small, big, by_ear) = (seen(Some(0.4)), seen(Some(1.0)), seen(None));
+        let has = |l: &[String], id: &str| l.iter().any(|x| x == id);
+        assert!(has(&small, "stage:fire") && has(&small, "drop-ring") && !has(&small, "drop-chase"), "{small:?}");
+        assert!(!has(&big, "stage:fire") && !has(&big, "drop-ring") && has(&big, "drop-chase"), "{big:?}");
+        assert!(["stage:fire", "drop-ring", "drop-chase", "drop-strobe"].iter().all(|id| has(&by_ear, id)), "by ear any drop has any of them: {by_ear:?}");
+        // Back to Kickline's own pick: nothing is kept of it.
+        r.s.set_drops(playbook::find("drop-ring").unwrap(), Drops::OnlyBiggest);
+        assert_eq!(r.s.drop_looks.len(), 1);
+    }
+
+    /// Nothing left on for the biggest drop: it has what there is, and is never dark.
+    #[test]
+    fn a_drop_no_look_is_for_has_any_that_is_on() {
+        let mut r = Rig::new();
+        r.s.flash_safe = false;
+        r.s.off_looks = playbook::looks_for(Section::Drop).filter(|l| l.strongest()).map(|l| l.id.to_string()).collect();
+        let seen = drops_of(&mut r, &[0.4, 1.0, 1.0]);
+        assert!(seen.iter().all(|x| !x.0.strongest() && x.1 > 0.0));
+        // The same when only the stage's own are on.
+        dragon(&mut r);
+        r.s.stage_looks[0].drops = Drops::NotBiggest;
+        r.s.off_looks = playbook::looks_for(Section::Drop).map(|l| l.id.to_string()).collect();
+        r.play(Section::Pause, 8);
+        r.drop = Some(1.0);
+        r.play(Section::Drop, 8);
+        assert_eq!(r.d.look_name, "stage:fire");
+    }
+
+    /// A show from before these settings opens, its stars as "More"; and one without them is saved as it was.
+    #[test]
+    fn a_show_from_before_keeps_its_stars() {
+        let s: DirectorSettings = serde_json::from_str(r#"{"fav_looks":["drop-ring"],"stage_looks":[{"id":"fire","name":"Fire breath","section":"Drop","fav":true,"pieces":[]}]}"#).unwrap();
+        assert_eq!((s.often("drop-ring"), s.stage_looks[0].often(), s.stage_looks[0].drops), (Often::More, Often::More, Drops::Any));
+        let text = serde_json::to_string(&s).unwrap();
+        assert!(!["less", "drop_looks", "\"drops\""].iter().any(|w| text.contains(w)), "{text}");
     }
 
     fn playing(r: &Rig) -> Vec<String> {

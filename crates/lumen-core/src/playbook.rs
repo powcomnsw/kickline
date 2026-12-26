@@ -278,12 +278,51 @@ pub fn scale_speed(g: &Generator, f: f32) -> Generator {
     g
 }
 
+/// How often Auto plays a look, of the ones for its part.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Often {
+    /// Half as often as the others.
+    Less,
+    #[default]
+    Normal,
+    /// Twice as often.
+    More,
+}
+
+/// Which of a track's drops a drop look is for. (Where they are known: by ear
+/// there is no telling which will be the biggest, and any may play.)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Drops {
+    #[default]
+    Any,
+    NotBiggest,
+    OnlyBiggest,
+}
+
+impl Drops {
+    /// Is it for this one? `size`: 1 is the track's biggest; None: not known.
+    pub fn suit(self, size: Option<f32>) -> bool {
+        match (self, size) {
+            (Drops::Any, _) | (_, None) => true,
+            (Drops::OnlyBiggest, Some(s)) => s >= 1.0,
+            (Drops::NotBiggest, Some(s)) => s < 1.0,
+        }
+    }
+
+    pub fn is_any(&self) -> bool {
+        *self == Drops::Any
+    }
+}
+
 /// Plays a section's looks in a seeded shuffled order.
 #[derive(Clone, Debug, Default)]
 pub struct Bag {
     /// Looks still to come this round (next at the end).
     pending: Vec<&'static str>,
     last: Option<&'static str>,
+    /// Rounds dealt: those played less are left out of every other one.
+    rounds: u32,
 }
 
 impl Bag {
@@ -291,20 +330,23 @@ impl Bag {
     /// strobing with flash-safe on, needing a beat that isn't there). `rand`
     /// gives numbers in 0..1.
     pub fn next(&mut self, section: Section, ok: impl Fn(&Look) -> bool, rand: impl FnMut() -> f32) -> Option<&'static Look> {
-        self.next_starred(section, ok, |_| false, rand)
+        self.next_by(section, ok, |_| Often::Normal, rand)
     }
 
-    /// The same, with the starred looks in each round twice: they play twice
-    /// as often, and still never twice running.
-    pub fn next_starred(&mut self, section: Section, ok: impl Fn(&Look) -> bool, starred: impl Fn(&Look) -> bool, mut rand: impl FnMut() -> f32) -> Option<&'static Look> {
+    /// The same, with those to play more in each round twice, and those to
+    /// play less in every other round; and still none twice running.
+    pub fn next_by(&mut self, section: Section, ok: impl Fn(&Look) -> bool, often: impl Fn(&Look) -> Often, mut rand: impl FnMut() -> f32) -> Option<&'static Look> {
         let allowed: Vec<&'static Look> = looks_for(section).filter(|l| ok(l)).collect();
         if allowed.is_empty() {
             return None;
         }
         self.pending.retain(|id| allowed.iter().any(|l| l.id == *id));
         if self.pending.is_empty() {
-            let mut round: Vec<&'static str> = allowed.iter().map(|l| l.id).collect();
-            round.extend(allowed.iter().filter(|l| starred(l)).map(|l| l.id));
+            self.rounds += 1;
+            // (With nothing but those, they are the others.)
+            let without = self.rounds % 2 == 0 && allowed.iter().any(|l| often(l) != Often::Less);
+            let mut round: Vec<&'static str> = allowed.iter().filter(|l| !(without && often(l) == Often::Less)).map(|l| l.id).collect();
+            round.extend(allowed.iter().filter(|l| often(l) == Often::More).map(|l| l.id));
             // Fisher-Yates.
             for i in (1..round.len()).rev() {
                 let j = (rand() * (i + 1) as f32) as usize % (i + 1);

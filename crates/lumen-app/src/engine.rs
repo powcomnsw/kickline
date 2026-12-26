@@ -95,6 +95,10 @@ const WHOLE_SOUND_EVERY_S: f64 = 0.5;
 const QUIET_AFTER_S: f64 = 2.0;
 /// How long the music must be silent before the lights idle (a real pause before a drop is a few seconds).
 const IDLE_AFTER_S: f64 = 12.0;
+/// The same where Mixxx says that no deck plays. (The end of a track's last
+/// sound is let ring out: a second. Stopped in Mozart, the lights went on for
+/// twelve seconds and even changed look.)
+const STOPPED_AFTER_S: f64 = 1.0;
 /// The oldest a hit's sound is ever taken to be when timing the beat grid.
 const MAX_HIT_AGE_S: f64 = 0.25;
 
@@ -264,6 +268,8 @@ pub struct Engine {
     prev_section: Option<lumen_core::Section>,
     /// Seconds since the music last made a sound.
     quiet_s: f64,
+    /// Mixxx is there, and none of its decks plays.
+    decks_stopped: bool,
     quiet_hits: u64,
     /// Times a tick panicked and the engine carried on.
     pub panics: u32,
@@ -369,6 +375,7 @@ impl Engine {
             prev_section: None,
             set_log: Vec::new(),
             quiet_s: 0.0,
+            decks_stopped: false,
             quiet_hits: 0,
             panics: 0,
             #[cfg(test)]
@@ -1086,6 +1093,7 @@ impl Engine {
         self.track_lock = rb.lock.clone();
         self.next_up = rb.next_lock.clone();
         self.next_waits = rb.decks.waiting.clone();
+        self.decks_stopped = rb.decks.there && !rb.decks.decks.iter().any(|(_, plays, _)| *plays);
         self.other = rb.deck_other.clone();
         let by_deck = rb.lock.as_ref().filter(|l| l.from_deck).map(|l| l.track.content_id.clone());
         let known = by_deck.clone().or_else(|| rb.sound.as_ref().filter(|r| r.sure()).map(|r| r.id.clone())).and_then(|id| {
@@ -1565,7 +1573,9 @@ impl Engine {
             self.quiet_s += dt;
         }
         self.quiet_hits = hits;
-        self.comp.idle = self.quiet_s > IDLE_AFTER_S;
+        // (Once calm, calm until something is heard: Mixxx may be closed in between.)
+        let after = if self.decks_stopped { STOPPED_AFTER_S } else { IDLE_AFTER_S };
+        self.comp.idle = self.quiet_s > after || self.comp.idle && self.quiet_s > 0.0;
         // (With no source, the beat is the one typed or tapped, or Link's.)
         self.comp.quiet = self.quiet_s > QUIET_AFTER_S && !matches!(self.audio, AudioSource::Off);
         self.watch_for_the_drop(dt);
@@ -2566,6 +2576,35 @@ mod tests {
             e.step(1.0 / 44.0, false, t0);
         }
         assert!(!e.comp.idle, "the music is back");
+    }
+
+    /// Stopped in Mixxx in the middle of Mozart, the lights went on for twelve
+    /// seconds, though the add-on had said at once that no deck was playing.
+    #[test]
+    fn the_lights_go_calm_as_soon_as_mixxx_has_stopped() {
+        let mut comp = Composition::new(32, 16, 6);
+        comp.director.on = true;
+        let mut e = Engine::new(comp, AdvancedOutput::demo());
+        let t0 = Instant::now();
+        let play = |e: &mut Engine, level: f32, s: f64| {
+            let mut heard = AudioBands::default();
+            heard.set(lumen_core::AudioBand::Level, level);
+            e.bands_for_test = Some(heard);
+            (0..(44.0 * s) as usize).for_each(|_| e.step(1.0 / 44.0, false, t0));
+        };
+        e.set_audio(AudioSource::Live(AudioFeed::manual("loopback", 48_000, None)));
+        e.decks_stopped = true;
+        play(&mut e, 0.7, 5.0);
+        assert!(!e.comp.idle, "something else is playing: rekordbox, beside Mixxx");
+        play(&mut e, 0.0, 1.5);
+        assert!(e.comp.idle, "nothing plays and nothing is heard");
+        e.decks_stopped = false;
+        play(&mut e, 0.0, 1.0);
+        assert!(e.comp.idle, "Mixxx closed: still nothing is heard");
+        play(&mut e, 0.7, 0.5);
+        assert!(!e.comp.idle, "at once when it is back");
+        play(&mut e, 0.0, 4.0);
+        assert!(!e.comp.idle, "a pause in a track that plays on");
     }
 
     #[test]

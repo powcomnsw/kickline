@@ -56,7 +56,7 @@ takes you back.
 
 The looks made for this stage (**Looks › This stage**) have a button each, up to six:
 one press plays that look now, in any part of the song. Auto goes on after a few bars; with Auto off it stays.
-With more than six, star the ones you want here.
+With more than six, set the ones you want here to **More** on the Looks page.
 
 ## Set history
 

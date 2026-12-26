@@ -1908,9 +1908,12 @@ pub(crate) mod tests {
                 if grid.is_empty() || !seen.insert(title.clone()) {
                     continue;
                 }
-                let was = lumen_core::anlz::Analysis { grid, phrases: None, wave: Vec::new(), low: Vec::new() };
+                let low = t["low"].as_array().into_iter().flatten().filter_map(|b| Some(b.as_u64()? as u8)).collect();
+                let was = lumen_core::anlz::Analysis { grid, phrases: None, wave: Vec::new(), low };
                 let now = was.clone().steadied();
                 let moved: Vec<u32> = now.grid.iter().filter(|b| !was.grid.iter().any(|w| w.ms.abs_diff(b.ms) < 25)).map(|b| b.ms / 1000).collect();
+                let fits = |a: &lumen_core::anlz::Analysis| lumen_core::anlz::fits(&a.low, &a.grid);
+                println!("FITS {title}: {:.2}, {:.2} now", fits(&was), fits(&lumen_core::anlz::Analysis { low: was.low.clone(), ..now.clone() }));
                 println!("GRID {title}: {} beats, {} now, {} moved over 25 ms {:?}", was.grid.len(), now.grid.len(), moved.len(), moved.first().zip(moved.last()));
             }
         }

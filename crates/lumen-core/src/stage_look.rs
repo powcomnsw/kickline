@@ -9,7 +9,7 @@
 use crate::fx::{registry, LibraryClip};
 use crate::generator::Generator;
 use crate::palette::Paint;
-use crate::playbook::{self, Move, Ramp};
+use crate::playbook::{self, Drops, Move, Often, Ramp};
 use crate::scenes;
 use crate::sections::Section;
 use serde::{Deserialize, Serialize};
@@ -35,9 +35,15 @@ pub struct StageLook {
     /// Auto may play it.
     #[serde(default = "yes")]
     pub on: bool,
-    /// Starred: it has twice the turns of the others of its part.
+    /// Played more: it has twice the turns of the others of its part.
     #[serde(default)]
     pub fav: bool,
+    /// Played less: half the turns.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub less: bool,
+    /// Which drops it is for, when it is for drops.
+    #[serde(default, skip_serializing_if = "Drops::is_any")]
+    pub drops: Drops,
     /// A group that isn't here stays dark.
     pub pieces: Vec<Piece>,
 }
@@ -52,7 +58,15 @@ pub const PREFIX: &str = "stage:";
 impl StageLook {
     pub fn new(id: &str, name: &str, section: Section, pieces: &[(&str, &str, u8, f32)]) -> Self {
         let pieces = pieces.iter().map(|&(group, effect, slot, level)| Piece { group: group.into(), effect: effect.into(), slot, level }).collect();
-        StageLook { id: id.into(), name: name.into(), section, on: true, fav: false, pieces }
+        StageLook { id: id.into(), name: name.into(), section, on: true, fav: false, less: false, drops: Drops::Any, pieces }
+    }
+
+    pub fn often(&self) -> Often {
+        if self.less { Often::Less } else if self.fav { Often::More } else { Often::Normal }
+    }
+
+    pub fn set_often(&mut self, often: Often) {
+        (self.less, self.fav) = (often == Often::Less, often == Often::More);
     }
 
     /// What the engine calls it.

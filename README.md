@@ -257,8 +257,8 @@ plays between tracks, all on one page.
 |:-:|---|---|
 | 1 | **Live now** | What's on, with **Hold**, **Skip** and **Never use** |
 | 2 | **Part of the song** | Show the looks for one part. The number is how many are switched on. **Between tracks** is what plays when the music has stopped |
-| 3 | **Show** | Only the ones that are on, starred, or from the library and made by you. **Turn shown on / off** switches everything in view |
-| 4 | **The looks** | The switch says whether Auto may play it. A **star** makes it come up twice as often |
+| 3 | **Show** | Only the ones that are on, played more, or from the library and made by you. **Turn shown on / off** switches everything in view |
+| 4 | **The looks** | The switch says whether Auto may play it. The bars say how often it plays: less, normal or more |
 | 5 | **Close up** | The one you clicked, on your own lights. **Try it on the lights now** plays it for real |
 
 → [Choose what Auto plays](docs/wiki/07-Auto-mode.md#choose-what-auto-plays)
@@ -533,7 +533,7 @@ crash reports and (if you choose) your project. Nothing is uploaded.
 | Saving | Autosave, reopens your last show, recent shows, rolling backups, New / Open / Save as, undo and redo (⌘Z / ⌘⇧Z) that never stops what's playing |
 | Look | Three dark themes (Tungsten, Gel, Stage) for dark venues, Atkinson Hyperlegible font, live clip thumbnails, a colour per layer |
 | Live page | The stage first, Auto in one column, scenes drawn on your own lights, your layers on top of Auto or alone, Performance mode, a Watch page |
-| Auto | A lighting director that follows the song, 53 built-in looks to choose from by sight, stars, Hold / Skip / Never use, style auto-detect, calm looks between tracks |
+| Auto | A lighting director that follows the song, 53 built-in looks to choose from by sight, how often each plays and in which drops, Hold / Skip / Never use, style auto-detect, calm looks between tracks |
 | Composition | Layers × clip grid, column triggers, opacity / blend / bypass / effects per layer, master, BPM clock, right-click clip editing |
 | Generators | Solid, Rainbow, Strobe, Chase, Plasma, Audio flash, Bands, Palette wash |
 | Strip effects | Run along every strip on its own, at any angle: Meteor (and bounce), Fill, Kick burst, Segments, Sparkle, Meter, Dashes, Alternate. Reverse, from-the-middle and a ripple across strips. Shown live in the preview |

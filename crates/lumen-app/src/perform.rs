@@ -292,7 +292,7 @@ impl Scene {
         }
     }
 
-    fn starred(&self, d: &lumen_core::DirectorSettings) -> bool {
+    fn more(&self, d: &lumen_core::DirectorSettings) -> bool {
         match self {
             Scene::Own(l) => l.fav,
             Scene::Look(l) => d.fav_looks.iter().any(|f| f == l.id),
@@ -376,10 +376,10 @@ pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
                     }
                     let id = l.id();
                     let playing = if on { live.as_deref().map(|x| x.strip_prefix("look:").unwrap_or(x)) == Some(&id) } else { l.in_layers(&v.e.comp) };
-                    let starred = l.starred(&v.e.comp.director);
+                    let more = l.more(&v.e.comp.director);
                     let lights = v.s.play.tiles.lights.get(&id).map_or(&[][..], |x| &x.1);
                     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-                    tile(&p, rect, l, (shape, &places, lights), playing, starred, r.hovered());
+                    tile(&p, rect, l, (shape, &places, lights), playing, more, r.hovered());
                     if r.on_hover_text(match l {
                         Scene::Own(own) => format!("{}: {}", own.name, crate::stage_look_ui::made_of(own)),
                         Scene::Look(_) => format!("{}: {}", l.title(), l.line()),
@@ -419,7 +419,7 @@ fn play_now(v: &mut View, l: &Scene) {
 const OWN_BUTTONS: usize = 6;
 
 /// Those that do: all that can play here, in the order of the Looks page, so
-/// that each stays where the hand knows it, whatever part is on. With too many, the starred ones first.
+/// that each stays where the hand knows it, whatever part is on. With too many, those played more first.
 fn own_buttons(own: &[StageLook], groups: &[String]) -> Vec<StageLook> {
     let mut fit: Vec<StageLook> = own.iter().filter(|l| l.fits(groups) && !l.pieces.is_empty()).cloned().collect();
     if fit.len() > OWN_BUTTONS {
@@ -481,8 +481,8 @@ fn refresh_tiles(v: &mut View, time: f64, sec: Section, seen: &[String]) {
 }
 
 /// One tile: the look on your lights, its name, what it is made of, and
-/// whether it is playing or starred.
-fn tile(p: &egui::Painter, rect: egui::Rect, l: &Scene, rig: (f32, &[Vec<(f32, f32)>], &[Vec<[u8; 3]>]), playing: bool, starred: bool, hovered: bool) {
+/// whether it is playing, or played more.
+fn tile(p: &egui::Painter, rect: egui::Rect, l: &Scene, rig: (f32, &[Vec<(f32, f32)>], &[Vec<[u8; 3]>]), playing: bool, more: bool, hovered: bool) {
     let t = theme::current();
     p.rect_filled(rect, t.radius + 1, if playing { theme::mix(t.panel, t.accent, 0.16) } else if hovered { t.hover } else { t.raised });
     let h = rect.height() - 12.0;
@@ -494,7 +494,7 @@ fn tile(p: &egui::Painter, rect: egui::Rect, l: &Scene, rig: (f32, &[Vec<(f32, f
     let title = p.layout(l.title(), theme::bold(t.text_size - 2.5), t.text, wide);
     let mut job = egui::text::LayoutJob::simple(l.line(), egui::FontId::proportional(t.text_size - 4.5), t.weak, wide);
     // Marked or not, the words stay inside the tile.
-    let marked = playing || starred;
+    let marked = playing || more;
     job.wrap.max_rows = if marked || title.rows.len() > 1 { 2 } else { 3 };
     if marked && title.rows.len() > 1 {
         job.wrap.max_rows = 1;
@@ -512,8 +512,8 @@ fn tile(p: &egui::Painter, rect: egui::Rect, l: &Scene, rig: (f32, &[Vec<(f32, f
         util::triangle(p, egui::pos2(x + 4.0, y + 7.0), 9.0, util::Point::Right, t.accent);
         x = p.text(egui::pos2(x + 13.0, y), egui::Align2::LEFT_TOP, "Playing", theme::bold(t.text_size - 4.0), t.accent).right() + 6.0;
     }
-    if starred {
-        looks::paint_star(p, egui::pos2(x + 6.0, y + 7.0), 6.0, true, t.accent);
+    if more {
+        looks::paint_often(p, egui::pos2(x + 8.0, y + 6.0), lumen_core::playbook::Often::More);
     }
     if playing {
         p.rect_stroke(rect, t.radius + 1, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
@@ -672,7 +672,7 @@ mod tests {
 
     /// Performance mode has a button for each of the stage's own looks, always
     /// in the same place: the part that is on doesn't move them. The six
-    /// starred first where there are more, and none a stage hasn't the groups for.
+    /// those played more first where there are more, and none a stage hasn't the groups for.
     #[test]
     fn performance_mode_has_a_button_for_each_of_the_stages_own_looks() {
         let look = |n: usize, group: &str| StageLook::new(&format!("l{n}"), &format!("Look {n}"), Section::ALL[n % 5], &[(group, "Kick flash", 0, 1.0)]);

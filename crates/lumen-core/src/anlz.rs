@@ -190,6 +190,102 @@ fn wandering(grid: &[GridBeat]) -> Vec<Stretch> {
     runs
 }
 
+/// A grid that is lost in the middle of a track: how much its tempo may change
+/// from one bar to the next (where RAGE and L'amour Toujours really change
+/// tempo it is a leap of 13% or more), how near to a whole number of beats the
+/// time it takes has to be, and how many steady beats hold it at each end.
+const LOST_STEP: f64 = 0.10;
+const LOST_WHOLE: f64 = 0.12;
+const LOST_ENDS: usize = 8;
+/// Or it leaps to one of these times the beat: another rhythm in the same
+/// music, taken for the beat (Fight For Something: every 533 ms, not 400).
+const OTHER_RHYTHMS: [f64; 4] = [4.0 / 3.0, 3.0 / 4.0, 3.0 / 2.0, 2.0 / 3.0];
+/// How much better the straight beats have to fit the sound than rekordbox's:
+/// after a leap clearly, and after a slide about as well (What Is This
+/// Called's goes from 160 to 171 and back over a break with next to no sound).
+const FITS_LEAP: f64 = 1.2;
+const FITS_SLIDE: f64 = 0.85;
+
+/// Where a grid leaves the track's tempo in the middle and comes back to it,
+/// while the music goes straight on.
+///
+/// rekordbox had Fight For Something (150 BPM) at 112 for half a minute, all
+/// of a drop: the lights ran slow and off the beat. `drawn` is the track's low
+/// end, or its waveform, and has the last word: a track that is slowed down on
+/// purpose has its hits where the grid says, not on the straight line.
+fn lost(grid: &[GridBeat], drawn: &[u8]) -> Vec<Stretch> {
+    const N: usize = 4;
+    if grid.len() < 64 || drawn.is_empty() {
+        return Vec::new();
+    }
+    let ms = |i: usize| grid[i].ms as f64;
+    let bars: Vec<f64> = (0..(grid.len() - 1) / N).map(|b| (ms((b + 1) * N) - ms(b * N)) / N as f64).collect();
+    let mut all = bars.clone();
+    all.sort_by(f64::total_cmp);
+    let usual = all[all.len() / 2];
+    if usual <= 0.0 {
+        return Vec::new();
+    }
+    let steady = |b: usize| (bars[b] / usual - 1.0).abs() < STEADY;
+    let ends = LOST_ENDS / N;
+    let held = |b: usize| b + ends <= bars.len() && (b..b + ends).all(steady);
+    let mut found = Vec::new();
+    let mut b = 0;
+    while b < bars.len() {
+        if steady(b) {
+            b += 1;
+            continue;
+        }
+        // From the last beat that is held before it to the first that is held after it.
+        let Some(to) = (b + 1..bars.len()).find(|&e| held(e)) else { break };
+        let from = b;
+        b = to;
+        let far = (from..to).map(|i| (bars[i] / usual - 1.0).abs()).fold(0.0, f64::max);
+        if from < ends || !held(from - ends) || far <= WANDERS {
+            continue;
+        }
+        let slides = (from - 1..to).all(|i| (bars[i + 1] / bars[i] - 1.0).abs() <= LOST_STEP);
+        let mut there = bars[from..to].to_vec();
+        there.sort_by(f64::total_cmp);
+        let ratio = there[there.len() / 2] / usual;
+        if !slides && !OTHER_RHYTHMS.iter().any(|r| (ratio / r - 1.0).abs() < 0.03) {
+            continue;
+        }
+        let (first, last) = (from * N, to * N);
+        let span = ms(last) - ms(first);
+        let beats = (span / usual).round();
+        if (span / usual - beats).abs() > LOST_WHOLE {
+            continue;
+        }
+        let beat = span / beats;
+        let straight: Vec<f64> = (0..=beats as usize).map(|k| ms(first) + k as f64 * beat).collect();
+        let theirs: Vec<f64> = (first..=last).map(ms).collect();
+        if on_the_hits(drawn, &straight) < on_the_hits(drawn, &theirs) * if slides { FITS_SLIDE } else { FITS_LEAP } {
+            continue;
+        }
+        let one = ms(first) + ((5 - grid[first].in_bar.clamp(1, 4)) % 4) as f64 * beat;
+        found.push(Stretch { from_s: (ms(first) - beat * 0.25) / 1000.0, to_s: ms(last) / 1000.0, beat_s: one / 1000.0, bpm: 60_000.0 / beat });
+    }
+    found
+}
+
+/// How much harder the sound hits on these beats than half way between them (1: no harder).
+fn on_the_hits(drawn: &[u8], beats: &[f64]) -> f64 {
+    // The steepest rise within 40 ms of a time.
+    let rise = |ms: f64| {
+        let c = (ms / 1000.0 * WAVE_RATE as f64).round() as usize;
+        (c.saturating_sub(6)..=c + 6).filter(|k| *k >= 3).filter_map(|k| Some(drawn.get(k)?.saturating_sub(drawn[k - 3]) as f64)).fold(0.0, f64::max)
+    };
+    let on: f64 = beats[1..].iter().map(|b| rise(*b)).sum();
+    let between: f64 = beats.windows(2).map(|w| rise((w[0] + w[1]) / 2.0)).sum();
+    (on + 1.0) / (between + 1.0)
+}
+
+/// How well a whole grid fits the sound (for looking at a recording's tracks).
+pub fn fits(drawn: &[u8], grid: &[GridBeat]) -> f64 {
+    on_the_hits(drawn, &grid.iter().map(|b| b.ms as f64).collect::<Vec<_>>())
+}
+
 impl Analysis {
     /// The grid with these stretches' own beats in them. rekordbox gives a
     /// whole track one tempo, and some hardstyle has two or three. The
@@ -229,9 +325,17 @@ impl Analysis {
     /// it was half a beat out, and the lights sped up for eight seconds. A
     /// short stretch like that, or an end that drifts off, follows the rest.
     /// Not a track with a real change of tempo: that lasts, or is a leap.
+    ///
+    /// Nor does the tempo slide away in the middle and back where the music doesn't (`lost`).
     pub fn steadied(self) -> Self {
-        let wanders = wandering(&self.grid);
-        self.with_stretches(&wanders)
+        let was_lost = lost(&self.grid, if self.low.is_empty() { &self.wave } else { &self.low });
+        let now = self.with_stretches(&was_lost);
+        if !was_lost.is_empty() {
+            // (rekordbox's small doubts elsewhere in such a track fit the sound as well as a straight line does: left alone.)
+            return now;
+        }
+        let wanders = wandering(&now.grid);
+        now.with_stretches(&wanders)
     }
 
     /// Merge what another file of the same track held (.DAT has the grid, .EXT the phrases).
@@ -692,6 +796,46 @@ mod real_files {
         let two: Vec<GridBeat> = (0..200).map(|i| beat(i, i as u32 * 400)).chain((0..200).map(|i| beat(200 + i, 80_000 + i as u32 * 390))).collect();
         for g in [faster, two, grid[43..].to_vec()] {
             assert_eq!(track(g.clone()).steadied().grid, g);
+        }
+    }
+
+    /// Fight For Something's grid as rekordbox has it: 150 BPM, then for 32
+    /// seconds a beat every 533 ms, while the kick goes on at 150. And What Is
+    /// This Called's, which slides up and back over a break without a sound.
+    #[test]
+    fn a_grid_that_is_lost_in_the_middle_goes_straight_on_with_the_music() {
+        let made = |middle: &[f64]| {
+            let long = std::iter::repeat_n(400.0, 100).chain(middle.iter().copied()).chain(std::iter::repeat_n(400.0, 200));
+            let mut at = 200.0;
+            long.enumerate().map(|(n, long)| {
+                let b = GridBeat { in_bar: (n % 4 + 1) as u16, bpm: (60_000.0 / long) as f32, ms: at as u32 };
+                at += long;
+                b
+            }).collect::<Vec<_>>()
+        };
+        let drawn = |hits: Vec<f64>| {
+            let mut w = vec![4u8; (hits[hits.len() - 1] / 1000.0 * WAVE_RATE as f64) as usize + 200];
+            for ms in hits {
+                let c = (ms / 1000.0 * WAVE_RATE as f64) as usize;
+                (0..20).for_each(|k| w[c + k] = 100 - 4 * k as u8);
+            }
+            w
+        };
+        let track = |grid: &[GridBeat], low: Vec<u8>| Analysis { grid: grid.to_vec(), phrases: None, wave: Vec::new(), low };
+        let straight = |a: &Analysis| a.grid.windows(2).all(|w| (396..=404).contains(&(w[1].ms - w[0].ms)));
+        let end = |g: &[GridBeat]| ((g[g.len() - 1].ms - 200) / 400) as usize;
+        let kicks = |g: &[GridBeat]| (0..end(g)).map(|k| 200.0 + k as f64 * 400.0).collect::<Vec<_>>();
+        let leaps = made(&[1600.0 / 3.0; 60]);
+        assert!(straight(&track(&leaps, drawn(kicks(&leaps))).steadied()), "one tempo right through");
+        // (4 x 2900 ms: 29 beats.)
+        let slide: Vec<f64> = [388.0, 368.0, 350.0, 344.0, 344.0, 350.0, 368.0, 388.0].iter().flat_map(|b| [*b; 4]).collect();
+        let slides = made(&slide);
+        assert!(straight(&track(&slides, drawn(kicks(&slides).into_iter().filter(|t| !(40_100.0..51_900.0).contains(t)).collect())).steadied()));
+        // A track that really changes its speed has its kicks where the grid says, and keeps them.
+        for g in [&leaps, &slides] {
+            assert_eq!(&track(g, drawn(g.iter().map(|b| b.ms as f64).collect())).steadied().grid, g);
+            // With nothing to go by, rekordbox is right.
+            assert_eq!(&track(g, Vec::new()).steadied().grid, g);
         }
     }
 }

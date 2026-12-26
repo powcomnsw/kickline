@@ -6,13 +6,14 @@
 //!
 //! The grid, the filters, the counts, the warning and the live bar follow a
 //! test user's page ("Auto's effects"); selecting before switching, the
-//! large preview and the stars follow the mock-up made for the redesign.
+//! large preview and how often each plays follow the mock-up made for the redesign.
 
 use crate::ahead::{self, Coming, Sight};
 use crate::{auto, clips, stage, stage_look_ui, theme, View};
 use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::fx::registry;
 use lumen_core::stage_look::{self, StageLook};
+use lumen_core::playbook::{Drops, Often};
 use lumen_core::{playbook, Director, DirectorSettings, Paint, Section};
 use std::collections::BTreeMap;
 
@@ -39,8 +40,9 @@ pub struct Item {
     pub strobes: bool,
     /// Auto may play it.
     pub on: bool,
-    /// Starred: Auto plays it twice as often.
-    pub fav: bool,
+    /// How often Auto plays it, and in which drops (when it is for drops).
+    pub often: Often,
+    pub drops: Drops,
     /// A card of the Between tracks tab.
     pub calm: bool,
     /// The only one on between tracks: it can't be switched off.
@@ -56,8 +58,8 @@ impl Item {
         if parts.is_empty() { "Calm".into() } else { parts.join(", ") }
     }
 
-    /// Built-in looks for a part of a song can be starred.
-    fn can_star(&self) -> bool {
+    /// Looks for a part of a song can be played less or more, and in some drops only.
+    fn has_say(&self) -> bool {
         !self.yours && !self.calm
     }
 }
@@ -75,7 +77,8 @@ pub enum Show {
     #[default]
     All,
     On,
-    Starred,
+    /// Those played more.
+    More,
     Yours,
     /// Those that belong to this stage.
     Stage,
@@ -118,7 +121,7 @@ fn matches(state: &State, item: &Item) -> bool {
         && match state.show {
             Show::All => true,
             Show::On => item.on,
-            Show::Starred => item.fav,
+            Show::More => item.often == Often::More,
             Show::Yours => item.yours,
             Show::Stage => item.own,
         }
@@ -174,14 +177,19 @@ fn own_mut<'a>(d: &'a mut DirectorSettings, id: &str) -> Option<&'a mut StageLoo
     d.stage_looks.iter_mut().find(|l| l.id == own)
 }
 
-fn star(d: &mut DirectorSettings, id: &str, on: bool) {
+fn set_often(d: &mut DirectorSettings, id: &str, often: Often) {
     if let Some(look) = id.strip_prefix("look:") {
-        d.fav_looks.retain(|x| x != look);
-        if on {
-            d.fav_looks.push(look.to_string());
-        }
+        d.set_often(look, often);
     } else if let Some(l) = own_mut(d, id) {
-        l.fav = on;
+        l.set_often(often);
+    }
+}
+
+fn set_drops(d: &mut DirectorSettings, id: &str, drops: Drops) {
+    if let Some(look) = id.strip_prefix("look:").and_then(playbook::find) {
+        d.set_drops(look, drops);
+    } else if let Some(l) = own_mut(d, id) {
+        l.drops = drops;
     }
 }
 
@@ -210,7 +218,8 @@ fn items(v: &View) -> Vec<Item> {
         suits: Section::ALL.map(|s| s == l.section),
         strobes: l.strobe(),
         on: l.on,
-        fav: l.fav,
+        often: l.often(),
+        drops: l.drops,
         calm: false,
         stays_on: false,
         inside: stage_look_ui::made_of(l),
@@ -223,7 +232,8 @@ fn items(v: &View) -> Vec<Item> {
         suits: Section::ALL.map(|s| s == l.section),
         strobes: l.strobe(),
         on: look_on(d, l),
-        fav: d.fav_looks.iter().any(|f| f == l.id),
+        often: d.often(l.id),
+        drops: d.drops(l),
         calm: false,
         stays_on: false,
         inside: made_of(l),
@@ -237,7 +247,8 @@ fn items(v: &View) -> Vec<Item> {
         suits: Section::ALL.map(|s| e.tags.suits(s)),
         strobes: e.tags.strobe,
         on: d.library_effects.contains(&e.id),
-        fav: false,
+        often: Often::Normal,
+        drops: Drops::Any,
         calm: false,
         stays_on: false,
         inside: file_inside(e),
@@ -298,21 +309,49 @@ fn frame_of(id: &str, beat: f64, audio: &lumen_core::AudioBands, pal: &[[f32; 3]
     Some(clips::thumb_effect(&e, &BTreeMap::new(), Paint::Slot(1), beat, audio, pal))
 }
 
-/// A five-pointed star, outlined or filled.
-pub(crate) fn paint_star(p: &egui::Painter, c: egui::Pos2, r: f32, filled: bool, colour: Color32) {
-    let pt = |k: usize| {
-        let a = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::PI / 5.0;
-        c + Vec2::new(a.cos(), a.sin()) * if k % 2 == 0 { r } else { r * 0.42 }
+/// How often it plays, as three bars: one for less, two as a rule, all three for more.
+pub(crate) fn paint_often(p: &egui::Painter, c: egui::Pos2, often: Often) {
+    let t = theme::current();
+    let lit = match often {
+        Often::Less => 1,
+        Often::Normal => 2,
+        Often::More => 3,
     };
-    let pts: Vec<egui::Pos2> = (0..10).map(pt).collect();
-    if filled {
-        // The middle, and a triangle for each point.
-        p.add(egui::Shape::convex_polygon((0..5).map(|k| pts[k * 2 + 1]).collect(), colour, Stroke::NONE));
-        for k in 0..5 {
-            p.add(egui::Shape::convex_polygon(vec![pts[(k * 2 + 9) % 10], pts[k * 2], pts[k * 2 + 1]], colour, Stroke::NONE));
-        }
+    for k in 0..3 {
+        let x = c.x - 8.0 + k as f32 * 6.0;
+        let bar = Rect::from_min_max(egui::pos2(x, c.y + 2.0 - k as f32 * 4.0), egui::pos2(x + 4.0, c.y + 7.0));
+        p.rect_filled(bar, 1.0, if k >= lit { t.hover } else if often == Often::More { t.accent } else { t.weak });
     }
-    p.add(egui::Shape::closed_line(pts, Stroke::new(1.2, colour)));
+}
+
+/// Several halves of one switch, in one box as wide as the room. Those with
+/// long words are as wide as their words. Returns the one clicked.
+fn choice<T: Copy + PartialEq>(ui: &mut egui::Ui, now: T, all: [(T, &str, &str); 3], size: f32) -> Option<T> {
+    let t = theme::current();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
+    ui.painter().rect_filled(rect, t.radius, t.raised);
+    ui.painter().rect_stroke(rect, t.radius, theme::edge(), StrokeKind::Inside);
+    let words = all.map(|(_, word, _)| ui.painter().layout_no_wrap(word.into(), theme::bold(size), t.text).size().x);
+    let (total, longest) = (words.iter().sum::<f32>(), words.iter().copied().fold(0.0, f32::max));
+    let even = longest + 12.0 < rect.width() / 3.0;
+    let mut x = rect.left();
+    let mut clicked = None;
+    for ((what, word, why), w) in all.into_iter().zip(words) {
+        let wide = if even { rect.width() / 3.0 } else { w + (rect.width() - total) / 3.0 };
+        let part = Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(wide, rect.height())).shrink(2.0);
+        let on = what == now;
+        let r = ui.interact(part, ui.scope_id().with(("choice", word)), Sense::click());
+        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, word));
+        if on || r.hovered() {
+            ui.painter().rect_filled(part, t.radius, if on { t.accent } else { t.hover });
+        }
+        ui.painter().text(part.center(), Align2::CENTER_CENTER, word, theme::bold(size), if on { t.on_accent } else { t.text });
+        if r.on_hover_text(why).clicked() && !on {
+            clicked = Some(what);
+        }
+        x += wide;
+    }
+    clicked
 }
 
 /// A small on/off switch. True when clicked.
@@ -435,7 +474,8 @@ struct Clicked {
     select: Option<String>,
     /// Switch it on or off.
     flip: Option<(String, bool)>,
-    star: Option<(String, bool)>,
+    often: Option<(String, Often)>,
+    drops: Option<(String, Drops)>,
     /// Play it on the lights now.
     try_it: Option<String>,
     /// Change one of the stage's own.
@@ -515,7 +555,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
     let mut bulk = None;
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Show").color(t.weak));
-        for (show, name) in [(Show::All, "All"), (Show::On, "Only on"), (Show::Starred, "Starred"), (Show::Yours, "Library and yours")] {
+        for (show, name) in [(Show::All, "All"), (Show::On, "Only on"), (Show::More, "More"), (Show::Yours, "Library and yours")] {
             ui.selectable_value(&mut v.s.looks.show, show, name);
         }
         let own = items.iter().filter(|i| i.own).count();
@@ -559,8 +599,11 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         v.e.pressed(if on { "allow" } else { "never use" }, &id);
         allow(&mut v.e.comp.director, &id, on);
     }
-    if let Some((id, on)) = clicked.star {
-        star(&mut v.e.comp.director, &id, on);
+    if let Some((id, often)) = clicked.often {
+        set_often(&mut v.e.comp.director, &id, often);
+    }
+    if let Some((id, drops)) = clicked.drops {
+        set_drops(&mut v.e.comp.director, &id, drops);
     }
     if let Some(id) = clicked.try_it {
         try_on_the_lights(v, &id);
@@ -669,11 +712,15 @@ fn card(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, places: &(Ve
     let under = match (item.yours, item.calm) {
         (true, _) => format!("Library · {}", item.parts()),
         (false, true) => item.inside.clone(),
-        (false, false) => item.parts(),
+        (false, false) => match item.drops {
+            Drops::NotBiggest => format!("{} · not the biggest", item.parts()),
+            Drops::OnlyBiggest => format!("{} · only the biggest", item.parts()),
+            Drops::Any => item.parts(),
+        },
     };
     let under = p.layout_no_wrap(under, FontId::proportional(t.text_size - 4.0), t.weak);
     p.with_clip_rect(Rect::from_min_max(rect.min, egui::pos2(rect.right() - 6.0, rect.bottom()))).galley(egui::pos2(left, pic.bottom() + 22.0), under, t.weak);
-    // The switch and the star have their own clicks; the rest of the card selects.
+    // The switch and the bars have their own clicks; the rest of the card selects.
     let sw = Rect::from_min_size(egui::pos2(left, rect.bottom() - 24.0), Vec2::new(34.0, 18.0));
     if switch(ui, sw, ui.scope_id().with(("switch", &item.id)), item, blocked) {
         clicked.flip = Some((item.id.clone(), !item.on));
@@ -686,12 +733,17 @@ fn card(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, places: &(Ve
     };
     let word = p.layout_no_wrap(word.to_string(), FontId::proportional(t.text_size - 3.5), colour);
     p.with_clip_rect(Rect::from_min_max(rect.min, egui::pos2(rect.right() - 26.0, rect.bottom()))).galley(egui::pos2(sw.right() + 6.0, sw.center().y - 7.0), word, colour);
-    if item.can_star() {
+    if item.has_say() {
         let st = Rect::from_center_size(egui::pos2(rect.right() - 16.0, sw.center().y), Vec2::splat(20.0));
-        let sr = ui.interact(st, ui.scope_id().with(("star", &item.id)), Sense::click());
-        paint_star(ui.painter(), st.center(), 8.0, item.fav, if item.fav { t.accent } else { t.weak });
-        if sr.on_hover_text(if item.fav { "Starred: Auto plays it twice as often. Click to unstar." } else { "Star it and Auto plays it twice as often" }).clicked() {
-            clicked.star = Some((item.id.clone(), !item.fav));
+        let sr = ui.interact(st, ui.scope_id().with(("often", &item.id)), Sense::click());
+        paint_often(ui.painter(), st.center(), item.often);
+        let (says, next) = match item.often {
+            Often::Less => ("Plays half as often as the others. Click for normal.", Often::Normal),
+            Often::Normal => ("Plays as often as the others. Click for more.", Often::More),
+            Often::More => ("Plays twice as often as the others. Click for less.", Often::Less),
+        };
+        if sr.on_hover_text(says).clicked() {
+            clicked.often = Some((item.id.clone(), next));
         }
     }
     let edge = if is_sel { Stroke::new(2.0, t.accent) } else if is_live { Stroke::new(2.0, t.accent.gamma_multiply(0.6)) } else if r.hovered() { Stroke::new(1.0, t.line) } else { Stroke::NONE };
@@ -723,7 +775,10 @@ fn detail(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, height: f3
         }
         let w = ui.available_width();
         // As tall as leaves the words and buttons under it on the page.
-        let size = Vec2::new(w, (height - 246.0).clamp(140.0, w));
+        let inside = ui.painter().layout(item.inside.clone(), FontId::proportional(t.text_size - 2.0), t.weak, w).size().y;
+        let drops = item.has_say() && item.suits[4];
+        let rows = [item.has_say(), drops].iter().filter(|r| **r).count() as f32;
+        let size = Vec2::new(w, (height - 230.0 - inside - rows * 62.0).clamp(96.0, w));
         stage::paint_close_up(ui, v, &v.s.looks.rig.lights, size);
         ui.add_space(4.0);
         ui.label(RichText::new(&item.title).font(theme::bold(t.text_size + 3.0)));
@@ -742,19 +797,30 @@ fn detail(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, height: f3
             if ui.add_enabled(!item.stays_on, b).on_hover_text("Whether Auto may play it").on_disabled_hover_text(STAYS_ON).clicked() {
                 clicked.flip = Some((item.id.clone(), !item.on));
             }
-            if item.can_star() {
-                // (The star is drawn: the app's font has no star in it on Windows.)
-                let text = RichText::new(if item.fav { "      Starred" } else { "      Star" }).color(if item.fav { t.accent } else { t.text });
-                let r = ui.add(egui::Button::new(text).min_size(Vec2::new(0.0, 28.0)));
-                paint_star(ui.painter(), egui::pos2(r.rect.left() + 16.0, r.rect.center().y), 7.5, item.fav, if item.fav { t.accent } else { t.weak });
-                if r.on_hover_text("A starred look plays twice as often").clicked() {
-                    clicked.star = Some((item.id.clone(), !item.fav));
-                }
-            }
             if item.own && ui.add(egui::Button::new("Edit").min_size(Vec2::new(0.0, 28.0))).clicked() {
                 clicked.edit = Some(item.id.clone());
             }
         });
+        if item.has_say() {
+            ui.add_space(2.0);
+            ui.label(RichText::new("How often").color(t.weak).size(t.text_size - 2.0));
+            let all = [(Often::Less, "Less", "Half as often as the other looks for its part"), (Often::Normal, "Normal", "As often as the others"), (Often::More, "More", "Twice as often as the others, and first among the scenes when it is this stage's")];
+            if let Some(often) = ui.push_id("often", |ui| choice(ui, item.often, all, t.text_size - 1.5)).inner {
+                clicked.often = Some((item.id.clone(), often));
+            }
+        }
+        if drops {
+            ui.add_space(2.0);
+            ui.label(RichText::new("In which drops").color(t.weak).size(t.text_size - 2.0));
+            let all = [
+                (Drops::Any, "Any", "Any drop of a track"),
+                (Drops::NotBiggest, "Not the biggest", "Every drop of a track but its biggest. By ear Kickline can't tell which that is: then it may play in any."),
+                (Drops::OnlyBiggest, "Only the biggest", "Kept for a track's biggest drop. By ear Kickline can't tell which that is: then it may play in any."),
+            ];
+            if let Some(d) = ui.push_id("drops", |ui| choice(ui, item.drops, all, t.text_size - 3.5)).inner {
+                clicked.drops = Some((item.id.clone(), d));
+            }
+        }
         ui.add_space(6.0);
         let not = not_to_try(item, now.flash_safe);
         let why = not.unwrap_or("Plays it by itself on your lights now, on or off, until Auto's next change");
@@ -791,7 +857,7 @@ fn calm_items(v: &View) -> Vec<Item> {
     let on = Director::calm_now(&v.e.comp.director);
     let item = |id: String, title: String, suits: [bool; 5], yours: bool, inside: String| {
         let is_on = on.contains(&engine_id(&id));
-        Item { title, yours, own: false, suits, strobes: false, on: is_on, fav: false, calm: true, stays_on: is_on && on.len() == 1, inside, id }
+        Item { title, yours, own: false, suits, strobes: false, on: is_on, often: Often::Normal, drops: Drops::Any, calm: true, stays_on: is_on && on.len() == 1, inside, id }
     };
     let looks = playbook::calm_looks().map(|l| {
         let slow = l.id == playbook::IDLE.id;
@@ -833,7 +899,7 @@ mod tests {
     fn item(id: &str, part: usize, on: bool, strobes: bool) -> Item {
         let mut suits = [false; 5];
         suits[part] = true;
-        Item { id: id.into(), title: id.into(), yours: false, own: false, suits, strobes, on, fav: false, calm: false, stays_on: false, inside: String::new() }
+        Item { id: id.into(), title: id.into(), yours: false, own: false, suits, strobes, on, often: Often::Normal, drops: Drops::Any, calm: false, stays_on: false, inside: String::new() }
     }
 
     #[test]
@@ -850,9 +916,9 @@ mod tests {
         assert!(!matches(&state, &item("a", 0, false, false)));
         assert!(!matches(&state, &item("a", 1, true, false)));
         assert!(!matches(&state, &item("b", 0, true, false)));
-        let starred = State { show: Show::Starred, ..Default::default() };
-        assert!(!matches(&starred, &item("a", 0, true, false)));
-        assert!(matches(&starred, &Item { fav: true, ..item("a", 0, true, false) }));
+        let more = State { show: Show::More, ..Default::default() };
+        assert!(!matches(&more, &item("a", 0, true, false)));
+        assert!(matches(&more, &Item { often: Often::More, ..item("a", 0, true, false) }));
     }
 
     /// A show from before this page can have a whole effect unticked, which
@@ -879,17 +945,23 @@ mod tests {
     }
 
     #[test]
-    fn effect_files_and_stars_are_switched_by_their_card() {
+    fn effect_files_and_how_often_a_look_plays_are_set_by_their_card() {
         let mut d = DirectorSettings::default();
         allow(&mut d, "fx:ripples", true);
         allow(&mut d, "fx:ripples", true);
         assert_eq!(d.library_effects, ["ripples"]);
         allow(&mut d, "fx:ripples", false);
         assert!(d.library_effects.is_empty());
-        star(&mut d, "look:drop-chase", true);
+        set_often(&mut d, "look:drop-chase", Often::More);
         assert_eq!(d.fav_looks, ["drop-chase"]);
-        star(&mut d, "look:drop-chase", false);
-        assert!(d.fav_looks.is_empty());
+        set_often(&mut d, "look:drop-chase", Often::Less);
+        assert_eq!((d.fav_looks.len(), d.often("drop-chase")), (0, Often::Less));
+        d.stage_looks = vec![StageLook::new("fire", "Fire breath", Section::Drop, &[])];
+        set_often(&mut d, "stage:fire", Often::Less);
+        set_drops(&mut d, "stage:fire", Drops::NotBiggest);
+        assert_eq!((d.stage_looks[0].often(), d.stage_looks[0].drops), (Often::Less, Drops::NotBiggest));
+        set_drops(&mut d, "look:drop-chase", Drops::Any);
+        assert_eq!(d.drops(playbook::find("drop-chase").unwrap()), Drops::Any);
     }
 
     /// The lights must never have nothing to play between tracks.

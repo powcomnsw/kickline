@@ -3,14 +3,24 @@
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 **Now:** v0.15.1, for Mac and Windows (26 December 2026).
+**Coming next:** [listed below](#coming-next), not in a build yet.
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
+- [Coming next](#coming-next)
 - [Next](#next)
 - [Later](#later)
 - [Not planned](#not-planned)
 - [Known limitations](#known-limitations)
 - [Done](#done)
 - [Architecture](#architecture)
+
+## Coming next
+
+Built, not in a release yet.
+
+- [x] Looks page: how often each look plays (less, normal, more), and which drops a drop look is for (any, not the biggest, only the biggest)
+- [x] A beat grid that rekordbox lost in the middle of a track goes straight on with the music (Fight For Something: 112 instead of 150 BPM through a whole drop). Real changes of tempo stay
+- [x] With the Mixxx add-on, the lights go calm a second after Mixxx stops, not twelve
 
 ## Next
 
@@ -20,14 +30,10 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 - [ ] v0.15.1 on the Mac, with rekordbox and the lights
 - [ ] A recorded set of an hour or more on the Mac with the lights, without touching the app
 
-**2. The DJ decides how often a look plays, and in which drops**
-- [ ] On the Looks page, for every look: Less, Normal or More (More takes over from the star)
-- [ ] For drop looks: any drop, not the biggest, or only the biggest. Kickline starts with its own picks. For tracks it knows; by ear it can't tell which drop is the biggest
-
-**3. The lights go with the mix and the track**
+**2. The lights go with the mix and the track**
 - [ ] *Proposed:* with the Mixxx add-on, the lights react to the bass knob: down when the bass is cut, back with a hit when it returns
 
-**4. Only what the crowd hears**
+**3. Only what the crowd hears**
 - [ ] Check whether the headphone cue leaks into the sound captured from rekordbox; if so, capture only the main outputs
 
 **After that**

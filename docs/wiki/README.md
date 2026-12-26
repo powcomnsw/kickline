@@ -248,8 +248,8 @@ plays between tracks, all on one page.
 |:-:|---|---|
 | 1 | **Live now** | What's on, with **Hold**, **Skip** and **Never use** |
 | 2 | **Part of the song** | Show the looks for one part. The number is how many are switched on. **Between tracks** is what plays when the music has stopped |
-| 3 | **Show** | Only the ones that are on, starred, or from the library and made by you. **Turn shown on / off** switches everything in view |
-| 4 | **The looks** | The switch says whether Auto may play it. A **star** makes it come up twice as often |
+| 3 | **Show** | Only the ones that are on, played more, or from the library and made by you. **Turn shown on / off** switches everything in view |
+| 4 | **The looks** | The switch says whether Auto may play it. The bars say how often it plays: less, normal or more |
 | 5 | **Close up** | The one you clicked, on your own lights. **Try it on the lights now** plays it for real |
 
 → [Choose what Auto plays](07-Auto-mode.md#choose-what-auto-plays)
