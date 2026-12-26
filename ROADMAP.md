@@ -3,7 +3,7 @@
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 **Now:** v0.15.0, for Mac and Windows (25 December 2026).
-**In testing:** Windows and Mac test builds, up to 198. Its changes are [listed below](#in-testing), and go out with the next release.
+**In testing:** Windows and Mac test builds, up to 199. Its changes are [listed below](#in-testing), and go out with the next release.
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
 - [In testing](#in-testing)
@@ -64,6 +64,7 @@ on the Mac or on real lights: build 198 is the first of them for the Mac.
 - [x] Sets played from Mixxx are followed by their sound, for tracks that are also in the rekordbox library
 - [x] Mixxx's own library: its tracks are recognised and followed without being in rekordbox. The "1" of the bars, the waveform and the song parts are worked out from the music file, and a grid half a beat out is put right (98% the same parts as from rekordbox, over 14 tracks)
 - [x] Mixxx's history: what it plays shows within seconds
+- [x] An add-on for Mixxx, put in its folder with a button on the Music page. Mixxx then says itself which track each deck plays, where it is in it and where the faders are: the next track is named as soon as it is loaded, and the lights go over with the faders. Kickline listens when it isn't there, when it stops, and when another track is heard. (Windows needs loopMIDI. Worked out from one recorded trial; not played live yet)
 
 ## Next
 

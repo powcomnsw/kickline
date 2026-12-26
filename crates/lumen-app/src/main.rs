@@ -8,6 +8,7 @@ mod backdrop;
 mod audio_panel;
 mod clips;
 mod control;
+mod decks;
 mod diagnostics;
 mod dmx_monitor;
 mod engine;
@@ -143,6 +144,9 @@ pub struct LumenApp {
     pub audio_devices: Vec<DeviceInfo>,
     pub audio_apps: Vec<AppInfo>,
     pub audio_status: String,
+    /// How Mixxx's add-on is in its folder, as last looked, and why it couldn't be put there.
+    pub mixxx_addon: Option<decks::Installed>,
+    pub mixxx_problem: Option<String>,
     pub diag: diagnostics::State,
     export_after: Option<f64>,
     /// Audio source from last time, reopened once it is available.
@@ -241,6 +245,8 @@ impl LumenApp {
             audio_devices: Vec::new(),
             audio_apps: Vec::new(),
             audio_status: "No audio source".into(),
+            mixxx_addon: None,
+            mixxx_problem: None,
             diag: diagnostics::State::new(gpu),
             export_after: None,
             restore_audio: audio_panel::saved(),
@@ -325,6 +331,7 @@ impl View<'_> {
             let analysis = lumen_core::anlz::Analysis { grid, phrases: None, wave: Vec::new(), low: Vec::new() };
             (rekordbox::Loaded::new("file".into(), title, analysis).measuring(Ok(song), None), self.s.rekordbox.clone())
         });
+        let mut decks = std::env::args().find_map(|a| a.strip_prefix("--decks=").map(decks::FromFile::open));
         let play = move || {
             let started = std::time::Instant::now();
             let (chunk, mut at) = (rate as usize / 100, (from_s.max(0.0) * rate as f32) as usize);
@@ -334,11 +341,14 @@ impl View<'_> {
                 }
                 feed.push(&sound[at..at + chunk]);
                 at += chunk;
+                if let Some(d) = &mut decks {
+                    d.play(at as f64 / rate as f64);
+                }
                 if let Some((track, rekordbox)) = known.as_ref().filter(|_| k % 100 == 0) {
                     let (now, end_s) = (std::time::Instant::now(), at as f32 / rate as f32);
                     let fit = lumen_core::tracklock::Fit { end_s, score: 1.0, rival_beat: 0.0, rival_bar: 0.0, rival_place: 0.0 };
                     if let Ok(mut rb) = rekordbox.lock() {
-                        rb.lock = Some(rekordbox::Lock { track: track.clone(), end_s, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: true, kicks: Default::default() });
+                        rb.lock = Some(rekordbox::Lock { track: track.clone(), end_s, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: true, from_deck: false, kicks: Default::default() });
                     }
                 }
                 std::thread::sleep((started + Duration::from_millis(10 * (k + 1))).saturating_duration_since(std::time::Instant::now()));
@@ -1266,7 +1276,7 @@ fn main() -> eframe::Result {
     )
 }
 
-/// Handy for testing: --open=advanced,fixtures,dmx,audio,diagnostics  --audio=demo  --audio=file:song.mp3@60  --dmx-out
+/// Handy for testing: --open=advanced,fixtures,dmx,audio,diagnostics  --audio=demo  --audio=file:song.mp3@60  --decks=<what Mixxx's add-on said beside that>  --dmx-out
 /// --target=IP  --select=N  --link  --export-report-after=SECS  --test-crash
 fn apply_args(app: &mut LumenApp, args: &[String]) {
     let engine = app.engine.clone();

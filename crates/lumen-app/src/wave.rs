@@ -246,8 +246,24 @@ fn ahead(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place, kind: Kind) {
     };
     let p = &p.with_clip_rect(side.intersect(p.clip_rect()));
     let big = kind == Kind::Perform;
+    // The next track's name, by the white line; or at the far end, when one of
+    // its parts starts under it (at `part_x`), whose tag is worth more there.
+    let name = |next: &str, bottom: f32, part_x: Option<f32>| {
+        let font = theme::bold(if big { 15.0 } else { 13.0 });
+        let words = egui::WidgetText::from(RichText::new(format!("Next: {next}")).font(font.clone()).color(t.text)).into_galley(ui, Some(egui::TextWrapMode::Truncate), (at.rect.right() - at.now_x) * 0.45, font);
+        let size = words.size() + Vec2::new(12.0, 0.0);
+        let left = if part_x.is_some_and(|x| x < at.now_x + 8.0 + size.x) { at.rect.right() - 8.0 - size.x } else { at.now_x + 8.0 };
+        let place = Rect::from_min_size(Pos2::new(left, bottom - size.y), size);
+        p.rect_filled(place, t.radius, t.panel.gamma_multiply(0.86));
+        p.galley(place.min + Vec2::new(6.0, 0.0), words, t.text);
+    };
     let Some((next, b)) = v.e.next_sight(std::time::Instant::now()) else {
-        return to_come(ui, p, at, &a, if big { (18.0, 28.0) } else { (14.0, 22.0) }, 8.0);
+        to_come(ui, p, at, &a, if big { (18.0, 28.0) } else { (14.0, 22.0) }, 8.0);
+        // (Ready on the other deck, and not to be heard yet: its name is all.)
+        if let Some(next) = &v.e.next_waits {
+            name(next, at.area.bottom(), None);
+        }
+        return;
     };
     let [above, below] = at.halves();
     let tags = if big { (15.0, 20.0) } else { (13.0, 18.0) };
@@ -255,11 +271,8 @@ fn ahead(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place, kind: Kind) {
     to_come(ui, p, &below, &b, tags, 5.0);
     p.rect_filled(Rect::from_min_max(Pos2::new(at.now_x, above.floor + 1.5), Pos2::new(at.rect.right(), below.rect.top() - 1.5)), 0.0, t.line);
     // Its name, under its tags.
-    let font = theme::bold(if big { 15.0 } else { 13.0 });
-    let words = egui::WidgetText::from(RichText::new(format!("Next: {next}")).font(font.clone()).color(t.text)).into_galley(ui, Some(egui::TextWrapMode::Truncate), (at.rect.right() - at.now_x) * 0.45, font);
-    let place = Rect::from_min_size(Pos2::new(at.now_x + 8.0, below.area.bottom() - words.size().y), words.size() + Vec2::new(12.0, 0.0));
-    p.rect_filled(place, t.radius, t.panel.gamma_multiply(0.86));
-    p.galley(place.min + Vec2::new(6.0, 0.0), words, t.text);
+    let part_x = ahead::coming(&b.parts, b.pos_s, b.end_s()).first().map(|c| below.x((c.at_s - b.pos_s) / b.pitch.max(0.1)));
+    name(&next, below.area.bottom(), part_x);
 }
 
 /// One track from here on: its waveform, its beats and its parts, with a tag

@@ -225,6 +225,8 @@ pub struct Engine {
     mixing: Mixing,
     /// The track heard coming in under the one playing, and where it is.
     pub next_up: Option<crate::rekordbox::Lock>,
+    /// The track ready on Mixxx's other deck, not to be heard yet.
+    pub next_waits: Option<String>,
     handover: lumen_core::trackparts::Handover,
     /// Seconds until the track's parts say another one starts.
     part_in_s: Option<f64>,
@@ -312,6 +314,7 @@ impl Engine {
             followed: None,
             mixing: Mixing::default(),
             next_up: None,
+            next_waits: None,
             handover: Default::default(),
             part_in_s: None,
             impacts: 0,
@@ -1068,12 +1071,14 @@ impl Engine {
         }
         self.track_lock = rb.lock.clone();
         self.next_up = rb.next_lock.clone();
-        let known = rb.sound.as_ref().filter(|r| r.sure()).and_then(|r| {
+        self.next_waits = rb.decks.waiting.clone();
+        let by_deck = rb.lock.as_ref().filter(|l| l.from_deck).map(|l| l.track.content_id.clone());
+        let known = by_deck.clone().or_else(|| rb.sound.as_ref().filter(|r| r.sure()).map(|r| r.id.clone())).and_then(|id| {
             let of = |p: &crate::rekordbox::Played| Heard { label: p.label(), bpm: Some(p.bpm as f64).filter(|b| *b > 20.0), genre: p.genre.clone() };
-            rb.recent.iter().find(|p| p.content_id == r.id).map(of).or_else(|| rb.library.lock().ok()?.tracks.get(&r.id).map(of))
+            rb.recent.iter().find(|p| p.content_id == id).map(of).or_else(|| rb.library.lock().ok()?.tracks.get(&id).map(of))
         });
         self.heard_track(known);
-        self.named_by = rb.sound.as_ref().map(|r| (r.id.clone(), r.how.name(), r.sure()));
+        self.named_by = by_deck.map(|id| (id, "mixxx", true)).or_else(|| rb.sound.as_ref().map(|r| (r.id.clone(), r.how.name(), r.sure())));
         if let Some(r) = &mut self.set_rec {
             // What the sound says is playing (to check later against what rekordbox logged), and the library.
             let title = |id: &str| rb.loaded.iter().find(|l| l.content_id == id).map(|l| l.label.clone()).or_else(|| rb.library.lock().ok()?.tracks.get(id).map(|t| t.label()));
@@ -1084,7 +1089,12 @@ impl Engine {
             if let Ok(l) = rb.library.lock() {
                 r.event("library", &l.status(), serde_json::json!({ "on": l.on, "status": l.status(), "look_ms": rb.sound_look_ms }));
             }
-            for l in &rb.loaded {
+            // What Mixxx says of its decks: when it changes, and every ten seconds.
+            let d = &rb.decks;
+            let decks: Vec<_> = d.decks.iter().map(|(track, plays, loud)| serde_json::json!({ "track": track, "playing": plays, "loud": loud })).collect();
+            let key = format!("{} {} {:?} {:?} {:?} {}", d.there, d.led, d.lead, d.waiting, d.decks.iter().map(|x| (&x.0, x.1)).collect::<Vec<_>>(), if d.there { r.seconds() as u64 / 10 } else { 0 });
+            r.event("mixxx", &key, serde_json::json!({ "there": d.there, "led": d.led, "another": d.another, "lead": d.lead, "waiting": d.waiting, "decks": decks, "off_ms": d.off_ms, "delay_ms": d.delay_ms, "problem": d.problem }));
+            for l in rb.loaded.iter().chain(&rb.deck_tracks) {
                 r.track(&l.content_id, &l.label, &l.analysis);
                 if l.map.get().is_some() {
                     r.measured(&l.content_id, &l.map_status_unnamed());
@@ -1188,6 +1198,8 @@ impl Engine {
         let low = (self.bands.raw[B::Sub.index()] + self.bands.raw[B::Bass.index()]) as f64;
         let playing = self.bands.raw[B::Level.index()] > MUSIC_LEVEL;
         self.place_ok = self.place_check.tick(dt, low, playing, claimed.map(|c| c.0));
+        // (Mixxx knows where its own deck is.)
+        self.place_ok |= claimed.is_some() && self.track_lock.as_ref().is_some_and(|l| l.from_deck);
         claimed.and_then(|c| c.1).filter(|_| self.place_ok)
     }
 
@@ -2713,7 +2725,7 @@ mod hearing_tests {
                 let pos = 11.0 * bar_s + k as f64 * dt;
                 let now = Instant::now();
                 let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known, confirmed: now, by_sound: false, kicks: Default::default() };
+                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known, confirmed: now, by_sound: false, from_deck: false, kicks: Default::default() };
                 rb.lock().unwrap().lock = Some(lock.clone());
                 e.track_lock = Some(lock);
                 let dropped = bass_lands && pos >= 16.0 * bar_s;
@@ -2788,7 +2800,7 @@ mod hearing_tests {
                 let pos = bar_s + k as f64 * dt;
                 let now = Instant::now();
                 let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false, kicks: Default::default() };
+                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false, from_deck: false, kicks: Default::default() };
                 rb.lock().unwrap().lock = Some(lock.clone());
                 e.track_lock = Some(lock);
                 let full = !heard_is_the_track || !held_back(pos / bar_s);
@@ -2879,7 +2891,7 @@ mod hearing_tests {
                 let pos = from_bar * bar_s + k as f64 * dt;
                 let now = Instant::now();
                 let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false, kicks: Default::default() };
+                let lock = crate::rekordbox::Lock { track: t.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false, from_deck: false, kicks: Default::default() };
                 e.rekordbox.as_ref().unwrap().lock().unwrap().lock = Some(lock.clone());
                 e.track_lock = Some(lock);
                 let full = !held_back(pos / bar_s);
@@ -2987,7 +2999,7 @@ mod hearing_tests {
                 let pos = 20.0 + k as f64 * dt;
                 let now = Instant::now();
                 let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-                let lock = crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound, kicks: Default::default() };
+                let lock = crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound, from_deck: false, kicks: Default::default() };
                 rb.lock().unwrap().lock = Some(lock.clone());
                 e.track_lock = Some(lock);
                 let mut a = lumen_core::AudioBands::default();
@@ -3024,7 +3036,7 @@ mod hearing_tests {
             let now = Instant::now();
             rb.lock().unwrap().lock = pos.map(|pos| {
                 let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-                crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: true, kicks: Default::default() }
+                crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: true, from_deck: false, kicks: Default::default() }
             });
             let mut a = lumen_core::AudioBands::default();
             a.raw[B::Sub.index()] = loud;
@@ -3061,7 +3073,7 @@ mod hearing_tests {
 
     fn lock_at(track: &crate::rekordbox::Loaded, pos: f64, now: Instant) -> crate::rekordbox::Lock {
         let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-        crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: true, kicks: Default::default() }
+        crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: true, from_deck: false, kicks: Default::default() }
     }
 
     /// The next track takes over in the same part as the one before: it gets
@@ -3166,7 +3178,7 @@ mod hearing_tests {
         let grid: Vec<GridBeat> = (0..400).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 165.0, ms: b * 364 }).collect();
         let t = crate::rekordbox::Loaded::new("77".into(), "Ran-D - Zombie".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 140], low: vec![20; 150 * 140] });
         let fit = lumen_core::tracklock::Fit { end_s: 83.0, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-        e.track_lock = Some(crate::rekordbox::Lock { track: t, end_s: 83.0, at: now, pitch: 1.0, fit, bar_known: true, place_known: false, confirmed: now, by_sound: true, kicks: Default::default() });
+        e.track_lock = Some(crate::rekordbox::Lock { track: t, end_s: 83.0, at: now, pitch: 1.0, fit, bar_known: true, place_known: false, confirmed: now, by_sound: true, from_deck: false, kicks: Default::default() });
         assert_eq!(e.now_playing(now).as_deref(), Some("Now playing: Ran-D - Zombie"));
         e.track_lock.as_mut().unwrap().place_known = true;
         assert_eq!(e.now_playing(now).as_deref(), Some("Now playing: Ran-D - Zombie  ·  1:23"));
@@ -3184,7 +3196,7 @@ mod hearing_tests {
         let t = crate::rekordbox::Loaded::new("77".into(), "Atlantis_320k".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 140], low: vec![20; 150 * 140] });
         let now = Instant::now();
         let fit = lumen_core::tracklock::Fit { end_s: 30.0, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-        e.track_lock = Some(crate::rekordbox::Lock { track: t.clone(), end_s: 30.0, at: now, pitch: 1.0, fit, bar_known: true, place_known: false, confirmed: now, by_sound: false, kicks: Default::default() });
+        e.track_lock = Some(crate::rekordbox::Lock { track: t.clone(), end_s: 30.0, at: now, pitch: 1.0, fit, bar_known: true, place_known: false, confirmed: now, by_sound: false, from_deck: false, kicks: Default::default() });
         assert_eq!(e.parts_note(), None, "only the beat or the bar known: the parts come from listening, as ever");
         assert!(matches!(e.sight(now), crate::ahead::Sight::ByEar));
         e.track_lock.as_mut().unwrap().place_known = true;

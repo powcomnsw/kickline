@@ -39,7 +39,7 @@ impl Default for Io {
     }
 }
 
-fn list_ports() -> Vec<String> {
+pub fn list_ports() -> Vec<String> {
     let Ok(input) = midir::MidiInput::new("Kickline scan") else { return Vec::new() };
     input.ports().iter().filter_map(|p| input.port_name(p).ok()).collect()
 }

@@ -77,6 +77,17 @@ pub fn read_library(db: &Path, most: usize) -> Result<(Vec<Played>, usize), Stri
     Ok((rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?, total))
 }
 
+/// The tracks `long_s` seconds long, the nearest first: how a track on a deck
+/// is known, since the decks say nothing else of it. (Mixxx keeps the length to
+/// the sample, and gives the same one for the deck.)
+pub fn that_long(db: &Path, long_s: f64) -> Result<Vec<Played>, String> {
+    let conn = open(db)?;
+    let sql = format!("SELECT {COLUMNS} FROM library AS l JOIN track_locations AS t ON l.location = t.id WHERE {A_TRACK} AND abs(l.duration - ?1) < 0.01 ORDER BY abs(l.duration - ?1)");
+    let mut st = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let rows = st.query_map([long_s], track).map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
 /// The newest `n` tracks Mixxx has played.
 fn read_history(db: &Path, n: usize) -> Result<Vec<Played>, String> {
     let conn = open(db)?;

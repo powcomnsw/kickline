@@ -14,15 +14,13 @@
 //   kind 3, the mixer (when it changes, and every 2 s):
 //     crossfader (2: 0..2^14-1, left to right) curve (1) then for each deck:
 //     side (1: 0 left, 1 middle, 2 right) volume (2: x 2^13) gain (2: x 2^11)
+//   kind 4, how far up each deck's bass is (with kind 3):
+//     bass (2: x 2^12; 0 when it is switched off)
 
 // eslint-disable-next-line no-var
 var Kickline = {};
 
 Kickline.DECKS = 4;
-
-// For the trial: also writes what it sends, and how long a message takes to
-// come round again, to Mixxx's own log. It stops by itself after this long.
-Kickline.TRIAL_MINUTES = 20;
 
 Kickline.number = function(value, bytes) {
     const top = Math.pow(2, 7 * bytes) - 1;
@@ -35,22 +33,9 @@ Kickline.number = function(value, bytes) {
     return out;
 };
 
-Kickline.read = function(bytes, from, many) {
-    let value = 0;
-    for (let i = from; i < from + many; i++) {
-        value = value * 128 + bytes[i];
-    }
-    return value;
-};
-
 Kickline.send = function(kind, body) {
     const message = [0xF0, 0x7D, 0x4B, 0x4C, 0x01, kind].concat(body, [0xF7]);
     midi.sendSysexMsg(message, message.length);
-    Kickline.sent += 1;
-};
-
-Kickline.clock = function() {
-    return Date.now() % 268435456;
 };
 
 Kickline.deck = function(d) {
@@ -65,7 +50,6 @@ Kickline.deck = function(d) {
         Kickline.number(beat * 16383, 2),
         Kickline.number(speed * 262144, 3),
         Kickline.number(now % 268435456, 4)));
-    Kickline.note([d, playing, now, at.toFixed(7), beat.toFixed(4), speed.toFixed(5)]);
 };
 
 Kickline.track = function(d) {
@@ -75,24 +59,29 @@ Kickline.track = function(d) {
     const rate = loaded ? engine.getValue(g, "track_samplerate") : 0;
     const bpm = loaded ? engine.getValue(g, "file_bpm") : 0;
     Kickline.send(2, [d].concat(Kickline.number(samples, 6), Kickline.number(rate, 3), Kickline.number(bpm * 100, 3)));
-    return `T${d},${samples},${rate},${bpm.toFixed(3)}`;
+};
+
+// A deck's equaliser: its first knob is the bass.
+Kickline.eq = function(d) {
+    return `[EqualizerRack1_[Channel${d}]_Effect1]`;
 };
 
 Kickline.mixer = function() {
     const fader = engine.getValue("[Master]", "crossfader");
     const curve = engine.getValue("[Mixer Profile]", "xFaderMode") > 0 ? 1 : 0;
+    let low = [];
     let body = Kickline.number((fader + 1) / 2 * 16383, 2).concat([curve]);
-    let said = `M${fader.toFixed(3)},${curve}`;
     for (let d = 1; d <= Kickline.DECKS; d++) {
         const g = `[Channel${d}]`;
         const side = engine.getValue(g, "orientation");
         const volume = engine.getValue(g, "volume");
         const gain = engine.getValue(g, "pregain");
+        const bass = Kickline.eq(d);
+        low = low.concat(Kickline.number((engine.getValue(bass, "button_parameter1") > 0 ? 0 : engine.getValue(bass, "parameter1")) * 4096, 2));
         body = body.concat([Math.max(0, Math.min(2, side))], Kickline.number(volume * 8192, 2), Kickline.number(gain * 2048, 2));
-        said += `,${side}/${volume.toFixed(3)}/${gain.toFixed(3)}`;
     }
     Kickline.send(3, body);
-    return said;
+    Kickline.send(4, low);
 };
 
 // The faders move many times a second: once every 50 ms is plenty.
@@ -103,17 +92,13 @@ Kickline.mixerMoved = function() {
 Kickline.often = function() {
     if (Kickline.moved) {
         Kickline.moved = false;
-        Kickline.note([Kickline.mixer()]);
+        Kickline.mixer();
     }
 };
 
 Kickline.everything = function() {
     for (let d = 1; d <= Kickline.DECKS; d++) {
-        const said = Kickline.track(d);
-        if (said !== Kickline.said[d]) {
-            Kickline.said[d] = said;
-            Kickline.note([said]);
-        }
+        Kickline.track(d);
         // (A deck that stands still says so now and then.)
         if (engine.getValue(`[Channel${d}]`, "play") <= 0) {
             Kickline.deck(d);
@@ -122,55 +107,8 @@ Kickline.everything = function() {
     Kickline.mixer();
 };
 
-// ---- the trial
-
-Kickline.note = function(what) {
-    if (Kickline.trial) {
-        Kickline.notes.push(what.join(","));
-    }
-};
-
-Kickline.write = function() {
-    if (!Kickline.trial) {
-        return;
-    }
-    const r = Kickline.round;
-    const mean = r.n ? (r.sum / r.n).toFixed(1) : "-";
-    console.warn(`KICKLINE ${Date.now()} sent ${Kickline.sent} back ${Kickline.back} round ${mean}/${r.most} ms | ${Kickline.notes.join(" ")}`);
-    Kickline.notes = [];
-    Kickline.round = {n: 0, sum: 0, most: 0};
-    if (Date.now() - Kickline.began > Kickline.TRIAL_MINUTES * 60000) {
-        console.warn("KICKLINE trial over: still sending, no longer writing it down");
-        Kickline.trial = false;
-    }
-};
-
-// A virtual port gives back what is sent into it.
-Kickline.incomingData = function(data) {
-    if (!Kickline.trial || data[0] !== 0xF0 || data[1] !== 0x7D || data[2] !== 0x4B || data[3] !== 0x4C) {
-        return;
-    }
-    Kickline.back += 1;
-    if (data[5] === 1) {
-        const took = Kickline.clock() - Kickline.read(data, 18, 4);
-        const r = Kickline.round;
-        r.n += 1;
-        r.sum += took;
-        r.most = Math.max(r.most, took);
-    }
-};
-
-// ----
-
 Kickline.init = function() {
-    Kickline.sent = 0;
-    Kickline.back = 0;
     Kickline.moved = true;
-    Kickline.said = [];
-    Kickline.notes = [];
-    Kickline.round = {n: 0, sum: 0, most: 0};
-    Kickline.began = Date.now();
-    Kickline.trial = Kickline.TRIAL_MINUTES > 0;
     const listen = function(group, key, then) {
         engine.makeConnection(group, key, then);
     };
@@ -186,14 +124,13 @@ Kickline.init = function() {
         ["volume", "pregain", "orientation"].forEach(function(key) {
             listen(g, key, Kickline.mixerMoved);
         });
+        ["parameter1", "button_parameter1"].forEach(function(key) {
+            listen(Kickline.eq(d), key, Kickline.mixerMoved);
+        });
     }
     listen("[Master]", "crossfader", Kickline.mixerMoved);
     engine.beginTimer(50, Kickline.often);
     engine.beginTimer(2000, Kickline.everything);
-    if (Kickline.trial) {
-        engine.beginTimer(1000, Kickline.write);
-        console.warn(`KICKLINE trial 1 begins, output delay ${engine.getValue("[Master]", "latency")} ms, ${engine.getValue("[Master]", "samplerate")} Hz`);
-    }
     Kickline.everything();
 };
 
@@ -202,5 +139,4 @@ Kickline.shutdown = function() {
     for (let d = 1; d <= Kickline.DECKS; d++) {
         Kickline.send(2, [d].concat(Kickline.number(0, 12)));
     }
-    Kickline.write();
 };

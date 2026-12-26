@@ -556,7 +556,7 @@ pub(crate) mod tests {
         // The DJ is found a little into bar 16 (each bar is 1.4545 s).
         let end_s = (16.0 * 4.0 * beat_ms / 1000.0) as f32 + 0.2;
         let fit = lumen_core::tracklock::Fit { end_s, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-        let lock = crate::rekordbox::Lock { track, end_s, at: t0, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: t0, by_sound: false, kicks: Default::default() };
+        let lock = crate::rekordbox::Lock { track, end_s, at: t0, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: t0, by_sound: false, from_deck: false, kicks: Default::default() };
         rb.lock().unwrap().lock = Some(lock.clone());
         e.track_lock = Some(lock);
         e.step(1.0 / 44.0, false, t0);
@@ -651,7 +651,7 @@ pub(crate) mod tests {
             let pos = bar_s + k as f64 * dt;
             let now = Instant::now();
             let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
-            let lock = crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false, kicks: Default::default() };
+            let lock = crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false, from_deck: false, kicks: Default::default() };
             rb.lock().unwrap().lock = Some(lock.clone());
             e.track_lock = Some(lock);
             let full = !held_back(pos / bar_s);
@@ -1361,6 +1361,66 @@ pub(crate) mod tests {
             lines += &format!("{t:.1}\t{now}\t{was}\t{}\t{:.3}\t{}\n", s.get(fi, "lock_level").unwrap_or(0.0), s.get(fi, "lock_pos_s").unwrap_or(0.0), s.get(fi, "place_ok").unwrap_or(0.0));
         }
         std::fs::write(out, lines).unwrap();
+    }
+
+    /// A recorded set for a study: its tracks that have a music file here,
+    /// measured as the app measures them, and what had been heard by any
+    /// moment of it (asked for in order; None at the end). KICKLINE_SET, KICKLINE_FILES.
+    pub(crate) fn with_what_was_heard(study: impl FnOnce(&[crate::rekordbox::Loaded], &mut dyn FnMut(f64) -> Option<crate::rekordbox::Heard>)) {
+        use crate::rekordbox::Loaded;
+        use lumen_audio::soundprint::{Listening, RATE};
+        use lumen_core::tracklock::onsets;
+        let (Ok(set), Ok(files)) = (std::env::var("KICKLINE_SET"), std::env::var("KICKLINE_FILES")) else { return };
+        let s = SetFile::read(Path::new(set.trim())).unwrap();
+        let plain = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect::<String>();
+        let mut tracks = Vec::new();
+        for t in &s.tracks {
+            let (Some(id), Some(title)) = (t["content_id"].as_str(), t["title"].as_str()) else { continue };
+            let want: String = plain(title).chars().take(14).collect();
+            let Some(file) = files.split(',').map(|f| Path::new(f.trim())).find(|f| plain(&f.file_name().unwrap().to_string_lossy()).contains(&want)) else {
+                println!("no file for {title}");
+                continue;
+            };
+            let grid: Vec<lumen_core::anlz::GridBeat> = t["grid"].as_array().unwrap().iter().filter_map(|b| Some(lumen_core::anlz::GridBeat { ms: b[0].as_u64()? as u32, in_bar: b[1].as_u64()? as u16, bpm: b[2].as_f64()? as f32 })).collect();
+            let a = lumen_core::anlz::Analysis { grid, phrases: None, wave: serde_json::from_value(t["wave"].clone()).unwrap_or_default(), low: serde_json::from_value(t["low"].clone()).unwrap_or_default() };
+            tracks.push(Loaded::new(id.into(), title.into(), a).measuring(Ok(file.to_path_buf()), None));
+        }
+        while tracks.iter().any(|l| l.fine.get().is_none()) {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        let r = s.to_recording();
+        let rate = lumen_core::tracklock::RATE as f64;
+        let end = s.spectra.last().map_or(0.0, |x| x.0);
+        let mut sound = Listening::default();
+        let (mut level, mut bass): (Vec<f32>, Vec<f32>) = (Vec::new(), Vec::new());
+        let (mut j, mut fi, mut n) = (0usize, 0usize, 0u64);
+        let mut heard = |t: f64| {
+            if t > end {
+                return None;
+            }
+            while (n as f64) / (RATE as f64) <= t {
+                let at = n as f64 / RATE as f64;
+                while j + 1 < s.spectra.len() && s.spectra[j + 1].0 <= at {
+                    j += 1;
+                }
+                let mut p = [0u8; lumen_audio::SPECTRUM_BANDS];
+                p.copy_from_slice(&s.spectra[j].1);
+                sound.push(&p);
+                n += 1;
+            }
+            while (level.len() as f64) / rate <= t {
+                while fi + 1 < r.frames.len() && r.frames[fi + 1].t <= level.len() as f64 / rate {
+                    fi += 1;
+                }
+                let b = &r.frames[fi].bands.raw;
+                level.push(b[lumen_core::AudioBand::Level.index()]);
+                bass.push(b[lumen_core::AudioBand::Sub.index()] + b[lumen_core::AudioBand::Bass.index()]);
+            }
+            let from = level.len().saturating_sub((20.0 * rate) as usize);
+            let tempo = r.frames[fi].tempo;
+            Some(crate::rekordbox::Heard { curve: onsets(&level[from..]), bass: onsets(&bass[from..]), level_env: Vec::new(), bass_env: Vec::new(), at: Instant::now(), tracker_tempo: tempo, beat_clear: true, tempo, sound: sound.clone(), sound_age_s: 0.0, mixed: false })
+        };
+        study(&tracks, &mut heard);
     }
 
     /// A stand-in for rekordbox's library, for trying the whole app here

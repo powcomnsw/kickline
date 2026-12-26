@@ -357,6 +357,57 @@ fn library_box(app: &mut View, ui: &mut egui::Ui) {
     }
 }
 
+/// The add-on for Mixxx: put in its folder with a button, then switched on in Mixxx.
+fn mixxx_box(app: &mut View, ui: &mut egui::Ui, folder: &std::path::Path) {
+    use crate::decks::Installed;
+    let t = theme::current();
+    note(ui, "Mixxx can tell Kickline which track each deck plays, where it is in it, and where the faders are. Kickline then knows the next track as soon as it is loaded. It only sends: nothing in Mixxx is changed. Without it, Kickline listens.");
+    let say = app.rekordbox.lock().map(|rb| rb.decks.clone()).unwrap_or_default();
+    // (Looked at again now and then: reading two small files.)
+    let every = ui.ctx().cumulative_frame_nr() % 120 == 0;
+    let how = match app.mixxx_addon.filter(|_| !every) {
+        Some(h) => h,
+        None => *app.mixxx_addon.insert(crate::decks::installed(folder)),
+    };
+    ui.horizontal(|ui| {
+        let words = match how {
+            Installed::No => Some("Put the add-on in Mixxx"),
+            Installed::Older => Some("Update the add-on in Mixxx"),
+            Installed::Yes => None,
+        };
+        if let Some(words) = words {
+            if ui.button(words).on_hover_text(format!("Copies two small files to {}", folder.display())).clicked() {
+                app.mixxx_problem = crate::decks::install(folder).err();
+                app.mixxx_addon = None;
+            }
+        }
+        match (say.there, say.led, say.another) {
+            (true, true, _) => ui.colored_label(t.ok, "Connected. The lights follow Mixxx's decks."),
+            (true, _, true) => ui.colored_label(t.warn, "Connected, but the music isn't what Mixxx plays. Kickline is listening."),
+            (true, ..) => ui.colored_label(t.ok, "Connected. Nothing it knows is playing yet."),
+            _ if how == Installed::Yes => ui.label("In Mixxx's folder, not connected yet"),
+            _ => ui.label(""),
+        };
+    });
+    if let Some(e) = app.mixxx_problem.as_ref().or(say.problem.as_ref()) {
+        ui.colored_label(t.err, e);
+    }
+    if how == Installed::Older && say.there {
+        note(ui, "After updating, close Mixxx and open it again.");
+    }
+    if !say.there {
+        let port = if cfg!(target_os = "macos") { "the IAC Driver (Audio MIDI Setup › Window › Show MIDI Studio › IAC Driver › Device is online)" } else { "loopMIDI, with one port in it" };
+        ui.collapsing("How to connect Mixxx", |ui| {
+            ui.label(match &say.port {
+                Some(p) => format!("• A MIDI port for it is there: {p}."),
+                None => format!("• It needs a MIDI port between the two programs: {port}."),
+            });
+            ui.label("• Close Mixxx and open it again once the add-on is in its folder.");
+            ui.label("• In Mixxx, under Preferences › Controllers, pick that port, tick Enabled, choose Kickline under Load Mapping, and press OK. Mixxx remembers it.");
+        });
+    }
+}
+
 fn timing_box(app: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
     {
@@ -476,6 +527,9 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
         section_box(ui, "Where the music comes from", |ui| source_box(app, ui));
         section_box(ui, "What Kickline hears", |ui| hearing_box(app, ui));
         section_box(ui, "Your tracks", |ui| library_box(app, ui));
+        if let Some(folder) = crate::decks::folder() {
+            section_box(ui, "Mixxx add-on", |ui| mixxx_box(app, ui, &folder));
+        }
         section_box(ui, "Beat and timing", |ui| timing_box(app, ui));
         let t = theme::current();
         egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
