@@ -24,7 +24,7 @@ drop lands. It works in every mode, whatever Auto is doing.
 
 Scenes are the ready-made looks Auto uses, grouped by part of the song (Groove,
 Melodic, Build-up, Pause, Drop). Each one moves on a small picture of your own
-lights. With Auto on, open them with **Scenes ›**.
+lights. With Auto on, open them with **Scenes ›**. Looks you made for this stage come first.
 
 ![Scenes open under the stage](images/scenes.png)
 
@@ -53,6 +53,10 @@ Press **P** for a page you can read from two metres away.
 It shows the part of the song, the look, when the next one comes, the tempo and your
 lights, with **Hold**, **Skip** and **Hold to build** as big buttons. **P** or **Esc**
 takes you back.
+
+The looks made for this stage (**Looks › This stage**) have a button each, up to six:
+one press plays that look now, in any part of the song. Auto goes on after a few bars; with Auto off it stays.
+With more than six, star the ones you want here.
 
 ## Set history
 

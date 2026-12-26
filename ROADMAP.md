@@ -3,7 +3,7 @@
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 **Now:** v0.15.0, for Mac and Windows (25 December 2026).
-**In testing:** Windows test builds, up to 196. Its changes are [listed below](#in-testing), and go out with the next release.
+**In testing:** Windows and Mac test builds, up to 197. Its changes are [listed below](#in-testing), and go out with the next release.
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
 - [In testing](#in-testing)
@@ -16,8 +16,8 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 ## In testing
 
-Built and in the Windows test builds, not in a release yet. None of it has run on
-the Mac or on real lights.
+Built and in the test builds, not in a release yet. None of it has been played with
+on the Mac or on real lights: build 197 is the first of them for the Mac.
 
 **Mixes**
 - [x] The next track named after about 3 seconds of sound, and its own look and colours faded in over the mix
@@ -28,6 +28,8 @@ the Mac or on real lights.
 - [x] The lights keep the part they were in for up to 7 seconds between two tracks
 - [x] The lights go over once the old track starts to fade, up to 8 seconds sooner in recorded Mixxx mixes
 - [x] A track lost in a mix is followed until the next one has a name
+- [x] The next track named under an intro that repeats itself, and after a track that was faded in slowly (4 of 14 mixes showed none; 2 of those 4 do now)
+- [x] rekordbox's own samples are never taken for a track
 
 **By ear** (tracks Kickline doesn't know, measured on 34 of the DJ's own)
 - [x] The tempo from the whole sound, not only the kicks: right 94% of the time, was 72%
@@ -39,6 +41,7 @@ the Mac or on real lights.
 
 **Auto**
 - [x] Looks for one stage, each saying what every group does, saved in the stage profile; Auto plays one about every third look (Looks › This stage)
+- [x] A button for each of them in Performance mode, and they come first among the scenes
 - [x] A slower track (132 to 144 BPM) between hard dance tracks no longer turns the style to Trance
 - [x] Build-ups of a known track peak on the drop, whatever their length
 - [x] "Drop in 4 bars" in Auto's column

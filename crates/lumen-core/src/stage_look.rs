@@ -6,7 +6,9 @@
 //! these name the stage's own groups. They are saved with the show and in the
 //! stage profile, so they come and go with the stage.
 
-use crate::fx::registry;
+use crate::fx::{registry, LibraryClip};
+use crate::generator::Generator;
+use crate::palette::Paint;
 use crate::playbook::{self, Move, Ramp};
 use crate::scenes;
 use crate::sections::Section;
@@ -87,6 +89,19 @@ impl Piece {
         match self.effect.strip_prefix("fx:") {
             Some(id) => registry::ready(id).is_some(),
             None => scenes::bank().iter().any(|s| s.name == self.effect),
+        }
+    }
+
+    /// Its effect in its colour, to play from a layer.
+    pub fn generator(&self, section: Section) -> Option<Generator> {
+        let m = self.as_move(section)?;
+        match self.effect.strip_prefix("fx:") {
+            Some(id) => registry::ready(id).map(|e| {
+                let mut c = LibraryClip::new(&e);
+                c.color = Paint::Slot(m.slot);
+                Generator::Library(c)
+            }),
+            None => playbook::generator_for(&m, 0, section),
         }
     }
 

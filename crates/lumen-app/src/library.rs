@@ -1132,6 +1132,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Part of Me in the same set: lost for three seconds in the middle, found
+    /// again under the sound that had covered it, and so named as the track to
+    /// come. It stayed that while it played on. When the next one came, the
+    /// lights were handed from Part of Me to Part of Me, and went over 7 s late.
+    #[test]
+    fn a_track_found_again_is_not_its_own_next_track() {
+        let dir = temp("itself");
+        let (lib, pictures) = library(10, &dir);
+        let (mut f, mut l) = (Finder::default(), Listening::default());
+        let mut look = |f: &mut Finder, to: usize| {
+            pictures[2][to - 50..to].iter().for_each(|p| l.push(p));
+            let is = Recognised { id: "t2".into(), found: soundprint::Found { end_s: (to - 1) as f32 / soundprint::RATE, speed: 1.0, score: 0.7, rival: 0.2 }, mark: to as u64, how: soundprint::How::InARow, from: 0, borne_out: 3 };
+            let handed = f.look_under(&heard(&l, 150.0), Some(&is), Some(&is), &lib);
+            (is, handed)
+        };
+        let is = (1..20).map(|k| look(&mut f, 50 * k)).last().unwrap().0;
+        f.under.name_next(Recognised { how: soundprint::How::Blend, ..is });
+        // (Not all of it is taken out, so what is left is the track itself.)
+        *f.under.level_alone().unwrap() -= 8.0;
+        assert_eq!(look(&mut f, 1000).1, None, "handed from itself to itself");
+        assert_eq!(f.next().map(|n| n.id.as_str()), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Mozart in the set of 26 December, faded in: how loud it plays was learned
+    /// while it was still far down, and only that much of it was ever taken
+    /// out. The next track was not made out under the rest, nor the one after.
+    #[test]
+    fn a_track_first_heard_while_faded_down_is_taken_out_whole_once_it_is_up() {
+        let dir = temp("level");
+        let (lib, pictures) = library(10, &dir);
+        let (mut f, mut l) = (Finder::default(), Listening::default());
+        // Two seconds of the track, playing alone, and a look.
+        let mut look = |f: &mut Finder, to: usize| {
+            pictures[2][to - 50..to].iter().for_each(|p| l.push(p));
+            let is = Recognised { id: "t2".into(), found: soundprint::Found { end_s: (to - 1) as f32 / soundprint::RATE, speed: 1.0, score: 0.95, rival: 0.2 }, mark: to as u64, how: soundprint::How::InARow, from: 0, borne_out: 3 };
+            f.look_under(&heard(&l, 150.0), Some(&is), Some(&is), &lib);
+        };
+        (1..20).for_each(|k| look(&mut f, 50 * k));
+        let plays_at = *f.under.level_alone().expect("learned");
+        *f.under.level_alone().unwrap() = plays_at - 21.0;
+        (20..24).for_each(|k| look(&mut f, 50 * k));
+        let now = *f.under.level_alone().expect("learned again");
+        assert!((now - plays_at).abs() < 1.0, "it plays at {plays_at}, not {now}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The next track isn't in the library: nothing else is taken for it.
     #[test]
     fn an_unknown_track_blended_in_is_not_taken_for_another() {

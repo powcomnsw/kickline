@@ -672,7 +672,13 @@ impl Search {
     /// The best place in a track's rough picture (`Picture::rough`), with
     /// the newest rows in threes one way; or, `well`, all three ways.
     pub fn rough(&self, of: &Rough, speeds: &[f32], well: bool) -> Option<Found> {
-        let track: Vec<Levels> = of.0.rows.iter().map(db).collect();
+        self.rough_to(of, speeds, well, f32::INFINITY)
+    }
+
+    /// The same, for a place no later than `to_s` in the track.
+    pub fn rough_to(&self, of: &Rough, speeds: &[f32], well: bool, to_s: f32) -> Option<Found> {
+        let rows = ((to_s - of.0.first_s).max(0.0) * RATE / ROUGH as f32) as usize;
+        let track: Vec<Levels> = of.0.rows.iter().take(rows).map(db).collect();
         let mut best: Option<Found> = None;
         for (skip, cells) in self.ways.iter().enumerate().take(if well { ROUGH } else { 1 }) {
             for &speed in speeds {

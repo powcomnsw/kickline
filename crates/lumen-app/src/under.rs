@@ -38,8 +38,36 @@ const BACK_AFTER: u64 = 60 * RATE as u64;
 /// seconds. (Its level goes up and down under the one playing: Mozart was
 /// third at one look, far ahead at the next.)
 const IN_LINE_FOR: u64 = 10 * RATE as u64;
+/// The held track is not taken out at all when this much of the sound is
+/// left, though the whole of it fits that track as well as `WHOLE_SOUND`: its
+/// level is wrong. (Mozart's was learned while it was still faded down, at -32 dB: it
+/// plays at -11. Nothing could be found under it from then on, nor under the
+/// next one: three mixes running showed no next track in the set of 26 December.)
+const NOTHING_OUT: f32 = 0.6;
+const WHOLE_SOUND: f32 = 0.8;
+
+/// How far into its file a track coming in can be: as long as something has
+/// been heard with the held track, and this much more (a quiet start is
+/// missed: Part of Me's first ten seconds are), but no further than that.
+const QUIET_START_S: f32 = 12.0;
+const OPENING_S: f32 = 60.0;
+/// The lead over every other track's opening, on average over the looks that
+/// have it in step, that names the next track, however many places in its
+/// own opening fit as well: hardstyle repeats itself there. (Part of Me had
+/// 0.66 and no other over 0.35, and wasn't named, for another place in it had
+/// 0.65. Wrong ones in fourteen recorded mixes had 0.16 at most.)
+const CLEAR_LEAD: f32 = 0.19;
+/// Looks that have it in step. (By two, Scrap Attack was named for 24 s in the
+/// middle of RAGE: what was left fitted its opening best, now here, now there.)
+const CLEAR_LOOKS: usize = 3;
+/// How long ago those looks can be.
+const CLEAR_WITHIN: u64 = 4 * RATE as u64;
+
 /// Looks running the next track may be missing where it leads before it is forgotten.
 const MISSES: u32 = 4;
+
+/// The likeliest opening at a look: at which picture, whose, where, and its lead over every other track's.
+type Opening = (u64, String, Found, f32);
 
 /// The track being taken out of the sound.
 #[derive(Clone, Debug)]
@@ -78,6 +106,10 @@ pub(crate) struct Under {
     lately: VecDeque<Looked>,
     /// The likeliest track by each window at the newest looks, and its lead over every other one.
     likeliest: VecDeque<(u64, Vec<(String, Found, f32)>)>,
+    /// The track whose opening fitted best at the newest looks, by each window, and its lead over every other one's.
+    openings: VecDeque<Opening>,
+    /// The newest look at which nothing but the held track was heard.
+    alone_at: Option<u64>,
     /// The next track, known from two looks that agree, and looks it was missing at since.
     next: Option<Recognised>,
     missed: u32,
@@ -107,6 +139,17 @@ impl Under {
         self.left_behind.as_ref().is_some_and(|(i, at)| i == id && mark < at + BACK_AFTER)
     }
 
+    #[cfg(test)]
+    pub(crate) fn name_next(&mut self, r: Recognised) {
+        self.next = Some(r);
+    }
+
+    /// The level the track being taken out was learned to play at.
+    #[cfg(test)]
+    pub(crate) fn level_alone(&mut self) -> Option<&mut f32> {
+        self.out.as_mut()?.alone.as_mut()
+    }
+
     /// Take `r` as the track being taken out, or say where that is by picture `mark`.
     #[cfg(test)]
     pub(crate) fn taken_out(&mut self, r: Option<&Recognised>, mark: u64) -> Option<Found> {
@@ -122,6 +165,7 @@ impl Under {
         self.fading = 0;
         self.lately.clear();
         self.likeliest.clear();
+        self.openings.clear();
     }
 }
 
@@ -290,9 +334,21 @@ impl Finder {
                 left = better;
             }
         }
+        // Its level was learned wrong, and holds what is taken out down to that ever after.
+        if let Some(n) = now.filter(|n| share >= NOTHING_OUT && n.id == out.id && n.found.score >= WHOLE_SOUND) {
+            let again = Out::new(n).by(mark);
+            if let Some(better) = Left::of(&heard, &file, again, None).filter(|l| l.share(2 * RATE as usize) < share / 2.0) {
+                share = better.share(2 * RATE as usize);
+                out.at = Found { end_s: better.at.0, speed: better.at.1, ..again };
+                (out.mark, out.first) = (mark, (mark, better.at.0));
+                (out.alone, out.up) = (None, f32::NEG_INFINITY);
+                left = better;
+            }
+        }
         self.under.over = left.has_taken_over() as u32 * (self.under.over + 1);
         let still_there = out.alone.is_some_and(|a| left.still_there(a));
         if share < blend::SOMETHING && now.is_some() {
+            self.under.alone_at = Some(mark);
             // It plays alone: a good moment to learn its level, its place and its true speed.
             let mut levels = left.level.to_vec();
             levels.sort_by(f32::total_cmp);
@@ -317,6 +373,10 @@ impl Finder {
             self.recogniser.take(r.clone());
             return Some(r);
         }
+        // (Lost and found again under something else, a track is named as if it were to come.)
+        if self.under.next.as_ref().is_some_and(|next| now.is_some_and(|n| n.id == next.id)) {
+            self.under.forget_next();
+        }
         if let Some(n) = self.under.next.clone() {
             match self.where_it_leads(&left, &n, mark, lib) {
                 Some(r) => {
@@ -336,6 +396,7 @@ impl Finder {
         } else {
             self.under.lately.clear();
             self.under.likeliest.clear();
+            self.under.openings.clear();
         }
         let next = self.under.next.clone()?;
         self.under.fading = left.is_fading(out.up) as u32 * (self.under.fading + 1);
@@ -385,6 +446,11 @@ impl Finder {
             l.pictures.iter().filter(|(id, _)| !held || **id != out.id && !self.under.left_just_now(id, mark)).map(|(id, p)| (id.clone(), p.rough.clone(), speeds(tempo, bpm(id)))).collect()
         };
         if tracks.len() < FEWEST_TRACKS {
+            return;
+        }
+        if let Some((id, f)) = self.a_clear_opening(left, &tracks, mark, lib) {
+            self.under.next = Some(Recognised { id, found: f, mark, how: How::Blend, from: mark, borne_out: 1 });
+            self.under.missed = 0;
             return;
         }
         let mut stood_out = Vec::new();
@@ -439,6 +505,38 @@ impl Finder {
         self.pictures.retain(|id, _| running.contains(id));
     }
 
+    /// The track whose opening is clearly what is left of the sound: far
+    /// ahead of every other track's at this look and the ones just before, at
+    /// places that follow on from each other (`CLEAR_LEAD`).
+    fn a_clear_opening(&mut self, left: &Left, tracks: &[(String, Arc<Rough>, Vec<f32>)], mark: u64, lib: &Mutex<Library>) -> Option<(String, Found)> {
+        let to_s = (self.under.alone_at.map_or(OPENING_S, |at| (mark.saturating_sub(at)) as f32 / RATE + QUIET_START_S)).min(OPENING_S);
+        while self.under.openings.front().is_some_and(|o| o.0 + CLEAR_WITHIN < mark) {
+            self.under.openings.pop_front();
+        }
+        let mut now = Vec::new();
+        for seconds in blend::WINDOWS_S.into_iter().filter(|s| *s < to_s) {
+            let n = (seconds * RATE) as usize;
+            let Some(search) = left.search(n) else { continue };
+            // (At about its own speed: at some other any two tracks are alike.)
+            let closer = likeliest(tracks, CLOSEST, |(id, p, v)| Some((id.clone(), search.rough_to(p, &v.iter().copied().filter(|v| near_its_own_speed(*v)).collect::<Vec<_>>(), true, to_s)?)));
+            let mut found: Vec<(String, Found)> = Vec::new();
+            for (id, f) in closer {
+                let Some(file) = self.picture(&id, lib) else { continue };
+                // (All of its opening: the likeliest place there is not always the rough search's.)
+                let all = Some(((seconds + to_s) / 2.0, (to_s - seconds) / 2.0));
+                found.extend(left.find(n, &file, &[f.speed], all).map(|f| (id, f)));
+            }
+            found.sort_by(|a, b| b.1.score.total_cmp(&a.1.score));
+            let Some((id, f)) = found.first().filter(|(_, f)| f.score >= blend::SCORE).cloned() else { continue };
+            let lead = f.score - found.get(1).map_or(0.0, |x| x.1.score);
+            now.push((mark, id, f, lead));
+        }
+        let clear = now.iter().find(|look| clearly_leads(look, &self.under.openings));
+        let clear = clear.map(|(_, id, f, _)| (id.clone(), *f));
+        self.under.openings.extend(now);
+        clear
+    }
+
     /// A track's full picture, read from where it is kept.
     fn picture(&mut self, id: &str, lib: &Mutex<Library>) -> Option<Arc<Picture>> {
         if let Some(p) = self.pictures.get(id) {
@@ -451,9 +549,49 @@ impl Finder {
     }
 }
 
+/// Whether an opening is the next track's by its lead alone: the same track
+/// ahead of all others in [`CLEAR_LOOKS`] looks, its place moving on with the
+/// clock from each to the last.
+fn clearly_leads((mark, id, f, lead): &Opening, before: &VecDeque<Opening>) -> bool {
+    let mut looks = vec![*mark];
+    let mut leads = *lead;
+    for (m, i, then, led) in before.iter().rev() {
+        let on = mark.saturating_sub(*m) as f32 / RATE * f.speed;
+        if i == id && !looks.contains(m) && (f.end_s - then.end_s - on).abs() <= blend::IN_STEP_S {
+            looks.push(*m);
+            leads += led;
+        }
+    }
+    looks.len() >= CLEAR_LOOKS && leads / looks.len() as f32 >= CLEAR_LEAD
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn opening(at_s: f32, id: &str, end_s: f32, lead: f32) -> Opening {
+        ((at_s * RATE).round() as u64, id.into(), Found { score: 0.6, rival: 0.55, end_s, speed: 1.0 }, lead)
+    }
+
+    /// Hard Beat into Part of Me, 26 December: an intro that repeats itself fits
+    /// in several places at once (0.56 and 0.55), so the next track was never
+    /// shown, though no other track came near it.
+    #[test]
+    fn a_repeating_intro_is_named_once_its_place_moves_on_with_the_clock() {
+        let before = VecDeque::from([opening(50.0, "part", 10.0, 0.19), opening(51.0, "part", 11.0, 0.26)]);
+        assert!(clearly_leads(&opening(52.0, "part", 12.0, 0.2), &before));
+        assert!(!clearly_leads(&opening(51.0, "part", 11.0, 0.26), &VecDeque::from([opening(50.0, "part", 10.0, 0.19)])), "two looks are not enough");
+        assert!(!clearly_leads(&opening(52.0, "part", 12.0, 0.02), &VecDeque::from([opening(50.0, "part", 10.0, 0.05), opening(51.0, "part", 11.0, 0.05)])), "another track is as likely");
+    }
+
+    /// RAGE, 25 December, in the middle of the track and nothing else playing:
+    /// what was left of its kicks fitted the opening of Scrap Attack ahead of
+    /// every other track four looks running, but all over that opening.
+    #[test]
+    fn an_opening_whose_place_jumps_about_is_not_the_next_track() {
+        let before = VecDeque::from([opening(78.0, "scrap", 10.2, 0.18), opening(79.0, "scrap", 10.4, 0.17), opening(80.0, "scrap", 10.2, 0.22)]);
+        assert!(!clearly_leads(&opening(81.0, "scrap", 11.2, 0.21), &before));
+    }
 
     /// From a set on 25 December: The Funkiness of You played alone, and for 42
     /// seconds the lights went by Behind These Hazel Eyes, at 0.92 of its speed.

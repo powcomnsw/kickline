@@ -743,14 +743,10 @@ impl Director {
             // One of the stage's own: this group's piece of it, just as it was made.
             let piece = of_stage.as_ref().filter(|_| role == Role::Motion).and_then(|l| l.piece(self.slots[si].group.as_deref()?));
             let gen = match piece.and_then(|p| Some((p, p.as_move(inp.section)?))) {
-                Some((p, m)) => match p.effect.strip_prefix("fx:") {
-                    Some(id) => registry::ready(id).map(|e| {
-                        let mut c = LibraryClip::new(&e);
-                        c.color = crate::palette::Paint::Slot(m.slot);
-                        (m, Generator::Library(c), e.name.clone())
-                    }),
-                    None => playbook::generator_for(&m, 0, inp.section).map(|g| (m, g, m.effect.to_string())),
-                },
+                Some((p, m)) => p.generator(inp.section).map(|g| {
+                    let name = scenes::name(&g);
+                    (m, g, name)
+                }),
                 None => gen,
             };
             let l = &mut auto[si * 2 + new];

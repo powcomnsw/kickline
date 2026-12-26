@@ -868,6 +868,7 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
     if wide_rig(stage::lights_shape(v)) {
         // A wide rig has the full width: the words in a band above it, the buttons in a row under it.
         egui::Panel::bottom("perform_buttons_row").frame(egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 8, bottom: 0 })).show_separator_line(false).show(ui, |ui| {
+            perform::own_look_buttons(v, ui);
             let w = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).floor();
             ui.horizontal(|ui| {
                 ui.allocate_ui_with_layout(Vec2::new(w, 84.0), egui::Layout::top_down(egui::Align::Min), |ui| three_buttons(v, ui, 84.0, false));
@@ -903,6 +904,7 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
             ui.allocate_ui_with_layout(Vec2::new(left, room.y), egui::Layout::top_down(egui::Align::Min), |ui| {
                 // The buttons keep the foot, whatever the words above come to.
                 egui::Panel::bottom("perform_buttons").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
+                    perform::own_look_buttons(v, ui);
                     three_buttons(v, ui, 84.0, false);
                     ui.add_space(6.0);
                     let w = ui.available_width();

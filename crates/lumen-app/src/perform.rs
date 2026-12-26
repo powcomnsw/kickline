@@ -4,6 +4,7 @@
 use crate::{engine, looks, stage, theme, util, View};
 use eframe::egui::{self, Color32, RichText, Vec2};
 use lumen_core::scenes::{self, Role};
+use lumen_core::stage_look::{self, StageLook};
 use lumen_core::{playbook, Clip, Composition, Generator, Layer, Section};
 use std::collections::BTreeMap;
 
@@ -130,7 +131,7 @@ pub fn look_line(l: &playbook::Look) -> String {
 /// lights, and when it was last worked out.
 #[derive(Default)]
 pub struct Tiles {
-    lights: BTreeMap<&'static str, (f64, Vec<Vec<[u8; 3]>>)>,
+    lights: BTreeMap<String, (f64, Vec<Vec<[u8; 3]>>)>,
 }
 
 /// Seconds one frame may spend on the tiles' pictures. The engine waits while
@@ -171,6 +172,7 @@ fn layer_for(comp: &Composition, role: Role) -> Option<usize> {
 /// only to one that a look put there (another click brings that back), and
 /// failing that the grid gets a column.
 pub fn look_into_layers(comp: &mut Composition, look: &playbook::Look) {
+    stop_stage_layers(comp);
     // From the bottom: the wash under the motion under the accents.
     let mut above = comp.layers.len();
     for (role, generator, level) in picks(look) {
@@ -206,6 +208,112 @@ pub fn look_into_layers(comp: &mut Composition, look: &playbook::Look) {
     }
 }
 
+/// The layer a group's piece of one of the stage's own looks plays from.
+fn stage_layer(group: &str) -> String {
+    format!("Stage: {group}")
+}
+
+fn stop_stage_layers(comp: &mut Composition) {
+    for li in 0..comp.layers.len() {
+        if comp.layers[li].name.starts_with("Stage: ") {
+            comp.stop(li);
+        }
+    }
+}
+
+/// The same with one of the stage's own looks: each group's piece goes in a
+/// layer of its own, aimed at that group. The other looks' three layers stop.
+/// A slot in them is kept for each look, under its name; no other clip is touched.
+pub fn stage_look_into_layers(comp: &mut Composition, look: &StageLook) {
+    for role in [Role::Wash, Role::Motion, Role::Accent] {
+        if let Some(li) = layer_for(comp, role) {
+            comp.stop(li);
+        }
+    }
+    stop_stage_layers(comp);
+    for (piece, generator) in look.pieces.iter().filter_map(|p| Some((p, p.generator(look.section)?))) {
+        let name = stage_layer(&piece.group);
+        let li = comp.layers.iter().position(|l| l.name == name).unwrap_or_else(|| {
+            comp.layers.push(Layer::new(&name, comp.columns));
+            comp.layers.len() - 1
+        });
+        let clips = &comp.layers[li].clips;
+        let ci = clips.iter().position(|c| c.as_ref().is_some_and(|c| c.name == look.name)).or_else(|| clips.iter().position(|c| c.is_none())).unwrap_or_else(|| {
+            comp.columns += 1;
+            for l in &mut comp.layers {
+                l.clips.resize(comp.columns, None);
+            }
+            comp.columns - 1
+        });
+        let l = &mut comp.layers[li];
+        l.clips[ci] = Some(Clip::new(look.name.clone(), generator));
+        l.target = Some(piece.group.clone());
+        l.opacity = piece.level;
+        comp.trigger(li, ci);
+    }
+}
+
+/// Is this one of the stage's own what those layers are playing?
+pub fn stage_look_in_layers(comp: &Composition, look: &StageLook) -> bool {
+    !look.pieces.is_empty()
+        && look.pieces.iter().all(|p| {
+            let playing = comp.layers.iter().find(|l| l.name == stage_layer(&p.group) && !l.bypass).and_then(|l| l.clip());
+            playing.is_some_and(|c| c.name == look.name && Some(&c.generator) == p.generator(look.section).as_ref())
+        })
+}
+
+/// A tile: one of the stage's own looks, or one of Kickline's.
+#[derive(Clone)]
+enum Scene {
+    Own(StageLook),
+    Look(&'static playbook::Look),
+}
+
+impl Scene {
+    /// What the engine calls it.
+    fn id(&self) -> String {
+        match self {
+            Scene::Own(l) => l.engine_id(),
+            Scene::Look(l) => l.id.to_string(),
+        }
+    }
+
+    fn title(&self) -> String {
+        match self {
+            Scene::Own(l) => l.name.clone(),
+            Scene::Look(l) => look_title(l.id),
+        }
+    }
+
+    fn line(&self) -> String {
+        match self {
+            Scene::Own(_) => "Made for this stage".into(),
+            Scene::Look(l) => look_line(l),
+        }
+    }
+
+    fn starred(&self, d: &lumen_core::DirectorSettings) -> bool {
+        match self {
+            Scene::Own(l) => l.fav,
+            Scene::Look(l) => d.fav_looks.iter().any(|f| f == l.id),
+        }
+    }
+
+    fn in_layers(&self, comp: &Composition) -> bool {
+        match self {
+            Scene::Own(l) => stage_look_in_layers(comp, l),
+            Scene::Look(l) => look_in_layers(comp, l),
+        }
+    }
+}
+
+/// The scenes of a part: the stage's own first (on or off, as with the
+/// others: a click is asking for it), then Kickline's.
+fn scenes_for(own: &[StageLook], groups: &[String], sec: Section) -> Vec<Scene> {
+    let own = own.iter().filter(|l| l.section == sec && l.fits(groups)).cloned().map(Scene::Own);
+    own.chain(playbook::looks_for(sec).map(Scene::Look)).collect()
+}
+
 fn clip_name(g: &Generator) -> String {
     scenes::shown(&scenes::name(g)).into_owned()
 }
@@ -219,7 +327,7 @@ pub fn look_in_layers(comp: &Composition, look: &playbook::Look) -> bool {
         })
 }
 
-/// The scenes: every look Auto can play for a part of the song, each with its
+/// The scenes: every look Auto can play for a part of the song, the stage's own first, each with its
 /// picture. Click one to play it now: as something Auto is trying, or with
 /// Auto off from your own layers. `note` says so in a few words, where there is room.
 pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
@@ -258,7 +366,7 @@ pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
     egui::ScrollArea::vertical().id_salt("scene_tiles").auto_shrink([false, false]).show(ui, |ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(TILE_GAP);
         let (across, w) = tiles_across(ui.available_width());
-        let all: Vec<_> = playbook::looks_for(sec).collect();
+        let all = scenes_for(&v.e.comp.director.stage_looks, &v.e.output.group_names(), sec);
         for line in all.chunks(across) {
             ui.horizontal(|ui| {
                 for l in line {
@@ -266,54 +374,115 @@ pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
                     if !ui.is_rect_visible(rect) {
                         continue;
                     }
-                    seen.push(l.id);
-                    let playing = if on { live.as_deref().and_then(|x| x.strip_prefix("look:")) == Some(l.id) } else { look_in_layers(&v.e.comp, l) };
-                    let starred = v.e.comp.director.fav_looks.iter().any(|f| f == l.id);
-                    let lights = v.s.play.tiles.lights.get(l.id).map_or(&[][..], |x| &x.1);
+                    let id = l.id();
+                    let playing = if on { live.as_deref().map(|x| x.strip_prefix("look:").unwrap_or(x)) == Some(&id) } else { l.in_layers(&v.e.comp) };
+                    let starred = l.starred(&v.e.comp.director);
+                    let lights = v.s.play.tiles.lights.get(&id).map_or(&[][..], |x| &x.1);
                     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
                     tile(&p, rect, l, (shape, &places, lights), playing, starred, r.hovered());
-                    if r.on_hover_text(format!("{}: {}", look_title(l.id), look_line(l))).clicked() {
-                        pick = Some(*l);
+                    if r.on_hover_text(match l {
+                        Scene::Own(own) => format!("{}: {}", own.name, crate::stage_look_ui::made_of(own)),
+                        Scene::Look(_) => format!("{}: {}", l.title(), l.line()),
+                    }).clicked() {
+                        pick = Some(l.clone());
                     }
+                    seen.push(id);
                 }
             });
         }
     });
     refresh_tiles(v, ui.input(|i| i.time), sec, &seen);
     if let Some(l) = pick {
-        if on {
-            v.e.play_scene(l.id);
-        } else {
-            v.e.pressed("scene", l.id);
-            let before = v.e.comp.layers.len();
-            look_into_layers(&mut v.e.comp, l);
-            if v.e.comp.layers.len() != before {
-                // (New layers can move the one being looked at.)
-                v.s.play.inspect = None;
+        play_now(v, &l);
+    }
+}
+
+/// Play it now: as something Auto is trying, or with Auto off from your own layers.
+fn play_now(v: &mut View, l: &Scene) {
+    if v.e.comp.director.on {
+        return v.e.play_scene(&l.id());
+    }
+    v.e.pressed("scene", &l.id());
+    let before = v.e.comp.layers.len();
+    match l {
+        Scene::Own(own) => stage_look_into_layers(&mut v.e.comp, own),
+        Scene::Look(l) => look_into_layers(&mut v.e.comp, l),
+    }
+    if v.e.comp.layers.len() != before {
+        // (New layers can move the one being looked at.)
+        v.s.play.inspect = None;
+    }
+}
+
+/// The most of the stage's own looks that get a button in Performance mode:
+/// any more are too small to hit in the dark.
+const OWN_BUTTONS: usize = 6;
+
+/// Those that do: all that can play here, in the order of the Looks page, so
+/// that each stays where the hand knows it, whatever part is on. With too many, the starred ones first.
+fn own_buttons(own: &[StageLook], groups: &[String]) -> Vec<StageLook> {
+    let mut fit: Vec<StageLook> = own.iter().filter(|l| l.fits(groups) && !l.pieces.is_empty()).cloned().collect();
+    if fit.len() > OWN_BUTTONS {
+        fit.sort_by_key(|l| !l.fav);
+        fit.truncate(OWN_BUTTONS);
+    }
+    fit
+}
+
+/// A button for each of the stage's own looks, for Performance mode: one press
+/// plays it, in any part. Nothing at all on a stage without any.
+pub fn own_look_buttons(v: &mut View, ui: &mut egui::Ui) {
+    let t = theme::current();
+    let own = own_buttons(&v.e.comp.director.stage_looks, &v.e.output.group_names());
+    if own.is_empty() {
+        return;
+    }
+    let on = v.e.comp.director.on;
+    let live = looks::live(v).map(|l| l.0);
+    let gap = ui.spacing().item_spacing.x;
+    let across = own.len().min((((ui.available_width() + gap) / (150.0 + gap)) as usize).max(1));
+    let size = Vec2::new(((ui.available_width() - gap * (across as f32 - 1.0)) / across as f32).floor(), 56.0);
+    let mut pick = None;
+    for line in own.chunks(across) {
+        ui.horizontal(|ui| {
+            for l in line {
+                let playing = if on { live.as_deref() == Some(&l.engine_id()) } else { stage_look_in_layers(&v.e.comp, l) };
+                let flash = v.e.comp.director.flash_safe && l.strobe();
+                let (fill, ink) = if playing { (t.accent, t.on_accent) } else { (t.raised, t.text) };
+                let r = ui.add_enabled_ui(!flash, |ui| util::two_line_button(ui, size, &l.name, l.section.name(), 20.0, fill, ink)).inner;
+                let r = r.on_hover_text("Play it now").on_disabled_hover_text("It strobes, and Flash-safe is on.");
+                if r.clicked() {
+                    pick = Some(Scene::Own(l.clone()));
+                }
             }
-        }
+        });
+    }
+    if let Some(l) = pick {
+        play_now(v, &l);
     }
 }
 
 /// Work the pictures in sight out again, the oldest first, for as long as a frame can spare.
-fn refresh_tiles(v: &mut View, time: f64, sec: Section, seen: &[&'static str]) {
+fn refresh_tiles(v: &mut View, time: f64, sec: Section, seen: &[String]) {
     let started = std::time::Instant::now();
     let age = |v: &View, id: &str| v.s.play.tiles.lights.get(id).map_or(-1.0, |x| x.0);
     let mut order = seen.to_vec();
     order.sort_by(|a, b| age(v, a).total_cmp(&age(v, b)));
+    // (One of the stage's own that was deleted needn't be kept.)
+    v.s.play.tiles.lights.retain(|id, _| !id.starts_with(stage_look::PREFIX) || seen.contains(id));
     for id in order {
         // (Fifteen times a second is plenty for a picture this size.)
-        if time - age(v, id) < 0.066 || started.elapsed().as_secs_f32() > TILES_BUDGET {
+        if time - age(v, &id) < 0.066 || started.elapsed().as_secs_f32() > TILES_BUDGET {
             break;
         }
-        let lights = v.e.lights_of(id, sec, 0.0);
+        let lights = v.e.lights_of(&id, sec, 0.0);
         v.s.play.tiles.lights.insert(id, (time, lights));
     }
 }
 
 /// One tile: the look on your lights, its name, what it is made of, and
 /// whether it is playing or starred.
-fn tile(p: &egui::Painter, rect: egui::Rect, l: &playbook::Look, rig: (f32, &[Vec<(f32, f32)>], &[Vec<[u8; 3]>]), playing: bool, starred: bool, hovered: bool) {
+fn tile(p: &egui::Painter, rect: egui::Rect, l: &Scene, rig: (f32, &[Vec<(f32, f32)>], &[Vec<[u8; 3]>]), playing: bool, starred: bool, hovered: bool) {
     let t = theme::current();
     p.rect_filled(rect, t.radius + 1, if playing { theme::mix(t.panel, t.accent, 0.16) } else if hovered { t.hover } else { t.raised });
     let h = rect.height() - 12.0;
@@ -322,8 +491,8 @@ fn tile(p: &egui::Painter, rect: egui::Rect, l: &playbook::Look, rig: (f32, &[Ve
     stage::paint_mini(p, pic, rig.0, rig.1, rig.2);
     let left = pic.right() + 8.0;
     let wide = rect.right() - left - 6.0;
-    let title = p.layout(look_title(l.id), theme::bold(t.text_size - 2.5), t.text, wide);
-    let mut job = egui::text::LayoutJob::simple(look_line(l), egui::FontId::proportional(t.text_size - 4.5), t.weak, wide);
+    let title = p.layout(l.title(), theme::bold(t.text_size - 2.5), t.text, wide);
+    let mut job = egui::text::LayoutJob::simple(l.line(), egui::FontId::proportional(t.text_size - 4.5), t.weak, wide);
     // Marked or not, the words stay inside the tile.
     let marked = playing || starred;
     job.wrap.max_rows = if marked || title.rows.len() > 1 { 2 } else { 3 };
@@ -464,6 +633,57 @@ mod tests {
         look_into_layers(&mut c, less);
         assert_eq!(playing(&c).len(), less.moves().count());
         assert!(look_in_layers(&c, less));
+    }
+
+    /// The dragon's own looks are scenes too, first in their part, and with
+    /// Auto off one plays from a layer for each group.
+    #[test]
+    fn a_stages_own_look_is_a_scene_and_plays_from_a_layer_for_each_group() {
+        let own = crate::example_stages::dragon_looks();
+        let groups = crate::example_stages::dragon_show().output.group_names();
+        let drops = scenes_for(&own, &groups, Section::Drop);
+        assert_eq!((drops[0].id().as_str(), drops[0].title().as_str()), ("stage:fire-breath", "Fire breath"));
+        assert_eq!(drops.len(), 1 + playbook::looks_for(Section::Drop).count());
+        assert_eq!(scenes_for(&own, &["Bar".into()], Section::Drop).len(), drops.len() - 1, "not on a stage without its groups");
+
+        let mut c = Composition::new(16, 9, 3);
+        let mut mine = Layer::new("Mine", 3);
+        mine.clips[0] = Some(Clip::new("My clip", Generator::Rainbow { scale: 1.0, beats_per_cycle: 3.0 }));
+        c.layers.push(mine);
+        c.trigger(0, 0);
+        look_into_layers(&mut c, playbook::find("groove-sweep").unwrap());
+        let fire = &own[0];
+        stage_look_into_layers(&mut c, fire);
+        assert!(stage_look_in_layers(&c, fire) && !look_in_layers(&c, playbook::find("groove-sweep").unwrap()));
+        assert_eq!(playing(&c).len(), 1 + fire.pieces.len(), "yours goes on: {:?}", playing(&c));
+        assert!(c.layers.iter().filter(|l| l.name.starts_with("Stage: ")).all(|l| l.target.as_deref() == l.name.strip_prefix("Stage: ")));
+        // Another, the same again, and one of Kickline's: nothing is left over from the one before.
+        let layers = c.layers.len();
+        for l in own.iter().chain(&own) {
+            stage_look_into_layers(&mut c, l);
+            assert!(stage_look_in_layers(&c, l), "{}", l.name);
+            assert_eq!(playing(&c).len(), 1 + l.pieces.len(), "{}", l.name);
+        }
+        assert_eq!(c.layers.len(), layers);
+        look_into_layers(&mut c, playbook::find("groove-sweep").unwrap());
+        assert_eq!(playing(&c).len(), 4);
+        assert_eq!(c.layers[0].clips[0].as_ref().unwrap().name, "My clip");
+    }
+
+    /// Performance mode has a button for each of the stage's own looks, always
+    /// in the same place: the part that is on doesn't move them. The six
+    /// starred first where there are more, and none a stage hasn't the groups for.
+    #[test]
+    fn performance_mode_has_a_button_for_each_of_the_stages_own_looks() {
+        let look = |n: usize, group: &str| StageLook::new(&format!("l{n}"), &format!("Look {n}"), Section::ALL[n % 5], &[(group, "Kick flash", 0, 1.0)]);
+        let ids = |own: &[StageLook]| own_buttons(own, &["Head".into()]).iter().map(|l| l.id.clone()).collect::<Vec<_>>();
+        let mut own: Vec<_> = (0..4).map(|n| look(n, "Head")).collect();
+        own.push(look(4, "Spine"));
+        assert_eq!(ids(&own), ["l0", "l1", "l2", "l3"]);
+        own.extend((5..9).map(|n| look(n, "Head")));
+        own.last_mut().unwrap().fav = true;
+        assert_eq!(ids(&own), ["l8", "l0", "l1", "l2", "l3", "l5"]);
+        assert!(ids(&[]).is_empty());
     }
 
     /// Clicking through every scene must not write over a clip you made, nor

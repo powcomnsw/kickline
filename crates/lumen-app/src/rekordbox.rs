@@ -1029,21 +1029,27 @@ fn read_history(db: &Path, n: usize) -> Result<Vec<Played>, String> {
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
+/// Not one of the sampler's loops and one-shots that come with rekordbox: they
+/// are in its library too. (A bar of drums fits anything with drums: "House 3"
+/// was the next track for six seconds of The Funkiness of You.)
+const NOT_A_SAMPLE: &str = "lower(trim(IFNULL(a.Name, ''))) <> 'rekordbox' AND instr(lower(replace(IFNULL(c.FolderPath, ''), '\\', '/')), '/rekordbox/sampler/') = 0";
+
 /// Every track in the library, the one added last first, `most` at most;
 /// and how many there are in all.
 pub(crate) fn read_library(db: &Path, most: usize) -> Result<(Vec<Played>, usize), String> {
     let conn = open_library(db)?;
     let share = db.parent().unwrap_or(Path::new("")).join("share");
-    let total = conn.query_row("SELECT count(*) FROM djmdContent", [], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())?.max(0) as usize;
+    let total = conn.query_row(&format!("SELECT count(*) FROM djmdContent AS c LEFT JOIN djmdArtist AS a ON c.ArtistID = a.ID WHERE {NOT_A_SAMPLE}"), [], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())?.max(0) as usize;
     let mut st = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT c.ID, IFNULL(c.Title, ''), IFNULL(a.Name, ''), IFNULL(c.BPM, 0), IFNULL(c.Length, 0), \
              IFNULL(c.AnalysisDataPath, ''), IFNULL(g.Name, ''), IFNULL(c.FolderPath, '') \
              FROM djmdContent AS c \
              LEFT JOIN djmdArtist AS a ON c.ArtistID = a.ID \
              LEFT JOIN djmdGenre AS g ON c.GenreID = g.ID \
+             WHERE {NOT_A_SAMPLE} \
              ORDER BY c.rowid DESC LIMIT ?1",
-        )
+        ))
         .map_err(|e| e.to_string())?;
     let rows = st
         .query_map([most as i64], |r| {
@@ -1668,6 +1674,18 @@ mod tests {
         assert!(r[0].added_unix.is_some());
         assert_eq!((r[0].path.as_str(), r[1].path.as_str()), ("/Users/dj/Music/Hard/Newer.mp3", ""));
         assert_eq!(r[1].anlz, None);
+        {
+            // rekordbox's own samples are in its library too: they are left out of it here.
+            let c = rusqlite::Connection::open(&db).unwrap();
+            c.execute_batch(&format!(
+                "PRAGMA key = '{}';
+                 INSERT INTO djmdArtist VALUES ('a2', 'rekordbox');
+                 INSERT INTO djmdContent VALUES ('s1', 'House 3', 'a2', 12800, 8, '', NULL, 'C:/Users/dj/Music/somewhere/HOUSE_3.wav');
+                 INSERT INTO djmdContent VALUES ('s2', 'NOISE', NULL, 0, 3, '', NULL, 'C:\\Users\\dj\\Music\\rekordbox\\Sampler\\OSC_SAMPLER\\NOISE.wav');",
+                db_key().unwrap()
+            ))
+            .unwrap();
+        }
         // The whole library, the track added last first, and how many there are in all.
         let (all, total) = read_library(&db, 10).unwrap();
         assert_eq!(total, 2);

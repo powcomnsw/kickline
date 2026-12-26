@@ -1554,7 +1554,10 @@ pub(crate) mod tests {
             let file = kept_of(path, &format!("f{k}"), &kept).unwrap();
             let (print, at) = file.print;
             let recorded = s.tracks.iter().find(|t| t["title"].as_str().is_some_and(|title| plain(title) == plain(&name)));
-            let bpm = recorded.and_then(|t| t["grid"][0][2].as_f64()).unwrap_or(0.0) as f32;
+            // (The others' tempos from KICKLINE_BPMS, {"file name": BPM}: with none known a
+            // track is looked for at every speed, which the app never has to do.)
+            let known = std::env::var("KICKLINE_BPMS").ok().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<std::collections::HashMap<String, f32>>(&t).ok()).unwrap_or_default();
+            let bpm = recorded.and_then(|t| t["grid"][0][2].as_f64()).map(|b| b as f32).or_else(|| known.get(&*path.file_name()?.to_string_lossy()).copied()).unwrap_or(0.0);
             let id = recorded.and_then(|t| t["content_id"].as_str()).map_or(format!("f{k}"), String::from);
             let mut l = lib.lock().unwrap();
             l.tracks.insert(id.clone(), Played { content_id: id.clone(), title: name.clone(), bpm, ..Default::default() });
