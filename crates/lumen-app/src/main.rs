@@ -7,6 +7,7 @@ mod auto;
 mod backdrop;
 mod audio_panel;
 mod clips;
+mod chrome;
 mod control;
 mod decks;
 mod diagnostics;
@@ -334,6 +335,8 @@ impl View<'_> {
         let mut decks = std::env::args().find_map(|a| a.strip_prefix("--decks=").map(decks::FromFile::open));
         let play = move || {
             let started = std::time::Instant::now();
+            // (For putting the sound to a film of it.)
+            println!("music from {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()));
             let (chunk, mut at) = (rate as usize / 100, (from_s.max(0.0) * rate as f32) as usize);
             for k in 0u64.. {
                 if at + chunk > sound.len() {
@@ -443,6 +446,7 @@ impl View<'_> {
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         let t = theme::current();
+        chrome::bar(ui);
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.set_min_height(36.0);
@@ -453,7 +457,7 @@ impl View<'_> {
             }
             // What there is room for, by what everything on the bar measures.
             let new_effects = self.s.fx.shown().new_ones();
-            let fit = self.top_bar_fit(ui, new_effects);
+            let fit = self.top_bar_fit(ui);
             if fit.name {
                 ui.label(egui::RichText::new("Kickline").font(theme::bold(t.text_size + 3.0)));
             }
@@ -480,7 +484,13 @@ impl View<'_> {
                 let b = egui::Button::new(egui::RichText::new(name).font(theme::bold(t.text_size - 0.5)).color(if sel { t.on_accent } else { t.weak }))
                     .fill(if sel { t.accent } else { Color32::TRANSPARENT })
                     .min_size(Vec2::new(if i == 0 { 77.0 } else { 58.0 }, 36.0));
-                if ui.add(b).on_hover_text(tip).clicked() {
+                // (New effects: a dot by the word, and how many when it is pointed at.)
+                let new = (i == 3 && new_effects > 0).then(|| format!("{new_effects} new in the library: get them, no app update needed"));
+                let r = ui.add(b);
+                if new.is_some() {
+                    ui.painter().circle_filled(r.rect.right_top() + Vec2::new(-5.0, 10.0), 3.0, if sel { t.on_accent } else { t.accent });
+                }
+                if r.on_hover_text(new.as_deref().unwrap_or(tip)).clicked() {
                     match i {
                         0 => self.s.mode = Mode::Play,
                         1 => (self.s.mode, self.s.page) = (Mode::Setup, Page::Stage),
@@ -495,11 +505,11 @@ impl View<'_> {
                         }
                     }
                 }
-                if i == 3 {
-                    fx_library_ui::new_badge(ui, new_effects);
-                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if chrome::own() {
+                    ui.add_space(chrome::BUTTONS_W);
+                }
                 let bo = self.e.blackout;
                 let b = egui::Button::new(egui::RichText::new("Blackout").font(theme::bold(t.text_size - 1.0)).color(if bo { Color32::WHITE } else { theme::mix(t.err, Color32::WHITE, 0.25) }))
                     .fill(if bo { t.err } else { theme::dim(t.err, 0.25) })
@@ -546,7 +556,7 @@ impl View<'_> {
     }
 
     /// What the top bar has room for right now.
-    fn top_bar_fit(&self, ui: &egui::Ui, new_effects: usize) -> topbar::Fit {
+    fn top_bar_fit(&self, ui: &egui::Ui) -> topbar::Fit {
         let t = theme::current();
         let gap = ui.spacing().item_spacing.x;
         let text = |s: &str, size: f32| ui.painter().layout_no_wrap(s.to_string(), theme::bold(size), t.text).size().x;
@@ -556,9 +566,6 @@ impl View<'_> {
         let mut needed = 8.0;
         for (i, page) in ["Live", "Design", "Looks", "Effects", "Setup"].into_iter().enumerate() {
             needed += (button(page, t.text_size - 0.5)).max(if i == 0 { 77.0 } else { 58.0 } + gap);
-        }
-        if new_effects > 0 {
-            needed += text(&format!("{new_effects} new"), t.text_size - 3.0) + 16.0 + gap;
         }
         for word in ["Blackout", if self.e.set_rec.is_some() { "REC 000:00" } else { "Record set" }, "DMX dead"] {
             needed += button(word, t.text_size - 1.0);
@@ -572,7 +579,7 @@ impl View<'_> {
         let shown = !matches!(state, engine::OutputState::Off) || self.e.sweep.is_some();
         let badge = |short: bool| if shown { button(output_words(state, short), t.text_size - 2.0) } else { 0.0 };
         topbar::fit(
-            ui.available_width() - gap,
+            ui.available_width() - gap - if chrome::own() { chrome::BUTTONS_W + gap } else { 0.0 },
             &topbar::Widths {
                 needed,
                 name: text("Kickline", t.text_size + 3.0) + gap,
@@ -601,7 +608,7 @@ impl View<'_> {
         if !synced {
             ui.add(egui::DragValue::new(&mut self.e.comp.bpm).range(20.0..=300.0).speed(0.25).max_decimals(1).suffix(" BPM"));
         }
-        util::beat_dots(ui, self.e.comp.beat);
+        util::beat_dots(ui, &self.e.comp);
     }
 
     /// Play screen, right side: the inspector when something is selected,
@@ -1101,7 +1108,7 @@ impl eframe::App for LumenApp {
             Mode::Setup => {
                 let w = v.s.layout.width("nav", 200.0);
                 let r = egui::Panel::left("nav").default_size(w).min_size(150.0).max_size(360.0).resizable(true).show(ui, |ui| {
-                    let room = (ui.available_height() - 62.0).max(100.0);
+                    let room = (ui.available_height() - if chrome::own() { 88.0 } else { 62.0 }).max(100.0);
                     egui::ScrollArea::vertical().max_height(room).show(ui, |ui| v.setup_nav(ui));
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                         ui.add_space(8.0);
@@ -1115,6 +1122,13 @@ impl eframe::App for LumenApp {
                             theme::choose(ui.ctx(), i);
                         }
                         ui.weak("Theme");
+                        if chrome::own() {
+                            // (It was in the window's title.)
+                            ui.add_space(4.0);
+                            let t = theme::current();
+                            let build = BUILD.split(' ').next().unwrap_or(BUILD);
+                            ui.label(egui::RichText::new(format!("{} · build {build}", env!("CARGO_PKG_VERSION"))).color(t.weak).size(t.text_size - 2.0)).on_hover_text(version_and_build());
+                        }
                     });
                 });
                 v.s.layout.seen("nav", r.response.rect.width());
@@ -1123,6 +1137,7 @@ impl eframe::App for LumenApp {
         }
         v.s.layout.save_when_idle(&ctx);
         v.s.nudge.watch(&ctx);
+        chrome::edges(ui);
         if room {
             guide::ui(&mut v, &ctx);
             recent_card(&mut v, &ctx);
@@ -1232,7 +1247,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
             // (Smaller than this the pages have no room for their buttons.)
-            .with_min_inner_size([1060.0, 660.0])
+            .with_min_inner_size([if chrome::own() { 1060.0 + chrome::BUTTONS_W } else { 1060.0 }, 660.0])
+            .with_decorations(!chrome::own())
             // (The build in the title: two installers of one version look the same otherwise.)
             .with_title(format!("Kickline {}", version_and_build())),
         // The window's size and place, panel widths, open sections: all back next launch.
@@ -1453,7 +1469,7 @@ fn watch_page(v: &mut View, ui: &mut egui::Ui) {
         crate::util::dot(ui, stage::section_color(sec));
         ui.label(egui::RichText::new(sec.name()).color(t.weak));
         ui.label(egui::RichText::new(format!("{:.1} BPM", v.e.comp.bpm)).color(t.weak));
-        util::beat_dots(ui, v.e.comp.beat);
+        util::beat_dots(ui, &v.e.comp);
         if v.e.comp.director.on {
             let look = looks::live(v).map_or("waiting".to_string(), |l| l.1);
             ui.label(egui::RichText::new(format!("Auto · {look}")).color(t.weak));

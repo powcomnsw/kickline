@@ -373,7 +373,7 @@ fn readouts(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
     let sec = v.e.comp.sections.current();
     let listening = v.e.comp.sections.listening() && !matches!(v.e.audio, crate::engine::AudioSource::Off);
     let (name, col) = if listening { (sec.name().to_uppercase(), stage::section_color(sec)) } else { ("LISTENING".to_string(), t.weak) };
-    let sub = if listening { beats_line(v.e.comp.sections.beats_in, (!v.e.comp.sections.following_map()).then_some(v.e.comp.sections.reading.confidence)) } else { "waiting for music".to_string() };
+    let sub = if listening { beats_line(v.e.comp.sections.beats_in, (!v.e.comp.sections.following_map() && !v.e.comp.quiet).then_some(v.e.comp.sections.reading.confidence)) } else { "waiting for music".to_string() };
     let left = bpm_box.right() + 10.0;
     let sec_box = Rect::from_min_size(Pos2::new(left, bpm_box.top()), Vec2::new((at.now_x - 6.0 - left).min(200.0), 62.0));
     p.rect_filled(sec_box, t.radius, back);

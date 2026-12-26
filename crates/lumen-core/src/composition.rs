@@ -98,7 +98,62 @@ pub struct Layer {
     /// Beat at which the clip was told to stop and is fading out.
     #[serde(skip)]
     pub released_at: Option<f64>,
+    /// A beat and colours of its own, while it belongs to another track than the one the show goes by.
+    #[serde(skip)]
+    pub own: Option<Own>,
 }
+
+/// The beat and the colours of the other track in a mix.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Own {
+    pub beat: f64,
+    pub colors: [crate::palette::Rgb; 4],
+}
+
+/// The other track in a mix, as the DJ's decks say (set by the engine each
+/// frame): the one coming in, or the one before going out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OtherTrack {
+    /// Any number that tells one track from another.
+    pub id: u64,
+    /// It had the lights before the one that has them now.
+    pub leaving: bool,
+    /// How much of what is heard it is, 0 to 1.
+    pub share: f32,
+    /// Where it is, by its own beats: for the lights, like `Composition::beat`.
+    pub beat: f64,
+    pub bar_pos: Option<f64>,
+    pub section: Section,
+    pub beats_in: u32,
+    pub part_ahead: Option<f32>,
+    pub drop: Option<f32>,
+}
+
+/// Auto for that other track, beside the one for the track playing: its
+/// layers, colours and beat, and how much of the lights it has.
+#[derive(Clone, Debug)]
+pub struct Beside {
+    id: u64,
+    pub director: Director,
+    pub auto: Vec<Layer>,
+    palettes: Palettes,
+    phrase: crate::set::Phrase,
+    /// Its beat, counted from near the show's own; and what is added to the track's for that.
+    beat: f64,
+    from: Option<f64>,
+    pub share: f32,
+}
+
+/// How bright a look is for its share of the sound. (Straight in proportion,
+/// the lights dip by a third in the middle of a mix: two halves of two
+/// different looks don't make a whole.)
+fn blend(share: f32) -> f32 {
+    share.clamp(0.0, 1.0).powf(0.6)
+}
+
+/// How quickly the lights follow the faders (seconds; how loud the decks are
+/// is read four times a second).
+const FADER_S: f64 = 0.25;
 
 impl Layer {
     /// How much of the layer the crossfader lets through.
@@ -168,6 +223,7 @@ impl Layer {
             deck: Deck::Both,
             seen_hits: None,
             released_at: None,
+            own: None,
         }
     }
 
@@ -236,6 +292,9 @@ pub struct Composition {
     /// The music has stopped for good (set by the engine).
     #[serde(skip)]
     pub idle: bool,
+    /// Nothing is heard just now: there is no beat to show (set by the engine).
+    #[serde(skip)]
+    pub quiet: bool,
     /// Brightness from the current section's look (1 when looks are off).
     #[serde(skip, default = "one")]
     pub look_level: f32,
@@ -255,6 +314,22 @@ pub struct Composition {
     /// Bars until the song's part changes, where the track's own parts say so (set by the engine).
     #[serde(skip)]
     pub part_ahead: Option<f32>,
+    /// How big the drop playing is beside the track's others (set by the engine).
+    #[serde(skip)]
+    pub drop_size: Option<f32>,
+    /// The track playing, while it is known, and the other one in a mix (set by the engine).
+    #[serde(skip)]
+    pub track_id: Option<u64>,
+    #[serde(skip)]
+    pub other_track: Option<OtherTrack>,
+    /// What Auto plays for that other track.
+    #[serde(skip)]
+    pub beside: Option<Box<Beside>>,
+    /// The part of a track that has just taken over, until the detector is on it too (or this beat).
+    #[serde(skip)]
+    taken_over: Option<(Section, u32, f64)>,
+    #[serde(skip)]
+    mixed_at_s: f64,
     /// Seconds since the engine started (advanced by the engine).
     #[serde(skip)]
     pub time_s: f64,
@@ -290,12 +365,19 @@ impl Composition {
             auto_roles: Default::default(),
             auto_shapes: Vec::new(),
             idle: false,
+            quiet: false,
             look_level: 1.0,
             beat: 0.0,
             analysis_beat: 0.0,
             bar_pos: None,
             steady: false,
             part_ahead: None,
+            drop_size: None,
+            track_id: None,
+            other_track: None,
+            beside: None,
+            taken_over: None,
+            mixed_at_s: 0.0,
             time_s: 0.0,
             phrase: Default::default(),
             memory: Default::default(),
@@ -327,6 +409,8 @@ impl Composition {
         new.auto_groups = std::mem::take(&mut self.auto_groups);
         new.auto_roles = std::mem::take(&mut self.auto_roles);
         new.auto_shapes = std::mem::take(&mut self.auto_shapes);
+        new.beside = self.beside.take();
+        (new.track_id, new.other_track, new.taken_over, new.mixed_at_s, new.drop_size) = (self.track_id, self.other_track, self.taken_over, self.mixed_at_s, self.drop_size);
         new.look_level = self.look_level;
         *self = new;
     }
@@ -413,6 +497,13 @@ impl Composition {
 
     /// Beat and Bar pulses from the clock: 1.0 on the beat, fading over ~150 ms.
     fn clock_pulses(&self, a: &mut AudioBands) {
+        // (The clock counts on through a silence, so that the beat is there when the music is back.)
+        if self.quiet {
+            a.set(AudioBand::Beat, 0.0);
+            a.set(AudioBand::Bar, 0.0);
+            (a.hits[3], a.hits[4]) = (self.audio.hits[3], self.audio.hits[4]);
+            return;
+        }
         let spb = 60.0 / self.bpm.max(1.0);
         let beat = self.beat.max(0.0);
         let since_beat = beat.fract() * spb;
@@ -494,7 +585,7 @@ impl Composition {
     /// Layers from the top: yours (unless Auto plays alone), then Auto's.
     fn stack(&self) -> impl DoubleEndedIterator<Item = &Layer> + '_ {
         let mine = if self.mine_play() { &self.layers[..] } else { &[] };
-        mine.iter().chain(self.auto.iter())
+        mine.iter().chain(self.auto.iter()).chain(self.beside.iter().flat_map(|b| b.auto.iter()))
     }
 
     /// One of your own layers is playing and is heard.
@@ -505,11 +596,21 @@ impl Composition {
     /// One frame of Auto mode.
     fn run_director(&mut self) {
         let user_playing = self.user_playing();
+        // A track that has just taken over has its look already: it isn't
+        // asked for another because the part heard is still the old one's.
+        let (mut section, mut beats_in) = (self.sections.current(), self.sections.beats_in);
+        if let Some((s, since, until)) = self.taken_over {
+            if section == s || self.beat >= until {
+                self.taken_over = None;
+            } else {
+                (section, beats_in) = (s, since);
+            }
+        }
         let input = DirectorInput {
             audio: &self.audio,
             beat: self.beat,
-            section: self.sections.current(),
-            beats_in: self.sections.beats_in,
+            section,
+            beats_in,
             groups: &self.auto_groups,
             user_playing,
             phrase: self.phrase,
@@ -519,8 +620,103 @@ impl Composition {
             shapes: &self.auto_shapes,
             idle: self.idle,
             part_ahead: self.part_ahead,
+            drop: self.drop_size,
         };
         self.director_rt.step(&self.director, &input, &mut self.auto, &mut self.palettes);
+        self.run_beside(user_playing);
+    }
+
+    /// One frame of Auto for the other track in a mix. Both tracks' looks
+    /// show, each as much as its track is heard, each on its own beat and in
+    /// its own colours.
+    fn run_beside(&mut self, user_playing: bool) {
+        let dt = (self.time_s - self.mixed_at_s).clamp(0.0, 0.5);
+        self.mixed_at_s = self.time_s;
+        let other = self.other_track.filter(|_| self.director.on && !self.idle && !self.director_rt.hold);
+        if let Some(o) = other.filter(|o| !o.leaving && self.beside.as_ref().is_none_or(|b| b.id != o.id)) {
+            self.beside = Some(Box::new(Beside { id: o.id, director: self.director_rt.beside(self.beat), auto: Vec::new(), palettes: self.palettes.clone(), phrase: Default::default(), beat: self.beat, from: None, share: 0.0 }));
+        }
+        let Some(mut b) = self.beside.take() else { return };
+        let other = other.filter(|o| o.id == b.id);
+        b.share += (other.map_or(0.0, |o| o.share.clamp(0.0, 1.0)) - b.share) * (1.0 - (-dt / FADER_S).exp()) as f32;
+        if !self.director.on || other.is_none() && b.share < 0.01 {
+            return;
+        }
+        if let Some(o) = other {
+            // (A whole number of beats is added, so that it stays on its beat.)
+            let from = *b.from.get_or_insert((b.beat - o.beat).round());
+            b.beat = o.beat + from;
+            b.phrase.update(b.beat, o.bar_pos, self.sections.profile.beats_per_bar);
+            let input = DirectorInput {
+                audio: &self.audio,
+                beat: b.beat,
+                section: o.section,
+                beats_in: o.beats_in,
+                groups: &self.auto_groups,
+                user_playing,
+                phrase: b.phrase,
+                steady: true,
+                drops: 0,
+                roles: &self.auto_roles,
+                shapes: &self.auto_shapes,
+                idle: false,
+                part_ahead: o.part_ahead,
+                drop: o.drop,
+            };
+            b.director.step(&self.director, &input, &mut b.auto, &mut b.palettes);
+        } else {
+            // Not heard of any more: as it was, going out.
+            b.beat += dt * self.bpm / 60.0;
+            b.auto.iter_mut().for_each(|l| l.opacity *= 1.0 - (dt / FADER_S).min(1.0) as f32);
+        }
+        let own = Own { beat: b.beat, colors: b.palettes.current(b.beat) };
+        for l in &mut b.auto {
+            l.own = Some(own);
+            if other.is_some() {
+                l.opacity *= blend(b.share);
+            }
+        }
+        for l in &mut self.auto {
+            l.opacity *= blend(1.0 - b.share);
+        }
+        self.beside = Some(b);
+    }
+
+    /// The lights go over to the track `id`. When its look is showing
+    /// already, beside the one before, the two change places and nothing
+    /// jumps. True then; else it needs a look of its own (`Director::new_track`).
+    pub fn take_over(&mut self, id: u64) -> bool {
+        let Some(mut b) = self.beside.take_if(|b| b.id == id) else { return false };
+        if self.director_rt.hold {
+            return false;
+        }
+        std::mem::swap(&mut b.director, &mut self.director_rt);
+        std::mem::swap(&mut b.auto, &mut self.auto);
+        let (list, was) = (self.palettes.clone(), self.beat);
+        self.palettes.active = b.palettes.active;
+        self.palettes.settle();
+        b.palettes = list;
+        std::mem::swap(&mut b.phrase, &mut self.phrase);
+        // Its beats are counted by the show's clock from here on.
+        let by = (self.beat - b.beat).round();
+        self.director_rt.count_from(by);
+        for l in &mut self.auto {
+            l.trigger_beat += by;
+            l.own = None;
+        }
+        if let Some(o) = self.other_track.filter(|o| o.id == id) {
+            self.taken_over = Some((o.section, o.beats_in, self.beat + 2.0));
+        }
+        (b.beat, b.from) = (was, None);
+        b.share = 1.0 - b.share;
+        match self.track_id {
+            Some(old) => {
+                b.id = old;
+                self.beside = Some(b);
+            }
+            None => self.beside = None,
+        }
+        true
     }
 
     /// Switch to a section's look: each layer's clip, the palette, brightness.
@@ -611,7 +807,7 @@ impl Composition {
         if let Some(t) = &self.trial {
             let p = t.player(self.beat, &self.audio, &palette);
             if p.effect.is_strip() {
-                passes.push(StripPass { source: StripSource::Library(Box::new(p)), beat: self.beat, opacity: 1.0, blend: crate::BlendMode::Normal, effects: Vec::new(), target: None });
+                passes.push(StripPass { source: StripSource::Library(Box::new(p)), beat: self.beat, opacity: 1.0, blend: crate::BlendMode::Normal, effects: Vec::new(), target: None, colors: palette });
             }
             return StripStage { passes, palette, audio: self.audio, master: self.master };
         }
@@ -623,10 +819,11 @@ impl Composition {
             if !clip.generator.is_strip() {
                 continue;
             }
-            let Some((local, fade)) = layer.playing(self.beat) else { continue };
+            let colors = layer.own.map_or(palette, |o| o.colors);
+            let Some((local, fade)) = layer.playing(layer.own.map_or(self.beat, |o| o.beat)) else { continue };
             let source = match &clip.generator {
                 Generator::Strip(sc) => StripSource::Built(*sc),
-                Generator::Library(c) => match c.player(local, &self.audio, &palette) {
+                Generator::Library(c) => match c.player(local, &self.audio, &colors) {
                     Some(p) => StripSource::Library(Box::new(p)),
                     None => continue,
                 },
@@ -646,6 +843,7 @@ impl Composition {
                 blend: layer.blend,
                 effects: layer.effects.clone(),
                 target: layer.target.clone(),
+                colors,
             });
         }
         StripStage { passes, palette, audio: self.audio, master: self.master * self.look_level }
@@ -694,7 +892,8 @@ impl Composition {
                     None => continue,
                 },
             };
-            let Some((local_beat, fade)) = layer.playing(self.beat) else { continue };
+            let palette = layer.own.map_or(palette, |o| o.colors);
+            let Some((local_beat, fade)) = layer.playing(layer.own.map_or(self.beat, |o| o.beat)) else { continue };
             let before = drawn.pictures.iter().find(|d| d.0 == at && d.1 == scratch.area);
             if let Some((_, _, pixels)) = before {
                 scratch.pixels.copy_from_slice(pixels);
@@ -776,6 +975,7 @@ pub struct StripPass {
     pub effects: Vec<crate::effect::Effect>,
     /// Only fixtures in this group.
     pub target: Option<String>,
+    pub colors: [crate::palette::Rgb; 4],
 }
 
 /// The strip layers of one frame, ready to shade pixels.
@@ -826,7 +1026,7 @@ impl StripStage {
                 },
             };
             let mut c = match &pass.source {
-                StripSource::Built(clip) => clip.shade(p, pass.beat, &self.audio, &self.palette),
+                StripSource::Built(clip) => clip.shade(p, pass.beat, &self.audio, &pass.colors),
                 StripSource::Library(player) => player.shade(p),
             };
             c.r *= self.master;
@@ -1369,5 +1569,90 @@ mod tests {
         let back: Composition = serde_json::from_value(v).unwrap();
         assert_eq!(back.crossfade, 0.5);
         assert!(back.layers.iter().all(|l| l.deck == Deck::Both));
+    }
+
+    /// A mix from Mixxx's decks: `share` of what is heard is the other track.
+    fn mixing(share: f32, leaving: bool, id: u64, beat: f64) -> OtherTrack {
+        OtherTrack { id, leaving, share, beat, bar_pos: Some(beat.rem_euclid(4.0)), section: Section::Melodic, beats_in: 8, part_ahead: Some(8.0), drop: None }
+    }
+
+    fn run(c: &mut Composition, seconds: f64, other: impl Fn(f64) -> Option<OtherTrack>) {
+        for _ in 0..(seconds * 40.0) as usize {
+            c.time_s += 0.025;
+            c.tick(0.025);
+            c.steady = true;
+            c.other_track = other(c.time_s);
+            c.sections.follow_map_in_every_style(true);
+            c.sections.follow_map(Some(Section::Melodic));
+            let mut a = AudioBands::default();
+            a.set(AudioBand::Level, 0.7);
+            c.set_audio(a);
+        }
+    }
+
+    fn lit(layers: &[Layer]) -> f32 {
+        layers.iter().map(|l| l.opacity).sum()
+    }
+
+    /// The lights changed over at one moment, wherever the crossfader was.
+    /// The two looks now each have as much as their track is heard, and when
+    /// the lights go over to the next track nothing jumps.
+    #[test]
+    fn two_tracks_looks_blend_with_the_crossfader() {
+        let mut c = Composition::new(32, 18, 1);
+        c.director.on = true;
+        c.bpm = 150.0;
+        c.track_id = Some(1);
+        run(&mut c, 8.0, |_| None);
+        let alone = lit(&c.auto);
+        assert!(c.beside.is_none() && alone > 0.2, "{alone} {} {:?}", c.director_rt.look_name, c.sections.current());
+        // The next track is at 160 BPM: its look keeps to its own beat.
+        let next = |share: f32| move |t: f64| Some(mixing(share, false, 2, 100.0 + t * 160.0 / 60.0));
+        run(&mut c, 3.0, next(0.25));
+        let b = c.beside.as_ref().expect("its look is beside the first");
+        assert!((b.share - 0.25).abs() < 0.01 && b.director.look_name.starts_with("melodic"), "{} {}", b.share, b.director.look_name);
+        assert!((lit(&c.auto) / alone - 0.84).abs() < 0.1, "{} of {alone}", lit(&c.auto));
+        let own = b.auto.iter().find_map(|l| l.own).unwrap();
+        let theirs = 100.0 + c.time_s * 160.0 / 60.0;
+        assert!((own.beat - theirs - (own.beat - theirs).round()).abs() < 1e-6, "on its beat");
+        run(&mut c, 2.0, next(0.52));
+        // Over it goes: what was beside is the show's, and what was the show's is beside.
+        let (first, second) = (c.director_rt.look_name.clone(), c.beside.as_ref().unwrap().director.look_name.clone());
+        let before = (lit(&c.auto), lit(&c.beside.as_ref().unwrap().auto));
+        assert!(c.take_over(2));
+        c.track_id = Some(2);
+        let old = |share: f32| move |t: f64| Some(mixing(share, true, 1, 300.0 + t * 150.0 / 60.0));
+        run(&mut c, 0.05, old(0.48));
+        assert_eq!((&c.director_rt.look_name, &c.beside.as_ref().unwrap().director.look_name), (&second, &first));
+        let after = (lit(&c.beside.as_ref().unwrap().auto), lit(&c.auto));
+        assert!((before.0 - after.0).abs() < 0.12 && (before.1 - after.1).abs() < 0.12, "{before:?} {after:?}");
+        run(&mut c, 3.0, old(0.1));
+        run(&mut c, 3.0, |_| None);
+        assert!(c.beside.is_none(), "and the first is gone with its track");
+        assert_eq!(c.director_rt.look_name, second);
+    }
+
+    /// Held, the look stays as it is, mix or not; without the decks nothing is any different.
+    #[test]
+    fn a_held_look_is_not_blended_away() {
+        let mut c = Composition::new(32, 18, 1);
+        c.director.on = true;
+        c.track_id = Some(1);
+        run(&mut c, 6.0, |_| None);
+        let (look, light) = (c.director_rt.look_name.clone(), lit(&c.auto));
+        c.director_rt.hold = true;
+        run(&mut c, 4.0, |t| Some(mixing(0.8, false, 2, t * 2.0)));
+        assert!(c.beside.is_none() && !c.take_over(2));
+        assert!(c.director_rt.look_name == look && (lit(&c.auto) - light).abs() < 0.15);
+    }
+
+    /// The other track's look is drawn in its own colours.
+    #[test]
+    fn a_layer_of_another_track_has_its_own_beat_and_colours() {
+        let mut c = white_layer(Clip::new("One", Generator::Solid { color: Paint::Slot(0) }));
+        c.layers[0].own = Some(Own { beat: 3.0, colors: [[0.0, 1.0, 0.0]; 4] });
+        c.trigger(0, 0);
+        let p = c.render().pixels[0];
+        assert!(p.g > 0.9 && p.r < 0.01, "{p:?}");
     }
 }

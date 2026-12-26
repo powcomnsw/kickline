@@ -91,6 +91,8 @@ pub struct Recorder {
 /// How often the whole sound is asked for its tempo and beat (it takes about half a millisecond).
 const WHOLE_SOUND_EVERY_S: f64 = 0.5;
 
+/// How long nothing must be heard for the beat to stop showing.
+const QUIET_AFTER_S: f64 = 2.0;
 /// How long the music must be silent before the lights idle (a real pause before a drop is a few seconds).
 const IDLE_AFTER_S: f64 = 12.0;
 /// The oldest a hit's sound is ever taken to be when timing the beat grid.
@@ -227,6 +229,8 @@ pub struct Engine {
     pub next_up: Option<crate::rekordbox::Lock>,
     /// The track ready on Mixxx's other deck, not to be heard yet.
     pub next_waits: Option<String>,
+    /// The other track in a mix, by Mixxx's decks.
+    pub other: Option<crate::decks::Other>,
     handover: lumen_core::trackparts::Handover,
     /// Seconds until the track's parts say another one starts.
     part_in_s: Option<f64>,
@@ -315,6 +319,7 @@ impl Engine {
             mixing: Mixing::default(),
             next_up: None,
             next_waits: None,
+            other: None,
             handover: Default::default(),
             part_in_s: None,
             impacts: 0,
@@ -576,6 +581,10 @@ impl Engine {
         let named = lock.filter(|l| l.by_sound).and_then(|l| self.named_by.as_ref().filter(|n| n.0 == l.track.content_id));
         let lock_key = lock.map(|l| format!("{} {} {:?}", l.words(), l.track.content_id, named)).unwrap_or_default();
         r.event("lock", &lock_key, serde_json::json!({ "level": lock.map(|l| l.level()), "track": lock.map(|l| l.track.label.clone()), "content_id": lock.map(|l| l.track.content_id.clone()), "score": lock.map(|l| l.fit.score), "pitch": lock.map(|l| l.pitch), "by_sound": lock.map(|l| l.by_sound), "how": named.map(|n| n.1), "sure": named.map(|n| n.2) }));
+        // The look of the other track in a mix, and how much of the lights it has.
+        let other = self.comp.beside.as_ref().map(|b| (b.director.look_name.clone(), b.share));
+        let key = other.as_ref().map_or(String::new(), |(look, share)| format!("{look} {}", (share * 5.0) as u32));
+        r.event("beside", &key, serde_json::json!({ "look": other.as_ref().map(|o| &o.0), "share": other.as_ref().map(|o| o.1), "drop": self.comp.drop_size }));
         let d = &self.comp.director;
         r.event("style", &format!("{}|{}", d.genre.name(), d.auto_style), serde_json::json!({ "style": d.genre.name(), "auto_detect": d.auto_style, "why": self.style_why }));
     }
@@ -758,9 +767,14 @@ impl Engine {
         let of = self.track_lock.as_ref().filter(|_| part.is_some());
         if self.mixing.tick(dt, of.map(|l| l.track.content_id.as_str())) {
             let beats = of.map_or(4.0, |l| beats_to_land(l, now));
-            self.comp.director_rt.new_track(beats);
+            // (Beside the old one already, by Mixxx's faders: then the two only change places.)
+            if !of.is_some_and(|l| self.comp.take_over(track_number(&l.track.content_id))) {
+                self.comp.director_rt.new_track(beats);
+            }
         }
         self.comp.director_rt.mixing(self.next_up.is_some());
+        self.comp.track_id = self.track_lock.as_ref().filter(|_| part.is_some()).map(|l| track_number(&l.track.content_id));
+        self.comp.other_track = self.other.as_ref().filter(|_| part.is_some()).and_then(|o| self.beside(o, now));
         // (Kept only where it is followed: not every style goes by the track's parts.)
         self.part_by_track = part.filter(|_| self.comp.sections.following_map());
         let lookahead = (self.sync.lookahead_ms / 1000.0) as f64;
@@ -1072,6 +1086,7 @@ impl Engine {
         self.track_lock = rb.lock.clone();
         self.next_up = rb.next_lock.clone();
         self.next_waits = rb.decks.waiting.clone();
+        self.other = rb.deck_other.clone();
         let by_deck = rb.lock.as_ref().filter(|l| l.from_deck).map(|l| l.track.content_id.clone());
         let known = by_deck.clone().or_else(|| rb.sound.as_ref().filter(|r| r.sure()).map(|r| r.id.clone())).and_then(|id| {
             let of = |p: &crate::rekordbox::Played| Heard { label: p.label(), bpm: Some(p.bpm as f64).filter(|b| *b > 20.0), genre: p.genre.clone() };
@@ -1192,15 +1207,38 @@ impl Engine {
             let fire_early_s = (self.sync.lookahead_ms.max(0.0) / 1000.0) as f64 * pitch;
             let parts = l.track.parts.get();
             let ahead = parts.and_then(|p| p.until_change(pos_s + fire_early_s)).map(|s| s / pitch.max(0.1));
-            Some((claim, parts.and_then(|p| p.at(pos_s + fire_early_s)), ahead))
+            Some((claim, parts.and_then(|p| p.at(pos_s + fire_early_s)), ahead, parts.and_then(|p| p.drop_at(pos_s + fire_early_s))))
         });
         self.part_in_s = claimed.and_then(|c| c.2);
+        self.comp.drop_size = claimed.and_then(|c| c.3);
         let low = (self.bands.raw[B::Sub.index()] + self.bands.raw[B::Bass.index()]) as f64;
         let playing = self.bands.raw[B::Level.index()] > MUSIC_LEVEL;
         self.place_ok = self.place_check.tick(dt, low, playing, claimed.map(|c| c.0));
         // (Mixxx knows where its own deck is.)
         self.place_ok |= claimed.is_some() && self.track_lock.as_ref().is_some_and(|l| l.from_deck);
         claimed.and_then(|c| c.1).filter(|_| self.place_ok)
+    }
+
+    /// Where the other track in a mix is, for its look: None until its parts are known.
+    fn beside(&self, o: &crate::decks::Other, now: Instant) -> Option<lumen_core::OtherTrack> {
+        let l = &o.lock;
+        let fire_early_s = (self.sync.lookahead_ms.max(0.0) / 1000.0) as f64 * l.pitch as f64;
+        let pos_s = l.pos_s(now, self.metrics.input_latency_ms / 1000.0) as f64 + fire_early_s;
+        let (parts, grid) = (l.track.parts.get()?, &l.track.analysis.grid);
+        let (beat, bar, bpm) = lumen_core::tracklock::grid_at(grid, pos_s * 1000.0)?;
+        let bar_beats = self.comp.director.genre.profile().beats_per_bar.clamp(2, 12) as f64;
+        let beats = |s: f64| s * bpm as f64 / 60.0;
+        Some(lumen_core::OtherTrack {
+            id: track_number(&l.track.content_id),
+            leaving: o.leaving,
+            share: o.share,
+            beat,
+            bar_pos: Some(bar),
+            section: parts.at(pos_s)?,
+            beats_in: beats(parts.since_change(pos_s)?) as u32,
+            part_ahead: parts.until_change(pos_s).map(|s| (beats(s) / bar_beats) as f32),
+            drop: parts.drop_at(pos_s),
+        })
     }
 
     /// One second of the record kept for the diagnostics report.
@@ -1478,6 +1516,7 @@ impl Engine {
                 analyzer.bands()
             }
             AudioSource::Live(feed) => {
+                feed.fill_silence();
                 if let Ok(mut a) = feed.analyzer.lock() {
                     a.settings = settings;
                     self.onset = a.onset_meter();
@@ -1527,6 +1566,8 @@ impl Engine {
         }
         self.quiet_hits = hits;
         self.comp.idle = self.quiet_s > IDLE_AFTER_S;
+        // (With no source, the beat is the one typed or tapped, or Link's.)
+        self.comp.quiet = self.quiet_s > QUIET_AFTER_S && !matches!(self.audio, AudioSource::Off);
         self.watch_for_the_drop(dt);
         self.comp.set_audio(self.bands);
         self.bands = self.comp.audio; // includes Beat/Bar from the clock
@@ -1597,6 +1638,7 @@ impl Engine {
             drops: self.comp.memory.drops,
             roles: &self.output.roles,
             idle: false,
+            drop: None,
             part_ahead: None,
             shapes: &shapes,
         };
@@ -2433,6 +2475,78 @@ mod tests {
         eng.lock().unwrap().wake.notify();
     }
 
+    /// The light that goes to the dragon's fixtures in each drop look, for how
+    /// big the drop is (mean and peak of all pixels, 0 to 255; and how many are lit).
+    #[test]
+    #[ignore]
+    fn light_of_the_drops() {
+        use lumen_core::{AudioBand as B, Section};
+        let p = crate::example_stages::dragon_show();
+        let looks: Vec<&str> = lumen_core::playbook::looks_for(Section::Drop).map(|l| l.id).collect();
+        for id in &looks {
+            let mut row = String::new();
+            for size in [None, Some(0.4), Some(0.8), Some(1.0)] {
+                let mut e = Engine::new(p.composition.clone(), p.output.clone());
+                e.comp.director = lumen_core::DirectorSettings { on: true, energy: 0.75, flash_safe: false, genre: lumen_core::Genre::HardDance, change_bars: 32, off_looks: looks.iter().filter(|l| *l != id).map(|l| l.to_string()).collect(), ..e.comp.director.clone() };
+                e.comp.director.stage_looks.clear();
+                e.comp.auto_groups = e.output.group_names();
+                e.comp.auto_roles = e.output.roles.clone();
+                e.comp.auto_shapes = group_shapes(&e.output);
+                e.comp.bpm = 150.0;
+                let (mut mean, mut lit, mut n) = (0.0, 0.0, 0.0);
+                for k in 0..(40 * 13) {
+                    e.comp.time_s += 0.025;
+                    e.comp.tick(0.025);
+                    e.comp.steady = true;
+                    e.comp.sections.follow_map_in_every_style(true);
+                    e.comp.sections.follow_map(Some(Section::Drop));
+                    e.comp.drop_size = size;
+                    let mut a = AudioBands::default();
+                    let since = (e.comp.beat.fract() * 0.4) as f32;
+                    for (b, v) in [(B::Level, 0.8), (B::Sub, 0.7), (B::Bass, 0.8), (B::Kick, (-since / 0.12).exp())] {
+                        a.set(b, v);
+                    }
+                    a.hits[0] = e.comp.beat as u64;
+                    e.comp.set_audio(a);
+                    let mut drawn = lumen_core::Drawn::default();
+                    e.frame = e.comp.render_drawn(&|_| None, &mut drawn);
+                    e.send_dmx(&mut drawn);
+                    if k > 40 * 4 {
+                        let px: Vec<f64> = e.lights.iter().flatten().map(|p| p.iter().map(|c| *c as f64).sum::<f64>() / 3.0).collect();
+                        mean += px.iter().sum::<f64>() / px.len() as f64;
+                        lit += px.iter().filter(|v| **v > 20.0).count() as f64 / px.len() as f64;
+                        n += 1.0;
+                    }
+                }
+                row += &format!("  {:5.1} {:3.0}%", mean / n, lit / n * 100.0);
+            }
+            println!("LIGHT {id:<22}{row}");
+        }
+    }
+
+    /// With every player closed on Windows, Beat and Bar went on moving on the
+    /// Music page, at "98% sure".
+    #[test]
+    fn the_beat_stops_showing_when_the_music_does() {
+        let mut e = Engine::new(Composition::new(32, 16, 6), AdvancedOutput::demo());
+        let now = Instant::now();
+        let most = |e: &mut Engine, s: f64| (0..(44.0 * s) as usize).fold(0.0f32, |m, _| {
+            e.step(1.0 / 44.0, false, now);
+            m.max(e.bands.get(lumen_core::AudioBand::Beat))
+        });
+        assert!(most(&mut e, 5.0) > 0.8, "with no source, the typed tempo beats on");
+        let mut heard = AudioBands::default();
+        heard.set(lumen_core::AudioBand::Level, 0.7);
+        e.set_audio(AudioSource::Live(AudioFeed::manual("loopback", 48_000, None)));
+        e.bands_for_test = Some(heard);
+        assert!(most(&mut e, 3.0) > 0.8);
+        e.bands_for_test = Some(AudioBands::default());
+        most(&mut e, 2.5);
+        assert!(e.comp.quiet && most(&mut e, 3.0) == 0.0, "nothing is heard");
+        e.bands_for_test = Some(heard);
+        assert!(most(&mut e, 1.0) > 0.8, "and at once when it is back");
+    }
+
     #[test]
     fn a_silent_feed_idles_and_the_music_returning_ends_it() {
         let mut comp = Composition::new(32, 16, 6);
@@ -3025,7 +3139,7 @@ mod hearing_tests {
         use lumen_core::{AudioBand as B, Section};
         let grid: Vec<GridBeat> = (0..400).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 165.0, ms: (b as f64 * 363.64) as u32 }).collect();
         let track = crate::rekordbox::Loaded::new("77".into(), "Going out".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 140], low: vec![20; 150 * 140] });
-        track.parts.set(std::sync::Arc::new(lumen_core::trackparts::TrackParts { bars: (0..100).map(|b| (b as f64 * 1.4546, Section::Melodic)).collect(), end_s: 145.0 })).unwrap();
+        track.parts.set(std::sync::Arc::new(lumen_core::trackparts::TrackParts { bars: (0..100).map(|b| (b as f64 * 1.4546, Section::Melodic)).collect(), end_s: 145.0, ..Default::default() })).unwrap();
         let p = crate::stage::example_show();
         let mut e = Engine::new(p.composition, p.output);
         let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
@@ -3067,7 +3181,7 @@ mod hearing_tests {
         use lumen_core::anlz::{Analysis, GridBeat};
         let grid: Vec<GridBeat> = (0..400).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 150.0, ms: b * 400 }).collect();
         let track = crate::rekordbox::Loaded::new(id.into(), format!("Track {id}"), Analysis { grid, phrases: None, wave: vec![20; 150 * 160], low: vec![20; 150 * 160] });
-        track.parts.set(std::sync::Arc::new(lumen_core::trackparts::TrackParts { bars: (0..100).map(|b| (b as f64 * 1.6, part)).collect(), end_s: 160.0 })).unwrap();
+        track.parts.set(std::sync::Arc::new(lumen_core::trackparts::TrackParts { bars: (0..100).map(|b| (b as f64 * 1.6, part)).collect(), end_s: 160.0, ..Default::default() })).unwrap();
         track
     }
 

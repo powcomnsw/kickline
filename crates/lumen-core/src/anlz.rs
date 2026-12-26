@@ -125,6 +125,71 @@ pub struct Stretch {
     pub bpm: f64,
 }
 
+/// How far off the usual tempo four beats may be and still be at it (a grid's
+/// beats are put to ten milliseconds or so: 1.25% of four), and how far they
+/// may wander. (Mozart's go 6% out. RAGE's real change is of 24%, L'amour
+/// Toujours' of 13%.)
+const STEADY: f64 = 0.015;
+const WANDERS: f64 = 0.08;
+/// The most of a track that may be out for it to be a wander.
+const MOST_OUT: f64 = 0.2;
+
+/// Where a grid leaves the one tempo it has all but all the way through.
+fn wandering(grid: &[GridBeat]) -> Vec<Stretch> {
+    const N: usize = 4;
+    if grid.len() < 64 {
+        return Vec::new();
+    }
+    // Each beat's length, by the four it is one of.
+    let long = |i: usize| {
+        let a = (i / N * N).min(grid.len() - 1 - N);
+        (grid[a + N].ms as f64 - grid[a].ms as f64) / N as f64
+    };
+    let mut all: Vec<f64> = (0..grid.len()).map(long).collect();
+    let each = all.clone();
+    all.sort_by(f64::total_cmp);
+    let usual = all[all.len() / 2];
+    if usual <= 0.0 || each.iter().any(|b| (b / usual - 1.0).abs() > WANDERS) || each.iter().all(|b| (b / usual - 1.0).abs() < STEADY) {
+        return Vec::new();
+    }
+    // The longest stretch at that tempo, and the line its beats are on.
+    let steady: Vec<bool> = each.iter().map(|b| (b / usual - 1.0).abs() < STEADY).collect();
+    let (mut best, mut from) = (0..0, 0);
+    for i in 0..=steady.len() {
+        if i == steady.len() || !steady[i] {
+            if i - from > best.len() {
+                best = from..i;
+            }
+            from = i + 1;
+        }
+    }
+    if best.len() < 32 {
+        return Vec::new();
+    }
+    let (first, last) = (grid[best.start].ms as f64, grid[best.end - 1].ms as f64);
+    let beat = (last - first) / (best.len() - 1) as f64;
+    let Some(one) = grid[best.clone()].iter().find(|b| b.in_bar == 1).map(|b| b.ms as f64) else { return Vec::new() };
+    let off_line = |i: usize| {
+        let k = (grid[i].ms as f64 - first) / beat;
+        (k - k.round()).abs() > 0.1
+    };
+    let out: Vec<bool> = (0..grid.len()).map(|i| !best.contains(&i) && (!steady[i] || off_line(i))).collect();
+    if out.iter().filter(|o| **o).count() as f64 > MOST_OUT * grid.len() as f64 {
+        return Vec::new();
+    }
+    let mut runs: Vec<Stretch> = Vec::new();
+    let mut i = 0;
+    while i < grid.len() {
+        let end = (i..grid.len()).find(|&j| !out[j]).unwrap_or(grid.len());
+        if end > i {
+            let to = grid.get(end).map_or(grid[grid.len() - 1].ms as f64 + beat, |b| b.ms as f64);
+            runs.push(Stretch { from_s: (grid[i].ms as f64 - beat * 0.25).max(0.0) / 1000.0, to_s: to / 1000.0, beat_s: one / 1000.0, bpm: 60_000.0 / beat });
+        }
+        i = end + 1;
+    }
+    runs
+}
+
 impl Analysis {
     /// The grid with these stretches' own beats in them. rekordbox gives a
     /// whole track one tempo, and some hardstyle has two or three. The
@@ -154,6 +219,19 @@ impl Analysis {
             self.grid = now;
         }
         self
+    }
+
+    /// The grid with one tempo right through, where it all but has one.
+    ///
+    /// rekordbox lets the tempo of a track wander where it hears no clear
+    /// beat. Mozart's (150 BPM) goes up to 154.8 in its intro and back within
+    /// 20 beats: half a beat is gained on the way, so all of the intro before
+    /// it was half a beat out, and the lights sped up for eight seconds. A
+    /// short stretch like that, or an end that drifts off, follows the rest.
+    /// Not a track with a real change of tempo: that lasts, or is a leap.
+    pub fn steadied(self) -> Self {
+        let wanders = wandering(&self.grid);
+        self.with_stretches(&wanders)
     }
 
     /// Merge what another file of the same track held (.DAT has the grid, .EXT the phrases).
@@ -595,5 +673,25 @@ mod real_files {
             if p.is_dir() { out.extend(walk(&p)) } else { out.push(p) }
         }
         out
+    }
+
+    /// Mozart's grid as rekordbox has it: from 9.4 to 17.2 s it runs ahead by
+    /// half a beat, and the 23 beats before are out of step with all the rest.
+    #[test]
+    fn a_grid_that_wanders_in_the_intro_follows_the_rest_of_the_track() {
+        let beat = |n: usize, ms: u32| GridBeat { in_bar: ((n + 1) % 4 + 1) as u16, bpm: 150.0, ms };
+        let mut grid: Vec<GridBeat> = (0..23).map(|i| beat(i, 230 + i as u32 * 400)).collect();
+        grid.extend((0..20).map(|i| beat(23 + i, 9430 + i as u32 * 390)));
+        grid.extend((0..380).map(|i| beat(43 + i, 17230 + i as u32 * 400)));
+        let track = |grid: Vec<GridBeat>| Analysis { grid, phrases: None, wave: Vec::new(), low: Vec::new() };
+        let now = track(grid.clone()).steadied();
+        assert!(now.grid.windows(2).all(|w| (399..=401).contains(&(w[1].ms - w[0].ms)) && w[1].in_bar == w[0].in_bar % 4 + 1), "one beat after another, all the way");
+        assert!(now.grid.iter().all(|b| (b.ms % 400).abs_diff(30) < 3), "all on the beat of the rest");
+        // A real change of tempo, one that is most of a track, and a steady grid stay as they are.
+        let faster: Vec<GridBeat> = (0..200).map(|i| beat(i, i as u32 * 400)).chain((0..120).map(|i| beat(200 + i, 80_000 + i as u32 * 322))).collect();
+        let two: Vec<GridBeat> = (0..200).map(|i| beat(i, i as u32 * 400)).chain((0..200).map(|i| beat(200 + i, 80_000 + i as u32 * 390))).collect();
+        for g in [faster, two, grid[43..].to_vec()] {
+            assert_eq!(track(g.clone()).steadied().grid, g);
+        }
     }
 }

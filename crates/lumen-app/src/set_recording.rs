@@ -49,6 +49,11 @@ pub const FIELDS: &[&str] = &[
 /// Longest set kept: 4 hours.
 pub const MAX_S: f64 = 4.0 * 3600.0;
 
+/// Things that happen, written every time. The rest are how things stand,
+/// and are written when they change. (Mixxx's decks were taken for the first
+/// kind, and written down four times a second for a whole set.)
+const ALWAYS: [&str; 6] = ["press", "freeze", "alert", "impact", "measure", "print"];
+
 /// A recording in progress.
 pub struct SetRecorder {
     tx: Sender<Line>,
@@ -58,16 +63,10 @@ pub struct SetRecorder {
     /// The DJ's mark of the part playing now (0 none, 1-5 as `Section::ALL`).
     pub mark: u8,
     pub frames: u64,
-    /// What has been written already, so each change is written once.
-    last_look: String,
+    /// What was last written of each kind of event, so each change is written once.
+    last: std::collections::HashMap<String, String>,
     /// `Director::picked` at the last look written.
     pub looks_seen: u32,
-    last_track: String,
-    last_lock: String,
-    last_style: String,
-    last_sound: String,
-    last_next: String,
-    last_library: String,
     tracks_written: Vec<String>,
     maps_written: Vec<String>,
     measured_written: Vec<String>,
@@ -120,14 +119,8 @@ impl SetRecorder {
             started: Instant::now(),
             mark: 0,
             frames: 0,
-            last_look: String::new(),
+            last: Default::default(),
             looks_seen: u32::MAX,
-            last_track: String::new(),
-            last_lock: String::new(),
-            last_style: String::new(),
-            last_sound: String::new(),
-            last_next: String::new(),
-            last_library: String::new(),
             tracks_written: Vec::new(),
             maps_written: Vec::new(),
             measured_written: Vec::new(),
@@ -165,21 +158,13 @@ impl SetRecorder {
     /// "changed"). Whether it was written.
     pub fn event(&mut self, kind: &str, key: &str, mut data: serde_json::Value) -> bool {
         let t = self.seconds();
-        let last = match kind {
-            "look" => &mut self.last_look,
-            "track" => &mut self.last_track,
-            "lock" => &mut self.last_lock,
-            "style" => &mut self.last_style,
-            "sound" => &mut self.last_sound,
-            "next" => &mut self.last_next,
-            "library" => &mut self.last_library,
-            _ => {
-                data["e"] = kind.into();
-                data["t"] = round(t);
-                self.send(data);
-                return true;
-            }
-        };
+        if ALWAYS.contains(&kind) {
+            data["e"] = kind.into();
+            data["t"] = round(t);
+            self.send(data);
+            return true;
+        }
+        let last = self.last.entry(kind.to_string()).or_default();
         if last == key {
             return false;
         }
@@ -1131,7 +1116,7 @@ pub(crate) mod tests {
                     }
                     (part, began, in_part) = (Some(section), beat, 0);
                 }
-                let inp = lumen_core::director::Input { audio: &audio, beat: g("beat"), section, beats_in: (beat - began).max(0.0) as u32, groups: &[], user_playing: false, phrase, steady: g("steady") > 0.5, drops: 0, roles: &roles, idle: false, part_ahead: None, shapes: &[] };
+                let inp = lumen_core::director::Input { audio: &audio, beat: g("beat"), section, beats_in: (beat - began).max(0.0) as u32, groups: &[], user_playing: false, phrase, steady: g("steady") > 0.5, drops: 0, roles: &roles, idle: false, part_ahead: None, drop: None, shapes: &[] };
                 d.step(&settings, &inp, &mut auto, &mut pal);
                 if d.look_name != look {
                     let t = g("t");
@@ -1911,6 +1896,48 @@ pub(crate) mod tests {
     }
 
     /// The parts worked out from each measured file in the recordings. KICKLINE_SET as below.
+    #[test]
+    #[ignore]
+    fn list_wandering_grids() {
+        let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
+        let mut seen = std::collections::BTreeSet::new();
+        for p in paths.split(',') {
+            for t in SetFile::read(Path::new(p.trim())).unwrap().tracks {
+                let title = t["title"].as_str().unwrap_or("").to_string();
+                let grid: Vec<lumen_core::anlz::GridBeat> = t["grid"].as_array().unwrap().iter().filter_map(|b| Some(lumen_core::anlz::GridBeat { ms: b[0].as_u64()? as u32, in_bar: b[1].as_u64()? as u16, bpm: b[2].as_f64()? as f32 })).collect();
+                if grid.is_empty() || !seen.insert(title.clone()) {
+                    continue;
+                }
+                let was = lumen_core::anlz::Analysis { grid, phrases: None, wave: Vec::new(), low: Vec::new() };
+                let now = was.clone().steadied();
+                let moved: Vec<u32> = now.grid.iter().filter(|b| !was.grid.iter().any(|w| w.ms.abs_diff(b.ms) < 25)).map(|b| b.ms / 1000).collect();
+                println!("GRID {title}: {} beats, {} now, {} moved over 25 ms {:?}", was.grid.len(), now.grid.len(), moved.len(), moved.first().zip(moved.last()));
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn list_drops() {
+        let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
+        let mut seen = Vec::new();
+        for p in paths.split(',') {
+            let s = SetFile::read(Path::new(p.trim())).unwrap();
+            for t in s.tracks.iter().filter(|t| s.trackmaps.iter().any(|m| m["content_id"] == t["content_id"])) {
+                let title = t["title"].as_str().unwrap_or("").to_string();
+                if seen.contains(&title) {
+                    continue;
+                }
+                let Some(parts) = parts_of(&s, t) else { continue };
+                println!("DROPS {title}");
+                seen.push(title);
+                for d in &parts.drops {
+                    println!("   {}:{:02} to {}:{:02}  size {:.2}", d.from_s as u32 / 60, d.from_s as u32 % 60, d.to_s as u32 / 60, d.to_s as u32 % 60, d.size);
+                }
+            }
+        }
+    }
+
     #[test]
     #[ignore]
     fn list_measured_parts() {

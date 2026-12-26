@@ -73,7 +73,9 @@ pub fn band_combo(
 }
 
 /// Four dots showing the position in the bar; the current beat is lit.
-pub fn beat_dots(ui: &mut egui::Ui, beat: f64) {
+/// (None lit while nothing is heard.)
+pub fn beat_dots(ui: &mut egui::Ui, comp: &lumen_core::Composition) {
+    let (beat, quiet) = (comp.beat, comp.quiet);
     let t = crate::theme::current();
     let b = beat.max(0.0);
     let idx = (b.floor() as i64).rem_euclid(4) as usize;
@@ -81,7 +83,7 @@ pub fn beat_dots(ui: &mut egui::Ui, beat: f64) {
     for i in 0..4 {
         let (r, p) = ui.allocate_painter(Vec2::new(12.0, 16.0), egui::Sense::hover());
         let lit = if i == 0 { t.accent } else { t.text };
-        let k = if i == idx { 0.35 + 0.65 * fade } else { 0.0 };
+        let k = if i == idx && !quiet { 0.35 + 0.65 * fade } else { 0.0 };
         p.circle_filled(r.rect.center(), if i == 0 { 4.5 } else { 3.5 }, crate::theme::mix(t.raised, lit, k));
     }
 }

@@ -108,6 +108,39 @@ pub struct TrackParts {
     pub bars: Vec<(f64, Section)>,
     /// Where the last bar ends.
     pub end_s: f64,
+    /// Its drops, each with how big it is.
+    pub drops: Vec<DropSize>,
+}
+
+/// A drop, and how big it is beside the track's others.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DropSize {
+    pub from_s: f64,
+    pub to_s: f64,
+    /// 1: the track's biggest. The others 0.4 to 0.8, the bigger the higher.
+    pub size: f32,
+}
+
+/// How big each drop is beside the others, from how many bars it has and how
+/// full it is (its level, bass and highs against the track's fullest).
+///
+/// This music is mastered as loud as it goes: the 50 drops of 14 of the DJ's
+/// tracks are all at 0.87 to 1.0 of the fullest level. So where a drop comes
+/// counts most, as a track is built towards its last; one that is plainly
+/// fuller or longer can still be bigger than a later one.
+fn sizes(drops: &[(f32, f32)]) -> Vec<f32> {
+    let n = drops.len();
+    let spread = |v: &dyn Fn(usize) -> f32, least: f32| {
+        let (lo, hi) = (0..n).map(v).fold((f32::MAX, f32::MIN), |(l, h), x| (l.min(x), h.max(x)));
+        (lo, (hi - lo).max(least))
+    };
+    let (full, bars) = (|i: usize| drops[i].1, |i: usize| drops[i].0.min(32.0));
+    // (Drops nearly as full as each other are as full: 0.1 of a difference counts whole.)
+    let ((full_lo, full_by), (bars_lo, bars_by)) = (spread(&full, 0.1), spread(&bars, 16.0));
+    let score: Vec<f32> = (0..n).map(|i| 0.45 * i as f32 / (n - 1).max(1) as f32 + 0.35 * (full(i) - full_lo) / full_by + 0.2 * (bars(i) - bars_lo) / bars_by).collect();
+    // (Of two alike, the later.)
+    let bigger = |i: usize| (0..n).filter(|&j| score[j] > score[i] || score[j] == score[i] && j > i).count();
+    (0..n).map(|i| match bigger(i) { 0 => 1.0, k => 0.8 - 0.4 * (k - 1) as f32 / (n - 2).max(1) as f32 }).collect()
 }
 
 /// The value a tenth of the beats are above (the track's "fullest").
@@ -209,7 +242,11 @@ impl TrackParts {
             }
         }
         settle(&mut parts);
-        Some(TrackParts { bars: (0..nb).map(|i| (time(starts[i]), parts[i])).collect(), end_s: time(starts[nb]) })
+        let runs: Vec<_> = runs(&parts.iter().map(|p| *p == Section::Drop).collect::<Vec<_>>()).into_iter().filter(|r| parts[r.start] == Section::Drop).collect();
+        let full = |r: &std::ops::Range<usize>| r.clone().map(|i| (level[i] + bass[i].min(1.0) + high[i].min(1.0)) / 3.0).sum::<f32>() / r.len() as f32;
+        let size = sizes(&runs.iter().map(|r| (r.len() as f32, full(r))).collect::<Vec<_>>());
+        let drops = runs.iter().zip(size).map(|(r, size)| DropSize { from_s: time(starts[r.start]), to_s: time(starts[r.end]), size }).collect();
+        Some(TrackParts { bars: (0..nb).map(|i| (time(starts[i]), parts[i])).collect(), end_s: time(starts[nb]), drops })
     }
 
     /// The part at this place in the track (None before its first bar or past what was measured).
@@ -219,6 +256,18 @@ impl TrackParts {
         }
         let i = self.bars.partition_point(|b| b.0 <= pos_s).checked_sub(1)?;
         Some(self.bars[i].1)
+    }
+
+    /// How big the drop playing at this place is, 1 being the track's biggest (None: no drop).
+    pub fn drop_at(&self, pos_s: f64) -> Option<f32> {
+        self.drops.iter().find(|d| d.from_s <= pos_s && pos_s < d.to_s).map(|d| d.size)
+    }
+
+    /// Seconds since the part playing at this place began.
+    pub fn since_change(&self, pos_s: f64) -> Option<f64> {
+        let now = self.at(pos_s)?;
+        let i = self.bars.partition_point(|b| b.0 <= pos_s);
+        self.bars[..i].iter().rev().take_while(|b| b.1 == now).last().map(|b| pos_s - b.0)
     }
 
     /// Seconds from this place until another part starts (None: not before the end).
@@ -947,7 +996,7 @@ mod tests {
     #[test]
     fn how_long_until_the_part_changes_is_known() {
         use Section::*;
-        let p = TrackParts { bars: vec![(0.0, Groove), (2.0, Groove), (4.0, BuildUp), (6.0, Drop), (8.0, Drop)], end_s: 10.0 };
+        let p = TrackParts { bars: vec![(0.0, Groove), (2.0, Groove), (4.0, BuildUp), (6.0, Drop), (8.0, Drop)], end_s: 10.0, ..Default::default() };
         assert_eq!(p.until_change(1.0), Some(3.0), "the bar line between two bars of groove is no change");
         assert_eq!(p.until_change(5.5), Some(0.5));
         assert_eq!(p.until_change(7.0), None, "the drop goes on to the end");
@@ -1310,5 +1359,23 @@ mod tests {
         // Silence all through: nothing to call a part.
         let beats: Vec<(f64, u16)> = (0..64).map(|i| (i as f64 * 0.4, (i % 4 + 1) as u16)).collect();
         assert_eq!(TrackParts::new(&beats, &[BeatLevels::default(); 64]), None);
+    }
+
+    /// Three drops as loud as each other: the later the bigger. One that is
+    /// plainly fuller and longer is the biggest wherever it comes; and a track with one drop has it all.
+    #[test]
+    fn a_tracks_last_drop_is_its_biggest_unless_another_plainly_is() {
+        assert_eq!(sizes(&[(16.0, 0.95), (16.0, 0.95), (16.0, 0.95)]), [0.4, 0.8, 1.0]);
+        assert_eq!(sizes(&[(32.0, 0.98), (8.0, 0.85)]), [1.0, 0.8]);
+        assert_eq!(sizes(&[(16.0, 0.9)]), [1.0]);
+        assert!(sizes(&[]).is_empty());
+    }
+
+    #[test]
+    fn how_long_a_part_has_been_going_is_counted_from_where_it_began() {
+        use crate::sections::Section::{Drop, Groove};
+        let p = TrackParts { bars: vec![(0.0, Groove), (2.0, Groove), (4.0, Drop), (6.0, Drop)], end_s: 8.0, drops: vec![DropSize { from_s: 4.0, to_s: 8.0, size: 1.0 }] };
+        assert_eq!((p.since_change(3.0), p.since_change(7.5), p.since_change(8.0)), (Some(3.0), Some(3.5), None));
+        assert_eq!((p.drop_at(3.9), p.drop_at(4.0)), (None, Some(1.0)));
     }
 }

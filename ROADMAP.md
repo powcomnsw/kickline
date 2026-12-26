@@ -45,9 +45,12 @@ on the Mac or on real lights. The newest one for the Mac is 198; the Mixxx add-o
 - [x] A slower track (132 to 144 BPM) between hard dance tracks no longer turns the style to Trance
 - [x] Build-ups of a known track peak on the drop, whatever their length
 - [x] "Drop in 4 bars" in Auto's column
+- [x] The biggest drop gets the biggest look: the strongest looks and the whole rig are kept for it, and the drops before it hold back
+- [x] With the Mixxx add-on, the two tracks' looks blend with the crossfader, each on its own beat and in its own colours
 
 **On the beat**
 - [x] Tracks that change speed: the stretches at another tempo get their own beats (RAGE 29% to 86% right, Teddy Specter's L'amour Toujours 11% to 82%)
+- [x] A beat grid that wanders in a track's intro follows the rest of the track (Mozart sped up to 155 BPM for 8 seconds)
 - [x] On Windows the lights go before other programs, so a busy computer no longer holds them up
 
 **Installing**
@@ -55,9 +58,15 @@ on the Mac or on real lights. The newest one for the Mac is 198; the Mixxx add-o
 - [x] The Music page tidied: source, what is heard, your tracks, beat and timing, and the rest under Advanced. Everything on it is kept for next time
 - [x] Kickline opens again after being closed while minimised (it stopped at every start)
 
+**When the music stops**
+- [x] On Windows the lights go calm about 15 seconds later. They held on to the last sound: a drop went on for 16 minutes with nothing playing
+
 **On screen**
 - [x] The next part of the track shown ahead on the waveform, and the next track's waveform under the one playing
 - [x] A waveform strip in Performance mode
+- [x] On Windows, the window's buttons are in Kickline's own top bar; the bar in Windows' colours is gone
+- [x] New effects are a dot beside Effects, not a badge
+- [x] The beat stops showing when the music does
 - [x] The show's name no longer covers the **Setup** button with DMX on
 
 **Mixxx**
@@ -75,16 +84,10 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 - [ ] A recorded set of an hour or more on the Mac with the lights, without touching the app
 
 **2. The lights go with the mix and the track**
-- [ ] *Proposed:* the biggest drop gets the biggest look. Every part of a known track is known in advance, so earlier drops can hold something back
-- [ ] *Proposed:* with the Mixxx add-on, the two tracks' looks blend with the crossfader, instead of changing over at one moment
 - [ ] *Proposed:* with the Mixxx add-on, the lights react to the bass knob: down when the bass is cut, back with a hit when it returns
 
 **3. Only what the crowd hears**
 - [ ] Check whether the headphone cue leaks into the sound captured from rekordbox; if so, capture only the main outputs
-
-**With the next build** (agreed)
-- [ ] Set recordings write what Mixxx says only when it changes, not four times a second
-- [ ] Mozart's tempo wobbles between 150 and 155 for 8 seconds in its intro
 
 **After that**
 - [ ] From rekordbox, or Mixxx without the add-on: show the next track sooner (now up to 25 seconds into a mix)

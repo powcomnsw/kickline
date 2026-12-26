@@ -29,6 +29,9 @@ pub struct StreamHealth {
     peak_bits: AtomicU32,
     /// Milliseconds since `started` of the last callback that contained non-zero audio.
     pub last_sound_ms: AtomicU64,
+    /// The same of the last callback, or of the silence filled in since (`AudioFeed::fill_silence`).
+    heard_to_ms: AtomicU64,
+    filling: std::sync::atomic::AtomicBool,
     /// Time from capture to our callback, as reported by the driver (µs).
     pub input_latency_us: AtomicU64,
     pub errors: AtomicU64,
@@ -64,6 +67,8 @@ impl StreamHealth {
         self.callbacks.fetch_add(1, Ordering::Relaxed);
         self.frames.fetch_add(mono.len() as u64, Ordering::Relaxed);
         self.note_peak(peak);
+        self.filling.store(false, Ordering::Relaxed);
+        self.heard_to_ms.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
         if peak > 1e-5 {
             self.last_sound_ms.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
         }
@@ -72,6 +77,10 @@ impl StreamHealth {
         }
     }
 }
+
+/// Nothing arriving for this long is silence (sound comes some 100 times a second), and how much is filled in at a time.
+const NOTHING_MS: u64 = 200;
+const FILL_MS: u64 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FeedKind {
@@ -121,6 +130,25 @@ impl AudioFeed {
     /// Analyse a buffer of mono samples, as a live stream would.
     pub fn push(&self, mono: &[f32]) {
         self.health.deliver(self.started, &self.analyzer, mono);
+    }
+
+    /// With nothing arriving for a moment, what is heard is silence.
+    ///
+    /// Windows sends nothing at all of what a device plays while no program
+    /// plays to it. The last sound was then held for good: on 26 December the
+    /// music stopped and the lights went on with its drop for 16 minutes.
+    pub fn fill_silence(&self) {
+        let now = self.started.elapsed().as_millis() as u64;
+        let since = now.saturating_sub(self.health.heard_to_ms.load(Ordering::Relaxed));
+        // (Nothing yet: it hasn't begun.)
+        if since < NOTHING_MS || self.health.callbacks.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        self.health.heard_to_ms.store(now.saturating_sub(NOTHING_MS - FILL_MS), Ordering::Relaxed);
+        let fill = if self.health.filling.swap(true, Ordering::Relaxed) { since.saturating_sub(NOTHING_MS - FILL_MS) } else { since };
+        if let Ok(mut a) = self.analyzer.lock() {
+            a.process(&vec![0.0; (fill.min(1000) * self.sample_rate as u64 / 1000) as usize]);
+        }
     }
 
     pub fn bands(&self) -> AudioBands {
@@ -251,4 +279,31 @@ pub fn default_input_name() -> Option<String> {
 
 pub fn host_name() -> String {
     format!("{:?}", cpal::default_host().id())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lumen_core::AudioBand;
+
+    /// Music, and then nothing at all, not even silence: Windows with every
+    /// player closed. The level stood still at 0.18 for 16 minutes.
+    #[test]
+    fn no_sound_arriving_is_silence_and_not_the_last_sound_for_ever() {
+        let feed = AudioFeed::manual("loopback", 48_000, None);
+        let loud: Vec<f32> = (0..48_000).map(|i| (i as f32 * 0.05).sin() * 0.8).collect();
+        feed.push(&loud);
+        let level = |f: &AudioFeed| f.bands().raw[AudioBand::Level.index()];
+        let before = level(&feed);
+        feed.fill_silence();
+        assert_eq!(level(&feed), before, "a buffer a little late is not the end of the music");
+        let from = Instant::now();
+        while from.elapsed().as_millis() < 700 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            feed.fill_silence();
+        }
+        assert!(before > 0.1 && level(&feed) < 0.01, "{before} then {}", level(&feed));
+        feed.push(&loud);
+        assert!(level(&feed) > 0.1, "and the music is heard when it is back");
+    }
 }

@@ -420,7 +420,12 @@ fn timing_box(app: &mut View, ui: &mut egui::Ui) {
             ClockSource::Manual => "typed or tapped",
         };
         let sure = if o.source == ClockSource::Audio { format!(", {:.0}% sure", r.tempo_conf * 100.0) } else { String::new() };
-        ui.label(format!("{:.1} BPM {from}{sure}{}", o.tempo, if o.steady { "" } else { ". Not steady, so only looks without a beat" }));
+        // (The last tempo is kept for when the music is back.)
+        if app.e.comp.quiet {
+            ui.label(format!("No music. The last was {:.1} BPM", o.tempo));
+        } else {
+            ui.label(format!("{:.1} BPM {from}{sure}{}", o.tempo, if o.steady { "" } else { ". Not steady, so only looks without a beat" }));
+        }
     }
     ui.checkbox(&mut app.e.sync.audio_clock, "Find the beat from the music")
         .on_hover_text("Tempo, the beat and the 1 of the bar come from the track when Kickline knows it, else from the kicks. Off: from Link or the typed BPM only.");

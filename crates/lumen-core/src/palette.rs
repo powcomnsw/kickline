@@ -155,6 +155,11 @@ impl Palettes {
         self.active = i;
     }
 
+    /// No fade running: the palette chosen, as it is.
+    pub fn settle(&mut self) {
+        self.from = None;
+    }
+
     pub fn next(&mut self, beat: f64) {
         self.select(self.active + 1, beat);
     }

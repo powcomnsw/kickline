@@ -286,6 +286,9 @@ pub struct Input<'a> {
     pub idle: bool,
     /// Bars until the song's part changes, where the track's own parts say so.
     pub part_ahead: Option<f32>,
+    /// How big the drop playing is beside the track's others, 1 being its
+    /// biggest (`trackparts::DropSize`). None: no drop, or not known.
+    pub drop: Option<f32>,
     /// The shape each group makes on the stage.
     pub shapes: &'a [(String, crate::shape::Shape)],
 }
@@ -310,6 +313,33 @@ struct Slot {
 impl Slot {
     fn new(role: Role, group: Option<String>) -> Self {
         Slot { role, group, cur: 0, fade: 1.0, fade_beats: 1.0, last_pick: -1e9, name: String::new(), base: None, ramp: Ramp::NONE, move_level: 1.0, speed: 1.0 }
+    }
+}
+
+/// How bright each part of a drop's look is, for how big the drop is. The
+/// ones before the biggest hold back what lies under everything, so the effect
+/// stands out on a dark rig and its kicks land as hard as ever; the biggest
+/// fills the rig. (With all of it only a little dimmer, a track's three drops
+/// were within a tenth of each other, which nobody sees.)
+fn drop_level(level: f32, role: Role, size: Option<f32>) -> f32 {
+    match (size, role) {
+        // (Less of what lies under it all: at full, the kicks had nothing left to stand out from.)
+        (Some(s), Role::Wash) if s >= 1.0 => level + (1.0 - level) * 0.2,
+        (Some(s), _) if s >= 1.0 => level + (1.0 - level) * 0.6,
+        (Some(s), Role::Wash) => level * (0.15 + 0.6 * s),
+        (Some(s), Role::Motion) => level * (0.7 + 0.3 * s),
+        _ => level,
+    }
+}
+
+/// How much the groups an effect wasn't written for join in, of the ones it
+/// was: hardly in a small drop, and the whole rig leads in the biggest.
+const SUPPORT: f32 = 0.4;
+fn drop_support(size: Option<f32>) -> f32 {
+    match size {
+        Some(s) if s >= 1.0 => 1.0,
+        Some(s) => SUPPORT * s,
+        None => SUPPORT,
     }
 }
 
@@ -350,6 +380,8 @@ pub struct Director {
     pub now: Vec<(String, String)>,
     pub palette_name: String,
     bags: [Bag; 5],
+    /// The strongest drop looks, kept for a track's biggest drop.
+    big: Bag,
     look: Option<&'static Look>,
     /// The part the look that is showing was picked for.
     shown: Option<Section>,
@@ -358,6 +390,8 @@ pub struct Director {
     /// Bars since the look was picked.
     bars_in_look: u32,
     impact_until: f64,
+    /// How long that impact is in all.
+    impact_beats: f64,
     /// A drop the sound just confirmed (see `hit`), until the next step takes it.
     hit: bool,
     /// The next track took over: the beats its look has to come in (`new_track`).
@@ -420,11 +454,13 @@ impl Default for Director {
             now: Vec::new(),
             palette_name: String::new(),
             bags: Default::default(),
+            big: Bag::default(),
             look: None,
             shown: None,
             left: None,
             bars_in_look: 0,
             impact_until: -1.0,
+            impact_beats: 4.0,
             hit: false,
             new_track: None,
             mixing: false,
@@ -552,14 +588,22 @@ impl Director {
     }
 
     /// The next look for a section from its shuffled bag.
-    fn pick_look(&mut self, s: &DirectorSettings, section: Section, steady: bool) -> Option<&'static Look> {
-        let ok = |l: &Look| {
+    /// `drop`: how big the drop is, where that is known. The strongest looks
+    /// are its biggest drop's, and the others go without them.
+    fn pick_look(&mut self, s: &DirectorSettings, section: Section, steady: bool, drop: Option<f32>) -> Option<&'static Look> {
+        let allowed = |l: &Look| {
             !s.off_looks.iter().any(|o| o == l.id)
                 && !(l.strobe() && s.flash_safe)
                 && !(l.needs_beat() && !steady)
                 && !l.moves().any(|m| s.off_effects.iter().any(|o| o == m.effect))
         };
-        let mut bag = std::mem::take(&mut self.bags[section.index()]);
+        // (With few looks left on, every drop has all of them.)
+        let (strong, rest) = playbook::looks_for(section).filter(|l| allowed(l)).fold((0, 0), |(a, b), l| if l.strongest() { (a + 1, b) } else { (a, b + 1) });
+        let drop = drop.filter(|_| section == Section::Drop && strong >= 2 && rest >= 3);
+        let biggest = drop.is_some_and(|d| d >= 1.0);
+        let ok = |l: &Look| allowed(l) && drop.is_none_or(|_| l.strongest() == biggest);
+        let bag = if biggest { &mut self.big } else { &mut self.bags[section.index()] };
+        let mut bag = std::mem::take(bag);
         let starred = |l: &Look| s.fav_looks.iter().any(|f| f == l.id);
         let mut look = bag.next_starred(section, ok, starred, || self.rand());
         if look.is_none() && !steady {
@@ -571,7 +615,7 @@ impl Director {
                 || self.rand(),
             );
         }
-        self.bags[section.index()] = bag;
+        *if biggest { &mut self.big } else { &mut self.bags[section.index()] } = bag;
         look
     }
 
@@ -761,10 +805,11 @@ impl Director {
                     let g = if m.ramp.is_none() { g } else { playbook::scale_speed(&g, sl.speed) };
                     l.clips[0] = Some(Clip::new(name.clone(), g));
                     l.active = Some(0);
-                    l.trigger_beat = beat;
+                    // (From a whole beat: a look put on between two, for another track or by hand, pulsed between them ever after.)
+                    l.trigger_beat = beat.round();
                     // The right half of a pair answers the left, half a cycle behind.
                     if role == Role::Motion && sl.group.as_ref().is_some_and(|g| inp.roles.get(g) == Some(crate::roles::StageRole::Right)) {
-                        l.trigger_beat = beat - 2.0;
+                        l.trigger_beat = beat.round() - 2.0;
                     }
                     sl.name = name;
                 }
@@ -804,7 +849,7 @@ impl Director {
                 if set.is_empty() || set.contains(g) {
                     1.0
                 } else {
-                    0.4
+                    drop_support(inp.drop)
                 }
             }
             Role::Accent if sl.group.is_none() && roles.has(StageRole::Eyes, inp.groups) => 0.6,
@@ -980,6 +1025,49 @@ impl Director {
     /// The next track is coming in under this one: the look waits for it.
     pub fn mixing(&mut self, on: bool) {
         self.mixing = on;
+    }
+
+    /// Another Auto to run beside this one, for the track coming in under the
+    /// one playing: it knows what has had its turn, and shows nothing yet.
+    /// `beat` is that track's own.
+    pub fn beside(&self, beat: f64) -> Director {
+        Director {
+            last_beat: beat,
+            last_palette: beat - 64.0,
+            last_section: None,
+            slots: Vec::new(),
+            now: Vec::new(),
+            look: None,
+            shown: None,
+            left: None,
+            alone: None,
+            of_stage: None,
+            draft: None,
+            preview: None,
+            impact_until: beat - 1.0,
+            hit: false,
+            new_track: None,
+            mixing: false,
+            tried: false,
+            skip: false,
+            energy: self.energy.min(0.6),
+            ..self.clone()
+        }
+    }
+
+    /// The count of beats this goes by moves on by `by` (it goes over to
+    /// another clock): what is playing carries on where it is.
+    pub fn count_from(&mut self, by: f64) {
+        self.last_beat += by;
+        self.last_palette += by;
+        self.impact_until += by;
+        self.calm_at += by;
+        if let Some(l) = &mut self.left {
+            l.3 += by;
+        }
+        for sl in &mut self.slots {
+            sl.last_pick += by;
+        }
     }
 
     /// The layers this stage needs, a pair for each slot; kept as they are while the groups stay the same.
@@ -1211,7 +1299,7 @@ impl Director {
                 self.apply_stage(s, l, inp, auto, matches!(inp.section, Section::Pause | Section::Drop), beat);
                 self.shown = Some(inp.section);
                 look_changed = part_due;
-            } else if let Some(look) = back.or_else(|| self.pick_look(s, inp.section, inp.steady)) {
+            } else if let Some(look) = back.or_else(|| self.pick_look(s, inp.section, inp.steady, inp.drop)) {
                 self.apply_look(s, look, inp, auto, matches!(inp.section, Section::Pause | Section::Drop), back.is_some(), beat);
                 self.shown = Some(inp.section);
                 look_changed = part_due;
@@ -1246,11 +1334,14 @@ impl Director {
         if changed && inp.section == Section::Drop && !inp.idle && !self.hold && self.look.is_some() && beat >= self.impact_until {
             // A drop lands with a one-bar impact before its look settles
             // (unless its hit has already landed: by ear it comes first).
-            self.impact_until = beat + bar_beats as f64;
+            // (The biggest takes two bars to ease.)
+            self.impact_beats = bar_beats as f64 * if inp.drop.is_some_and(|d| d >= 1.0) { 2.0 } else { 1.0 };
+            self.impact_until = beat + self.impact_beats;
         }
 
         if hit && !inp.idle && inp.section != Section::Pause && beat >= self.impact_until {
-            self.impact_until = beat + bar_beats as f64;
+            self.impact_beats = bar_beats as f64;
+            self.impact_until = beat + self.impact_beats;
         }
 
         // Ramps: speed and brightness follow how far through the section we are.
@@ -1285,9 +1376,10 @@ impl Director {
             let sl0 = &self.slots[si];
             let support = self.support_gain(sl0, inp);
             let mut level = self.energy.powf(0.8) * role_gain(sl0.role) * self.duck * sl0.move_level * sl0.ramp.level_at(progress) * support;
+            level = drop_level(level, sl0.role, inp.drop);
             if beat < self.impact_until {
                 // The impact: everything hits hard, easing down over the bar.
-                let k = ((self.impact_until - beat) / bar_beats as f64).clamp(0.0, 1.0) as f32;
+                let k = ((self.impact_until - beat) / self.impact_beats).clamp(0.0, 1.0) as f32;
                 level = level + (1.0 - level) * k * if sl0.role == Role::Motion { 0.4 } else { 1.0 };
             }
             let sl = &mut self.slots[si];
@@ -1340,6 +1432,7 @@ mod tests {
         roles: crate::roles::RoleMap,
         idle: bool,
         part_ahead: Option<f32>,
+        drop: Option<f32>,
         shapes: Vec<(String, crate::shape::Shape)>,
     }
 
@@ -1347,7 +1440,7 @@ mod tests {
         fn new() -> Self {
             let mut d = Director::default();
             d.seed(7);
-            Rig { d, s: DirectorSettings { on: true, ..Default::default() }, auto: Vec::new(), pal: Palettes::default(), audio: AudioBands::default(), beat: 0.0, groups: Vec::new(), user: false, phrase: Default::default(), steady: true, drops: 0, roles: Default::default(), idle: false, part_ahead: None, shapes: Vec::new() }
+            Rig { d, s: DirectorSettings { on: true, ..Default::default() }, auto: Vec::new(), pal: Palettes::default(), audio: AudioBands::default(), beat: 0.0, groups: Vec::new(), user: false, phrase: Default::default(), steady: true, drops: 0, roles: Default::default(), idle: false, part_ahead: None, drop: None, shapes: Vec::new() }
         }
 
         /// Play `beats` beats of a section (20 steps a beat). Returns the effect names seen.
@@ -1361,7 +1454,7 @@ mod tests {
             for b in 0..beats * 20 {
                 self.audio.set(AudioBand::Level, 0.7);
                 self.phrase.update(self.beat, None, 4);
-                let inp = Input { audio: &self.audio, beat: self.beat, section, beats_in: from + b / 20, groups: &self.groups, user_playing: self.user, phrase: self.phrase, steady: self.steady, drops: self.drops, roles: &self.roles, idle: self.idle, part_ahead: self.part_ahead, shapes: &self.shapes };
+                let inp = Input { audio: &self.audio, beat: self.beat, section, beats_in: from + b / 20, groups: &self.groups, user_playing: self.user, phrase: self.phrase, steady: self.steady, drops: self.drops, roles: &self.roles, idle: self.idle, part_ahead: self.part_ahead, drop: self.drop, shapes: &self.shapes };
                 self.d.step(&self.s, &inp, &mut self.auto, &mut self.pal);
                 for (_, n) in &self.d.now {
                     if !n.is_empty() && !seen.contains(n) {
@@ -1922,7 +2015,7 @@ mod tests {
     fn self_step(r: &mut Rig, section: Section, beats_in: u32) {
         r.audio.set(AudioBand::Level, 0.7);
         r.phrase.update(r.beat, None, 4);
-        let inp = Input { audio: &r.audio, beat: r.beat, section, beats_in, groups: &r.groups, user_playing: r.user, phrase: r.phrase, steady: r.steady, drops: r.drops, roles: &r.roles, idle: r.idle, part_ahead: None, shapes: &r.shapes };
+        let inp = Input { audio: &r.audio, beat: r.beat, section, beats_in, groups: &r.groups, user_playing: r.user, phrase: r.phrase, steady: r.steady, drops: r.drops, roles: &r.roles, idle: r.idle, part_ahead: None, drop: None, shapes: &r.shapes };
         r.d.step(&r.s, &inp, &mut r.auto, &mut r.pal);
         r.beat += 0.05;
     }
@@ -2404,7 +2497,7 @@ mod tests {
             let beat = 58.0 + i as f64 / 16.0;
             let hair = if i % 3 == 0 { 1e-9 } else { -1e-9 };
             r.phrase.update(beat, Some((beat - 2.0).rem_euclid(4.0) + hair), 4);
-            let inp = Input { audio: &r.audio, beat, section: Section::BuildUp, beats_in: (i / 16) as u32, groups: &r.groups, user_playing: false, phrase: r.phrase, steady: true, drops: 0, roles: &r.roles, idle: false, part_ahead: None, shapes: &r.shapes };
+            let inp = Input { audio: &r.audio, beat, section: Section::BuildUp, beats_in: (i / 16) as u32, groups: &r.groups, user_playing: false, phrase: r.phrase, steady: true, drops: 0, roles: &r.roles, idle: false, part_ahead: None, drop: None, shapes: &r.shapes };
             r.d.step(&r.s, &inp, &mut r.auto, &mut r.pal);
             if r.d.look_name != last {
                 last = r.d.look_name.clone();
@@ -2890,5 +2983,62 @@ mod tests {
             }
         }
         assert!(looks > 5 && swapped > 0, "{looks} looks, {swapped} swapped");
+    }
+
+    /// The looks and the light of a track's drops, one after another.
+    fn drops_of(r: &mut Rig, sizes: &[f32]) -> Vec<(&'static Look, f32)> {
+        sizes
+            .iter()
+            .map(|size| {
+                r.play(Section::Pause, 8);
+                r.drop = Some(*size);
+                r.play(Section::Drop, 24);
+                let lit = r.auto.iter().map(|l| l.opacity).sum::<f32>();
+                r.drop = None;
+                (r.d.look.unwrap(), lit)
+            })
+            .collect()
+    }
+
+    /// Every drop had the same chance of the strobe and the same light: the
+    /// last one of a track was no bigger than its first.
+    #[test]
+    fn the_biggest_drop_has_the_strongest_looks_and_the_most_light() {
+        let mut r = Rig::new();
+        r.s.flash_safe = false;
+        for _ in 0..4 {
+            let seen = drops_of(&mut r, &[0.4, 0.8, 1.0]);
+            let strong: Vec<bool> = seen.iter().map(|x| x.0.strongest()).collect();
+            assert_eq!(strong, [false, false, true], "{:?}", seen.iter().map(|x| x.0.id).collect::<Vec<_>>());
+            assert!(seen[0].1 < seen[1].1 && seen[1].1 < seen[2].1, "{:?}", seen.iter().map(|x| x.1).collect::<Vec<_>>());
+        }
+    }
+
+    /// The groups an effect wasn't written for: hardly lit in a small drop, all of them in the biggest.
+    #[test]
+    fn the_whole_rig_leads_in_the_biggest_drop_only() {
+        let support = |size: Option<f32>| {
+            let mut r = Rig::new();
+            r.groups = vec!["Spine".into(), "Belly".into()];
+            r.roles.set("Spine", Some(crate::roles::StageRole::Path));
+            r.roles.set("Belly", Some(crate::roles::StageRole::Fill));
+            r.s.off_looks = playbook::LOOKS.iter().filter(|l| l.id != "drop-chase").map(|l| l.id.to_string()).collect();
+            r.drop = size;
+            r.play(Section::Drop, 24);
+            let of = |g: &str| r.auto.iter().filter(|l| l.target.as_deref() == Some(g)).map(|l| l.opacity).fold(0.0, f32::max);
+            of("Belly") / of("Spine")
+        };
+        assert!((support(None) - 0.4).abs() < 0.01, "as it was, where the drop isn't known");
+        assert!(support(Some(0.4)) < 0.2 && support(Some(1.0)) > 0.99);
+    }
+
+    /// With only a few looks left on, no drop goes without one, and none is kept back.
+    #[test]
+    fn a_short_list_of_drop_looks_is_every_drops() {
+        let mut r = Rig::new();
+        r.s.flash_safe = false;
+        r.s.off_looks = playbook::looks_for(Section::Drop).map(|l| l.id).filter(|id| !["drop-strobe", "drop-chase"].contains(id)).map(String::from).collect();
+        let seen: Vec<&str> = drops_of(&mut r, &[0.4, 0.8, 1.0, 0.4, 0.8, 1.0]).iter().map(|x| x.0.id).collect();
+        assert!(seen.windows(2).all(|w| w[0] != w[1]), "{seen:?}");
     }
 }

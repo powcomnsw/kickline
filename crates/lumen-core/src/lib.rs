@@ -30,7 +30,7 @@ pub mod strip;
 
 pub use audio::{AudioBand, AudioBands, AudioLink};
 pub use blend::BlendMode;
-pub use composition::{Clip, Composition, Deck, Layer, Transport};
+pub use composition::{Clip, Composition, Deck, Layer, OtherTrack, Transport};
 pub use effect::Effect;
 pub use frame::{Frame, Rgba};
 pub use generator::Generator;

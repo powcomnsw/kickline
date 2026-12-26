@@ -405,6 +405,8 @@ pub struct Status {
     /// What Mixxx's decks say, when its add-on is there, and the tracks on them.
     pub decks: crate::decks::Say,
     pub deck_tracks: Vec<Loaded>,
+    /// The other track heard in a mix on Mixxx's decks, and how much of it.
+    pub deck_other: Option<crate::decks::Other>,
     /// Every track in rekordbox's library and how far reading them has got.
     pub library: Arc<Mutex<crate::library::Library>>,
     /// How long the last look for the playing track took (ms).
@@ -1145,7 +1147,7 @@ pub(crate) fn load_analysis(dat: &Path) -> Result<Analysis, String> {
             }
         }
     }
-    Ok(a)
+    Ok(a.steadied())
 }
 
 /// The tempo most of a grid's beats are at (one tempo as a rule: the first beat's).

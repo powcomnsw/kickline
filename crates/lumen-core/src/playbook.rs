@@ -108,6 +108,12 @@ impl Look {
         !self.strobe() && self.energy() <= CALM_ENERGY
     }
 
+    /// One of the strongest of its part: a strobe, or as much energy as those
+    /// have. (Of the ten for a drop: the two strobes, sweep, bloom and ring.)
+    pub fn strongest(&self) -> bool {
+        self.strobe() || self.energy() >= 0.665
+    }
+
     pub fn uses(&self, effect: &str) -> bool {
         self.moves().any(|m| m.effect == effect)
     }

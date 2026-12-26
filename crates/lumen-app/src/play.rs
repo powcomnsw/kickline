@@ -863,7 +863,7 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         ui.label(RichText::new(format!("{:.1}", v.e.comp.bpm)).font(theme::bold(24.0)));
         ui.label(RichText::new("BPM").size(20.0).color(t.weak));
-        util::beat_dots(ui, v.e.comp.beat);
+        util::beat_dots(ui, &v.e.comp);
     };
     if wide_rig(stage::lights_shape(v)) {
         // A wide rig has the full width: the words in a band above it, the buttons in a row under it.

@@ -181,7 +181,7 @@ mod tests {
             }
         }
         let end_s = bars.len() as f64 * bar;
-        TrackParts { bars, end_s }
+        TrackParts { bars, end_s, ..Default::default() }
     }
 
     /// The next track is drawn as soon as it is heard: its waveform is ready
@@ -225,7 +225,7 @@ mod tests {
         let o = Outline::new(&Picture::from_pictures(&all, 0.0853));
         assert!((o.sound_ends_s() - 40.0).abs() < 0.1, "{}", o.sound_ends_s());
         // 25 bars of two seconds: the sound stops with the twentieth.
-        let parts = TrackParts { bars: (0..25).map(|b| (b as f64 * 2.0, if b < 21 { Section::Drop } else { Section::Melodic })).collect(), end_s: 50.0 };
+        let parts = TrackParts { bars: (0..25).map(|b| (b as f64 * 2.0, if b < 21 { Section::Drop } else { Section::Melodic })).collect(), end_s: 50.0, ..Default::default() };
         assert_eq!(coming(&parts, 30.1, 40.0), [Coming { part: None, at_s: 40.0, bars: 5 }], "and no part starts after it");
         assert!(coming(&parts, 41.0, 40.0).is_empty());
     }

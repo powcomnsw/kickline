@@ -182,8 +182,19 @@ pub struct Say {
     pub problem: Option<String>,
 }
 
-/// The locks that go with it: on the track playing, and on the one that can be heard coming in.
-pub type Locks = (Option<Lock>, Option<Lock>);
+/// The locks that go with it: on the track playing, on the one that can be
+/// heard coming in, and on the other one heard, whichever way it is going.
+pub type Locks = (Option<Lock>, Option<Lock>, Option<Other>);
+
+/// The other track in a mix, for its look to blend with the playing one's.
+#[derive(Clone, Debug)]
+pub struct Other {
+    pub lock: Lock,
+    /// It had the lights before.
+    pub leaving: bool,
+    /// How much of the two it is, by how loud the decks are.
+    pub share: f32,
+}
 
 impl Follower {
     /// A message that came in at `now`, `unix_ms` by the clock of the computer.
@@ -314,7 +325,7 @@ impl Follower {
         let there = self.heard.is_some_and(|t| now.saturating_duration_since(t) < CLOSED);
         if !there {
             *self = Follower { off_s: self.off_s, ..Default::default() };
-            return (Say::default(), (None, None));
+            return (Say::default(), (None, None, None));
         }
         self.choose(now);
         let runs = self.lead.is_some_and(|l| self.decks[l].runs(now));
@@ -334,6 +345,12 @@ impl Follower {
         let (coming, waiting) = (others(true), others(false));
         let alone = !self.decks.iter().enumerate().any(|(i, d)| Some(i) != self.lead && d.runs(now) && loud[i] > HEARD);
         let next = coming.and_then(|(_, d)| Some((d.clone(), of(d)?.clone())));
+        // (Two decks may be fading out at once: the louder.)
+        let leaving = self.decks.iter().enumerate().filter(|(i, d)| Some(*i) != self.lead && d.done && d.runs(now) && loud[*i] > HEARD).max_by(|a, b| loud[a.0].total_cmp(&loud[b.0]));
+        let other = coming.map(|c| (c, false)).or(leaving.map(|l| (l, true))).and_then(|((i, d), leaving)| {
+            let share = loud[i] / (loud[i] + self.lead.map_or(0.0, |l| loud[l])).max(1e-6);
+            Some((d.clone(), of(d)?.clone(), leaving, share as f32))
+        });
         let waits = waiting.filter(|_| coming.is_none()).and_then(|(_, d)| of(d)).map(|t| t.label.clone());
         let playing = self.lead.filter(|_| runs && !another).and_then(|l| Some((l, of(&self.decks[l])?.clone())));
         if let (Some((lead, t)), Some(h)) = (&playing, h) {
@@ -354,9 +371,10 @@ impl Follower {
         };
         let lock = playing.as_ref().and_then(|(l, t)| lock_on(&self.decks[*l], t));
         let next = next.filter(|_| lock.is_some()).and_then(|(d, t)| lock_on(&d, &t));
+        let other = other.filter(|_| lock.is_some()).and_then(|(d, t, leaving, share)| Some(Other { lock: lock_on(&d, &t)?, leaving, share }));
         let decks = self.decks.iter().zip(&loud).map(|(d, w)| (of(d).map(|t| t.label.clone()), d.runs(now), *w as f32)).collect();
         let say = Say { there, led: lock.is_some(), another, waiting: waits.filter(|_| lock.is_some()), decks, lead: self.lead, off_ms: off as f32 * 1000.0, delay_ms: self.delay_ms as f32, port: None, problem: None };
-        (say, (lock, next))
+        (say, (lock, next, other))
     }
 }
 
@@ -539,10 +557,11 @@ fn run(status: Arc<Mutex<Status>>, rx: Receiver<Came>, ports: Arc<Mutex<(Option<
         }
         let ids = f.ids();
         let tracks = status.lock().map(|s| s.deck_tracks.clone()).unwrap_or_default();
-        let (mut say, (lock, next)) = f.step(now, heard.as_ref(), sound.as_deref(), &tracks);
+        let (mut say, (lock, next, other)) = f.step(now, heard.as_ref(), sound.as_deref(), &tracks);
         (say.port, say.problem) = (port, problem);
         was_led = say.led;
         if let Ok(mut s) = status.lock() {
+            s.deck_other = other;
             if say.led {
                 (s.lock, s.next_lock) = (lock, next);
             } else if let Some(l) = s.lock.as_mut() {
@@ -689,20 +708,20 @@ pub(crate) mod tests {
         let mut s = Set::new();
         s.load(0, "a");
         s.plays[0] = Some(10.0);
-        let (say, (lock, next)) = s.run(1.0);
+        let (say, (lock, next, _)) = s.run(1.0);
         assert!(say.led && say.waiting.is_none() && next.is_none());
         let (id, at) = on(&lock).unwrap();
         assert!(id == "a" && (at - 11.0).abs() < 0.05, "{id} {at}");
         s.load(1, "b");
-        let (say, (_, next)) = s.run(0.5);
+        let (say, (_, next, _)) = s.run(0.5);
         assert_eq!(say.waiting.as_deref(), Some("Track b"));
         assert!(next.is_none(), "but nothing is being mixed yet");
         // Started with the crossfader still over: only in the headphones.
         s.plays[1] = Some(0.0);
-        let (say, (_, next)) = s.run(1.0);
+        let (say, (_, next, _)) = s.run(1.0);
         assert!(say.waiting.is_some() && next.is_none());
         s.fader = -0.7;
-        let (say, (lock, next)) = s.run(0.5);
+        let (say, (lock, next, _)) = s.run(0.5);
         assert!(say.waiting.is_none(), "now it can be heard");
         assert_eq!((on(&lock).unwrap().0, on(&next).unwrap().0), ("a", "b"));
     }
@@ -718,7 +737,7 @@ pub(crate) mod tests {
         let mut went = Vec::new();
         for k in 0..=100 {
             s.fader = -1.0 + k as f64 / 50.0;
-            let (_, (lock, next)) = s.run(0.16);
+            let (_, (lock, next, _)) = s.run(0.16);
             let id = on(&lock).unwrap().0.to_string();
             if went.last().is_none_or(|(l, _): &(String, f64)| *l != id) {
                 went.push((id.clone(), s.fader));
@@ -759,12 +778,12 @@ pub(crate) mod tests {
         s.plays[0] = Some(100.0);
         s.run(2.0);
         s.plays[0] = Some(40.0);
-        let (_, (lock, _)) = s.run(0.08);
+        let (_, (lock, _, _)) = s.run(0.08);
         assert!((on(&lock).unwrap().1 - 40.08).abs() < 0.01, "{:?}", on(&lock));
         s.speed = 0.968;
-        let (_, (lock, _)) = s.run(0.16);
+        let (_, (lock, _, _)) = s.run(0.16);
         assert!((lock.unwrap().pitch - 0.968).abs() < 1e-4);
-        let (_, (lock, _)) = s.run(10.0);
+        let (_, (lock, _, _)) = s.run(10.0);
         assert!((on(&lock).unwrap().1 as f64 - s.plays[0].unwrap()).abs() < 0.01);
     }
 
@@ -777,7 +796,7 @@ pub(crate) mod tests {
         s.plays[0] = Some(100.0);
         assert!(s.run(2.0).0.led);
         s.silent = true;
-        let (say, (lock, _)) = s.run(1.2);
+        let (say, (lock, _, _)) = s.run(1.2);
         assert!(!say.led && lock.is_none());
         assert!(!s.run(5.0).0.there);
         s.silent = false;
@@ -794,7 +813,7 @@ pub(crate) mod tests {
         s.plays[0] = Some(10.0);
         s.sound = Some("elsewhere");
         assert!(s.run(6.0).0.led, "for some seconds it may be the track before");
-        let (say, (lock, _)) = s.run(4.0);
+        let (say, (lock, _, _)) = s.run(4.0);
         assert!(say.another && !say.led && lock.is_none());
         s.sound = None;
         assert!(s.run(3.0).0.another, "nothing named says nothing");
@@ -809,7 +828,7 @@ pub(crate) mod tests {
         let now = s.now();
         s.f.take(Said::Track { deck: 0, long_s: 300.0, bpm: 174.0 }, now, 0);
         s.plays[0] = Some(10.0);
-        let (say, (lock, _)) = s.run(2.0);
+        let (say, (lock, _, _)) = s.run(2.0);
         assert!(say.there && !say.led && lock.is_none());
     }
 
@@ -875,7 +894,7 @@ pub(crate) mod tests {
                     k += 1;
                 }
                 h.at = when(t);
-                let (say, (lock, next)) = f.step(when(t), Some(&h), None, loaded);
+                let (say, (lock, next, _)) = f.step(when(t), Some(&h), None, loaded);
                 let fits: Vec<String> = loaded.iter().map(|l| format!("{:.2}", lock.as_ref().map_or(0.0, |k| crate::rekordbox::fits_at(l, &h, k.end_s, k.pitch)))).collect();
                 println!("AT\t{t:.2}\t{}\t{}\t{:.1}\t{}\t{}", say.led as u8, lock.as_ref().map_or("-", |l| &l.track.label), say.off_ms, next.as_ref().map_or("-", |l| &l.track.label), fits.join(" "));
                 t += 0.25;
