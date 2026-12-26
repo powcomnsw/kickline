@@ -147,6 +147,8 @@ pub struct LumenApp {
     /// Audio source from last time, reopened once it is available.
     restore_audio: Option<String>,
     restore_tick: u32,
+    /// The window's size and place as last saved while it could be used.
+    window_kept: Option<String>,
     export_probe_started: bool,
     pub windows: Windows,
     pub ao: advanced_output::State,
@@ -239,6 +241,7 @@ impl LumenApp {
             export_after: None,
             restore_audio: audio_panel::saved(),
             restore_tick: 0,
+            window_kept: None,
             export_probe_started: false,
             windows: Windows {
                 advanced_output: false,
@@ -937,6 +940,7 @@ impl eframe::App for LumenApp {
     /// saving of the window and what egui remembers.
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         layout::remember(storage, self.mode, self.page);
+        self.window_kept = layout::keep_window(storage, self.window_kept.take());
         if let Ok(e) = self.engine.lock() {
             layout::remember_full(storage, e.heard_full_level());
         }
@@ -1044,8 +1048,13 @@ impl eframe::App for LumenApp {
             }
         }
         let bar = egui::Frame::new().fill(theme::current().panel).inner_margin(egui::Margin::symmetric(PAGE_MARGIN, 0));
-        egui::Panel::top("top").frame(bar).show(ui, |ui| v.top_bar(ui));
+        // (Minimised, or opened at a size nothing fits in: the pages wait until there is room for them.)
+        let room = layout::has_room(ui.available_size());
+        if room {
+            egui::Panel::top("top").frame(bar).show(ui, |ui| v.top_bar(ui));
+        }
         match v.mode {
+            _ if !room => {}
             Mode::Watch => {
                 egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::from_rgb(4, 4, 4)).inner_margin(egui::Margin::same(12))).show(ui, |ui| watch_page(&mut v, ui));
             }
@@ -1099,8 +1108,10 @@ impl eframe::App for LumenApp {
         }
         v.s.layout.save_when_idle(&ctx);
         v.s.nudge.watch(&ctx);
-        guide::ui(&mut v, &ctx);
-        recent_card(&mut v, &ctx);
+        if room {
+            guide::ui(&mut v, &ctx);
+            recent_card(&mut v, &ctx);
+        }
         v.route_windows();
         let held = since.elapsed().as_secs_f64();
         if held > guard.window_held.0 {
@@ -1201,6 +1212,7 @@ fn main() -> eframe::Result {
         );
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    layout::mend_saved_file(&layout::saved_file());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
@@ -1238,6 +1250,7 @@ fn main() -> eframe::Result {
             keep_drawing(cc.egui_ctx.clone(), app.drawn.clone());
             if let Some(s) = cc.storage {
                 (app.mode, app.page) = layout::recall(s);
+                app.window_kept = s.get_string(layout::WINDOW_KEY);
                 if let (Some(level), Ok(mut e)) = (layout::recall_full(s), app.engine.lock()) {
                     e.remember_heard_full(level);
                 }

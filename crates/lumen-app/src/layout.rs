@@ -110,6 +110,56 @@ pub fn saved_file() -> std::path::PathBuf {
     crate::paths::data_dir().join("window.ron")
 }
 
+/// What eframe calls the window's size and place in there.
+pub const WINDOW_KEY: &str = "window";
+
+/// The least a page can be drawn in. (The window can't be dragged to less than
+/// 1060 by 660, but it has no size at all while it is minimised.)
+const LEAST: egui::Vec2 = egui::vec2(480.0, 320.0);
+
+pub fn has_room(size: egui::Vec2) -> bool {
+    size.x >= LEAST.x && size.y >= LEAST.y
+}
+
+/// Whether a window can be opened at what eframe saved of it. Windows calls a
+/// minimised one 0 by 0, at -32000, -32000.
+fn can_open(saved: &str) -> bool {
+    let number = |s: &str, after: &str| s.split_once(after)?.1.split([',', ')']).next()?.trim().parse::<f32>().ok();
+    let Some((_, size)) = saved.split_once("inner_size_points:(") else { return false };
+    let size = (number(size, "x:"), number(size, "y:"));
+    let place = saved.split_once("outer_position_pixels:Some(").map(|(_, p)| (number(p, "x:"), number(p, "y:")));
+    let on_screen = |v: Option<f32>| v.is_some_and(|v| v > -30000.0);
+    matches!(size, (Some(x), Some(y)) if has_room(egui::vec2(x, y))) && place.is_none_or(|(x, y)| on_screen(x) && on_screen(y))
+}
+
+/// Called when eframe has just put the window's size and place in `storage`:
+/// if it can't be opened like that, what was `kept` before goes back in.
+/// Returns what to keep for the next time.
+pub fn keep_window(storage: &mut dyn eframe::Storage, kept: Option<String>) -> Option<String> {
+    let now = storage.get_string(WINDOW_KEY).filter(|w| can_open(w));
+    if now.is_none() {
+        if let Some(k) = kept.as_ref().filter(|k| can_open(k)) {
+            storage.set_string(WINDOW_KEY, k.clone());
+        }
+    }
+    now.or(kept)
+}
+
+/// Before the window is made: a size and place it can't be opened at are taken
+/// out of what was saved, and it opens as it did the first time.
+///
+/// 26 December 2026: the installer closed Kickline while it was minimised.
+/// From then on it opened 64 pixels wide, with less than nothing left for a
+/// panel, and stopped right there, at every start and in every version.
+pub fn mend_saved_file(path: &std::path::Path) {
+    let Ok(text) = std::fs::read_to_string(path) else { return };
+    let is_window = |l: &str| l.trim_start().starts_with("\"window\":");
+    if text.lines().any(|l| is_window(l) && !can_open(l)) {
+        let mended: String = text.lines().filter(|l| !is_window(l)).map(|l| format!("{l}\n")).collect();
+        let _ = std::fs::write(path, mended);
+    }
+}
+
 const WHERE_KEY: &str = "where";
 
 /// Remember the page that is open, for the next launch.
@@ -154,6 +204,60 @@ fn text(w: &BTreeMap<String, f32>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As it was in the DJ's file.
+    const MINIMISED: &str = "(normal_geometry:(outer_position_pixels:Some((x:-32000.0,y:-32000.0)),scale_factor:1.0,inner_size_points:(x:0.0,y:0.0)),fullscreen:false,maximized:false)";
+    const OPEN: &str = "(normal_geometry:(outer_position_pixels:Some((x:-1900.0,y:12.0)),scale_factor:1.5,inner_size_points:(x:1280.0,y:800.0)),fullscreen:false,maximized:true)";
+
+    #[derive(Default)]
+    struct Kept(BTreeMap<String, String>);
+    impl eframe::Storage for Kept {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.into(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+
+    /// Closed while minimised, it opens next time where it was before that.
+    #[test]
+    fn a_minimised_window_is_not_what_is_remembered() {
+        use eframe::Storage;
+        assert!(can_open(OPEN) && !can_open(MINIMISED) && !can_open(""));
+        assert!(can_open(&OPEN.replace("Some((x:-1900.0,y:12.0))", "None")));
+        let mut s = Kept::default();
+        s.set_string(WINDOW_KEY, OPEN.into());
+        let kept = keep_window(&mut s, None);
+        assert_eq!(kept.as_deref(), Some(OPEN));
+        s.set_string(WINDOW_KEY, MINIMISED.into());
+        let kept = keep_window(&mut s, kept);
+        assert_eq!((s.get_string(WINDOW_KEY).as_deref(), kept.as_deref()), (Some(OPEN), Some(OPEN)));
+    }
+
+    /// A file saved like that by an earlier version is mended, and everything else in it stays.
+    #[test]
+    fn a_saved_size_that_cannot_be_opened_is_left_out() {
+        let path = std::env::temp_dir().join(format!("kickline-window-{}.ron", std::process::id()));
+        let file = |w: &str| format!("{{\n    \"heard_full\": \"0.18\",\n    \"window\": \"{w}\",\n    \"where\": \"(Play,Output)\",\n}}\n");
+        std::fs::write(&path, file(MINIMISED)).unwrap();
+        mend_saved_file(&path);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\n    \"heard_full\": \"0.18\",\n    \"where\": \"(Play,Output)\",\n}\n");
+        std::fs::write(&path, file(OPEN)).unwrap();
+        mend_saved_file(&path);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), file(OPEN));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn nothing_is_drawn_in_a_window_with_no_room_for_it() {
+        assert!(!has_room(egui::Vec2::ZERO) && !has_room(egui::vec2(64.0, 64.0)));
+        assert!(has_room(egui::vec2(1060.0, 660.0)));
+    }
 
     #[test]
     fn widths_come_back_as_saved_and_junk_is_ignored() {

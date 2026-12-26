@@ -3,7 +3,7 @@
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 **Now:** v0.15.0, for Mac and Windows (25 December 2026).
-**In testing:** Windows and Mac test builds, up to 197. Its changes are [listed below](#in-testing), and go out with the next release.
+**In testing:** Windows and Mac test builds, up to 198. Its changes are [listed below](#in-testing), and go out with the next release.
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
 - [In testing](#in-testing)
@@ -17,7 +17,7 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 ## In testing
 
 Built and in the test builds, not in a release yet. None of it has been played with
-on the Mac or on real lights: build 197 is the first of them for the Mac.
+on the Mac or on real lights: build 198 is the first of them for the Mac.
 
 **Mixes**
 - [x] The next track named after about 3 seconds of sound, and its own look and colours faded in over the mix
@@ -52,6 +52,7 @@ on the Mac or on real lights: build 197 is the first of them for the Mac.
 
 **Installing**
 - [x] The Windows installer closes Kickline if it's open, and the show is saved first
+- [x] Kickline opens again after being closed while minimised (it stopped at every start)
 
 **On screen**
 - [x] The next part of the track shown ahead on the waveform, and the next track's waveform under the one playing
