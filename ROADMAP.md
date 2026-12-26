@@ -20,10 +20,14 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 - [ ] v0.15.1 on the Mac, with rekordbox and the lights
 - [ ] A recorded set of an hour or more on the Mac with the lights, without touching the app
 
-**2. The lights go with the mix and the track**
+**2. The DJ decides how often a look plays, and in which drops**
+- [ ] On the Looks page, for every look: Less, Normal or More (More takes over from the star)
+- [ ] For drop looks: any drop, not the biggest, or only the biggest. Kickline starts with its own picks. For tracks it knows; by ear it can't tell which drop is the biggest
+
+**3. The lights go with the mix and the track**
 - [ ] *Proposed:* with the Mixxx add-on, the lights react to the bass knob: down when the bass is cut, back with a hit when it returns
 
-**3. Only what the crowd hears**
+**4. Only what the crowd hears**
 - [ ] Check whether the headphone cue leaks into the sound captured from rekordbox; if so, capture only the main outputs
 
 **After that**
