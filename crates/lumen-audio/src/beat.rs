@@ -16,6 +16,7 @@
 //! Everything is deterministic: the same hits at the same times give the same
 //! clock. Time is in seconds from any fixed start.
 
+use crate::pulse::{Beat, Tempo};
 use std::collections::VecDeque;
 
 /// Slowest and fastest tempo it will report. Half and double tempos fit a
@@ -25,6 +26,14 @@ pub const MAX_BPM: f64 = 180.0;
 
 /// How far a DJ pitches a track either way (rekordbox's ±10% range, with a little room).
 pub const PITCH_RANGE: f64 = 0.12;
+
+/// How alike the whole sound is from beat to beat when its tempo is believed, and how far from that the kicks may be.
+const CLEARLY: f64 = 0.25;
+const NEAR_WHOLE: f64 = 0.012;
+/// Looks that agree with each other and not with the clock move it when they were this sure all told.
+const ADDS_UP_TO: f64 = 1.7;
+/// Seconds the whole sound's word lasts before the kicks are asked again.
+const WHOLE_FOR_S: f64 = 1.5;
 
 const WINDOW_S: f64 = 12.0;
 const EVERY_S: f64 = 0.5;
@@ -65,8 +74,10 @@ pub struct BeatTracker {
     /// Time of the last update that found a confident beat.
     last_good: f64,
     last_conf: f32,
-    /// Estimates that disagreed with the clock in a row (a real change, or noise).
-    pending: u32,
+    /// How sure the estimates were that disagreed with the clock, one after another, all told (a real change, or noise).
+    pending: f64,
+    /// That other beat: how far off (beats), and its period.
+    other: (f64, f64),
     /// Hits since the last estimate (without new hits there is nothing new to learn).
     fresh: u32,
     /// Where the strong kicks fall, by beat number mod beats per bar.
@@ -79,6 +90,8 @@ pub struct BeatTracker {
     hint: Option<f64>,
     /// The playing track's own tempo (from rekordbox): the search stays within the pitch range of it.
     guide: Option<f64>,
+    /// When the whole sound last had a clear tempo, and that.
+    whole: Option<(f64, f64)>,
 }
 
 impl Default for BeatTracker {
@@ -92,7 +105,8 @@ impl Default for BeatTracker {
             next_update: 0.0,
             last_good: f64::NEG_INFINITY,
             last_conf: 0.0,
-            pending: 0,
+            pending: 0.0,
+            other: (0.0, 0.5),
             fresh: 0,
             acc: [0.0; 12],
             beats_per_bar: 4,
@@ -101,6 +115,7 @@ impl Default for BeatTracker {
             anchored: false,
             hint: None,
             guide: None,
+            whole: None,
         }
     }
 }
@@ -123,8 +138,31 @@ impl BeatTracker {
         self.guide = bpm.filter(|b| b.is_finite() && *b > 20.0).map(|b| if b < 100.0 { b * 2.0 } else { b });
     }
 
+    /// What the whole sound says (`pulse`): its tempo, and where the beat
+    /// lies, both of the sound up to time `t`. While that is clear the clock
+    /// goes by it, and single kicks only until there is enough of it.
+    pub fn whole_sound(&mut self, t: f64, tempo: Option<Tempo>, beat: Option<Beat>) {
+        let Some(tempo) = tempo.filter(|p| p.alike >= CLEARLY) else {
+            self.whole = None;
+            return;
+        };
+        self.whole = Some((t, tempo.bpm));
+        let period = 60.0 / tempo.bpm;
+        if self.has_clock && (period / self.period - 1.0).abs() <= NEAR_WHOLE {
+            // It goes on at this tempo, kicks or no kicks.
+            self.last_good = t;
+        }
+        let Some(beat) = beat else { return };
+        // (Half alike it was right three times in four, at 0.6 nine in ten.)
+        let conf = ((beat.like - 0.25) / 0.45).clamp(0.0, 1.0) as f32;
+        self.steer(t, period, t - beat.ago_s, conf);
+    }
+
     /// The tempos it searches now.
     pub fn range(&self) -> (f64, f64) {
+        if let Some((_, w)) = self.whole {
+            return (w, w);
+        }
         match self.guide {
             Some(g) => (g * (1.0 - PITCH_RANGE), g * (1.0 + PITCH_RANGE)),
             None => (MIN_BPM, MAX_BPM),
@@ -202,6 +240,10 @@ impl BeatTracker {
     }
 
     fn estimate(&mut self, t: f64) {
+        if self.whole.is_some_and(|(at, _)| t < at + WHOLE_FOR_S) {
+            return;
+        }
+        self.whole = None;
         if self.onsets.len() < 5 || self.fresh == 0 {
             return;
         }
@@ -283,6 +325,11 @@ impl BeatTracker {
 
         // Where the beat falls: the grid time is angle/2π of a period.
         let grid0 = angle / std::f64::consts::TAU * period;
+        self.steer(t, period, grid0, conf);
+    }
+
+    /// Bring the clock to a beat found at `grid0`, `period` seconds apart, `conf` sure.
+    fn steer(&mut self, t: f64, period: f64, grid0: f64, conf: f32) {
         if !self.has_clock {
             self.period = period;
             self.t_ref = t;
@@ -290,7 +337,7 @@ impl BeatTracker {
             let frac = ((t - grid0) / period).rem_euclid(1.0);
             self.beat_ref = frac;
             self.has_clock = true;
-            self.pending = 0;
+            self.pending = 0.0;
             self.last_good = t;
             self.last_conf = conf;
             return;
@@ -309,23 +356,22 @@ impl BeatTracker {
         } else if conf > 0.3 {
             self.last_conf = self.last_conf.max(conf * 0.9);
         }
-        if !confident && !lost {
+        let big = err.abs() > 0.12 || tempo_off > 0.015;
+        // Said again and again, the same other beat is believed though no
+        // look is sure of it: what the looks were sure of adds up.
+        // (Off in tempo, the beat it says slides past the clock's own from look to look.)
+        let again = (period / self.other.1 - 1.0).abs() < 0.015 && (tempo_off > 0.004 || (err - self.other.0).abs() < 0.1);
+        self.pending = if !big { 0.0 } else if again { self.pending + conf as f64 } else { conf as f64 };
+        self.other = (err, period);
+        if !confident && !lost && (!big || self.pending < ADDS_UP_TO) {
             return;
         }
-        let big = err.abs() > 0.12 || tempo_off > 0.015;
-        let (gain_phase, gain_tempo) = if lost {
-            self.pending = 0;
+        let (gain_phase, gain_tempo) = if big && !lost && self.pending < ADDS_UP_TO {
+            return;
+        } else if big || lost {
+            self.pending = 0.0;
             (1.0, 1.0)
-        } else if big {
-            self.pending += 1;
-            if self.pending >= 3 {
-                self.pending = 0;
-                (1.0, 1.0)
-            } else {
-                return;
-            }
         } else {
-            self.pending = 0;
             (0.4, 0.25)
         };
         let new_period = self.period + gain_tempo * (period - self.period);
@@ -628,5 +674,36 @@ mod tests {
         // Debug builds (cargo test) run this code ~20x slower than release.
         let limit = if cfg!(debug_assertions) { 100.0 } else { 3.0 };
         assert!(ms < limit, "{ms} ms");
+    }
+
+    /// By single kicks a tempo was given up after eight unsure seconds for
+    /// whatever fitted next. While the whole sound goes on at the clock's
+    /// tempo it is kept, unsure as a breakdown leaves the place of the beat.
+    #[test]
+    fn the_whole_sound_carries_the_tempo_through_a_breakdown() {
+        let mut tr = BeatTracker::new();
+        let look = |tr: &mut BeatTracker, t: f64, bpm: f64, ago_s: f64, like: f64| {
+            tr.whole_sound(t, Some(Tempo { bpm, alike: 0.6 }), Some(Beat { ago_s, like, rival: 0.1 }));
+            tr.update(t)
+        };
+        let ago = |t: f64| t.rem_euclid(0.4);
+        for k in 0..20 {
+            look(&mut tr, k as f64 * 0.5, 150.0, ago(k as f64 * 0.5), 0.8);
+        }
+        let mut r = tr.peek(10.0);
+        for k in 20..60 {
+            // (What it takes for the beat there wanders.)
+            r = look(&mut tr, k as f64 * 0.5, 150.0, (k as f64 * 0.137).rem_euclid(0.4), 0.3);
+        }
+        assert!((r.tempo - 150.0).abs() < 0.1 && r.locked, "{r:?}");
+        let off = (r.beat - 29.5 / 0.4 + 0.5).rem_euclid(1.0) - 0.5;
+        assert!(off.abs() < 0.06, "{off} of a beat out");
+        // Another beat, said over and over though never surely, is believed in the end.
+        for k in 60..80 {
+            let t = k as f64 * 0.5;
+            r = look(&mut tr, t, 150.0, (t - 0.2).rem_euclid(0.4), 0.45);
+        }
+        let off = (r.beat - (39.5 - 0.2) / 0.4 + 0.5).rem_euclid(1.0) - 0.5;
+        assert!(off.abs() < 0.06, "{off} of a beat out");
     }
 }

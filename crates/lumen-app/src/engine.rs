@@ -88,6 +88,9 @@ pub struct Recorder {
     pub mark: u8,
 }
 
+/// How often the whole sound is asked for its tempo and beat (it takes about half a millisecond).
+const WHOLE_SOUND_EVERY_S: f64 = 0.5;
+
 /// How long the music must be silent before the lights idle (a real pause before a drop is a few seconds).
 const IDLE_AFTER_S: f64 = 12.0;
 /// The oldest a hit's sound is ever taken to be when timing the beat grid.
@@ -240,6 +243,8 @@ pub struct Engine {
     heard_sound: lumen_audio::soundprint::Listening,
     /// Seconds since the newest of those rows.
     heard_sound_age: f64,
+    /// When the whole sound was last asked for its beat.
+    whole_sound_at: f64,
     /// How far back the newest kick or snare was timed when the beat tracker took it (ms).
     hit_timed_back_ms: f32,
     /// The tempo the user typed or tapped (the one the demo beat plays at).
@@ -290,6 +295,7 @@ impl Engine {
             controls_io: None,
             taps: Vec::new(),
             tracker_seen: (0.0, false),
+            whole_sound_at: 0.0,
             alerts_dir: None,
             #[cfg(test)]
             force_port_down_for_test: false,
@@ -700,7 +706,14 @@ impl Engine {
         self.tracker.hint_tempo(link_clock.filter(|l| l.peers > 0 && self.clock.following_link()).map(|l| l.tempo));
         // The playing track's own tempo keeps the tracker in its pitch range, Link or not
         // (so it can tell when Link holds an old tempo).
-        self.tracker.guide(self.track_bpm);
+        self.tracker.guide(self.track_bpm.filter(|_| self.logged_track_may_be_playing()));
+        if audio_on && self.time_s >= self.whole_sound_at + WHOLE_SOUND_EVERY_S {
+            self.whole_sound_at = self.time_s;
+            if let Some((pulse, age_s)) = self.pulse() {
+                let tempo = pulse.tempo(self.usual_tempos());
+                self.tracker.whole_sound(self.time_s - age_s, tempo, tempo.and_then(|t| pulse.beat(t.bpm)));
+            }
+        }
         if self.ticks % 88 == 0 {
             self.tracker.resolve_bar();
         }
@@ -1393,6 +1406,44 @@ impl Engine {
         let Some(at) = at else { return 0.0 };
         let s = at.elapsed().as_secs_f64() + age.as_secs_f64() + input_s;
         s.clamp(0.0, MAX_HIT_AGE_S)
+    }
+
+    /// What the beat of the whole sound is worked out from, and how long ago the newest of it played.
+    fn pulse(&self) -> Option<(lumen_audio::pulse::Pulse, f64)> {
+        match &self.audio {
+            AudioSource::Off => None,
+            // (Made up as it goes, tick by tick.)
+            AudioSource::Demo { analyzer, .. } => Some((analyzer.pulse().0, 0.0)),
+            AudioSource::Live(f) => {
+                let input_us = f.health.input_latency_us.load(std::sync::atomic::Ordering::Relaxed);
+                let a = f.analyzer.lock().ok()?;
+                let (pulse, age_s) = a.pulse();
+                Some((pulse, (age_s + (input_us as f64 / 1e6 - a.last_buf.as_secs_f64()).max(0.0)).clamp(0.0, MAX_HIT_AGE_S)))
+            }
+        }
+    }
+
+    /// Whether the track rekordbox logged last can be the one that's heard.
+    /// While tracks are recognised by their sound and none is, it is not: it
+    /// was logged for a set before, or another program is playing.
+    fn logged_track_may_be_playing(&self) -> bool {
+        !self.sync.recognise_library || self.track_lock.is_some()
+    }
+
+    /// The tempos music of this style has: they pick between a tempo and its double, or three to two.
+    fn usual_tempos(&self) -> (f64, f64) {
+        use lumen_core::Genre as G;
+        if self.comp.director.auto_style {
+            // (The style is itself guessed from the tempo.)
+            return (120.0, 205.0);
+        }
+        match self.comp.director.genre {
+            G::HardDance => (135.0, 205.0),
+            G::DrumAndBass => (160.0, 185.0),
+            G::Techno | G::Trance => (122.0, 155.0),
+            G::House | G::Edm => (112.0, 140.0),
+            G::HipHop => (90.0, 115.0),
+        }
     }
 
     /// Read the analysis from the audio source (before the clock is decided).
@@ -3194,6 +3245,36 @@ mod hearing_tests {
         assert_eq!(e.track_bpm, Some(165.0));
         assert_eq!(e.track_genre, "Hard Techno");
         assert!(rb.lock().unwrap().heard.is_some(), "what was heard went to the matcher");
+    }
+
+    /// From a set played in Mixxx on 25 December: JUDAS, 177 BPM and not in
+    /// the library, was read as 132. The search was kept within 12% of Scrap
+    /// Attack's 150 BPM, the last track rekordbox had logged, hours before.
+    #[test]
+    fn a_track_logged_for_another_set_does_not_bound_the_tempo() {
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        e.track_bpm = Some(150.0);
+        assert!(!e.logged_track_may_be_playing(), "nothing is recognised: it is another track");
+        // With recognising switched off, what rekordbox logged is all there is to go by.
+        e.sync.recognise_library = false;
+        assert!(e.logged_track_may_be_playing());
+    }
+
+    /// By ear, a track at 190 BPM: over what single kicks were looked for at.
+    #[test]
+    fn a_track_at_190_bpm_is_followed_by_ear() {
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        e.comp.director.auto_style = true;
+        (e.comp.bpm, e.manual_bpm) = (190.0, 190.0);
+        e.start_demo_audio();
+        let t0 = Instant::now();
+        for _ in 0..(44 * 20) {
+            e.step(1.0 / 44.0, false, t0);
+        }
+        assert_eq!(e.clock_out.source, lumen_core::ClockSource::Audio);
+        assert!((e.comp.bpm / 190.0 - 1.0).abs() < 0.01 && e.tracker_seen.1, "{} BPM", e.comp.bpm);
     }
 
     /// Controllers and OSC too: they used to be read only while the window was drawn.

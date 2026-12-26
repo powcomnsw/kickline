@@ -203,6 +203,13 @@ pub struct Analyzer {
     /// The newest samples (after gain), for pictures of the spectrum: `KEPT_S` more than one takes.
     ring: Vec<f32>,
     ring_at: usize,
+    /// How much every band rises, for the tempo of the whole sound.
+    pulse: crate::pulse::Pulse,
+    /// When the newest samples came in, and how many there were.
+    fed_at: Option<Instant>,
+    /// Each band's level over the newest hops (dB), newest last.
+    lately: Vec<[f32; 6]>,
+    half_rise: Option<[f32; 5]>,
 }
 
 /// Seconds of sound kept, to catch up with after a freeze. (The longest in
@@ -247,6 +254,10 @@ impl Analyzer {
             kick_ratio_locked: false,
             ring: vec![0.0; SPECTRUM_WINDOW + (KEPT_S * fs) as usize],
             ring_at: 0,
+            pulse: crate::pulse::Pulse::new(fs as f64 / hop as f64 / 2.0),
+            lately: vec![[-100.0; 6]; 5],
+            half_rise: None,
+            fed_at: None,
         }
     }
 
@@ -290,6 +301,13 @@ impl Analyzer {
         self.fs
     }
 
+    /// What the whole sound's beat is worked out from, and how old (seconds)
+    /// the newest of it is, not counting the driver's own delay.
+    pub fn pulse(&self) -> (crate::pulse::Pulse, f64) {
+        let waiting = self.in_hop + self.half_rise.map_or(0, |_| self.hop);
+        (self.pulse.clone(), self.fed_at.map_or(0.0, |t| t.elapsed().as_secs_f64()) + waiting as f64 / self.fs as f64)
+    }
+
     pub fn bands(&self) -> AudioBands {
         self.out
     }
@@ -316,6 +334,7 @@ impl Analyzer {
         let g = self.settings.gain;
         let n = samples.len();
         self.buf_len = n;
+        self.fed_at = Some(Instant::now());
         for (i, &s) in samples.iter().enumerate() {
             let x = s * g;
             self.ring[self.ring_at] = x;
@@ -349,6 +368,15 @@ impl Analyzer {
         // Auto-level: running peak decays over ~4 s.
         let peak_decay = (-dt / 4.0).exp();
 
+        self.lately.rotate_left(1);
+        for (v, b) in self.lately[4].iter_mut().zip(&self.bands) {
+            *v = 10.0 * (b.acc / n + 1e-6).log10();
+        }
+        let rise: [f32; 5] = std::array::from_fn(|b| (self.lately[4][b + 1] - self.lately[0][b + 1]).max(0.0));
+        match self.half_rise.take() {
+            Some(h) => self.pulse.push(std::array::from_fn(|b| self.lately[4][b + 1]), std::array::from_fn(|b| 0.5 * (h[b] + rise[b]))),
+            None => self.half_rise = Some(rise),
+        }
         for (i, b) in self.bands.iter_mut().enumerate() {
             let rms = (b.acc / n).sqrt();
             b.acc = 0.0;
