@@ -42,7 +42,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p t; cp target/release/lumen-app.exe t/new.exe
-          git checkout -q ${{ github.sha }}~1 -- crates
+          git checkout -q ${{ github.sha }}~2 -- crates
           rm -f crates/lumen-app/src/priority.rs
           cargo build --release --locked -p lumen-app --bin lumen-app
           cp target/release/lumen-app.exe t/old.exe
@@ -52,7 +52,7 @@ jobs:
           "cores: $env:NUMBER_OF_PROCESSORS"
           # First launch, with its guide, out of the way.
           $p = Start-Process t/new.exe "--example-dragon" -PassThru; Start-Sleep 12; Stop-Process $p -Force
-          foreach ($load in 0, 4, 8) { foreach ($which in "old","new","old","new") {
+          foreach ($load in 24, 48) { foreach ($which in "old","new","old","new","old","new") {
             Get-ChildItem -Recurse $env:USERPROFILE -Include "*report*.json" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "ickline" } | Remove-Item
             $busy = 1..($load * [int]$env:NUMBER_OF_PROCESSORS / 4) | Where-Object { $load -gt 0 } | ForEach-Object { Start-Process powershell "-NoProfile -Command `"while(`$true){`$x=1..20000}`"" -PassThru -WindowStyle Hidden }
             $p = Start-Process "t/$which.exe" "--theme=2 --example-dragon --audio=demo --auto --export-report-after=40" -PassThru
