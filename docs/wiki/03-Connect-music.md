@@ -7,11 +7,11 @@ Kickline needs to hear the music to react to it. Everything here is in
 
 ![Setup › Music](images/setup-music.png)
 
-## rekordbox on macOS 14.2 or newer (easiest)
+## On macOS 14.2 or newer (easiest)
 
 1. Start **rekordbox** and play a track.
 2. In Kickline, click **Setup** in the top bar, then **Music** on the left.
-3. Click **Use rekordbox (direct)**.
+3. Click **Use rekordbox (direct)**. For **Mixxx** or any other app, pick it under **Source**.
 4. The first time, macOS asks about audio recording. Say **Allow**.
 
 You keep hearing everything through your DJ controller as normal. Nothing else
@@ -19,11 +19,11 @@ to install.
 
 > **"rekordbox not found"?** Start rekordbox, play a track, then click **Refresh**.
 
-## rekordbox on Windows
+## On Windows
 
-1. Start **rekordbox** and play a track.
+1. Start **rekordbox** or **Mixxx** and play a track.
 2. In Kickline, go to **Setup › Music**.
-3. Under **Source**, pick the device rekordbox plays through, marked **(loopback)**.
+3. Under **Source**, pick the device it plays through, marked **(loopback)**.
 
 Kickline hears whatever that device plays, so close other apps that make sound.
 
@@ -41,24 +41,28 @@ groove, a build-up and a drop, so you can see everything working.
 
 ## Is it working?
 
-On the Music page you'll see:
+Under **What Kickline hears** the bars move with the track, and **Kick**,
+**Snare** and **Hi-hat** count up. The waveform at the top of the Live page
+fills in too.
 
-- **Frequency bands** – bars for Level, Sub, Bass, Low mid, High mid and Highs moving with the track.
-- **Drum hits** – Kick, Snare and Hi-hat counting up.
-- **Song sections** – which part of the song Kickline thinks it is: **Groove**, **Melodic**, **Build-up**, **Pause** or **Drop**.
-
-The waveform at the top of the Live page fills in too.
+## Your tracks
 
 **Recognise tracks from my rekordbox library** (on to begin with) lets
 Kickline read every music file in your rekordbox library once, so it knows a
 track by its sound about 7 seconds in, and can pick up the next one while the old
-one is still playing. The line under it says how many tracks are ready. More in [Auto mode](07-Auto-mode.md).
+one is still playing. It works whatever you play from, Mixxx too, as long as the
+track is in your rekordbox library on the same computer. The line under it says
+how many tracks are ready. More in [Auto mode](07-Auto-mode.md).
 
-**Bars barely move?** Raise **Input gain**.
+## If it hears the drums wrong
 
-**Drum hits missed or firing on the wrong things?** Under **Drum hits** there's
-a **sensitivity** slider for each drum. Move it right if hits are missed, left
-if it fires on the wrong things. Crossing the line on the live bar is a hit.
+Open **Advanced** at the bottom of the page.
+
+- **Bars barely move?** Raise **Input gain**.
+- **Drum hits missed or firing on the wrong things?** Move that drum's **sensitivity** right if hits are missed, left if it fires on the wrong things. Crossing the line on the live bar is a hit.
+- **Back to normal** puts everything in Advanced back as it came.
+
+Everything on this page is kept for next time.
 
 ## Lock to rekordbox's beat (Ableton Link)
 
@@ -67,8 +71,8 @@ Link keeps Kickline on rekordbox's exact tempo and beat, so flashes land on the 
 1. rekordbox must be in **Performance** mode. Click **LINK** in the global section, and **LINK** on the decks you play.
 2. On the Live page, click **Link**. The **Music ›** menu beside it says how many peers it found and the BPM.
 
-**Lights land a little late?** Open **Timing & sync** on the Music page and
-raise **fire early**. Start around 20 ms. This cancels the delay of your
+**Lights land a little late?** Go to **Beat and timing** on the Music page and
+raise **Fire early**. Start around 20 ms. This cancels the delay of your
 controller and LEDs.
 
 **Not using Link?** Kickline finds the tempo from the kick drum by itself. You

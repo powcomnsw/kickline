@@ -289,7 +289,7 @@ pub fn verdict(checks: &[Check], output_on: bool, music_on: bool, auto_on: bool)
         return Verdict { ready: false, fix: Some("DMX output is off. Switch it on (top bar).".into()) };
     }
     if !music_on {
-        return Verdict { ready: false, fix: Some("No music source. Pick one in Set up › Music (or play something in rekordbox).".into()) };
+        return Verdict { ready: false, fix: Some("No music source. Pick one in Setup › Music (or play something in rekordbox).".into()) };
     }
     if !auto_on {
         return Verdict { ready: true, fix: Some("Auto is off: you're playing the lights by hand.".into()) };
@@ -451,7 +451,7 @@ fn audio_checks(app: &View) -> Vec<Check> {
             } else if m.audio_cb_per_sec < 1.0 {
                 v.push(
                     check("Audio", "Stream", Status::Fail, "capture opened but no audio is arriving").hint(if direct {
-                        "rekordbox may have restarted or switched output device: pick it again under Audio > Source."
+                        "rekordbox may have restarted or switched output device: pick it again in Setup › Music."
                     } else {
                         "macOS: System Settings > Privacy & Security > Microphone, allow Kickline, then restart it. Also try another device."
                     }),
@@ -555,7 +555,7 @@ fn audio_checks(app: &View) -> Vec<Check> {
             && app.e.metrics.audio_secs_since_sound.is_none_or(|s| s < 3.0)
         {
             v.push(check("Audio", "Kick detection", Status::Warn, "no kicks detected while audio is playing").hint(
-                "Raise Kick sensitivity under Audio > Tuning, or check the level isn't too low.",
+                "Raise Kick sensitivity in Setup › Music › Advanced, or check the level isn't too low.",
             ));
         }
     }
@@ -1037,7 +1037,7 @@ fn track_lock_check(app: &View) -> Check {
             format!("{}: sure of the {}, at {:.0}:{:02.0}{}", l.track.label, l.words(), (l.end_s / 60.0).floor(), l.end_s % 60.0, tried.unwrap_or_default()),
         ),
         None => check("Sync", "Track lock", Status::Info, format!("not locked yet{}", tried.unwrap_or_default())).hint(
-            "A track whose music file Kickline has read is recognised by its sound: about 7 s in when it is in your rekordbox library (Set up › Music says how many tracks are ready), else once rekordbox has logged it, about half a minute in. Until then the parts come from listening. In a blend the lights stay with the track that is loudest, and listening decides when neither can be made out.",
+            "A track whose music file Kickline has read is recognised by its sound: about 7 s in when it is in your rekordbox library (Setup › Music says how many tracks are ready), else once rekordbox has logged it, about half a minute in. Until then the parts come from listening. In a blend the lights stay with the track that is loudest, and listening decides when neither can be made out.",
         ),
     }
 }
@@ -1092,7 +1092,7 @@ fn auto_check(app: &View) -> Check {
     }
     if rt.look_name.is_empty() || usable == 0 {
         check("Auto", "Auto", Status::Warn, detail)
-            .hint("Auto has nothing to show yet (no look, or no palette allowed). Allow a palette under Set up › Auto, or switch to With my layers.")
+            .hint("Auto has nothing to show yet (no look, or no palette allowed). Allow a palette under Setup › Auto, or switch to With my layers.")
     } else {
         check("Auto", "Auto", Status::Info, detail)
     }

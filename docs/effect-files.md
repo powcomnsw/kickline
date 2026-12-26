@@ -72,7 +72,7 @@ last picture.
 ## Try it
 
 Drop the file on Kickline's window, or save it in `Documents/Kickline/Effects`:
-Kickline notices each time you save. If something is wrong, **Set up › Effects
+Kickline notices each time you save. If something is wrong, **Setup › Effects
 library** says what, at the bottom.
 
 ## Put it in the library

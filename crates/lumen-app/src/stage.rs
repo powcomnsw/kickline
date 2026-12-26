@@ -168,7 +168,7 @@ fn paint_part_of(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec
 }
 
 /// The live section, how sure Kickline is, and the auto-looks switch.
-pub fn section_card(v: &mut View, ui: &mut egui::Ui, wide: bool) {
+pub fn section_card(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
     let cur = v.e.comp.sections.current();
     let listening = v.e.comp.sections.listening() && !matches!(v.e.audio, crate::engine::AudioSource::Off);
@@ -178,7 +178,7 @@ pub fn section_card(v: &mut View, ui: &mut egui::Ui, wide: bool) {
             let on = listening && s == cur;
             let fill = if on { section_color(s) } else { t.raised };
             let text = RichText::new(s.name()).size(t.text_size - 2.0).color(if on { Color32::BLACK } else { t.weak });
-            let b = egui::Button::new(text).fill(fill).corner_radius(CornerRadius::same(t.radius)).min_size(Vec2::new(if wide { 78.0 } else { 0.0 }, 22.0));
+            let b = egui::Button::new(text).fill(fill).corner_radius(CornerRadius::same(t.radius)).min_size(Vec2::new(0.0, 22.0));
             if ui.add(b).on_hover_text(format!("{}\nClick to switch to this look now.", s.note())).clicked() {
                 v.e.comp.apply_look(s);
             }
@@ -193,14 +193,14 @@ pub fn section_card(v: &mut View, ui: &mut egui::Ui, wide: bool) {
                 .color(t.weak)
                 .size(t.text_size - 2.0),
         )
-        .on_hover_text("Kickline listens to the music: kicks in the last bar, bass and loudness compared with the loudest part so far, and whether the highs are rising. It can't see the track ahead, so it reacts within about a bar; the pause and the drop are caught on the beat.");
+        .on_hover_text("What Kickline hears: kicks in the last bar, bass and loudness compared with the loudest part so far. In a track it knows, the parts come from the track itself, on the bar and shown ahead. In any other it goes by this alone and reacts within about a bar; the pause and the drop are caught on the beat.");
     }
     ui.horizontal(|ui| {
         let auto = &mut v.e.comp.looks.auto;
         let label = if *auto { "Auto looks ON" } else { "Auto looks off" };
         let b = egui::Button::new(RichText::new(label).font(theme::bold(t.text_size - 1.0)).color(if *auto { t.on_accent } else { t.weak }))
             .fill(if *auto { t.accent } else { t.raised });
-        if ui.add(b).on_hover_text("Switch each layer's clip, the colours and the brightness when the song moves to a new part. Set what happens in each part in each layer's settings and in Set up › Stage.").clicked() {
+        if ui.add(b).on_hover_text("Switch each layer's clip, the colours and the brightness when the song moves to a new part. Set what happens in each part in each layer's settings and in Setup › Stage.").clicked() {
             *auto = !*auto;
             if *auto {
                 let s = v.e.comp.sections.current();
@@ -231,21 +231,6 @@ pub fn timeline(v: &View, ui: &mut egui::Ui) {
         }
         x += w;
     }
-}
-
-/// Top of Set up → Music: what Kickline hears in the song right now.
-pub fn music_sections(v: &mut View, ui: &mut egui::Ui) {
-    let t = theme::current();
-    egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new("Song sections").font(theme::bold(t.text_size + 1.0)));
-        ui.label(RichText::new("Kickline listens for the groove, melodic parts, build-ups, the pause before the drop and the drop. Click one to try its look.").color(t.weak).size(t.text_size - 2.0));
-        ui.add_space(4.0);
-        section_card(v, ui, true);
-        ui.add_space(4.0);
-        timeline(v, ui);
-    });
-    ui.add_space(8.0);
 }
 
 pub fn ui(v: &mut View, ui: &mut egui::Ui) {
@@ -490,7 +475,7 @@ fn looks_panel(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
     ui.add_space(8.0);
     ui.label(RichText::new("Song sections").font(theme::bold(t.text_size + 1.0)));
-    section_card(v, ui, false);
+    section_card(v, ui);
     timeline(v, ui);
     ui.add_space(10.0);
     ui.label(RichText::new("Looks").font(theme::bold(t.text_size + 1.0)));

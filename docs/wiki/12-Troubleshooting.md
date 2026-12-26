@@ -51,15 +51,15 @@ Your controller counts universes from 1. Set the lumiverse's **Universe** one lo
 
 ## No music / the lights don't react
 
-1. Go to **Setup › Music**. Is a **Source** picked? With rekordbox on macOS 14.2+, click **Use rekordbox (direct)**. On Windows, pick the device rekordbox plays through, marked **(loopback)**.
-2. Do the **Frequency bands** move? If not, check rekordbox is playing, then click **Refresh**.
-3. Bars too small? Raise **Input gain**.
-4. Drums missed? Move that drum's **sensitivity** slider right.
+1. Go to **Setup › Music**. Is a **Source** picked? With rekordbox on macOS 14.2+, click **Use rekordbox (direct)**. On Windows, pick the device rekordbox or Mixxx plays through, marked **(loopback)**.
+2. Do the bars under **What Kickline hears** move? If not, check a track is playing, then click **Refresh**.
+3. Bars too small? Raise **Input gain** under **Advanced**.
+4. Drums missed? Move that drum's **sensitivity** slider right, also under **Advanced**.
 5. On a Mac, check **System Settings › Privacy & Security › Screen & System Audio Recording** has Kickline switched on.
 
 ## The flashes land late
 
-Open **Setup › Music › Timing & sync** and raise **fire early** (start around
+Open **Setup › Music** and raise **Fire early** under **Beat and timing** (start around
 20 ms). Using Ableton Link helps a lot: see [Connect your music](03-Connect-music.md#lock-to-rekordboxs-beat-ableton-link).
 
 ## Pixel strips flicker or glitch

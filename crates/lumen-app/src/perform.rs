@@ -23,19 +23,19 @@ pub fn state(v: &View) -> (Level, String) {
         return (Level::Warn, "Lights are blacked out. Press B or the Blackout button to bring them back.".into());
     }
     if e.output.fixtures.is_empty() {
-        return (Level::Bad, "No lights set up yet. Add fixtures in Set up › Stage.".into());
+        return (Level::Bad, "No lights set up yet. Add fixtures in Setup › Stage.".into());
     }
     match e.health.state(e.output_enabled) {
         engine::OutputState::Off => return (Level::Warn, "DMX output is off. Press DMX ON in the top bar to send to the lights.".into()),
-        engine::OutputState::Dead => return (Level::Bad, "DMX is on but nothing is reaching the lights. Check the interface and cable (Set up › Output).".into()),
-        engine::OutputState::Partial => return (Level::Warn, "Some universes are not getting through. Check the cables and addresses (Set up › Output).".into()),
+        engine::OutputState::Dead => return (Level::Bad, "DMX is on but nothing is reaching the lights. Check the interface and cable (Setup › Output).".into()),
+        engine::OutputState::Partial => return (Level::Warn, "Some universes are not getting through. Check the cables and addresses (Setup › Output).".into()),
         _ => {}
     }
     if matches!(e.audio, engine::AudioSource::Off) && e.sync.link_enabled && e.link_status.as_ref().is_none_or(|s| s.peers == 0) {
-        return (Level::Warn, "No music source and Link is waiting for rekordbox. Start a track, or pick an input in Set up › Music.".into());
+        return (Level::Warn, "No music source and Link is waiting for rekordbox. Start a track, or pick an input in Setup › Music.".into());
     }
     if matches!(e.audio, engine::AudioSource::Off) {
-        return (Level::Warn, "No music source. Pick one in Set up › Music, or switch Link on.".into());
+        return (Level::Warn, "No music source. Pick one in Setup › Music, or switch Link on.".into());
     }
     if e.comp.idle {
         return (Level::Ok, "Waiting for music. The idle look is on.".into());
@@ -533,7 +533,7 @@ pub fn mix_faders(v: &mut View, ui: &mut egui::Ui) {
                 1 => &mut g.centre,
                 _ => &mut g.right,
             };
-            ui.add(egui::Slider::new(x, 0.0..=1.0).show_value(false)).on_hover_text("Dims the lights set to this side of the stage (Set up › Stage › roles)");
+            ui.add(egui::Slider::new(x, 0.0..=1.0).show_value(false)).on_hover_text("Dims the lights set to this side of the stage (Setup › Stage › roles)");
         });
     }
     ui.horizontal(|ui| {

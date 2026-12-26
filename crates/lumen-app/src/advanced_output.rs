@@ -833,7 +833,7 @@ fn fixture_inspector(
         .default_open(true)
         .show(ui, |ui| {
             if all_groups.is_empty() {
-                ui.weak("No groups yet. Make them in Set up › Stage.");
+                ui.weak("No groups yet. Make them in Setup › Stage.");
             }
             ui.horizontal_wrapped(|ui| {
                 for g in &all_groups {

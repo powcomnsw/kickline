@@ -656,7 +656,7 @@ fn layer_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, groups: &[Strin
             }
         });
         ui.end_row();
-        ui.label(RichText::new("Lights").color(t.weak)).on_hover_text("Which fixtures this layer lights. Make groups in Set up › Stage.");
+        ui.label(RichText::new("Lights").color(t.weak)).on_hover_text("Which fixtures this layer lights. Make groups in Setup › Stage.");
         let label = layer.target.clone().unwrap_or_else(|| "All fixtures".into());
         egui::ComboBox::from_id_salt(("target", li)).selected_text(label).show_ui(ui, |ui| {
             ui.selectable_value(&mut layer.target, None, "All fixtures");
@@ -664,7 +664,7 @@ fn layer_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, groups: &[Strin
                 ui.selectable_value(&mut layer.target, Some(g.clone()), g);
             }
             if groups.is_empty() {
-                ui.weak("No groups yet: make them in Set up › Stage");
+                ui.weak("No groups yet: make them in Setup › Stage");
             }
         });
         ui.end_row();

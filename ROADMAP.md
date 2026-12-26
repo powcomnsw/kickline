@@ -52,6 +52,7 @@ on the Mac or on real lights: build 198 is the first of them for the Mac.
 
 **Installing**
 - [x] The Windows installer closes Kickline if it's open, and the show is saved first
+- [x] The Music page tidied: source, what is heard, your tracks, beat and timing, and the rest under Advanced. Everything on it is kept for next time
 - [x] Kickline opens again after being closed while minimised (it stopped at every start)
 
 **On screen**

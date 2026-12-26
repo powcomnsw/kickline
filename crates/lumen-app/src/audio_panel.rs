@@ -1,17 +1,21 @@
-//! Audio window: pick the input, watch each band, tune the detectors and
-//! see which layers react to what.
+//! Setup › Music: where the music comes from, what is heard of it, the tracks
+//! it knows, and the beat. What is only for tuning is under Advanced.
 
-use crate::engine::AudioSource;
+use crate::auto::section_box;
+use crate::engine::{AudioSource, Engine, SyncSettings};
+use crate::theme;
 use crate::util::band_color;
 use crate::View;
-use eframe::egui::{self, Color32, Rect, Sense, Vec2};
-use lumen_audio::{list_devices, AudioInput, KickResponse};
-use lumen_core::{AudioBand, Effect, Generator};
+use eframe::egui::{self, Color32, Rect, RichText, Sense, Vec2};
+use lumen_audio::{list_devices, AudioInput, KickResponse, Settings};
+use lumen_core::{AudioBand, ClockSource, Effect, Generator};
 
-fn meter(ui: &mut egui::Ui, band: AudioBand, v: f32, hits: Option<u64>) {
+fn meter(ui: &mut egui::Ui, band: AudioBand, wide: f32, v: f32, hits: Option<u64>) {
     ui.horizontal(|ui| {
-        ui.add_sized([64.0, 18.0], egui::Label::new(band.name()));
-        let (resp, p) = ui.allocate_painter(Vec2::new(300.0, 16.0), Sense::hover());
+        let (name, p) = ui.allocate_painter(Vec2::new(66.0, 18.0), Sense::hover());
+        let t = theme::current();
+        p.text(name.rect.left_center(), egui::Align2::LEFT_CENTER, band.name(), egui::FontId::proportional(t.text_size), t.text);
+        let (resp, p) = ui.allocate_painter(Vec2::new(wide, 16.0), Sense::hover());
         let r = resp.rect;
         p.rect_filled(r, 3.0, Color32::from_gray(28));
         let fill = Rect::from_min_size(r.min, Vec2::new(r.width() * v.clamp(0.0, 1.0), r.height()));
@@ -79,50 +83,63 @@ fn timing_file() -> std::path::PathBuf {
     crate::paths::data_dir().join("timing.txt")
 }
 
-/// The timing settings as a few `key=value` lines.
-fn timing_text(sync: &crate::engine::SyncSettings, kick: KickResponse) -> String {
-    let kick = match kick {
+/// Everything set on the Music page (but the source, which has its own file)
+/// as `key=value` lines.
+fn settings_text(sync: &SyncSettings, a: &Settings) -> String {
+    let kick = match a.kick_response {
         KickResponse::Stable => "stable",
         KickResponse::Balanced => "balanced",
         KickResponse::Fast => "fast",
     };
+    let list = |v: &[f32]| v.iter().map(f32::to_string).collect::<Vec<_>>().join(",");
     format!(
-        "lookahead_ms={}\nsend_rate_hz={}\nsend_on_hit={}\nkick_response={kick}\nrecognise_library={}\n",
-        sync.lookahead_ms, sync.send_rate_hz, sync.send_on_hit, sync.recognise_library
+        "lookahead_ms={}\nsend_rate_hz={}\nsend_on_hit={}\nkick_response={kick}\nrecognise_library={}\n\
+         beat_from_music={}\nfollow_link={}\ngain={}\nsensitivity={}\nflash_fade={}\nband_gain={}\n",
+        sync.lookahead_ms,
+        sync.send_rate_hz,
+        sync.send_on_hit,
+        sync.recognise_library,
+        sync.audio_clock,
+        sync.link_enabled,
+        a.gain,
+        list(&a.sensitivity),
+        list(&a.pulse_decay),
+        list(&a.band_gain)
     )
 }
 
-/// Read back what `timing_text` wrote. Anything missing or unreadable keeps
-/// its current value, so an old or hand-edited file can't break the timing.
-fn apply_timing(text: &str, sync: &mut crate::engine::SyncSettings, kick: &mut KickResponse) {
+/// Read back what `settings_text` wrote. Anything missing or unreadable keeps
+/// its current value, so an old or hand-edited file can't break anything.
+fn apply_settings(text: &str, sync: &mut SyncSettings, a: &mut Settings) {
+    fn number(v: &str, into: &mut f32, lo: f32, hi: f32) {
+        if let Some(x) = v.trim().parse::<f32>().ok().filter(|x| x.is_finite()) {
+            *into = x.clamp(lo, hi);
+        }
+    }
+    fn switch(v: &str, into: &mut bool) {
+        *into = v.parse().unwrap_or(*into);
+    }
+    fn list(v: &str, into: &mut [f32], lo: f32, hi: f32) {
+        v.split(',').zip(into).for_each(|(v, into)| number(v, into, lo, hi));
+    }
     for line in text.lines() {
         let Some((k, v)) = line.split_once('=') else { continue };
         let v = v.trim();
         match k.trim() {
-            "lookahead_ms" => {
-                if let Some(x) = v.parse::<f32>().ok().filter(|x| x.is_finite()) {
-                    sync.lookahead_ms = x.clamp(0.0, 150.0);
-                }
-            }
-            "send_rate_hz" => {
-                if let Some(x) = v.parse::<f32>().ok().filter(|x| x.is_finite()) {
-                    sync.send_rate_hz = x.clamp(20.0, 120.0);
-                }
-            }
-            "send_on_hit" => {
-                if let Ok(b) = v.parse::<bool>() {
-                    sync.send_on_hit = b;
-                }
-            }
-            "recognise_library" => {
-                if let Ok(b) = v.parse::<bool>() {
-                    sync.recognise_library = b;
-                }
-            }
+            "lookahead_ms" => number(v, &mut sync.lookahead_ms, 0.0, 150.0),
+            "send_rate_hz" => number(v, &mut sync.send_rate_hz, 20.0, 120.0),
+            "send_on_hit" => switch(v, &mut sync.send_on_hit),
+            "recognise_library" => switch(v, &mut sync.recognise_library),
+            "beat_from_music" => switch(v, &mut sync.audio_clock),
+            "follow_link" => switch(v, &mut sync.link_enabled),
+            "gain" => number(v, &mut a.gain, 0.1, 8.0),
+            "sensitivity" => list(v, &mut a.sensitivity, 0.3, 3.0),
+            "flash_fade" => list(v, &mut a.pulse_decay, 0.02, 0.6),
+            "band_gain" => list(v, &mut a.band_gain, 0.0, 3.0),
             "kick_response" => match v {
-                "stable" => *kick = KickResponse::Stable,
-                "balanced" => *kick = KickResponse::Balanced,
-                "fast" => *kick = KickResponse::Fast,
+                "stable" => a.kick_response = KickResponse::Stable,
+                "balanced" => a.kick_response = KickResponse::Balanced,
+                "fast" => a.kick_response = KickResponse::Fast,
                 _ => {}
             },
             _ => {}
@@ -130,16 +147,27 @@ fn apply_timing(text: &str, sync: &mut crate::engine::SyncSettings, kick: &mut K
     }
 }
 
-/// Put back the fire early, DMX refresh, send-on-hit and kick response
-/// settings from last time (they used to reset at every launch).
-pub fn restore_timing(e: &mut crate::engine::Engine) {
+/// Put back what was set on the Music page last time. Gain, sensitivity, the
+/// tuning, the beat from the music and Link used to reset at every launch.
+/// Returns what to give `keep_settings` first.
+pub fn restore_settings(e: &mut Engine) -> String {
     if let Ok(text) = std::fs::read_to_string(timing_file()) {
-        apply_timing(&text, &mut e.sync, &mut e.audio_settings.kick_response);
+        apply_settings(&text, &mut e.sync, &mut e.audio_settings);
     }
+    settings_text(&e.sync, &e.audio_settings)
 }
 
-fn save_timing(e: &crate::engine::Engine) {
-    let _ = std::fs::write(timing_file(), timing_text(&e.sync, e.audio_settings.kick_response));
+/// Save what is set on the Music page when it isn't as last `saved`, wherever
+/// it was changed (Link is on the Live page too). Not in the middle of a drag.
+pub fn keep_settings(e: &Engine, saved: &mut String, dragging: bool) {
+    if dragging {
+        return;
+    }
+    let now = settings_text(&e.sync, &e.audio_settings);
+    if now != *saved {
+        let _ = std::fs::write(timing_file(), &now);
+        *saved = now;
+    }
 }
 
 /// Reopen the source from last time. Returns true when finished (opened, or
@@ -220,247 +248,238 @@ fn start(app: &mut View, pick: Pick) {
     }
 }
 
-fn timing(app: &mut View, ui: &mut egui::Ui) {
-    let before = timing_text(&app.e.sync, app.e.audio_settings.kick_response);
-    timing_controls(app, ui);
-    if timing_text(&app.e.sync, app.e.audio_settings.kick_response) != before {
-        save_timing(&app.e);
-    }
+/// A line of explanation, as on the other Setup pages.
+fn note(ui: &mut egui::Ui, text: impl Into<String>) {
+    let t = theme::current();
+    ui.label(RichText::new(text).color(t.weak).size(t.text_size - 2.0));
 }
 
-/// The switch for recognising tracks from the whole rekordbox library, and
-/// how far reading the library has got. Kept with the timing settings.
-fn library_switch(app: &mut View, ui: &mut egui::Ui) {
-    let before = app.e.sync.recognise_library;
-    ui.checkbox(&mut app.e.sync.recognise_library, "Recognise tracks from my rekordbox library")
-        .on_hover_text("Kickline reads each music file in your rekordbox library once, in the background, and keeps a print of its sound. It then recognises a track about 7 seconds after you start it, from wherever in it you start, before rekordbox logs it, and follows the track's own parts from there. Off: a track is recognised once rekordbox has logged it, about half a minute in.");
-    if app.e.sync.recognise_library != before {
-        save_timing(&app.e);
+/// What to do to get the music in, on this computer.
+fn how_to(ui: &mut egui::Ui) {
+    if cfg!(target_os = "macos") {
+        ui.label("• macOS 14.2 or newer: Use rekordbox (direct), or pick Mixxx or any other app under Source. The first time, allow Kickline under Privacy & Security › Screen & System Audio Recording.");
+        ui.label("• Older macOS: BlackHole. Pick it under Source.");
+    } else {
+        ui.label("• Under Source, pick the device rekordbox or Mixxx plays through, marked (loopback). Kickline hears everything that device plays, so close other apps that make sound.");
     }
-    if app.e.sync.recognise_library {
-        let status = app.rekordbox.lock().ok().and_then(|rb| rb.library.lock().ok().map(|l| l.status()));
-        ui.weak(format!("Library: {}", status.as_deref().unwrap_or("busy")));
-    }
+    ui.label("• Any computer: a cable from the controller's booth out into an audio interface, and pick that interface.");
 }
 
-fn timing_controls(app: &mut View, ui: &mut egui::Ui) {
-    let link_ok = crate::link::LinkSync::AVAILABLE;
-
-    ui.checkbox(&mut app.e.sync.audio_clock, "Find the beat from the music")
-        .on_hover_text("Tempo, the beat and the 1 of the bar come from the kicks. Link and the typed BPM help. Turn off to follow Link or the typed BPM only.");
-    {
-        let r = app.e.tracker.peek(app.e.comp.time_s);
-        let o = &app.e.clock_out;
-        ui.weak(format!(
-            "Clock: {}  ·  {:.1} BPM  ·  music beat {:.0}% sure{}",
-            o.source.name(),
-            o.tempo,
-            r.tempo_conf * 100.0,
-            if o.steady { "" } else { "  ·  not steady, beat-free looks only" }
-        ));
-    }
-    ui.add_enabled_ui(link_ok, |ui| {
-        ui.checkbox(
-            &mut app.e.sync.link_enabled,
-            "Follow rekordbox via Ableton Link",
-        )
-        .on_hover_text(
-            "rekordbox Performance mode: press LINK in the global section and on the decks.",
-        );
-    });
-    if !link_ok {
-        ui.weak("This build was made without Ableton Link.");
-    }
-    if let Some(st) = &app.e.link_status {
-        if st.peers > 0 {
-            ui.colored_label(
-                crate::theme::current().ok,
-                format!(
-                    "Synced: {} peer(s), {:.2} BPM, beat {:.2}",
-                    st.peers, st.tempo, st.beat
-                ),
-            );
-        } else {
-            ui.colored_label(
-                crate::theme::current().warn,
-                "Waiting for rekordbox. Turn on LINK in rekordbox, same Wi-Fi/LAN.",
-            );
-        }
-    }
-    ui.add(
-        egui::Slider::new(&mut app.e.sync.lookahead_ms, 0.0..=150.0)
-            .suffix(" ms")
-            .text("fire early"),
-    )
-    .on_hover_text(
-        "Beat, Bar and beat-timed effects fire this much before the beat (from the music or Link), to cancel the delay in the capture, controller and LEDs. Raise it if the lights land late.",
-    );
-    ui.add(
-        egui::Slider::new(&mut app.e.sync.send_rate_hz, 20.0..=120.0)
-            .suffix(" Hz")
-            .text("DMX refresh"),
-    )
-    .on_hover_text("44 Hz matches a full DMX universe. Higher helps pixel controllers.");
-    ui.checkbox(
-        &mut app.e.sync.send_on_hit,
-        "Send immediately on kick / snare / hat",
-    );
+fn source_box(app: &mut View, ui: &mut egui::Ui) {
+    let mut pick: Option<Pick> = None;
     ui.horizontal(|ui| {
-        ui.label("Kick response");
-        egui::ComboBox::from_id_salt("kickresp")
-            .selected_text(app.e.audio_settings.kick_response.name())
-            .show_ui(ui, |ui| {
-                for k in KickResponse::ALL {
-                    ui.selectable_value(&mut app.e.audio_settings.kick_response, k, k.name());
-                }
-            });
-    });
-    let m = &app.e.metrics;
-    let (hit, n) = m.hit_latency();
-    egui::Grid::new("lat")
-        .num_columns(2)
-        .spacing([12.0, 2.0])
-        .show(ui, |ui| {
-            ui.weak("Audio input");
-            ui.label(if m.input_latency_ms > 0.0 {
-                format!("{:.1} ms", m.input_latency_ms)
-            } else {
-                "—".into()
-            });
-            ui.end_row();
-            ui.weak("Hit to DMX sent");
-            ui.label(if n > 0 {
-                format!("{hit:.1} ms")
-            } else {
-                "—".into()
-            });
-            ui.end_row();
-            ui.weak("DMX rate");
-            ui.label(format!("{:.0} Hz", m.output_hz()));
-            ui.end_row();
-        });
-}
-
-pub fn ui(app: &mut View, ui: &mut egui::Ui) {
-    if app.audio_devices.is_empty()
-        && app.audio_apps.is_empty()
-        && ui.ctx().cumulative_frame_nr() % 300 == 0
-    {
-        refresh_sources(app);
-    }
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        let mut pick: Option<Pick> = None;
-        ui.horizontal(|ui| {
-            ui.label("Source");
-            egui::ComboBox::from_id_salt("audiosrc").width(280.0).selected_text(app.e.audio.label()).show_ui(ui, |ui| {
-                if ui.selectable_label(matches!(app.e.audio, AudioSource::Off), "Off").clicked() {
-                    pick = Some(Pick::Off);
-                }
-                if ui.selectable_label(matches!(app.e.audio, AudioSource::Demo { .. }), "Demo beat (built-in)").clicked() {
-                    pick = Some(Pick::Demo);
-                }
-                if !app.audio_apps.is_empty() {
-                    ui.separator();
-                    ui.weak("Apps — captured directly");
-                    for (i, a) in app.audio_apps.iter().enumerate() {
-                        if ui.selectable_label(false, a.label()).clicked() {
-                            pick = Some(Pick::App(i));
-                        }
-                    }
-                }
-                if !app.audio_devices.is_empty() {
-                    ui.separator();
-                    ui.weak("Devices");
-                    for (i, d) in app.audio_devices.iter().enumerate() {
-                        if ui.selectable_label(false, d.label()).clicked() {
-                            pick = Some(Pick::Device(i));
-                        }
-                    }
-                }
-            });
-            if ui.button("Refresh").clicked() {
-                refresh_sources(app);
+        ui.label("Source");
+        egui::ComboBox::from_id_salt("audiosrc").width(360.0).selected_text(app.e.audio.label()).show_ui(ui, |ui| {
+            if ui.selectable_label(matches!(app.e.audio, AudioSource::Off), "Off").clicked() {
+                pick = Some(Pick::Off);
             }
-        });
-        // One-click rekordbox.
-        match lumen_audio::mac_tap::supported() {
-            Ok(()) => match lumen_audio::mac_tap::find_rekordbox(&app.audio_apps).map(|r| r.pid) {
-                Some(pid) => {
-                    let i = app.audio_apps.iter().position(|a| a.pid == pid).unwrap();
-                    let already = matches!(&app.e.audio, AudioSource::Live(f) if f.kind == lumen_audio::FeedKind::App);
-                    if !already && ui.button("Use rekordbox (direct)").clicked() {
+            if ui.selectable_label(matches!(app.e.audio, AudioSource::Demo { .. }), "Demo beat (built-in)").clicked() {
+                pick = Some(Pick::Demo);
+            }
+            if !app.audio_apps.is_empty() {
+                ui.separator();
+                ui.weak("Apps, captured directly");
+                for (i, a) in app.audio_apps.iter().enumerate() {
+                    if ui.selectable_label(false, a.label()).clicked() {
                         pick = Some(Pick::App(i));
                     }
                 }
-                None => {
-                    ui.weak("rekordbox not found. Start it and play a track, then press Refresh.");
+            }
+            if !app.audio_devices.is_empty() {
+                ui.separator();
+                ui.weak("Devices");
+                for (i, d) in app.audio_devices.iter().enumerate() {
+                    if ui.selectable_label(false, d.label()).clicked() {
+                        pick = Some(Pick::Device(i));
+                    }
                 }
-            },
-            Err(why) => {
-                ui.weak(why);
+            }
+        });
+        if ui.button("Refresh").on_hover_text("Look again for apps and devices").clicked() {
+            refresh_sources(app);
+        }
+        // One-click rekordbox, where an app can be captured directly.
+        if lumen_audio::mac_tap::supported().is_ok() {
+            if let Some(i) = lumen_audio::mac_tap::find_rekordbox(&app.audio_apps).and_then(|r| app.audio_apps.iter().position(|a| a.pid == r.pid)) {
+                let already = matches!(&app.e.audio, AudioSource::Live(f) if f.kind == lumen_audio::FeedKind::App);
+                if !already && ui.button("Use rekordbox (direct)").clicked() {
+                    pick = Some(Pick::App(i));
+                }
             }
         }
-        if let Some(p) = pick {
-            start(app, p);
+    });
+    if let Some(p) = pick {
+        start(app, p);
+    }
+    note(ui, app.audio_status.clone());
+    // (Only a Mac too old for it needs to hear about the macOS it takes.)
+    if cfg!(target_os = "macos") {
+        if let Err(why) = lumen_audio::mac_tap::supported() {
+            note(ui, why);
         }
-        ui.weak(&app.audio_status);
-        library_switch(app, ui);
-        ui.collapsing("Getting rekordbox audio in", |ui| {
-            ui.label("Kickline listens to what rekordbox plays and splits it into bands itself.");
-            ui.label("• macOS 14.2+: \"Use rekordbox (direct)\". The first time, allow Kickline under Privacy & Security › Screen & System Audio Recording.");
-            ui.label("• Windows: choose the device rekordbox outputs to, marked (loopback).");
-            ui.label("• Or run a cable from the controller's booth out into an audio interface input.");
-            ui.label("• BlackHole still works if you prefer it.");
+    }
+    ui.collapsing("How to get the music in", how_to);
+}
+
+/// The meters: bands on the left, drums on the right.
+fn hearing_box(app: &mut View, ui: &mut egui::Ui) {
+    note(ui, "These move with the music. If they don't, pick another source.");
+    ui.add_space(4.0);
+    let wide = (ui.available_width() * 0.5 - 150.0).clamp(80.0, 300.0);
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            for (i, b) in AudioBand::ALL[..6].iter().enumerate() {
+                meter(ui, *b, wide, app.e.bands.values[i], None);
+            }
         });
-        ui.collapsing("Timing & sync", |ui| timing(app, ui));
+        ui.add_space(16.0);
+        ui.vertical(|ui| {
+            for (i, b) in AudioBand::DRUMS.iter().enumerate() {
+                meter(ui, *b, wide, app.e.bands.get(*b), Some(app.e.bands.hits[i]));
+            }
+            for b in [AudioBand::Beat, AudioBand::Bar] {
+                meter(ui, b, wide, app.e.bands.get(b), None);
+            }
+        });
+    });
+}
 
-        ui.separator();
-        ui.add(egui::Slider::new(&mut app.e.audio_settings.gain, 0.1..=8.0).logarithmic(true).text("Input gain"));
-        ui.add_space(4.0);
-        ui.strong("Frequency bands");
-        for (i, b) in AudioBand::ALL[..6].iter().enumerate() {
-            meter(ui, *b, app.e.bands.values[i], None);
-        }
-        ui.add_space(4.0);
-        ui.strong("Drum hits");
-        for (i, b) in AudioBand::DRUMS.iter().enumerate() {
-            meter(ui, *b, app.e.bands.get(*b), Some(app.e.bands.hits[i]));
-        }
-        drum_tuning(app, ui);
-        ui.strong(if app.e.link_status.as_ref().is_some_and(|s| s.peers > 0) { "Clock (Ableton Link)" } else { "Clock (BPM)" });
-        for b in [AudioBand::Beat, AudioBand::Bar] {
-            meter(ui, b, app.e.bands.get(b), None);
-        }
+/// The switch for recognising tracks from the whole rekordbox library, and
+/// how far reading the library has got.
+fn library_box(app: &mut View, ui: &mut egui::Ui) {
+    ui.checkbox(&mut app.e.sync.recognise_library, "Recognise tracks from my rekordbox library")
+        .on_hover_text("Kickline reads each music file in your rekordbox library once, in the background, and keeps a print of its sound. Off: a track is recognised once rekordbox has logged it, about half a minute in, and not at all from another DJ app.");
+    note(ui, "Kickline knows a track by its sound about 7 seconds in, follows its own beat and parts, and shows what comes next. It works with rekordbox, Mixxx or any other player, as long as the track is in your rekordbox library on this computer.");
+    if app.e.sync.recognise_library {
+        let status = app.rekordbox.lock().ok().and_then(|rb| rb.library.lock().ok().map(|l| l.status()));
+        ui.label(format!("Library: {}", status.as_deref().unwrap_or("busy")));
+    }
+}
 
-        ui.collapsing("Tuning", |ui| {
-            egui::Grid::new("tune").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
-                ui.label("");
-                ui.weak("flash fade (s)");
-                ui.end_row();
+fn timing_box(app: &mut View, ui: &mut egui::Ui) {
+    let t = theme::current();
+    {
+        let r = app.e.tracker.peek(app.e.comp.time_s);
+        let o = &app.e.clock_out;
+        let from = match o.source {
+            ClockSource::Audio => "from listening",
+            ClockSource::Link => "from Ableton Link",
+            ClockSource::Track => "from the track",
+            ClockSource::Manual => "typed or tapped",
+        };
+        let sure = if o.source == ClockSource::Audio { format!(", {:.0}% sure", r.tempo_conf * 100.0) } else { String::new() };
+        ui.label(format!("{:.1} BPM {from}{sure}{}", o.tempo, if o.steady { "" } else { ". Not steady, so only looks without a beat" }));
+    }
+    ui.checkbox(&mut app.e.sync.audio_clock, "Find the beat from the music")
+        .on_hover_text("Tempo, the beat and the 1 of the bar come from the track when Kickline knows it, else from the kicks. Off: from Link or the typed BPM only.");
+    ui.horizontal(|ui| {
+        ui.add_enabled_ui(crate::link::LinkSync::AVAILABLE, |ui| {
+            ui.checkbox(&mut app.e.sync.link_enabled, "Follow Ableton Link")
+                .on_hover_text("From rekordbox in Performance mode (press LINK in the global section and on the decks), or Mixxx or any other app with Link. Not needed for a track Kickline knows.");
+        });
+        if !crate::link::LinkSync::AVAILABLE {
+            ui.weak("This build was made without Ableton Link.");
+        }
+        match &app.e.link_status {
+            Some(st) if st.peers > 0 => {
+                ui.colored_label(t.ok, format!("Synced with {} app{}, {:.1} BPM", st.peers, if st.peers == 1 { "" } else { "s" }, st.tempo));
+            }
+            Some(_) => {
+                ui.weak("No app with Link on yet");
+            }
+            None => {}
+        }
+    });
+    ui.checkbox(&mut app.e.sync.send_on_hit, "Send to the lights at once on a kick, snare or hi-hat");
+    egui::Grid::new("timing").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+        ui.label("Fire early");
+        ui.add(egui::Slider::new(&mut app.e.sync.lookahead_ms, 0.0..=150.0).suffix(" ms"))
+            .on_hover_text("Everything on the beat fires this much before it, to cancel the delay in the capture, the controller and the LEDs. Raise it if the lights land late.");
+        ui.end_row();
+        ui.label("DMX refresh");
+        ui.add(egui::Slider::new(&mut app.e.sync.send_rate_hz, 20.0..=120.0).suffix(" Hz"))
+            .on_hover_text("44 Hz matches a full DMX universe. Higher helps pixel controllers.");
+        ui.end_row();
+        ui.label("Kick response");
+        egui::ComboBox::from_id_salt("kickresp").width(160.0).selected_text(app.e.audio_settings.kick_response.name()).show_ui(ui, |ui| {
+            for k in KickResponse::ALL {
+                ui.selectable_value(&mut app.e.audio_settings.kick_response, k, k.name());
+            }
+        });
+        ui.end_row();
+    });
+    let m = &app.e.metrics;
+    let (hit, n) = m.hit_latency();
+    let ms = |on: bool, x: f32| if on { format!("{x:.1} ms") } else { "not measured yet".into() };
+    note(ui, format!("Audio input {}  ·  Hit to DMX sent {}  ·  DMX rate {:.0} Hz", ms(m.input_latency_ms > 0.0, m.input_latency_ms), ms(n > 0, hit), m.output_hz()));
+}
+
+/// What nobody needs unless the drums are heard wrong: closed to begin with.
+fn advanced(app: &mut View, ui: &mut egui::Ui) {
+    let usual = Settings { kick_response: app.e.audio_settings.kick_response, ..Settings::default() };
+    ui.horizontal(|ui| {
+        ui.label("Input gain");
+        ui.add(egui::Slider::new(&mut app.e.audio_settings.gain, 0.1..=8.0).logarithmic(true));
+        if ui.add_enabled(app.e.audio_settings != usual, egui::Button::new("Back to normal")).on_hover_text("Puts everything in Advanced back as it came").clicked() {
+            app.e.audio_settings = usual;
+        }
+    });
+    ui.add_space(6.0);
+    ui.strong("Drum sensitivity");
+    drum_tuning(app, ui);
+    ui.add_space(6.0);
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.strong("How long a drum flash lasts");
+            egui::Grid::new("fade").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                 for (i, b) in AudioBand::DRUMS.iter().enumerate() {
                     ui.label(b.name());
-                    ui.add(egui::Slider::new(&mut app.e.audio_settings.pulse_decay[i], 0.02..=0.6));
+                    ui.add(egui::Slider::new(&mut app.e.audio_settings.pulse_decay[i], 0.02..=0.6).suffix(" s"));
                     ui.end_row();
                 }
             });
-            ui.add_space(4.0);
-            for (i, b) in AudioBand::ALL[..6].iter().enumerate() {
-                ui.add(egui::Slider::new(&mut app.e.audio_settings.band_gain[i], 0.0..=3.0).text(format!("{} gain", b.name())));
-            }
         });
-
-        ui.separator();
-        ui.strong("Routing");
-        let r = routing(app);
-        if r.is_empty() {
-            ui.weak("No layer reacts to audio yet. Use \"Opacity follows\", \"Next clip on\", audio effects or Audio flash clips.");
+        ui.add_space(24.0);
+        ui.vertical(|ui| {
+            ui.strong("Strength of each band");
+            egui::Grid::new("bandgain").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+                for (i, b) in AudioBand::ALL[..6].iter().enumerate() {
+                    ui.label(b.name());
+                    ui.add(egui::Slider::new(&mut app.e.audio_settings.band_gain[i], 0.0..=3.0));
+                    ui.end_row();
+                }
+            });
+        });
+    });
+    ui.add_space(6.0);
+    ui.strong("What your own layers react to");
+    let r = routing(app);
+    if r.is_empty() {
+        note(ui, "Nothing yet. Auto's looks react by themselves and aren't listed here.");
+    }
+    egui::Grid::new("routing").num_columns(2).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
+        for (what, band) in r {
+            ui.colored_label(band_color(band, 1.0), format!("• {}", band.name()));
+            ui.label(what);
+            ui.end_row();
         }
-        egui::Grid::new("routing").num_columns(2).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
-            for (what, band) in r {
-                ui.colored_label(band_color(band, 1.0), format!("• {}", band.name()));
-                ui.label(what);
-                ui.end_row();
-            }
+    });
+}
+
+/// Setup › Music.
+pub fn ui(app: &mut View, ui: &mut egui::Ui) {
+    if app.audio_devices.is_empty() && app.audio_apps.is_empty() && ui.ctx().cumulative_frame_nr() % 300 == 0 {
+        refresh_sources(app);
+    }
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        section_box(ui, "Where the music comes from", |ui| source_box(app, ui));
+        section_box(ui, "What Kickline hears", |ui| hearing_box(app, ui));
+        section_box(ui, "Your tracks", |ui| library_box(app, ui));
+        section_box(ui, "Beat and timing", |ui| timing_box(app, ui));
+        let t = theme::current();
+        egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::CollapsingHeader::new(RichText::new("Advanced").font(theme::bold(t.text_size + 1.0))).show(ui, |ui| advanced(app, ui));
         });
     });
 }
@@ -469,8 +488,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
 /// latest rise in that band; reaching the line counts as a hit.
 fn drum_tuning(app: &mut View, ui: &mut egui::Ui) {
     let t = crate::theme::current();
-    ui.add_space(2.0);
-    ui.weak("Sensitivity: move right if hits are missed, left if it fires on the wrong things. Watch the bar: crossing the line is a hit. Works the same at any volume.");
+    note(ui, "Move right if hits are missed, left if it fires on the wrong things. Watch the bar: crossing the line is a hit. Works the same at any volume.");
     egui::Grid::new("drum_sens").num_columns(3).spacing([8.0, 4.0]).show(ui, |ui| {
         for (i, b) in AudioBand::DRUMS.iter().enumerate() {
             ui.label(b.name());
@@ -492,41 +510,40 @@ fn drum_tuning(app: &mut View, ui: &mut egui::Ui) {
 }
 
 #[cfg(test)]
-mod timing_tests {
+mod settings_tests {
     use super::*;
-    use crate::engine::SyncSettings;
 
-    #[test]
-    fn timing_settings_come_back_as_they_were_saved() {
-        let sync = SyncSettings { lookahead_ms: 45.0, send_rate_hz: 60.0, send_on_hit: false, ..Default::default() };
-        let text = timing_text(&sync, KickResponse::Fast);
-        let mut back = SyncSettings::default();
-        let mut kick = KickResponse::Balanced;
-        apply_timing(&text, &mut back, &mut kick);
-        assert_eq!((back.lookahead_ms, back.send_rate_hz, back.send_on_hit, kick), (45.0, 60.0, false, KickResponse::Fast));
+    fn read(text: &str) -> (SyncSettings, Settings) {
+        let (mut sync, mut a) = (SyncSettings::default(), Settings::default());
+        apply_settings(text, &mut sync, &mut a);
+        (sync, a)
     }
 
-    /// Recognising tracks from the whole library is on unless the DJ
-    /// switched it off, and stays as it was left.
+    /// Gain, sensitivity, the tuning, the beat from the music and Link were
+    /// back to normal at every start: only the timing settings were kept.
     #[test]
-    fn the_library_switch_is_kept() {
-        let mut sync = SyncSettings::default();
-        assert!(sync.recognise_library, "on to begin with");
-        let mut kick = KickResponse::Balanced;
-        apply_timing("lookahead_ms=20\n", &mut sync, &mut kick);
-        assert!(sync.recognise_library, "a file from before the switch leaves it on");
-        sync.recognise_library = false;
-        let text = timing_text(&sync, kick);
-        let mut back = SyncSettings::default();
-        apply_timing(&text, &mut back, &mut kick);
-        assert!(!back.recognise_library);
+    fn everything_on_the_music_page_comes_back_as_it_was_left() {
+        let sync = SyncSettings { lookahead_ms: 45.0, send_rate_hz: 60.0, send_on_hit: false, recognise_library: false, audio_clock: false, link_enabled: true };
+        let a = Settings { gain: 2.5, band_gain: [0.5, 1.0, 1.5, 2.0, 2.5, 3.0], sensitivity: [0.7, 1.2, 2.0], pulse_decay: [0.1, 0.2, 0.3], kick_response: KickResponse::Fast };
+        let text = settings_text(&sync, &a);
+        let (s, b) = read(&text);
+        assert_eq!(b, a);
+        assert_eq!(settings_text(&s, &b), text);
+        assert!(s.link_enabled && !s.audio_clock && !s.recognise_library && !s.send_on_hit);
+    }
+
+    /// A file from before a setting was kept leaves that setting as it is.
+    #[test]
+    fn an_older_file_leaves_the_rest_alone() {
+        let (sync, a) = read("lookahead_ms=20\nsend_rate_hz=44\nsend_on_hit=true\nkick_response=stable\n");
+        assert!(sync.recognise_library && sync.audio_clock, "on to begin with");
+        assert_eq!(a, Settings { kick_response: KickResponse::Stable, ..Settings::default() });
     }
 
     #[test]
-    fn a_bad_timing_file_keeps_what_was_there() {
-        let mut sync = SyncSettings::default();
-        let mut kick = KickResponse::Balanced;
-        apply_timing("lookahead_ms=lots\nkick_response=warp\nsend_rate_hz=9999\nnonsense", &mut sync, &mut kick);
-        assert_eq!((sync.lookahead_ms, sync.send_rate_hz, kick), (20.0, 120.0, KickResponse::Balanced));
+    fn a_bad_file_keeps_what_was_there() {
+        let (sync, a) = read("lookahead_ms=lots\nkick_response=warp\nsend_rate_hz=9999\ngain=NaN\nsensitivity=x,2\nfollow_link=maybe\nnonsense");
+        assert_eq!((sync.lookahead_ms, sync.send_rate_hz, a.gain, a.kick_response), (20.0, 120.0, 1.0, KickResponse::Balanced));
+        assert_eq!((a.sensitivity, sync.link_enabled), ([1.0, 2.0, 1.0], SyncSettings::default().link_enabled));
     }
 }

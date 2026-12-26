@@ -109,7 +109,7 @@ impl Page {
             Page::Effects => "New effects: get them, no app update needed",
             Page::Looks => "Everything Auto may play, each with its picture",
             Page::Auto => "Style of music, mood, groups and colours for Auto",
-            Page::Music => "Audio input and drum detection",
+            Page::Music => "Where the music comes from, your tracks and the beat",
             Page::Dmx => "Every channel being sent, live",
             Page::Controllers => "MIDI controllers and OSC: faders, pads, learn",
             Page::Diagnostics => "Network checks, log and reports",
@@ -149,6 +149,8 @@ pub struct LumenApp {
     restore_tick: u32,
     /// The window's size and place as last saved while it could be used.
     window_kept: Option<String>,
+    /// What is set on the Music page, as last saved.
+    music_saved: String,
     export_probe_started: bool,
     pub windows: Windows,
     pub ao: advanced_output::State,
@@ -220,6 +222,7 @@ impl LumenApp {
                 e.sync.link_enabled = true;
             }
         }
+        let mut music_saved = String::new();
         if let Ok(mut e) = engine.lock() {
             // Watch itself: alerts with their evidence saved, and a live status
             // file anything on this computer can read.
@@ -227,7 +230,7 @@ impl LumenApp {
             e.rekordbox = Some(rekordbox_status.clone());
             e.controls_io = Some(control_io.clone());
             e.alerts_dir = Some(monitor::alerts_dir());
-            audio_panel::restore_timing(&mut e);
+            music_saved = audio_panel::restore_settings(&mut e);
         }
         LumenApp {
             engine,
@@ -242,6 +245,7 @@ impl LumenApp {
             restore_audio: audio_panel::saved(),
             restore_tick: 0,
             window_kept: None,
+            music_saved,
             export_probe_started: false,
             windows: Windows {
                 advanced_output: false,
@@ -286,7 +290,7 @@ impl View<'_> {
     pub fn start_demo_audio(&mut self) {
         self.s.audio_input = None;
         self.e.start_demo_audio();
-        self.s.audio_status = "Demo beat at the composition BPM".into();
+        self.s.audio_status = "A short track with a groove, a build-up and a drop, to try things without music".into();
     }
 
     /// For trying Kickline without a DJ (`--audio=file:<music file>`, or
@@ -644,11 +648,11 @@ impl View<'_> {
             // How far reading the library has got, while it isn't all ready.
             if let Some(note) = rb.library.lock().ok().and_then(|l| crate::library::reading_note(&l)) {
                 ui.label(egui::RichText::new(note).size(t.text_size - 1.0).weak())
-                    .on_hover_text("Kickline reads each music file in your rekordbox library once, in the background, so it can recognise a track by its sound about 7 seconds in, before rekordbox logs it. Switch it off in Set up › Music.");
+                    .on_hover_text("Kickline reads each music file in your rekordbox library once, in the background, so it can recognise a track by its sound about 7 seconds in, before rekordbox logs it. Switch it off in Setup › Music.");
             }
         }
         ui.add_space(4.0);
-        stage::section_card(self, ui, false);
+        stage::section_card(self, ui);
         stage::timeline(self, ui);
     }
 
@@ -733,10 +737,7 @@ impl View<'_> {
             Page::Looks => looks::page(self, ui),
             Page::Library => fixture_editor::ui(self, ui),
             Page::Effects => fx_library_ui::ui(self, ui),
-            Page::Music => {
-                stage::music_sections(self, ui);
-                audio_panel::ui(self, ui);
-            }
+            Page::Music => audio_panel::ui(self, ui),
             Page::Dmx => dmx_monitor::ui(self, ui),
             Page::Controllers => control::page(self, ui),
             Page::Diagnostics => diagnostics::ui(self, ui),
@@ -964,6 +965,9 @@ impl eframe::App for LumenApp {
             s: self,
         };
         diagnostics::poll(&mut v);
+        let mut saved = std::mem::take(&mut v.music_saved);
+        audio_panel::keep_settings(v.e, &mut saved, ctx.input(|i| i.pointer.any_down()));
+        v.music_saved = saved;
         // Reopen last time's audio source (the app may still be starting, so
         // keep trying every couple of seconds for a few minutes).
         if v.restore_audio.is_some() {
