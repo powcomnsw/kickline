@@ -905,7 +905,7 @@ impl Engine {
         }
         // The DJ's own genre tag is taken at its word; anything worked out has to hold for a while.
         let tagged = self.style_ev.tag.as_deref().is_some_and(|t| style::from_tag(t).is_some());
-        let Some((g, why)) = style::guess(&self.style_ev).filter(|_| own || tagged) else { return };
+        let Some((g, why)) = style::guess_from(self.comp.director.genre, &self.style_ev).filter(|_| own || tagged) else { return };
         let beats = if (0.0..1.0).contains(&step) && self.clock_out.steady { step as f32 } else { 0.0 };
         if !tagged && !self.style_settled.hear(self.comp.director.genre, g, beats) {
             return;
@@ -1928,27 +1928,6 @@ impl FixtureTest {
 /// Minimum gap between packets when a hit triggers an early send.
 const MIN_GAP: Duration = Duration::from_millis(4);
 
-/// macOS delays ("coalesces") timers of ordinary background threads to save
-/// power, which made the engine run at ~20 Hz instead of 44. Marking the
-/// thread user-interactive, like audio and UI threads, keeps its timing tight.
-fn raise_thread_priority() {
-    #[cfg(target_vendor = "apple")]
-    {
-        extern "C" {
-            fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
-        }
-        const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
-        // SAFETY: libSystem call on the current thread with valid arguments.
-        let rc = unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) };
-        if rc != 0 {
-            log::warn(
-                "engine",
-                format!("couldn't raise engine thread priority (error {rc})"),
-            );
-        }
-    }
-}
-
 /// Pictures of the sound made up for after a freeze, at most: half a minute's,
 /// more than is ever compared with a track. (After an hour's sleep the place is gone anyway.)
 const MOST_CAUGHT_UP: usize = 30 * lumen_audio::soundprint::RATE as usize;
@@ -1977,7 +1956,7 @@ pub fn spawn(engine: Arc<Mutex<Engine>>) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("lumen-engine".into())
         .spawn(move || {
-            raise_thread_priority();
+            crate::priority::lights_first();
             run(engine)
         })
         .expect("spawn engine thread")
@@ -2394,7 +2373,7 @@ mod tests {
         fn measure(label: &'static str, raise: bool) {
             std::thread::spawn(move || {
                 if raise {
-                    raise_thread_priority();
+                    crate::priority::lights_first();
                 }
                 let w = Wake::default();
                 let mut v: Vec<f32> = (0..50)

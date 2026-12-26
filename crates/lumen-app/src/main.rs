@@ -33,6 +33,7 @@ pub fn version_and_build() -> String {
 }
 
 mod perform;
+mod priority;
 mod play;
 mod project;
 mod rekordbox;
@@ -1178,6 +1179,7 @@ fn recent_card(v: &mut View, ctx: &egui::Context) {
 
 fn main() -> eframe::Result {
     log::install_panic_hook();
+    priority::before_other_programs();
     log::info(
         "app",
         format!(

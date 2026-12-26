@@ -292,6 +292,7 @@ pub fn scan_once(lib: &Mutex<Library>, tracks: Vec<Played>, in_rekordbox: usize,
 /// (for tracks added since), while the switch is on.
 pub fn start_scanning(lib: Arc<Mutex<Library>>) {
     let work = move || {
+        crate::priority::can_wait();
         let dir = crate::paths::data_dir().join("prints");
         let mut failed = std::collections::HashSet::new();
         loop {

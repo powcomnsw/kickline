@@ -38,49 +38,31 @@ jobs:
       - uses: ilammy/setup-nasm@v1
       - name: Build
         run: cargo build --release --locked -p lumen-app --bin lumen-app
-      - name: Read version
-        id: ver
+      - name: The same without the change
         shell: bash
         run: |
-          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-          # (Two test builds of one version need two names; a release is its version.)
-          if [ "$GITHUB_REF" = refs/heads/main ] || [[ "$GITHUB_REF" == refs/tags/* ]]; then file="$v"; else file="$v-build$(git rev-list --count HEAD)"; fi
-          echo "file=$file" >> "$GITHUB_OUTPUT"
-      - name: Make the installer
+          mkdir -p t; cp target/release/lumen-app.exe t/new.exe
+          git checkout -q ${{ github.sha }}~1 -- crates
+          rm -f crates/lumen-app/src/priority.rs
+          cargo build --release --locked -p lumen-app --bin lumen-app
+          cp target/release/lumen-app.exe t/old.exe
+      - name: Try both on a busy computer
         shell: pwsh
-        env:
-          KICKLINE_VERSION: ${{ steps.ver.outputs.version }}
-          KICKLINE_FILE: ${{ steps.ver.outputs.file }}
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc packaging\windows\kickline.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-ChildItem dist
-      - name: Upload installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: Kickline-Windows
-          path: dist/Kickline-*-Setup.exe
-      - name: Publish test build
-        if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: test-${{ github.ref_name }}
-          target_commitish: ${{ github.sha }}
-          name: "Test build: ${{ github.ref_name }} (${{ steps.ver.outputs.file }})"
-          body: "A test build from the ${{ github.ref_name }} branch, not a release. Try it, and only what works becomes the next version."
-          prerelease: true
-          files: dist/Kickline-*-Setup.exe
-          overwrite_files: true
-      - name: Publish release
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.ver.outputs.version }}
-          target_commitish: ${{ github.sha }}
-          name: Kickline ${{ steps.ver.outputs.version }}
-          files: dist/Kickline-*-Setup.exe
-          generate_release_notes: true
-          overwrite_files: true
+          "cores: $env:NUMBER_OF_PROCESSORS"
+          # First launch, with its guide, out of the way.
+          $p = Start-Process t/new.exe "--example-dragon" -PassThru; Start-Sleep 12; Stop-Process $p -Force
+          foreach ($load in 0, 4, 8) { foreach ($which in "old","new","old","new") {
+            Get-ChildItem -Recurse $env:USERPROFILE -Include "*report*.json" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "ickline" } | Remove-Item
+            $busy = 1..($load * [int]$env:NUMBER_OF_PROCESSORS / 4) | Where-Object { $load -gt 0 } | ForEach-Object { Start-Process powershell "-NoProfile -Command `"while(`$true){`$x=1..20000}`"" -PassThru -WindowStyle Hidden }
+            $p = Start-Process "t/$which.exe" "--theme=2 --example-dragon --audio=demo --auto --export-report-after=40" -PassThru
+            Start-Sleep 60
+            Stop-Process $p -Force -ErrorAction SilentlyContinue; $busy | Stop-Process -Force
+            Start-Sleep 2
+            $r = Get-ChildItem -Recurse $env:USERPROFILE -Include "*report*.json" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "ickline" } | Select-Object -Last 1
+            if (-not $r) { "load $load $which : no report"; continue }
+            $m = [regex]::Matches((Get-Content $r.FullName -Raw), "stood still for ([0-9.]+) s, held up by ([a-z' ]+)")
+            $v = $m | ForEach-Object { [double]$_.Groups[1].Value } | Measure-Object -Sum -Maximum
+            "load $load $which : $($v.Count) freezes, $([math]::Round($v.Sum,1)) s in all, longest $($v.Maximum) s :: $(($m | ForEach-Object { $_.Groups[2].Value } | Group-Object | ForEach-Object { $_.Name + ' x' + $_.Count }) -join ', ')"
+          } }
+          Get-ChildItem -Recurse $env:USERPROFILE -Include "*report*" -ErrorAction SilentlyContinue | Select-Object -First 5 FullName
