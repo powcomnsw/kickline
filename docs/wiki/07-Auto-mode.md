@@ -128,8 +128,8 @@ against the fullest your music has been over the last two minutes:
 A bar without the kick inside a drop is still the drop, and the kick coming
 back gets a hit. A drop ends a bar and a half after the kick and bass go.
 
-By ear a build-up sounds like a breakdown, so builds show as Melodic or
-Groove until the track is followed. A track much quieter than the one before
+By ear a build-up is hard to tell from a breakdown, so about two in three show as
+Melodic or Groove until the track is followed. A track much quieter than the one before
 can read as a groove until its first drop after a break.
 
 Kickline also needs to know how loud your music is when it's full. It learns that from the first drop it

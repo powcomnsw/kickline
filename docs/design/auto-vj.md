@@ -106,8 +106,9 @@ profile and added to a part's list only on that stage.
 *Done when:* loading the dragon brings its own looks, and loading another stage
 takes them away again.
 
-**5. By ear, for tracks it doesn't know.** Two known weak spots: a build-up can't
-be told from a breakdown, and a groove with a heavy kick can read as a drop.
+**5. By ear, for tracks it doesn't know.** Two known weak spots: most
+build-ups read as a breakdown, and a groove with a heavy kick can read as a drop.
+(Both better in test build 194.)
 *Done when:* agreed with the DJ after step 1. If nearly every track is recognised
 on the rig too, this may not be worth doing.
 

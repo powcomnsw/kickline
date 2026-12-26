@@ -113,15 +113,35 @@ const AFTER_BREAK_BEATS: u32 = 4;
 /// Beats after a drop was left in which the low end back at full is that drop going on.
 const JUST_LEFT_BEATS: u32 = 8;
 /// The low end over the last bar that a drop holds at...
-const DROP_HOLDS: f32 = 0.6;
+const DROP_HOLDS: f32 = 0.65;
 /// ...or this share of what it came in at, for a drop that came in short of full.
-const DROP_HOLDS_OF_ITS_OWN: f32 = 0.8;
+const DROP_HOLDS_OF_ITS_OWN: f32 = 0.9;
+/// Over its last four bars a drop's low end keeps to this much of the
+/// yardstick, or it was a groove all along. (Two loud beats made a drop and
+/// 0.6 of one held it: of the grooves in 32 of the DJ's tracks, played one
+/// after another, 58% were shown as drops. Bar by bar three drops in four
+/// are over 0.94 and three grooves in four under 0.76.)
+const DROP_KEEPS: f32 = 0.8;
+const DROP_KEEPS_BEATS: usize = 16;
+/// Full beats that make a drop straight out of a groove or a breakdown that has its low end (two after a break).
+const FULL_FROM_GROOVE: u32 = 4;
+/// Beats after a drop was left in which only a landing after a break is another.
+const LEFT_FOR_BEATS: u32 = 8;
+/// A build-up by ear: the kick and bass are out (the last bar, against the
+/// yardstick), and over two bars the highs and the mids are still up
+/// (against their fullest bar). In those 32 tracks a drop followed within 16
+/// bars 70% of the time; a third of the build-ups are heard so, where none
+/// was, and a breakdown one time in six is taken for one.
+const BUILD_LOW: f32 = 0.45;
+const BUILD_HIGH: f32 = 0.5;
+const BUILD_MID: f32 = 0.4;
+const BUILD_BEATS: usize = 8;
 /// Beats under that which end the drop (with the bar it is taken over: a bar and a half).
 const DROP_ENDS_BEATS: u32 = 4;
 /// Short of full, the highs over a bar (against their fullest) that make a groove over a light kick...
 const GROOVE_HIGH: f32 = 0.6;
 /// ...or the kick's swing in the low end (a beat's highest less its lowest, likewise).
-const GROOVE_KICK: f32 = 0.4;
+const GROOVE_KICK: f32 = 0.3;
 /// Bright highs make a groove only over at least this much of a kick: with
 /// none it is a breakdown, however bright. (Eleven of the DJ's tracks, the
 /// kick taken from each music file: where there was none, by ear said groove
@@ -163,6 +183,9 @@ struct LowEnd {
     beats: VecDeque<[f32; 3]>,
     /// The same over a bar, at each beat of music of the last two minutes.
     bars: VecDeque<[f32; 3]>,
+    /// The highs and the low mids: the last beats of music, and each bar of the last two minutes.
+    rest: VecDeque<[f32; 2]>,
+    rest_bars: VecDeque<[f32; 2]>,
     /// The yardsticks: `HEARD_FULL` of the fullest of `bars`.
     full: [f32; 3],
     /// The low end over the last four whole beats (not against the yardstick).
@@ -180,8 +203,8 @@ struct LowEnd {
 impl LowEnd {
     /// A beat has ended: its low end (over the beat, and its lowest and
     /// highest moments), its highs and its level. `full_low`: the low end
-    /// from which a beat is full.
-    fn beat(&mut self, low: f32, (lowest, highest): (f32, f32), high: f32, level: f32, full_low: f32) -> Heard {
+    /// from which a beat is full. `rest`: its highs and low mids.
+    fn beat(&mut self, low: f32, (lowest, highest): (f32, f32), high: f32, level: f32, full_low: f32, rest: [f32; 2]) -> Heard {
         self.beats.push_back([low, high, highest - lowest]);
         while self.beats.len() > 4 {
             self.beats.pop_front();
@@ -195,6 +218,14 @@ impl LowEnd {
             self.bars.push_back(bar);
             while self.bars.len() > HEARD_BEATS {
                 self.bars.pop_front();
+            }
+            self.rest.push_back(rest);
+            while self.rest.len() > BUILD_BEATS {
+                self.rest.pop_front();
+            }
+            self.rest_bars.push_back(std::array::from_fn(|k| self.rest.iter().rev().take(4).map(|v| v[k]).sum::<f32>() / 4.0));
+            while self.rest_bars.len() > HEARD_BEATS {
+                self.rest_bars.pop_front();
             }
         }
         self.full = std::array::from_fn(|k| HEARD_FULL * self.bars.iter().map(|b| b[k]).fold(0.0, f32::max));
@@ -223,6 +254,22 @@ impl LowEnd {
         let n = beats.clamp(1, self.beats.len().max(1));
         let sum: f32 = self.beats.iter().rev().take(n).map(|b| b[0]).sum();
         if self.full[0] > 1e-9 { sum / n as f32 / self.full[0] } else { 0.0 }
+    }
+
+    /// The low end over the last `DROP_KEEPS_BEATS` beats of music, against the yardstick (None: not heard so much yet).
+    fn over_bars(&self) -> Option<f32> {
+        let from = self.bars.len().checked_sub(DROP_KEEPS_BEATS)?;
+        let (sum, n) = self.bars.range(from..).rev().step_by(4).fold((0.0, 0.0), |a, b| (a.0 + b[0], a.1 + 1.0));
+        (self.full[0] > 1e-9).then(|| sum / n / self.full[0])
+    }
+
+    /// The kick and bass out, the rest still up: a build-up, as far as can be heard (see `BUILD_LOW`).
+    fn building(&self) -> bool {
+        if self.rest.len() < BUILD_BEATS || self.over(4) >= BUILD_LOW {
+            return false;
+        }
+        let up = |k: usize| self.rest.iter().map(|v| v[k]).sum::<f32>() / BUILD_BEATS as f32 / self.rest_bars.iter().map(|v| v[k]).fold(1e-6, f32::max);
+        up(0) > BUILD_HIGH && up(1) > BUILD_MID
     }
 
     /// A break is on, or has just ended.
@@ -409,6 +456,10 @@ const AHEAD_BUILD: f32 = 0.5;
 
 #[derive(Clone, Debug)]
 pub struct SectionDetector {
+    /// The highs and low mids over the beat so far.
+    rest_acc: [f32; 2],
+    /// What this drop's low end keeps to over four bars (`DROP_KEEPS`).
+    keeps: f32,
     current: Section,
     candidate: Option<(Section, u32)>,
     history: VecDeque<BeatSample>,
@@ -514,6 +565,8 @@ impl Default for SectionDetector {
             ended_range: None,
             under: 0,
             drop_floor: DROP_HOLDS,
+            rest_acc: [0.0; 2],
+            keeps: DROP_KEEPS,
             proving: 0,
             proved: 0.0,
             full_from: None,
@@ -655,6 +708,8 @@ impl SectionDetector {
         self.acc.low += low_now;
         self.acc.high += raw(AudioBand::High) + raw(AudioBand::HighMid) * 0.5;
         self.acc.level += level_now;
+        self.rest_acc[0] += raw(AudioBand::High);
+        self.rest_acc[1] += raw(AudioBand::LowMid);
         let v = |b: AudioBand| a.values.get(b.index()).copied().unwrap_or(0.0);
         self.acc.vlow += (v(AudioBand::Sub) + v(AudioBand::Bass)) / 2.0;
         self.acc.vhigh += v(AudioBand::High);
@@ -692,7 +747,8 @@ impl SectionDetector {
         self.acc = BeatSample::default();
         self.acc_n = 0;
         let range = self.ended_range.take().unwrap_or((sample.low, sample.low));
-        self.heard = self.low_end.beat(sample.low, range, sample.high, sample.level, if self.profile.full_low > 0.0 { self.profile.full_low } else { 1.0 });
+        let rest = std::mem::take(&mut self.rest_acc).map(|v| v / n);
+        self.heard = self.low_end.beat(sample.low, range, sample.high, sample.level, if self.profile.full_low > 0.0 { self.profile.full_low } else { 1.0 }, rest);
         // What was heard while a part known ahead of time decided is no
         // head start when it lets go: the sound decides in its own time.
         let known = self.known_part().is_some();
@@ -797,7 +853,7 @@ impl SectionDetector {
         self.candidate = None;
         self.beats_in = 0;
         self.shown_beats = 0;
-        (self.under, self.proving, self.drop_floor) = (0, 0, DROP_HOLDS);
+        (self.under, self.proving, self.drop_floor, self.keeps) = (0, 0, DROP_HOLDS, DROP_KEEPS);
     }
 
     /// A pause that leads to a drop: after a build-up, or a bar or more of quiet.
@@ -889,7 +945,7 @@ impl SectionDetector {
             };
         if due {
             // It has to prove itself: the beat it fell in, then `PROVE_BEATS` more.
-            (self.proving, self.proved, self.under, self.drop_floor) = (PROVE_BEATS + 1, 0.0, 0, DROP_HOLDS);
+            (self.proving, self.proved, self.under, self.drop_floor, self.keeps) = (PROVE_BEATS + 1, 0.0, 0, DROP_HOLDS, DROP_KEEPS);
         } else {
             (self.landed, self.vouched) = (true, VOUCHED_BEATS);
         }
@@ -898,22 +954,36 @@ impl SectionDetector {
 
     /// The part by ear from how full the low end is (styles with
     /// `full_low`), at the end of a beat. A drop: the low end full for two
-    /// beats, or back in for two after a break that had lost it. It holds while the last bar
-    /// keeps up, and ends a bar and a half after the low end goes. Short of
-    /// full, a running kick or bright highs make a groove, and neither a
-    /// breakdown. (A build-up can't be told from either by ear: it shows
-    /// when the track's own parts are followed.)
+    /// beats after a break (four otherwise), or back in for two after a break
+    /// that had lost it. It holds while the last bar and the last four keep up, and ends a bar
+    /// and a half after the low end goes. With the low end out and the rest
+    /// still up it is a build-up. Short of full, a running kick or bright highs make a groove, and
+    /// neither a breakdown.
     fn by_low(&mut self) -> Section {
         let h = self.heard;
         self.reading.bass = self.low_end.over(4);
-        let calm = if h.lively { Section::Groove } else { Section::Melodic };
+        // (A build-up that led nowhere is a breakdown after all.)
+        let too_long = self.current == Section::BuildUp && self.beats_in >= 2 * BUILD_UP_BARS * self.profile.bar_beats();
+        let calm = if self.low_end.building() && !too_long {
+            Section::BuildUp
+        } else if h.lively {
+            Section::Groove
+        } else {
+            Section::Melodic
+        };
         if self.current != Section::Drop {
             (self.under, self.proving) = (0, 0);
             // (One full beat is enough right after a landing.)
-            let needed = if self.vouched > 0 { 1 } else { 2 };
+            let after_a_break = self.low_end.after_a_break();
+            let needed = if self.vouched > 0 { 1 } else if after_a_break { 2 } else { FULL_FROM_GROOVE };
             self.vouched = self.vouched.saturating_sub(1);
+            if !after_a_break && self.beats_in < LEFT_FOR_BEATS && self.past.back().is_some_and(|p| p.0 == Section::Drop) {
+                return calm;
+            }
             let run = &self.low_end;
             if run.full_run >= needed || run.back_in() {
+                // (Back in short of full, as a quieter track's is, it is held to its own level.)
+                self.keeps = if run.full_run >= needed { DROP_KEEPS } else { DROP_KEEPS.min(DROP_HOLDS_OF_ITS_OWN * run.over(2)) };
                 self.drop_floor = DROP_HOLDS.min(DROP_HOLDS_OF_ITS_OWN * run.over(2));
                 return Section::Drop;
             }
@@ -939,6 +1009,9 @@ impl SectionDetector {
             if self.proving == 0 {
                 self.drop_floor = DROP_HOLDS.min(DROP_HOLDS_OF_ITS_OWN * self.proved / PROVE_BEATS as f32);
             }
+        }
+        if self.beats_in as usize >= DROP_KEEPS_BEATS && h.low < self.keeps && self.low_end.over_bars().is_some_and(|o| o < self.keeps) {
+            return calm;
         }
         // (Over the beats of the drop so far, up to a bar.)
         let recent = self.low_end.over(self.beats_in.clamp(1, 4) as usize);
@@ -1555,8 +1628,9 @@ mod tests {
         assert!((0.9..1.1).contains(&(ch[0].0 - start)), "{:.2}", ch[0].0 - start);
     }
 
-    /// Without a landing to vouch for it, one full beat is not yet a drop:
-    /// two are (a groove's odd loud beat isn't).
+    /// Without a landing to vouch for it, one full beat out of a groove is not
+    /// yet a drop, nor are two or three: a bar is. (Two were, until it was
+    /// counted: 58% of the grooves in 32 of the DJ's tracks were shown as drops.)
     #[test]
     fn one_full_beat_out_of_a_groove_is_not_a_drop() {
         let (mut d, mut a, mut beat) = hard_dance();
@@ -1567,9 +1641,51 @@ mod tests {
         ch.extend(play_shaped(&mut d, &mut a, &mut beat, 8, kicked(0.9, 0.3, 0.5, 0.6)));
         assert!(ch.is_empty(), "{ch:?}");
         let start = beat;
-        let ch = play(&mut d, &mut a, &mut beat, 4, sound(DROP));
+        let ch = play(&mut d, &mut a, &mut beat, 6, sound(DROP));
         assert_eq!(parts(&ch), [Section::Drop], "{ch:?}");
-        assert!((1.9..2.1).contains(&(ch[0].0 - start)), "{:.2}", ch[0].0 - start);
+        assert!((3.9..4.1).contains(&(ch[0].0 - start)), "{:.2}", ch[0].0 - start);
+    }
+
+    /// From a set by ear on 26 December: the grooves of Hard Beat and Part of
+    /// Me were drops from end to end. A few loud beats set one off, and it
+    /// held at two thirds of a drop's low end, where most grooves are. After four bars short of a drop it is a groove.
+    #[test]
+    fn a_groove_with_some_loud_beats_does_not_stay_a_drop() {
+        let (mut d, mut a, mut beat) = hard_dance();
+        play(&mut d, &mut a, &mut beat, 64, sound(DROP));
+        play(&mut d, &mut a, &mut beat, 32, sound(BREAK));
+        play(&mut d, &mut a, &mut beat, 4, sound(DROP));
+        assert_eq!(d.current(), Section::Drop);
+        // (The low end at three quarters of the yardstick, a kick on every beat.)
+        let ch = play_shaped(&mut d, &mut a, &mut beat, 48, kicked(0.9, 0.5, 0.5, 0.6));
+        assert_eq!(parts(&ch), [Section::Groove], "{ch:?}");
+        // A drop goes on for as long as it is one.
+        play(&mut d, &mut a, &mut beat, 32, sound(BREAK));
+        let ch = play(&mut d, &mut a, &mut beat, 64, sound(DROP));
+        assert_eq!(parts(&ch), [Section::Drop], "{ch:?}");
+    }
+
+    /// By ear there was no build-up at all: in that set they were shown as
+    /// breakdowns. With the kick and bass out and the highs and mids still up
+    /// it is one, for sixteen bars at most; with those down too, a breakdown.
+    #[test]
+    fn the_rest_still_up_without_the_kick_is_a_build_up_by_ear() {
+        let (mut d, mut a, mut beat) = hard_dance();
+        let with_mids = |low: f32, high: f32, mid: f32| {
+            move |a: &mut AudioBands, b: u32| {
+                hd(low, high, 0.6)(a, b);
+                a.raw[AudioBand::LowMid.index()] = mid;
+            }
+        };
+        play(&mut d, &mut a, &mut beat, 64, with_mids(1.0, 1.0, 1.0));
+        assert_eq!(d.current(), Section::Drop);
+        play(&mut d, &mut a, &mut beat, 32, with_mids(0.02, 0.8, 0.8));
+        assert_eq!(d.current(), Section::BuildUp);
+        play(&mut d, &mut a, &mut beat, 48, with_mids(0.02, 0.8, 0.8));
+        assert_eq!(d.current(), Section::Melodic, "it led nowhere");
+        play(&mut d, &mut a, &mut beat, 32, with_mids(1.0, 1.0, 1.0));
+        play(&mut d, &mut a, &mut beat, 32, with_mids(0.02, 0.2, 0.2));
+        assert_eq!(d.current(), Section::Melodic);
     }
 
     /// "Full" is the fullest bar of the last two minutes of music (320

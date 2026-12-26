@@ -3,7 +3,7 @@
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 **Now:** v0.15.0, for Mac and Windows (25 December 2026).
-**In testing:** Windows test builds, up to 193. Its changes are [listed below](#in-testing), and go out with the next release.
+**In testing:** Windows test builds, up to 194. Its changes are [listed below](#in-testing), and go out with the next release.
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
 - [In testing](#in-testing)
@@ -34,6 +34,8 @@ the Mac or on real lights.
 - [x] The beat where it belongs 85% of the time, was 53%
 - [x] Tempos up to 206 BPM; nothing over 180 could be heard before
 - [x] The last track rekordbox logged no longer limits the tempo of another one
+- [x] A groove is shown as a drop less often: 35% of the time, was 58%
+- [x] Build-ups are shown: about a third of them, none were
 
 **Auto**
 - [x] Build-ups of a known track peak on the drop, whatever their length
@@ -58,7 +60,7 @@ In this order, unless a night on the rig says otherwise.
 - [ ] The tempo in the first half minute after a mix: steadier in the test builds, but it still wobbles on some tracks
 
 **Prove it**
-- [ ] A recorded set on test build 193, with a few tracks that aren't in rekordbox
+- [ ] A recorded set on test build 194, with a few tracks that aren't in rekordbox
 - [ ] A recorded set of an hour or more on the Mac with rekordbox and the rig, without touching the app
 
 **Auto VJ** ([plan](docs/design/auto-vj.md#next))
@@ -77,7 +79,7 @@ In this order, unless a night on the rig says otherwise.
 
 **Auto**
 - [ ] Looks in an order of your own, and rules for each group
-- [ ] By ear: tell a build-up from a breakdown, and a heavy groove from a drop
+- [ ] By ear: more of the parts right (63% of the time now)
 - [ ] Kick detection on loud tracks over 170 BPM (hard dance now goes by how full the low end is, so this matters less)
 
 **Effects** (new ones keep arriving through the [effects library](docs/design/effects.md))
@@ -112,7 +114,7 @@ is for lights, not video screens.
 
 - Imported moving heads light up but don't move: pan and tilt are held centred.
 - A track is recognised only if it's the same recording as in your rekordbox library, whichever program plays it. Another edit or master is followed by ear.
-- By ear, a build-up can't be told from a breakdown.
+- By ear, about one build-up in three is told from a breakdown.
 - On macOS, rekordbox is captured directly from 14.2. Other apps need BlackHole or Loopback. On Windows, loopback is built in.
 - The Windows build has had less use than the Mac one, and we haven't tested it on real lights yet.
 
