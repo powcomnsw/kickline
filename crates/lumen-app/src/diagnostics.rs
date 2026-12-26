@@ -963,20 +963,20 @@ fn clock_checks(app: &View) -> Vec<Check> {
     v
 }
 
-/// Kickline reading rekordbox's library: what's playing and its phrases.
+/// Kickline reading rekordbox's library and Mixxx's: what's playing and its phrases.
 fn rekordbox_check(app: &View) -> Check {
     use crate::rekordbox::State;
-    let Ok(rb) = app.rekordbox.lock() else { return check("Sync", "rekordbox library", Status::Info, "busy") };
+    let Ok(rb) = app.rekordbox.lock() else { return check("Sync", "DJ library", Status::Info, "busy") };
     match &rb.state {
-        State::Starting => check("Sync", "rekordbox library", Status::Info, "looking for it"),
-        State::NotFound => check("Sync", "rekordbox library", Status::Info, "no rekordbox library on this computer"),
-        State::Error(e) => check("Sync", "rekordbox library", Status::Warn, e.clone())
+        State::Starting => check("Sync", "DJ library", Status::Info, "looking for it"),
+        State::NotFound => check("Sync", "DJ library", Status::Info, "no rekordbox or Mixxx library on this computer"),
+        State::Error(e) => check("Sync", "DJ library", Status::Warn, e.clone())
             .hint("Kickline only reads rekordbox's library, never changes it. If rekordbox was just updated, send this report."),
         State::Reading => {
             let Some(p) = rb.now() else {
-                return check("Sync", "rekordbox library", Status::Pass, "reading it; nothing in the history yet");
+                return check("Sync", "DJ library", Status::Pass, "reading it; nothing in the history yet");
             };
-            let mut d = format!("now playing {} ({:.1} BPM)", p.label(), p.bpm);
+            let mut d = format!("now playing {} ({:.1} BPM) in {}", p.label(), p.bpm, p.played_in());
             let mut st = Status::Pass;
             let mut hint = None;
             match (&rb.analysis, &rb.analysis_error) {
@@ -984,6 +984,8 @@ fn rekordbox_check(app: &View) -> Check {
                     d += &format!("; beat grid {} beats", a.grid.len());
                     match &a.phrases {
                         Some(ph) => d += &format!(", {} phrases ({:?} mood)", ph.list.len(), ph.mood),
+                        // (Mixxx has none for any track.)
+                        None if p.app() == "Mixxx" => d += ", its bars and parts worked out from the music file",
                         None => {
                             st = Status::Warn;
                             // Say whether rekordbox wrote phrases at all, or Kickline couldn't read them.
@@ -1010,7 +1012,7 @@ fn rekordbox_check(app: &View) -> Check {
             if let Some(c) = rb.changes.last().and_then(|c| c.after_s) {
                 d += &format!("; last track change seen {c:.0} s after rekordbox logged it");
             }
-            let c = check("Sync", "rekordbox library", st, d);
+            let c = check("Sync", "DJ library", st, d);
             match hint {
                 Some(h) => c.hint(h),
                 None => c,
@@ -1023,10 +1025,10 @@ fn rekordbox_check(app: &View) -> Check {
 fn track_lock_check(app: &View) -> Check {
     let Ok(rb) = app.rekordbox.lock() else { return check("Sync", "Track lock", Status::Info, "busy") };
     if rb.recent.is_empty() {
-        return check("Sync", "Track lock", Status::Info, "needs rekordbox's history");
+        return check("Sync", "Track lock", Status::Info, "needs rekordbox's history or Mixxx's");
     }
     if rb.loaded.is_empty() {
-        return check("Sync", "Track lock", Status::Warn, "no waveform for the newest tracks").hint("Analyse your tracks in rekordbox so Kickline can match them.");
+        return check("Sync", "Track lock", Status::Warn, "no waveform for the newest tracks").hint("Analyse your tracks in rekordbox or Mixxx so Kickline can match them.");
     }
     let tried = rb.last_fit.as_ref().map(|(t, f, p)| format!("; last match: {t}, score {:.2} (next best beat {:.2}, bar {:.2}, place {:.2}), speed {:+.1}%", f.score, f.rival_beat, f.rival_bar, f.rival_place, (p - 1.0) * 100.0));
     match &rb.lock {
@@ -1037,7 +1039,7 @@ fn track_lock_check(app: &View) -> Check {
             format!("{}: sure of the {}, at {:.0}:{:02.0}{}", l.track.label, l.words(), (l.end_s / 60.0).floor(), l.end_s % 60.0, tried.unwrap_or_default()),
         ),
         None => check("Sync", "Track lock", Status::Info, format!("not locked yet{}", tried.unwrap_or_default())).hint(
-            "A track whose music file Kickline has read is recognised by its sound: about 7 s in when it is in your rekordbox library (Setup › Music says how many tracks are ready), else once rekordbox has logged it, about half a minute in. Until then the parts come from listening. In a blend the lights stay with the track that is loudest, and listening decides when neither can be made out.",
+            "A track whose music file Kickline has read is recognised by its sound: about 7 s in when it is in your rekordbox or Mixxx library (Setup › Music says how many tracks are ready). Until then the parts come from listening. In a blend the lights stay with the track that is loudest, and listening decides when neither can be made out.",
         ),
     }
 }
@@ -1453,7 +1455,7 @@ fn rekordbox_report(app: &View) -> serde_json::Value {
         "loaded": rb.loaded.iter().map(|l| serde_json::json!({ "track": l.label, "bpm": l.bpm(), "wave_s": l.analysis.wave.len() as f32 / lumen_core::anlz::WAVE_RATE, "grid_beats": l.analysis.grid.len(), "phrases": l.analysis.phrases.as_ref().map_or(0, |p| p.list.len()), "file": l.file, "own_measure": l.map_status(), "sound_print": l.print.get().is_some(), "parts": l.parts_summary() })).collect::<Vec<_>>(),
         "lock": rb.lock.as_ref().map(|l| serde_json::json!({ "track": l.track.label, "level": l.level(), "end_s": l.end_s, "pitch": l.pitch, "score": l.fit.score, "rival_beat": l.fit.rival_beat, "rival_bar": l.fit.rival_bar, "rival_place": l.fit.rival_place, "confirmed_s_ago": l.confirmed.elapsed().as_secs_f32(), "by_sound": l.by_sound })),
         "sound": rb.sound.as_ref().map(|r| serde_json::json!({ "track": rb.loaded.iter().find(|l| l.content_id == r.id).map(|l| l.label.clone()), "end_s": r.found.end_s, "speed": r.found.speed, "score": r.found.score, "rival": r.found.rival, "logged": rb.recent.iter().any(|p| p.content_id == r.id) })),
-        "library": rb.library.lock().ok().map(|l| serde_json::json!({ "on": l.on, "status": l.status(), "tracks": l.tracks.len(), "ready": l.ready(), "unread": l.unread, "in_rekordbox": l.in_rekordbox, "last_look_ms": rb.sound_look_ms })),
+        "library": rb.library.lock().ok().map(|l| serde_json::json!({ "on": l.on, "status": l.status(), "tracks": l.tracks.len(), "ready": l.ready(), "unread": l.unread, "in_all": l.in_all, "in_both": l.same.len(), "last_look_ms": rb.sound_look_ms })),
         "last_fit": rb.last_fit.as_ref().map(|(t, f, p)| serde_json::json!({ "track": t, "score": f.score, "end_s": f.end_s, "rival_beat": f.rival_beat, "rival_bar": f.rival_bar, "rival_place": f.rival_place, "pitch": p })),
         "compared": rb.compared.as_ref().map(|c| crate::rekordbox::compared_json(c, &rb.loaded)),
         "now_unix": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()),

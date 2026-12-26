@@ -172,6 +172,8 @@ pub struct Engine {
     pub trace: crate::trace::Trace,
     /// The track rekordbox's history says is newest (set by the screen).
     pub rekordbox_track: String,
+    /// The DJ app that shows it.
+    pub track_shown_by: &'static str,
     /// That track's own tempo from rekordbox's analysis: it guides the beat tracker when Link is off.
     pub track_bpm: Option<f64>,
     /// That track's genre tag in rekordbox (empty if none).
@@ -277,6 +279,7 @@ impl Engine {
             trace: crate::trace::Trace::default(),
             hit_timed_back_ms: 0.0,
             rekordbox_track: String::new(),
+            track_shown_by: "rekordbox",
             track_bpm: None,
             track_genre: String::new(),
             style_ev: Default::default(),
@@ -1057,6 +1060,7 @@ impl Engine {
         if self.rekordbox_track != now {
             self.rekordbox_track = now;
         }
+        self.track_shown_by = rb.now().map_or("rekordbox", |p| p.played_in());
         self.track_bpm = rb.now().map(|p| p.bpm as f64).filter(|b| *b > 20.0);
         let tag = rb.now().map(|p| p.genre.clone()).unwrap_or_default();
         if self.track_genre != tag {
@@ -1302,10 +1306,10 @@ impl Engine {
     }
 
     /// The track Kickline hears, and how far into it, for the line under
-    /// the Play screen's waveform. With none recognised: the one rekordbox shows.
+    /// the Play screen's waveform. With none recognised: the one the DJ app shows.
     pub fn now_playing(&self, now: Instant) -> Option<String> {
         let Some(l) = &self.track_lock else {
-            return (!self.rekordbox_track.is_empty()).then(|| format!("rekordbox shows {}: not heard yet", self.rekordbox_track));
+            return (!self.rekordbox_track.is_empty()).then(|| format!("{} shows {}: not heard yet", self.track_shown_by, self.rekordbox_track));
         };
         let at = l.place_known.then(|| l.pos_s(now, self.metrics.input_latency_ms / 1000.0).max(0.0) as u32);
         Some(format!("Now playing: {}{}", l.track.label, at.map_or(String::new(), |s| format!("  ·  {}:{:02}", s / 60, s % 60))))

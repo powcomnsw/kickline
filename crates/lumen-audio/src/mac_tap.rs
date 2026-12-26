@@ -46,6 +46,11 @@ pub fn find_rekordbox(apps: &[AppInfo]) -> Option<&AppInfo> {
     apps.iter().filter(|a| a.is_rekordbox()).max_by_key(|a| a.playing)
 }
 
+/// The same for Mixxx.
+pub fn find_mixxx(apps: &[AppInfo]) -> Option<&AppInfo> {
+    apps.iter().filter(|a| a.name.eq_ignore_ascii_case("mixxx") || a.bundle_id.eq_ignore_ascii_case("org.mixxx.mixxx")).max_by_key(|a| a.playing)
+}
+
 #[cfg(not(target_os = "macos"))]
 mod imp {
     use super::*;
@@ -474,6 +479,8 @@ mod tests {
         ];
         assert_eq!(find_rekordbox(&apps).unwrap().pid, 3);
         assert!(find_rekordbox(&apps[..1]).is_none());
+        assert!(find_mixxx(&apps).is_none());
+        assert_eq!(find_mixxx(&[AppInfo { pid: 9, name: "Mixxx".into(), bundle_id: "org.mixxx.mixxx".into(), playing: true }]).unwrap().pid, 9);
     }
 
     #[cfg(not(target_os = "macos"))]

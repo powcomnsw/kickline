@@ -64,7 +64,7 @@ follow those parts: the build-up starts on its bar and the drop lands on its bar
 Kickline finds your place **by the track's sound**. From each music file it
 makes a sound print, and it compares what it heard last with the prints.
 
-- **Tracks in your rekordbox library** are read once, in the background (a
+- **Tracks in your rekordbox or Mixxx library** are read once, in the background (a
   second or two a track; **Music ›** on the Live page shows how far it has
   got). A track is then recognised about 7 seconds after you start it, from
   wherever in it you start, before rekordbox has logged it. Now and then it
@@ -72,7 +72,7 @@ makes a sound print, and it compares what it heard last with the prints.
   told apart until something else plays. Read the
   library before your set: the first time takes ten minutes or so for a few
   hundred tracks. Switch it off under **Setup › Music › Recognise tracks from
-  my rekordbox library** if you'd rather.
+  my rekordbox and Mixxx libraries** if you'd rather.
 - **With the switch off**, or for a track not read yet, Kickline recognises a
   track once rekordbox has logged it, about half a minute in.
 

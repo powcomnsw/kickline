@@ -10,6 +10,7 @@ pub mod demo;
 pub mod filter;
 pub mod input;
 pub mod mac_tap;
+pub mod plain;
 pub mod pulse;
 pub mod soundprint;
 pub mod spectrum;

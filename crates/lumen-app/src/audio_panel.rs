@@ -257,7 +257,7 @@ fn note(ui: &mut egui::Ui, text: impl Into<String>) {
 /// What to do to get the music in, on this computer.
 fn how_to(ui: &mut egui::Ui) {
     if cfg!(target_os = "macos") {
-        ui.label("• macOS 14.2 or newer: Use rekordbox (direct), or pick Mixxx or any other app under Source. The first time, allow Kickline under Privacy & Security › Screen & System Audio Recording.");
+        ui.label("• macOS 14.2 or newer: Use rekordbox (direct) or Use Mixxx (direct), or pick any other app under Source. The first time, allow Kickline under Privacy & Security › Screen & System Audio Recording.");
         ui.label("• Older macOS: BlackHole. Pick it under Source.");
     } else {
         ui.label("• Under Source, pick the device rekordbox or Mixxx plays through, marked (loopback). Kickline hears everything that device plays, so close other apps that make sound.");
@@ -300,9 +300,10 @@ fn source_box(app: &mut View, ui: &mut egui::Ui) {
         }
         // One-click rekordbox, where an app can be captured directly.
         if lumen_audio::mac_tap::supported().is_ok() {
-            if let Some(i) = lumen_audio::mac_tap::find_rekordbox(&app.audio_apps).and_then(|r| app.audio_apps.iter().position(|a| a.pid == r.pid)) {
-                let already = matches!(&app.e.audio, AudioSource::Live(f) if f.kind == lumen_audio::FeedKind::App);
-                if !already && ui.button("Use rekordbox (direct)").clicked() {
+            let already = matches!(&app.e.audio, AudioSource::Live(f) if f.kind == lumen_audio::FeedKind::App);
+            for (name, found) in [("rekordbox", lumen_audio::mac_tap::find_rekordbox(&app.audio_apps)), ("Mixxx", lumen_audio::mac_tap::find_mixxx(&app.audio_apps))] {
+                let Some(i) = found.and_then(|r| app.audio_apps.iter().position(|a| a.pid == r.pid)) else { continue };
+                if !already && ui.button(format!("Use {name} (direct)")).clicked() {
                     pick = Some(Pick::App(i));
                 }
             }
@@ -344,12 +345,12 @@ fn hearing_box(app: &mut View, ui: &mut egui::Ui) {
     });
 }
 
-/// The switch for recognising tracks from the whole rekordbox library, and
+/// The switch for recognising tracks from the DJ's whole library, and
 /// how far reading the library has got.
 fn library_box(app: &mut View, ui: &mut egui::Ui) {
-    ui.checkbox(&mut app.e.sync.recognise_library, "Recognise tracks from my rekordbox library")
-        .on_hover_text("Kickline reads each music file in your rekordbox library once, in the background, and keeps a print of its sound. Off: a track is recognised once rekordbox has logged it, about half a minute in, and not at all from another DJ app.");
-    note(ui, "Kickline knows a track by its sound about 7 seconds in, follows its own beat and parts, and shows what comes next. It works with rekordbox, Mixxx or any other player, as long as the track is in your rekordbox library on this computer.");
+    ui.checkbox(&mut app.e.sync.recognise_library, "Recognise tracks from my rekordbox and Mixxx libraries")
+        .on_hover_text("Kickline reads each music file in your rekordbox library and Mixxx's once, in the background, and keeps a print of its sound. It never changes either library. Off: a track is recognised once the DJ app has logged it: about half a minute in from rekordbox.");
+    note(ui, "Kickline knows a track by its sound about 7 seconds in, follows its own beat and parts, and shows what comes next. It has to be in your rekordbox or Mixxx library on this computer, and analysed there; what you play it from doesn't matter.");
     if app.e.sync.recognise_library {
         let status = app.rekordbox.lock().ok().and_then(|rb| rb.library.lock().ok().map(|l| l.status()));
         ui.label(format!("Library: {}", status.as_deref().unwrap_or("busy")));
@@ -375,7 +376,7 @@ fn timing_box(app: &mut View, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.add_enabled_ui(crate::link::LinkSync::AVAILABLE, |ui| {
             ui.checkbox(&mut app.e.sync.link_enabled, "Follow Ableton Link")
-                .on_hover_text("From rekordbox in Performance mode (press LINK in the global section and on the decks), or Mixxx or any other app with Link. Not needed for a track Kickline knows.");
+                .on_hover_text("From rekordbox in Performance mode (press LINK in the global section and on the decks), or any other app with Link. Mixxx has none. Not needed for a track Kickline knows.");
         });
         if !crate::link::LinkSync::AVAILABLE {
             ui.weak("This build was made without Ableton Link.");

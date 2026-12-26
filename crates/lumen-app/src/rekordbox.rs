@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// One track from rekordbox's history.
+/// One track of rekordbox's library or Mixxx's (`mixxx`).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct Played {
     pub content_id: String,
@@ -40,9 +40,25 @@ pub struct Played {
     /// Its analysis file (ANLZ0000.DAT), if rekordbox analysed it.
     #[serde(skip)]
     pub anlz: Option<PathBuf>,
+    /// Its beat grid, if it is one of Mixxx's and analysed there.
+    #[serde(skip)]
+    pub plain: Option<lumen_audio::plain::PlainGrid>,
+    /// It was played in Mixxx, whichever library it is from.
+    #[serde(skip)]
+    pub in_mixxx: bool,
 }
 
 impl Played {
+    /// The DJ app whose library it is from.
+    pub fn app(&self) -> &'static str {
+        if self.content_id.starts_with("mixxx") { "Mixxx" } else { "rekordbox" }
+    }
+
+    /// The DJ app that played it, for an entry of the history.
+    pub fn played_in(&self) -> &'static str {
+        if self.in_mixxx { "Mixxx" } else { self.app() }
+    }
+
     pub fn label(&self) -> String {
         match (self.artist.is_empty(), self.title.is_empty()) {
             (false, false) => format!("{} – {}", self.artist, self.title),
@@ -460,10 +476,11 @@ pub fn start() -> Arc<Mutex<Status>> {
 fn run(status: Arc<Mutex<Status>>) {
     let mut last_top: Option<String> = None;
     let mut by_sound = crate::library::Finder::default();
+    let mut mixxx = crate::mixxx::History::default();
     loop {
         // (What had been heard when this look began: more may have come while it searched.)
         let looked_at = pictures_heard(&status);
-        let wait = match poll(&status, &mut last_top, &mut by_sound) {
+        let wait = match poll(&status, &mut last_top, &mut by_sound, &mut mixxx) {
             Ok(()) => {
                 until_the_next_window(&status, looked_at, by_sound.every(), Duration::from_millis(2500));
                 continue;
@@ -501,18 +518,26 @@ fn until_the_next_window(status: &Mutex<Status>, looked_at: u64, step: u64, most
 }
 
 /// One look. `Err(None)`: no library here; `Err(Some(e))`: couldn't read it.
-fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &mut crate::library::Finder) -> Result<(), Option<String>> {
+fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &mut crate::library::Finder, mixxx: &mut crate::mixxx::History) -> Result<(), Option<String>> {
     let set = |f: &dyn Fn(&mut Status)| {
         if let Ok(mut s) = status.lock() {
             f(&mut s);
         }
     };
-    let Some(db) = find_db() else {
+    let library = match status.lock() {
+        Ok(s) => s.library.clone(),
+        Err(_) => return Ok(()),
+    };
+    let (own, other) = (find_db(), crate::mixxx::find_db());
+    let Some(db) = own.clone().or(other.clone()) else {
         set(&|s| s.state = State::NotFound);
         return Err(None);
     };
-    let recent = match read_history(&db, 5) {
+    let in_mixxx = other.map(|m| mixxx.newest(&m, 5).to_vec()).unwrap_or_default();
+    let recent = match own.map_or(Ok(Vec::new()), |db| read_history(&db, 5)) {
         Ok(r) => r,
+        // (Mixxx is enough to go on.)
+        Err(_) if !in_mixxx.is_empty() => Vec::new(),
         Err(e) => {
             set(&|s| {
                 s.state = State::Error(e.clone());
@@ -521,13 +546,14 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &m
             return Err(Some(e));
         }
     };
+    let recent = newest_of_both(recent, in_mixxx, &library, 5);
     let top = recent.first().map(|p| p.content_id.clone());
     let mut analysis = None;
     let mut change = None;
     let mut files = None;
     if top.is_some() && top != *last_top {
         let p = &recent[0];
-        analysis = Some(p.anlz.as_deref().map(|dat| load_with_stretches(p, dat)).unwrap_or_else(|| Err("rekordbox hasn't analysed this track".into())).map(|a| (p.content_id.clone(), a)));
+        analysis = Some(analysis_of(p).map(|a| (p.content_id.clone(), a)));
         files = Some(p.anlz.as_deref().map(inspect_files).unwrap_or_default());
         // The track already playing when Kickline started isn't a change: it
         // says nothing about how quickly rekordbox logs one.
@@ -564,10 +590,6 @@ fn poll(status: &Arc<Mutex<Status>>, last_top: &mut Option<String>, by_sound: &m
         }
     });
     // Keep the two newest tracks' analyses ready (both decks during a blend).
-    let library = match status.lock() {
-        Ok(s) => s.library.clone(),
-        Err(_) => return Ok(()),
-    };
     let have: Vec<String> = status.lock().map(|s| s.loaded.iter().map(|l| l.content_id.clone()).collect()).unwrap_or_default();
     let mut loaded = Vec::new();
     for p in recent.iter().take(2) {
@@ -640,11 +662,10 @@ fn said_lock(h: &Heard, t: &Loaded, r: &Recognised) -> Lock {
 /// A track of the library made ready to lock onto: its analysis loaded and
 /// its music file being measured in the background. `print`: its sound
 /// print, when the library already has it (`library` may have its picture
-/// too). None when rekordbox hasn't analysed the track.
+/// too). None when neither rekordbox nor Mixxx has analysed the track.
 fn load_track(p: &Played, print: Option<Arc<Print>>, library: &Mutex<crate::library::Library>) -> Option<Loaded> {
-    let dat = p.anlz.as_deref()?;
-    let a = load_with_stretches(p, dat).ok().filter(|a| !a.grid.is_empty() && !a.wave.is_empty())?;
-    let named = std::fs::read(dat).ok().and_then(|b| anlz::audio_path(&b));
+    let a = analysis_of(p).ok().filter(|a| !a.grid.is_empty() && !a.wave.is_empty())?;
+    let named = p.anlz.as_deref().and_then(|dat| std::fs::read(dat).ok()).and_then(|b| anlz::audio_path(&b));
     let track = Loaded::new(p.content_id.clone(), p.label(), a);
     if let Some(print) = print {
         let _ = track.print.set(print);
@@ -982,7 +1003,21 @@ fn b85decode(s: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The newest `n` tracks in rekordbox's history, read-only.
+/// What rekordbox and Mixxx have played, as one list, the newest first. A
+/// track of Mixxx's that is in rekordbox's library too is that one.
+fn newest_of_both(rekordbox: Vec<Played>, mixxx: Vec<Played>, library: &Mutex<crate::library::Library>, n: usize) -> Vec<Played> {
+    let mut all = rekordbox;
+    let l = library.lock().ok();
+    all.extend(mixxx.into_iter().map(|m| match l.as_ref().and_then(|l| l.tracks.get(l.same.get(&m.content_id)?)) {
+        Some(r) => Played { added: m.added, added_unix: m.added_unix, in_mixxx: true, ..r.clone() },
+        None => m,
+    }));
+    // (In the order each had them, where a time couldn't be read.)
+    all.sort_by(|a, b| b.added_unix.unwrap_or(0.0).total_cmp(&a.added_unix.unwrap_or(0.0)));
+    all.truncate(n);
+    all
+}
+
 /// Open rekordbox's library to read from it (never to write).
 fn open_library(db: &Path) -> Result<rusqlite::Connection, String> {
     use rusqlite::{Connection, OpenFlags};
@@ -995,6 +1030,7 @@ fn open_library(db: &Path) -> Result<rusqlite::Connection, String> {
     Ok(conn)
 }
 
+/// The newest `n` tracks in rekordbox's history, read-only.
 fn read_history(db: &Path, n: usize) -> Result<Vec<Played>, String> {
     let conn = open_library(db)?;
     let share = db.parent().unwrap_or(Path::new("")).join("share");
@@ -1023,6 +1059,8 @@ fn read_history(db: &Path, n: usize) -> Result<Vec<Played>, String> {
                 added_unix: parse_time(&added),
                 added,
                 anlz: (!anlz.is_empty()).then(|| share.join(anlz.trim_start_matches(['/', '\\']))),
+                plain: None,
+                in_mixxx: false,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -1065,6 +1103,8 @@ pub(crate) fn read_library(db: &Path, most: usize) -> Result<(Vec<Played>, usize
                 added_unix: None,
                 added: String::new(),
                 anlz: (!anlz.is_empty()).then(|| share.join(anlz.trim_start_matches(['/', '\\']))),
+                plain: None,
+                in_mixxx: false,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -1100,12 +1140,23 @@ fn usual_bpm(grid: &[anlz::GridBeat]) -> f32 {
     seconds.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a }).map_or(0.0, |s| s.0)
 }
 
-/// A track's analysis, with the beats of its stretches at another tempo where
+/// A track's analysis as its DJ app has it: rekordbox's, or what the library
+/// has made of the music file with Mixxx's grid. In `dir`: what is kept of the music files.
+pub(crate) fn own_analysis(p: &Played, dir: &Path) -> Result<Analysis, String> {
+    match (&p.anlz, p.plain) {
+        (Some(dat), _) => load_analysis(dat),
+        (None, Some(grid)) => music_file(&p.path, None).ok().and_then(|f| crate::library::made_kept(&f, &p.content_id, grid, dir)).map(|m| m.analysis()).ok_or_else(|| "Kickline hasn't read this track yet".into()),
+        _ => Err(format!("{} hasn't analysed this track", p.app())),
+    }
+}
+
+/// The same, with the beats of its stretches at another tempo where
 /// they are heard, if the library has gone through its music file for them.
-fn load_with_stretches(p: &Played, dat: &Path) -> Result<Analysis, String> {
-    let a = load_analysis(dat)?;
-    let named = std::fs::read(dat).ok().and_then(|b| anlz::audio_path(&b));
-    let kept = music_file(&p.path, named).ok().and_then(|file| crate::library::stretches_kept(&file, &p.content_id, &a.grid, &crate::paths::data_dir().join("prints")));
+fn analysis_of(p: &Played) -> Result<Analysis, String> {
+    let dir = crate::paths::data_dir().join("prints");
+    let a = own_analysis(p, &dir)?;
+    let named = p.anlz.as_deref().and_then(|dat| std::fs::read(dat).ok()).and_then(|b| anlz::audio_path(&b));
+    let kept = music_file(&p.path, named).ok().and_then(|file| crate::library::stretches_kept(&file, &p.content_id, &a.grid, &dir));
     Ok(a.with_stretches(&kept.unwrap_or_default()))
 }
 
@@ -1152,13 +1203,13 @@ pub(crate) fn music_file(library: &str, named: Option<String>) -> Result<PathBuf
     }
     match named.filter(|n| n.is_absolute()) {
         Some(n) => Ok(n),
-        None if library.is_empty() => Err("rekordbox's library doesn't say where the music file is".into()),
+        None if library.is_empty() => Err("the library doesn't say where the music file is".into()),
         None => Err("no music file on this computer (streamed?)".into()),
     }
 }
 
 /// "2026-12-14 07:41:03.123 +00:00" (rekordbox's own format) as seconds since 1970.
-fn parse_time(s: &str) -> Option<f64> {
+pub(crate) fn parse_time(s: &str) -> Option<f64> {
     let s = s.trim();
     let (date, rest) = s.split_once([' ', 'T'])?;
     let mut d = date.split('-').map(|x| x.parse::<i64>().ok());
@@ -1501,6 +1552,20 @@ mod tests {
         let from = Instant::now();
         until_the_next_window(&status, 151, 50, Duration::from_millis(700));
         assert!(from.elapsed() < Duration::from_millis(2000), "{:?}", from.elapsed());
+    }
+
+    /// Played from Mixxx after a set in rekordbox: the newest is what Mixxx
+    /// shows. (Scrap Attack, from the day before, was "now playing" all through
+    /// the Mixxx sets of 26 December.) A track in both libraries is rekordbox's.
+    #[test]
+    fn what_played_last_is_the_newest_of_rekordboxs_history_and_mixxxs() {
+        let p = |id: &str, at: f64| Played { content_id: id.into(), title: id.into(), added_unix: Some(at), ..Default::default() };
+        let mut l = crate::library::Library::default();
+        l.tracks.insert("7".into(), Played { genre: "Hardstyle".into(), ..p("7", 0.0) });
+        l.same.insert("mixxx1".into(), "7".into());
+        let all = newest_of_both(vec![p("5", 100.0), p("4", 50.0)], vec![p("mixxx1", 300.0), p("mixxx2", 75.0)], &Mutex::new(l), 3);
+        assert_eq!(all.iter().map(|t| (t.content_id.as_str(), t.played_in())).collect::<Vec<_>>(), [("7", "Mixxx"), ("5", "rekordbox"), ("mixxx2", "Mixxx")]);
+        assert_eq!((all[0].genre.as_str(), all[0].added_unix), ("Hardstyle", Some(300.0)));
     }
 
     /// The window says which track the lock is on: the one rekordbox shows,

@@ -62,6 +62,8 @@ on the Mac or on real lights: build 198 is the first of them for the Mac.
 
 **Mixxx**
 - [x] Sets played from Mixxx are followed by their sound, for tracks that are also in the rekordbox library
+- [x] Mixxx's own library: its tracks are recognised and followed without being in rekordbox. The "1" of the bars, the waveform and the song parts are worked out from the music file, and a grid half a beat out is put right (98% the same parts as from rekordbox, over 14 tracks)
+- [x] Mixxx's history: what it plays shows within seconds
 
 ## Next
 
@@ -108,7 +110,6 @@ In this order, unless a night on the rig says otherwise.
 
 **Music**
 - [ ] Pro DJ Link (CDJs, rekordbox Export mode)
-- [ ] Mixxx's own library and history, so tracks needn't be in rekordbox too (researched, nothing decided)
 
 **The app**
 - [ ] Signing and notarising for Mac (needs an Apple Developer account), and signing for Windows

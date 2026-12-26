@@ -1,4 +1,4 @@
-//! Every track in rekordbox's library, known by its sound before it is played.
+//! Every track in rekordbox's library and Mixxx's, known by its sound before it is played.
 //!
 //! rekordbox writes a track into its history about half a minute after it
 //! starts, so going by the history the first half minute of every track is
@@ -13,6 +13,7 @@
 
 use crate::rekordbox::{Heard, Loaded, Played};
 use lumen_audio::blend::{Picture, Rough};
+use lumen_audio::plain::{Made, PlainGrid};
 use lumen_core::anlz::{GridBeat, Stretch};
 use lumen_audio::soundprint::{self, find, find_fresh, rough_window, Found, Offered, Print, Recognised, Recogniser, Shapes};
 use std::collections::{HashMap, VecDeque};
@@ -42,10 +43,14 @@ pub const MOST_TRACKS: usize = 1500;
 pub struct Library {
     /// Recognise tracks from the whole library (the DJ's switch).
     pub on: bool,
-    /// The tracks, by rekordbox's id for them.
+    /// The tracks, by rekordbox's id for them, or Mixxx's.
     pub tracks: HashMap<String, Played>,
-    /// Tracks in rekordbox's library, before `MOST_TRACKS` cut it down.
-    pub in_rekordbox: usize,
+    /// Tracks in the libraries, before `MOST_TRACKS` cut them down.
+    pub in_all: usize,
+    /// Mixxx's ids for tracks that are in rekordbox's library too, and rekordbox's for them.
+    pub same: HashMap<String, String>,
+    /// The grids what is made of Mixxx's tracks was made with.
+    grids: HashMap<String, PlainGrid>,
     /// The rough print of each track read so far, as saved, and its rough shapes.
     rough: HashMap<String, Arc<Vec<u8>>>,
     shapes: HashMap<String, Arc<Vec<u8>>>,
@@ -113,8 +118,18 @@ impl Library {
         if self.unread > 0 {
             s += &format!(", {} couldn't be read", self.unread);
         }
-        if self.in_rekordbox > total {
-            s += &format!(" (the newest {total} of {})", self.in_rekordbox);
+        if self.in_all > total {
+            s += &format!(" (the newest {total} of {})", self.in_all);
+        }
+        let mixxx = self.tracks.values().filter(|t| t.app() == "Mixxx").count();
+        if mixxx == total {
+            s += ", from Mixxx";
+        } else if mixxx > 0 {
+            s += &format!(", {mixxx} of them from Mixxx");
+        }
+        // (Those in both are counted as rekordbox's.)
+        if !self.same.is_empty() {
+            s += &format!("; {} are in both rekordbox and Mixxx", self.same.len());
         }
         s
     }
@@ -135,7 +150,7 @@ impl Library {
 /// once it is all ready, or with the switch off, or with no library found).
 pub fn reading_note(lib: &Library) -> Option<String> {
     let waiting = lib.tracks.len().saturating_sub(lib.ready() + lib.unread);
-    (lib.on && waiting > 0).then(|| format!("Reading your rekordbox library: {}", lib.status()))
+    (lib.on && waiting > 0).then(|| format!("Reading your library: {}", lib.status()))
 }
 
 /// The playing speeds worth trying for a track of `bpm`, going by the tempo
@@ -244,10 +259,10 @@ pub(crate) fn likeliest<T: Sync>(tracks: &[T], keep: usize, search: impl Fn(&T) 
     found
 }
 
-/// One pass over rekordbox's library (`tracks`, of `in_rekordbox` in all):
+/// One pass over rekordbox's library (`tracks`, of `in_all` in all):
 /// each track not read yet has its print read from `dir` or made and kept
 /// there. `failed`: the tracks whose files couldn't be read, not tried again.
-pub fn scan_once(lib: &Mutex<Library>, tracks: Vec<Played>, in_rekordbox: usize, dir: &Path, failed: &mut std::collections::HashSet<String>) {
+pub fn scan_once(lib: &Mutex<Library>, tracks: Vec<Played>, in_all: usize, dir: &Path, failed: &mut std::collections::HashSet<String>) {
     let on = |lib: &Mutex<Library>| lib.lock().is_ok_and(|l| l.on);
     if !on(lib) {
         return;
@@ -255,13 +270,14 @@ pub fn scan_once(lib: &Mutex<Library>, tracks: Vec<Played>, in_rekordbox: usize,
     if let Ok(mut l) = lib.lock() {
         // What rekordbox has now: tracks gone from it are forgotten.
         l.tracks = tracks.iter().map(|t| (t.content_id.clone(), t.clone())).collect();
-        l.in_rekordbox = in_rekordbox;
+        l.in_all = in_all;
         let l = &mut *l;
         l.rough.retain(|id, _| l.tracks.contains_key(id));
         l.shapes.retain(|id, _| l.tracks.contains_key(id));
         l.files.retain(|id, _| l.tracks.contains_key(id));
         l.pictures.retain(|id, _| l.tracks.contains_key(id));
         l.tempos.retain(|id, _| l.tracks.contains_key(id));
+        l.grids.retain(|id, _| l.tracks.contains_key(id));
         failed.retain(|id| l.tracks.contains_key(id));
         l.unread = failed.len();
     }
@@ -309,17 +325,45 @@ pub fn scan_once(lib: &Mutex<Library>, tracks: Vec<Played>, in_rekordbox: usize,
         if !on(lib) {
             return;
         }
-        if failed.contains(&t.content_id) || lib.lock().is_ok_and(|l| l.tempos.contains_key(&t.content_id)) {
+        // (A grid of Mixxx's can be put right there: then it is all made again.)
+        if failed.contains(&t.content_id) || lib.lock().is_ok_and(|l| l.tempos.contains_key(&t.content_id) && l.grids.get(&t.content_id) == t.plain.as_ref()) {
             continue;
         }
-        let Some(a) = t.anlz.as_deref().and_then(|dat| crate::rekordbox::load_analysis(dat).ok()) else { continue };
         let Ok(file) = crate::rekordbox::music_file(&t.path, None) else { continue };
+        if let Some(grid) = t.plain {
+            // First what rekordbox would have said of it.
+            if made_of(&file, &t.content_id, grid, dir).is_err() {
+                continue;
+            }
+        }
+        let Ok(a) = crate::rekordbox::own_analysis(t, dir) else { continue };
         let found = stretches_of(&file, &t.content_id, &a.grid, dir).unwrap_or_default();
         let Ok(mut l) = lib.lock() else { return };
         l.tempos.insert(t.content_id.clone(), found.iter().map(|s| s.bpm as f32).collect());
+        if let Some(g) = t.plain {
+            l.grids.insert(t.content_id.clone(), g);
+        }
         drop(l);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+}
+
+/// What was made of a track of Mixxx's (`plain::made_of`), if it was of this very file and grid.
+pub fn made_kept(music: &Path, id: &str, grid: PlainGrid, dir: &Path) -> Option<Made> {
+    let bytes = std::fs::read(kept_at(music, id, dir).ok()?.with_extension("kpl")).ok()?;
+    Made::from_bytes(&bytes).filter(|m| m.given == grid)
+}
+
+/// The same: as kept, else made from the music file, and kept.
+fn made_of(music: &Path, id: &str, grid: PlainGrid, dir: &Path) -> Result<(), String> {
+    if made_kept(music, id, grid, dir).is_some() {
+        return Ok(());
+    }
+    const RATE: u32 = 48_000;
+    let sound = lumen_audio::trackfile::decode_mono(music, RATE)?;
+    let made = lumen_audio::plain::made_of(&sound, RATE as f32, grid).ok_or_else(|| format!("{}: too short", music.display()))?;
+    let at = kept_at(music, id, dir)?.with_extension("kpl");
+    std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&at, made.to_bytes())).map_err(|e| format!("{}: {e}", at.display()))
 }
 
 /// Which grid a track's stretches were worked out against (it can be put right in rekordbox later).
@@ -358,7 +402,33 @@ pub fn stretches_of(music: &Path, id: &str, grid: &[GridBeat], dir: &Path) -> Re
     Ok(found)
 }
 
-/// Read rekordbox's library in the background, now and again every minute
+/// The tracks of both libraries, each once.
+struct Both {
+    tracks: Vec<Played>,
+    in_all: usize,
+    same: HashMap<String, String>,
+}
+
+/// rekordbox's library and Mixxx's together (None: not on this computer).
+/// One that can't be read doesn't stand in the other's way (macOS may not let
+/// Kickline into Mixxx's folder), unless tracks of it are `known` already
+/// (rekordbox's, Mixxx's): then it is only busy, and they are not to be forgotten.
+fn both_libraries(known: [bool; 2], rekordbox: Option<Result<(Vec<Played>, usize), String>>, mixxx: Option<Result<(Vec<Played>, usize), String>>) -> Result<Both, String> {
+    if rekordbox.is_none() && mixxx.is_none() {
+        return Err("neither rekordbox's library nor Mixxx's is on this computer".into());
+    }
+    let ((r, in_r), (m, in_m)) = match (rekordbox, mixxx) {
+        (Some(Err(e)), None) | (None, Some(Err(e))) | (Some(Err(e)), Some(Err(_))) => return Err(e),
+        (Some(Err(e)), _) if known[0] => return Err(e),
+        (_, Some(Err(e))) if known[1] => return Err(e),
+        (r, m) => (r.and_then(Result::ok).unwrap_or_default(), m.and_then(Result::ok).unwrap_or_default()),
+    };
+    let (tracks, same) = crate::mixxx::together(r, m, MOST_TRACKS);
+    let in_all = if tracks.len() < MOST_TRACKS { tracks.len() } else { in_r + in_m - same.len() };
+    Ok(Both { in_all, tracks, same: same.into_iter().collect() })
+}
+
+/// Read both libraries in the background, now and again every minute
 /// (for tracks added since), while the switch is on.
 pub fn start_scanning(lib: Arc<Mutex<Library>>) {
     let work = move || {
@@ -368,12 +438,19 @@ pub fn start_scanning(lib: Arc<Mutex<Library>>) {
         loop {
             let on = lib.lock().is_ok_and(|l| l.on);
             if on {
-                let read = crate::rekordbox::find_db().ok_or_else(|| "rekordbox's library isn't on this computer".to_string()).and_then(|db| crate::rekordbox::read_library(&db, MOST_TRACKS));
+                let read = both_libraries(
+                    lib.lock().map_or([false; 2], |l| ["rekordbox", "Mixxx"].map(|app| l.tracks.values().any(|t| t.app() == app))),
+                    crate::rekordbox::find_db().map(|db| crate::rekordbox::read_library(&db, MOST_TRACKS)),
+                    crate::mixxx::find_db().map(|db| crate::mixxx::read_library(&db, MOST_TRACKS)),
+                );
                 if let Ok(mut l) = lib.lock() {
                     l.problem = read.as_ref().err().cloned();
+                    if let Ok(r) = &read {
+                        l.same = r.same.clone();
+                    }
                 }
-                if let Ok((tracks, total)) = read {
-                    scan_once(&lib, tracks, total, &dir, &mut failed);
+                if let Ok(r) = read {
+                    scan_once(&lib, r.tracks, r.in_all, &dir, &mut failed);
                 }
             }
             std::thread::sleep(std::time::Duration::from_secs(if on { 60 } else { 3 }));
@@ -1156,6 +1233,51 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A track of Mixxx's is scanned like one of rekordbox's, and what
+    /// rekordbox would have said of it made from its file: then it can be followed.
+    #[test]
+    fn a_track_of_mixxxs_is_made_ready_from_its_music_file() {
+        let dir = temp("mixxx");
+        let song = dir.join("song.wav");
+        // A kick on every beat at 120, 40 seconds of it.
+        let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data".to_vec();
+        wav.extend((40 * 48_000u32 * 2).to_le_bytes());
+        wav.extend((0..40 * 48_000).flat_map(|i| {
+            let at = (i % 24_000) as f32 / 48_000.0;
+            ((20_000.0 * (-at * 18.0).exp() * (std::f32::consts::TAU * 55.0 * at).sin()) as i16).to_le_bytes()
+        }));
+        let size = (wav.len() - 8) as u32;
+        wav[4..8].copy_from_slice(&size.to_le_bytes());
+        std::fs::write(&song, wav).unwrap();
+        let t = |bpm: f64| Played { content_id: "mixxx7".into(), title: "Seven".into(), bpm: bpm as f32, path: song.to_string_lossy().into_owned(), plain: Some(PlainGrid { bpm, first_s: 0.0 }), ..Default::default() };
+        let (lib, mut failed) = (Mutex::new(Library { on: true, ..Default::default() }), Default::default());
+        assert!(crate::rekordbox::own_analysis(&t(120.0), &dir.join("kept")).is_err(), "not read yet");
+        scan_once(&lib, vec![t(120.0)], 1, &dir.join("kept"), &mut failed);
+        let a = crate::rekordbox::own_analysis(&t(120.0), &dir.join("kept")).unwrap();
+        assert_eq!((a.grid.len(), a.grid[4].ms, a.wave.len(), a.low.len()), (80, 2000, 6000, 6000));
+        assert_eq!(lib.lock().unwrap().status(), "all 1 tracks ready, from Mixxx");
+        // Its grid put right in Mixxx: made again with that one.
+        scan_once(&lib, vec![t(60.0)], 1, &dir.join("kept"), &mut failed);
+        assert_eq!(crate::rekordbox::own_analysis(&t(60.0), &dir.join("kept")).unwrap().grid.len(), 40);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A Mac may keep Kickline out of Mixxx's folder for good; rekordbox's
+    /// library was read every minute until then, and has to be still.
+    #[test]
+    fn one_library_that_cannot_be_read_leaves_the_other() {
+        let one = |id: &str| Some(Ok((vec![Played { content_id: id.into(), title: id.into(), length_s: 200, ..Default::default() }], 1)));
+        let no = || Some(Err("no".to_string()));
+        let names = |r: Result<Both, String>| r.map(|b| b.tracks.into_iter().map(|t| t.content_id).collect::<Vec<_>>());
+        assert_eq!(names(both_libraries([true, false], one("1"), no())), Ok(vec!["1".to_string()]));
+        assert_eq!(names(both_libraries([false, true], no(), one("mixxx1"))), Ok(vec!["mixxx1".to_string()]));
+        assert_eq!(names(both_libraries([true, true], one("1"), one("mixxx1"))), Ok(vec!["1".to_string(), "mixxx1".into()]));
+        // Busy for a moment: its tracks are not to be forgotten.
+        assert!(names(both_libraries([true, true], one("1"), no())).is_err());
+        assert!(names(both_libraries([true, false], no(), one("mixxx1"))).is_err());
+        assert!(names(both_libraries([false, false], None, None)).unwrap_err().contains("neither"));
+    }
+
     /// Mozart in the set of 26 December, faded in: how loud it plays was learned
     /// while it was still far down, and only that much of it was ever taken
     /// out. The next track was not made out under the rest, nor the one after.
@@ -1327,7 +1449,7 @@ mod tests {
         assert_eq!(lib.status(), "3 of 5 tracks ready");
         lib.unread = 2;
         assert_eq!(lib.status(), "3 of 5 tracks ready, 2 couldn't be read");
-        lib.in_rekordbox = 4000;
+        lib.in_all = 4000;
         assert_eq!(lib.status(), "3 of 5 tracks ready, 2 couldn't be read (the newest 5 of 4000)");
         assert_eq!(Library::default().status(), "no tracks yet");
         // Why, when rekordbox's library couldn't be read at all.
@@ -1336,7 +1458,7 @@ mod tests {
         // The Play screen says so only while there is reading left to do.
         assert_eq!(reading_note(&lib), None, "three read and two that can't be: nothing left to read");
         lib.unread = 1;
-        assert_eq!(reading_note(&lib).as_deref(), Some("Reading your rekordbox library: 3 of 5 tracks ready, 1 couldn't be read (the newest 5 of 4000)"));
+        assert_eq!(reading_note(&lib).as_deref(), Some("Reading your library: 3 of 5 tracks ready, 1 couldn't be read (the newest 5 of 4000)"));
         lib.on = false;
         assert_eq!(reading_note(&lib), None, "switched off");
         let _ = std::fs::remove_dir_all(&dir);

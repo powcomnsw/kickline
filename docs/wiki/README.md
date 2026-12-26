@@ -304,7 +304,7 @@ a wash fills the panels. Click **Design**.
 |:-:|---|---|
 | 1 | **Song sections** | The part Kickline hears now, and a timeline of the set so far |
 | 2 | **Source** | Where the sound comes from. **Demo beat** works with no music |
-| 3 | **Track recognition** | Recognises tracks from your rekordbox library by their sound |
+| 3 | **Track recognition** | Recognises tracks from your rekordbox and Mixxx libraries by their sound |
 | 4 | **Levels** | **Input gain** and a bar for each part of the sound. Drum hit counters are just below |
 
 → [Connect your music](03-Connect-music.md)

@@ -47,12 +47,16 @@ fills in too.
 
 ## Your tracks
 
-**Recognise tracks from my rekordbox library** (on to begin with) lets
-Kickline read every music file in your rekordbox library once, so it knows a
-track by its sound about 7 seconds in, and can pick up the next one while the old
-one is still playing. It works whatever you play from, Mixxx too, as long as the
-track is in your rekordbox library on the same computer. The line under it says
+**Recognise tracks from my rekordbox and Mixxx libraries** (on to begin with)
+lets Kickline read every music file in them once, in the background, so it knows
+a track by its sound about 7 seconds in, and can pick up the next one while the
+old one is still playing. It never changes either library. The line under it says
 how many tracks are ready. More in [Auto mode](07-Auto-mode.md).
+
+- **The track has to be analysed** in rekordbox or in Mixxx, for its beat grid.
+- **In both?** rekordbox's is used.
+- **From Mixxx**, Kickline works out the bars and the song parts itself. That takes a few seconds a track, once.
+- **Mixxx on a Mac:** macOS may ask whether Kickline can access data from other apps. Say **Allow**.
 
 ## If it hears the drums wrong
 
