@@ -2,7 +2,7 @@
 
 Status: **built and released, not yet proven on the rig** (25 December 2026,
 v0.15.0). Phases 0 to 5 are in the app except where the table below says so. Work
-since then is in Windows test builds only, up to build 190, and is marked so here.
+since then is in test builds only, up to build 203 (198 on the Mac), and is marked so here.
 
 This is the working plan: where Auto stands, what's next, and the rules that
 still hold. The first plan (27 November 2026), with its reasoning and the
@@ -33,8 +33,8 @@ His music is hard techno and hardstyle, 145 to 206 BPM.
 | **0. Evidence** | Done. Session and set recorders, replay tools, and tests that gate the Mac build | |
 | **1. The clock** | Done, and gone further than planned: tracks are recognised by their sound | Tempo just after a mix (next step 2). The first plan's numbers (beat within 30 ms) were never measured as such |
 | **2. The playbook** | Done. 53 looks, shuffled so none repeats back to back; stars, previews, Hold, Skip, Never use | Looks can't be put in an order of your own |
-| **3. Stage roles** | Done. Outline, Eyes, Path, Left, Right, Centre, Fill; path order; suggestions; face and dragon examples | Signature looks per stage (next step 4) |
-| **4. Effects** | Done. 31 built-in effects, and 32 more in the effects library | |
+| **3. Stage roles** | Done. Outline, Eyes, Path, Left, Right, Centre, Fill; path order; suggestions; face and dragon examples | |
+| **4. Effects** | Done. 31 built-in effects, and 25 more in the effects library | |
 | **5. Solid** | Built. 20 minutes of music run in every Mac build, idle look, recovery from an engine error, Show mode, a ready-or-not check | One full set on the rig without touching the app |
 
 ### What the recordings say
@@ -77,8 +77,10 @@ lights. Build 190 has only been checked by replaying recordings.
 
 ## Next
 
-In this order, unless the DJ says otherwise. The order and the "done when" lines
-are proposals.
+The order across the whole app is in [the roadmap](../../ROADMAP.md#next). These are
+the steps of this plan; the "done when" lines are proposals. Two more are proposed
+there: the biggest drop gets the biggest look, and looks that blend with the
+crossfader when Mixxx's add-on is there.
 
 **1. Prove it on the rig.** A recorded set on the Mac with rekordbox and the
 lights. Everything after this is guesswork without it.
@@ -101,7 +103,7 @@ track it knows, the ramp reaches its top on the last beat before the drop, whate
 the length. By ear it still takes 8 bars.
 *Left to do:* the DJ sees it on the lights and agrees.
 
-**4. Signature looks.** A few looks that belong to one stage, saved in its stage
+**4. Signature looks.** Built, in the test builds since 196. A few looks that belong to one stage, saved in its stage
 profile and added to a part's list only on that stage.
 *Done when:* loading the dragon brings its own looks, and loading another stage
 takes them away again.

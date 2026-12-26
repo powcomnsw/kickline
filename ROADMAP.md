@@ -17,7 +17,7 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 ## In testing
 
 Built and in the test builds, not in a release yet. None of it has been played with
-on the Mac or on real lights: build 198 is the first of them for the Mac.
+on the Mac or on real lights. The newest one for the Mac is 198; the Mixxx add-on, Mixxx's library and the new Music page came after it.
 
 **Mixes**
 - [x] The next track named after about 3 seconds of sound, and its own look and colours faded in over the mix
@@ -64,22 +64,31 @@ on the Mac or on real lights: build 198 is the first of them for the Mac.
 - [x] Sets played from Mixxx are followed by their sound, for tracks that are also in the rekordbox library
 - [x] Mixxx's own library: its tracks are recognised and followed without being in rekordbox. The "1" of the bars, the waveform and the song parts are worked out from the music file, and a grid half a beat out is put right (98% the same parts as from rekordbox, over 14 tracks)
 - [x] Mixxx's history: what it plays shows within seconds
-- [x] An add-on for Mixxx, put in its folder with a button on the Music page. Mixxx then says itself which track each deck plays, where it is in it and where the faders are: the next track is named as soon as it is loaded, and the lights go over with the faders. Kickline listens when it isn't there, when it stops, and when another track is heard. (Windows needs loopMIDI. Worked out from one recorded trial; not played live yet)
+- [x] An add-on for Mixxx, put in its folder with a button on the Music page. Mixxx then says itself which track each deck plays, where it is in it and where the faders are: the next track is named as soon as it is loaded, and the lights go over with the faders. Kickline listens when it isn't there, when it stops, and when another track is heard. (Windows needs loopMIDI. Played live for 33 minutes on the Windows PC: 9 of 9 mixes right, the next track's name up at least 1 min 44 s before each mix that could be timed. Not tried on the Mac)
 
 ## Next
 
-In this order, unless a night on the rig says otherwise.
+Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 
-**Fixes**
-- [ ] Show the next track sooner still (1 to 12 seconds before the lights go over, in the last Mixxx sets)
-- [ ] The tempo in the first half minute after a mix: steadier in the test builds, but it still wobbles on some tracks
+**1. Prove it on the rig**
+- [ ] A Mac test build with everything above in it
+- [ ] A recorded set of an hour or more on the Mac with the lights, without touching the app
 
-**Prove it**
-- [ ] A recorded set on test build 196, with a few tracks that aren't in rekordbox
-- [ ] A recorded set of an hour or more on the Mac with rekordbox and the rig, without touching the app
+**2. The lights go with the mix and the track**
+- [ ] *Proposed:* the biggest drop gets the biggest look. Every part of a known track is known in advance, so earlier drops can hold something back
+- [ ] *Proposed:* with the Mixxx add-on, the two tracks' looks blend with the crossfader, instead of changing over at one moment
+- [ ] *Proposed:* with the Mixxx add-on, the lights react to the bass knob: down when the bass is cut, back with a hit when it returns
 
-**Auto VJ** ([plan](docs/design/auto-vj.md#next))
+**3. Only what the crowd hears**
 - [ ] Check whether the headphone cue leaks into the sound captured from rekordbox; if so, capture only the main outputs
+
+**With the next build** (agreed)
+- [ ] Set recordings write what Mixxx says only when it changes, not four times a second
+- [ ] Mozart's tempo wobbles between 150 and 155 for 8 seconds in its intro
+
+**After that**
+- [ ] From rekordbox, or Mixxx without the add-on: show the next track sooner (now up to 25 seconds into a mix)
+- [ ] The tempo in the first half minute after a mix: steadier in the test builds, but it still wobbles on some tracks
 
 ## Later
 
@@ -126,9 +135,9 @@ is for lights, not video screens.
 ## Known limitations
 
 - Imported moving heads light up but don't move: pan and tilt are held centred.
-- A track is recognised only if it's the same recording as in your rekordbox library, whichever program plays it. Another edit or master is followed by ear.
+- A track is recognised only if it's the same recording as in your rekordbox or Mixxx library, whichever program plays it. Another edit or master is followed by ear.
 - By ear, about one build-up in three is told from a breakdown.
-- On macOS, rekordbox is captured directly from 14.2. Other apps need BlackHole or Loopback. On Windows, loopback is built in.
+- On macOS, rekordbox and Mixxx are captured directly from 14.2. On an older Mac they need BlackHole or Loopback. On Windows, loopback is built in.
 - The Windows build has had less use than the Mac one, and we haven't tested it on real lights yet.
 
 ## Done
