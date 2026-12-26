@@ -712,6 +712,7 @@ fn card(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, places: &(Ve
     let under = match (item.yours, item.calm) {
         (true, _) => format!("Library · {}", item.parts()),
         (false, true) => item.inside.clone(),
+        (false, false) if !item.suits[4] => item.parts(),
         (false, false) => match item.drops {
             Drops::NotBiggest => format!("{} · not the biggest", item.parts()),
             Drops::OnlyBiggest => format!("{} · only the biggest", item.parts()),
