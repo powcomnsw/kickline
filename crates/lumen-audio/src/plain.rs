@@ -87,8 +87,8 @@ const BANDS: [(f32, f32); 7] = [(40.0, 120.0), (0.0, 200.0), (120.0, 250.0), (25
 /// How many beats before a beat are held against as many from it on.
 const SPANS: [usize; 2] = [4, 8];
 /// How much the bass note counts against the changes. (Over 35 tracks against
-/// rekordbox's bars: the changes alone had 32 right, the note alone 31, together
-/// 33. The other two are RAGE, for its changes of tempo, and Mozart.)
+/// rekordbox's bars, less two it has wrong: 31 right with both. The others are
+/// Scrap Attack, two beats out, Mozart, and two that change tempo.)
 const NOTE: f64 = 2.0;
 /// Beats closer than this (of a beat) to the grid's are the grid's; further off, it is half a beat out.
 const HALF_OUT: f64 = 0.35;
