@@ -38,3 +38,42 @@ Name: "{autodesktop}\Kickline"; Filename: "{app}\Kickline.exe"; IconFilename: "{
 
 [Run]
 Filename: "{app}\Kickline.exe"; Description: "{cm:LaunchProgram,Kickline}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// A running Kickline is closed by the installer, not by the DJ. It is asked
+// first, as with its own close button: it then saves the show and finishes a
+// set being recorded. Only if it hasn't gone after 15 seconds is it ended.
+function KicklineIsOpen: Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{cmd}'), '/C tasklist /FI "IMAGENAME eq Kickline.exe" /NH | find /I "Kickline.exe"', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
+function KicklineCloses(Arguments: String; Seconds: Integer): Boolean;
+var
+  Code, I: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), Arguments + '/IM Kickline.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  for I := 1 to Seconds * 2 do
+    if KicklineIsOpen then
+      Sleep(500)
+    else
+      break;
+  Result := not KicklineIsOpen;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if KicklineIsOpen then begin
+    Log('Kickline is open: asking it to close');
+    if KicklineCloses('', 15) then
+      Log('Kickline closed by itself')
+    else begin
+      Log('Kickline did not close: ending it');
+      if not KicklineCloses('/F ', 5) then
+        Result := 'Kickline is still open. Close it, then run this installer again.';
+    end;
+  end;
+end;
