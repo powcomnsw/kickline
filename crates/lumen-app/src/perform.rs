@@ -55,7 +55,7 @@ pub fn state_line(v: &View, ui: &mut egui::Ui) {
         Level::Warn => t.warn,
         Level::Bad => t.err,
     };
-    egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+    egui::Frame::new().fill(t.panel).stroke(crate::theme::edge()).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
             crate::util::dot(ui, col);

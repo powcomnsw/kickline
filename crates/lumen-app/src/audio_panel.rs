@@ -6,7 +6,7 @@ use crate::engine::{AudioSource, Engine, SyncSettings};
 use crate::theme;
 use crate::util::band_color;
 use crate::View;
-use eframe::egui::{self, Color32, Rect, RichText, Sense, Vec2};
+use eframe::egui::{self, Rect, RichText, Sense, Vec2};
 use lumen_audio::{list_devices, AudioInput, KickResponse, Settings};
 use lumen_core::{AudioBand, ClockSource, Effect, Generator};
 
@@ -17,7 +17,7 @@ fn meter(ui: &mut egui::Ui, band: AudioBand, wide: f32, v: f32, hits: Option<u64
         p.text(name.rect.left_center(), egui::Align2::LEFT_CENTER, band.name(), egui::FontId::proportional(t.text_size), t.text);
         let (resp, p) = ui.allocate_painter(Vec2::new(wide, 16.0), Sense::hover());
         let r = resp.rect;
-        p.rect_filled(r, 3.0, Color32::from_gray(28));
+        p.rect_filled(r, 3.0, theme::current().raised);
         let fill = Rect::from_min_size(r.min, Vec2::new(r.width() * v.clamp(0.0, 1.0), r.height()));
         p.rect_filled(fill, 3.0, band_color(band, 0.35 + 0.65 * v));
         match hits {
@@ -537,7 +537,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
         }
         section_box(ui, "Beat and timing", |ui| timing_box(app, ui));
         let t = theme::current();
-        egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+        egui::Frame::new().fill(t.panel).stroke(crate::theme::edge()).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             egui::CollapsingHeader::new(RichText::new("Advanced").font(theme::bold(t.text_size + 1.0))).show(ui, |ui| advanced(app, ui));
         });

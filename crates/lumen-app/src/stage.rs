@@ -112,16 +112,17 @@ pub fn mini_places(o: &AdvancedOutput) -> Vec<Vec<(f32, f32)>> {
 /// The rig, small, with these colours on it: as large as fits in `rect`.
 /// (One mesh of little squares: a page of these is thousands of lights.)
 pub fn paint_mini(p: &egui::Painter, rect: Rect, shape: f32, places: &[Vec<(f32, f32)>], lights: &[Vec<[u8; 3]>]) {
-    p.rect_filled(rect, 3.0, Color32::from_rgb(8, 7, 6));
+    p.rect_filled(rect, 3.0, theme::current().bg);
     let room = rect.shrink(2.0);
     let w = room.width().min(room.height() * shape);
     let r = Rect::from_center_size(room.center(), Vec2::new(w, w / shape));
     let dot = (r.width().max(r.height()) / 48.0).clamp(1.2, 3.0);
+    let off = theme::current().raised;
     let mut mesh = egui::Mesh::default();
     for (fi, places) in places.iter().enumerate() {
         for (i, &(u, v)) in places.iter().enumerate() {
             let c = lights.get(fi).and_then(|l| l.get(i)).copied().unwrap_or([0, 0, 0]);
-            let col = Color32::from_rgb(c[0].max(26), c[1].max(26), c[2].max(26));
+            let col = lamp(c, off);
             mesh.add_colored_rect(Rect::from_center_size(util::to_screen(r, u, v), Vec2::splat(dot)), col);
         }
     }
@@ -134,6 +135,30 @@ pub fn lights_shape(v: &View) -> f32 {
     ((b[2] - b[0]) * v.e.output.aspect.max(0.1) / (b[3] - b[1]).max(0.001)).max(0.01)
 }
 
+/// A light as it is drawn: one that is off can still be seen, and one that is
+/// barely on is never darker than one that is off. Bright ones keep their own colour.
+fn lamp(c: [u8; 3], off: Color32) -> Color32 {
+    let k = 1.0 - ((c.iter().copied().max().unwrap_or(0) as f32 - 48.0) / 96.0).clamp(0.0, 1.0);
+    let with = |v: u8, floor: u8| v.max((floor as f32 * k).round() as u8);
+    Color32::from_rgb(with(c[0], off.r()), with(c[1], off.g()), with(c[2], off.b()))
+}
+
+/// The stage's floor: faint dots, so that a dark rig isn't a black hole. They keep
+/// their places on the screen, so that two pictures side by side share one floor.
+pub fn dots(p: &egui::Painter, rect: Rect) {
+    const EVERY: f32 = 19.0;
+    let t = theme::current();
+    let ink = theme::mix(t.bg, t.line, 0.55);
+    let mut mesh = egui::Mesh::default();
+    let first = |from: f32| (from / EVERY).ceil() as i32;
+    for y in first(rect.top())..first(rect.bottom()) {
+        for x in first(rect.left())..first(rect.right()) {
+            mesh.add_colored_rect(Rect::from_center_size(egui::pos2(x as f32 * EVERY, y as f32 * EVERY), Vec2::splat(1.3)), ink);
+        }
+    }
+    p.add(mesh);
+}
+
 fn paint_part_of(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2, part: [f32; 4], outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
     let t = theme::current();
     let aspect = v.e.output.aspect.max(0.1);
@@ -141,7 +166,8 @@ fn paint_part_of(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec
     let shape = pw * aspect / ph;
     let w = size.x.min(size.y * shape);
     let (resp, painter) = ui.allocate_painter(Vec2::new(w, w / shape), Sense::click());
-    painter.rect_filled(resp.rect, t.radius, Color32::from_rgb(8, 7, 6));
+    painter.rect_filled(resp.rect, t.radius, t.bg);
+    dots(&painter, resp.rect);
     // Where the whole stage would be, for this part of it to fill the picture.
     let whole = Vec2::new(w / pw, w / shape / ph);
     let r = Rect::from_min_size(resp.rect.min - Vec2::new(part[0] * whole.x, part[1] * whole.y), whole);
@@ -157,7 +183,7 @@ fn paint_part_of(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec
             if c != [0, 0, 0] {
                 painter.circle_filled(p, dot * 1.9, col.gamma_multiply(0.25));
             }
-            painter.circle_filled(p, dot, if c == [0, 0, 0] { Color32::from_gray(28) } else { col });
+            painter.circle_filled(p, dot, lamp(c, t.raised));
         }
         if let Some(c) = outline(fi) {
             let pts: Vec<_> = fx.corners(aspect).iter().map(|&(u, vv)| util::to_screen(r, u, vv)).collect();
@@ -718,6 +744,20 @@ pub fn example_show() -> project::Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In the softer theme a light that was off was drawn dark grey, and one
+    /// nearly off black: the dragon's eyes were two holes in the stage.
+    #[test]
+    fn a_light_barely_on_is_never_drawn_darker_than_one_that_is_off() {
+        let off = Color32::from_rgb(36, 41, 52);
+        let sum = |c: Color32| c.r() as u32 + c.g() as u32 + c.b() as u32;
+        assert_eq!(lamp([0, 0, 0], off), off);
+        for v in 0..=255u8 {
+            assert!(sum(lamp([v, v, v], off)) >= sum(off), "{v}");
+        }
+        assert!(sum(lamp([10, 0, 0], off)) + 20 > sum(off));
+        assert_eq!(lamp([255, 0, 0], off), Color32::from_rgb(255, 0, 0));
+    }
 
     #[test]
     fn example_stage_is_addressed_like_an_h807sa() {

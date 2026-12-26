@@ -60,7 +60,7 @@ fn along() -> egui::Layout {
 /// A card's background. Returns the room inside it.
 fn card(ui: &egui::Ui, rect: Rect) -> Rect {
     let t = theme::current();
-    ui.painter().rect_filled(rect, t.radius + 3, t.panel);
+    theme::card(ui.painter(), rect, t.radius + 3);
     rect.shrink(PAD)
 }
 
@@ -296,12 +296,30 @@ fn stage_state(v: &View) -> Option<(&'static str, Color32, &'static str)> {
     }
 }
 
+/// A word on a tint of its own colour.
+fn tag(ui: &mut egui::Ui, word: &str, colour: Color32, size: f32) -> egui::Response {
+    let t = theme::current();
+    let text = RichText::new(word).font(theme::bold(size)).color(colour);
+    egui::Frame::new().fill(theme::mix(t.panel, colour, 0.16)).corner_radius(t.radius).inner_margin(egui::Margin::symmetric(7, 1)).show(ui, |ui| ui.label(text)).response
+}
+
 /// The lights, filling `rect`. Its name and its numbers sit in the empty
 /// corners beside a tall rig; a wide one has a line of its own above and below for them.
 fn stage_picture(v: &mut View, ui: &mut egui::Ui, rect: Rect, details: bool) {
     let t = theme::current();
-    ui.painter().rect_filled(rect, t.radius + 1, Color32::from_rgb(8, 7, 6));
+    ui.painter().rect_filled(rect, t.radius + 1, theme::current().bg);
     let wide = stage::lights_shape(v) * rect.height() > rect.width() - 300.0;
+    // (A wide rig has its words in lines of their own, above and below it.)
+    let (head, foot) = (rect.with_max_y(rect.top() + 34.0), rect.with_min_y(rect.bottom() - 24.0));
+    stage::dots(ui.painter(), if wide { Rect::from_min_max(head.left_bottom(), foot.right_top()) } else { rect });
+    if wide {
+        let r = t.radius + 1;
+        ui.painter().rect_filled(head, egui::CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, theme::mix(t.panel, t.raised, 0.35));
+        ui.painter().rect_filled(foot, egui::CornerRadius { nw: 0, ne: 0, sw: r, se: r }, t.panel);
+        ui.painter().hline(rect.x_range(), head.bottom(), theme::edge());
+        ui.painter().hline(rect.x_range(), foot.top(), theme::edge());
+    }
+    ui.painter().rect_stroke(rect, t.radius + 1, theme::edge(), egui::StrokeKind::Inside);
     let lights = if wide { Rect::from_min_max(rect.min + Vec2::new(8.0, 34.0), rect.max - Vec2::new(8.0, 24.0)) } else { rect.shrink(4.0) };
     at(ui, lights, down(), |ui| stage::paint_close_up(ui, v, &v.e.lights, lights.size()));
     at(ui, rect.shrink2(Vec2::new(14.0, 8.0)), down(), |ui| {
@@ -309,7 +327,7 @@ fn stage_picture(v: &mut View, ui: &mut egui::Ui, rect: Rect, details: bool) {
         let title = RichText::new("Stage preview").font(theme::bold(t.text_size + 1.0));
         let state = |ui: &mut egui::Ui| {
             if let Some((word, colour, why)) = stage_state(v) {
-                ui.label(RichText::new(word).font(theme::bold(t.text_size - 2.0)).color(colour)).on_hover_text(why);
+                tag(ui, word, colour, t.text_size - 3.0).on_hover_text(why);
             }
         };
         if wide {
@@ -391,7 +409,7 @@ fn rig_details(v: &mut View, ui: &mut egui::Ui, stage: Rect, wide: bool) {
 fn stage_beside(v: &mut View, ui: &mut egui::Ui, rect: Rect) {
     let t = theme::current();
     let inner = card(ui, rect);
-    ui.painter().rect_filled(inner, t.radius + 1, Color32::from_rgb(8, 7, 6));
+    ui.painter().rect_filled(inner, t.radius + 1, theme::current().bg);
     let on = v.e.comp.director.on;
     let foot = if on { 118.0 } else { 26.0 };
     let head = 50.0;
@@ -465,7 +483,7 @@ fn your_clips(v: &View) -> String {
 fn layers_alone(v: &mut View, ui: &mut egui::Ui, room: Rect) {
     let t = theme::current();
     let (strip, rest) = split_down(room, 42.0, GAP);
-    ui.painter().rect_filled(strip, t.radius + 3, t.panel);
+    theme::card(ui.painter(), strip, t.radius + 3);
     at(ui, strip.shrink2(Vec2::new(6.0, 4.0)), along(), |ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let sec = v.e.comp.sections.current();
@@ -495,7 +513,7 @@ fn layers_alone(v: &mut View, ui: &mut egui::Ui, room: Rect) {
 fn foot_with_hold(v: &mut View, ui: &mut egui::Ui, foot: Rect) {
     let t = theme::current();
     let (colours, hold) = split_across(foot, foot.width() - (foot.width() * 0.31).clamp(170.0, 300.0) - GAP, GAP);
-    ui.painter().rect_filled(colours, t.radius + 3, t.panel);
+    theme::card(ui.painter(), colours, t.radius + 3);
     foot_row(v, ui, colours.shrink2(Vec2::new(10.0, 8.0)), false, false);
     at(ui, hold, down(), |ui| perform::drop_button_sized(v, ui, hold.size(), 17.0));
 }
@@ -522,7 +540,7 @@ fn layers_on_top(v: &mut View, ui: &mut egui::Ui, room: Rect) {
     let inner = card(ui, upper);
     ui.painter().rect_stroke(upper, t.radius + 3, egui::Stroke::new(1.0, theme::mix(t.panel, t.accent, 0.5)), egui::StrokeKind::Inside);
     at(ui, inner, down(), |ui| clips::grid(v, ui, slot_h, Some("On top")));
-    ui.painter().rect_filled(foot, t.radius + 3, t.panel);
+    theme::card(ui.painter(), foot, t.radius + 3);
     foot_row(v, ui, foot.shrink2(Vec2::new(10.0, 8.0)), false, true);
 }
 
@@ -641,21 +659,24 @@ fn three_buttons(v: &mut View, ui: &mut egui::Ui, height: f32, never: bool) {
     });
 }
 
-/// Two halves of one switch, across the full width.
+/// Two halves of one switch, in one box, across the full width.
 fn mix_switch(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
-    ui.spacing_mut().item_spacing.x = 6.0;
-    let w = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
-    ui.horizontal(|ui| {
-        for m in AutoMix::ALL {
-            let sel = v.e.comp.director.mix == m;
-            let b = egui::Button::new(RichText::new(m.name()).font(theme::bold(t.text_size - 1.0)).color(if sel { t.on_accent } else { t.text })).fill(if sel { t.accent } else { t.raised });
-            if ui.add_sized([w, 34.0], b).on_hover_text(m.note()).clicked() {
-                v.e.comp.director.mix = m;
-                v.s.play.tray = false;
-            }
+    let (all, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), egui::Sense::hover());
+    ui.painter().rect_filled(all, t.radius, t.raised);
+    ui.painter().rect_stroke(all, t.radius, theme::edge(), egui::StrokeKind::Inside);
+    let w = all.width() / AutoMix::ALL.len() as f32;
+    for (i, m) in AutoMix::ALL.into_iter().enumerate() {
+        let half = Rect::from_min_size(all.min + Vec2::new(w * i as f32, 0.0), Vec2::new(w, all.height())).shrink(2.0);
+        let sel = v.e.comp.director.mix == m;
+        let b = egui::Button::new(RichText::new(m.name()).font(theme::bold(t.text_size - 1.0)).color(if sel { t.on_accent } else { t.text }))
+            .fill(if sel { t.accent } else { Color32::TRANSPARENT })
+            .stroke(egui::Stroke::NONE);
+        if ui.put(half, b).on_hover_text(m.note()).clicked() {
+            v.e.comp.director.mix = m;
+            v.s.play.tray = false;
         }
-    });
+    }
 }
 
 /// Where Auto's switch starts, by the right edge of the page and the width of
@@ -714,7 +735,7 @@ pub fn auto_column(v: &mut View, ui: &mut egui::Ui) {
     ui.style_mut().interaction.selectable_labels = false;
     let t = theme::current();
     let room = ui.available_rect_before_wrap();
-    ui.painter().rect_filled(room, t.radius + 3, t.panel);
+    theme::card(ui.painter(), room, t.radius + 3);
     let inner = room.shrink(14.0);
     let hold_h = 72.0;
     // Hold to build keeps its place at the foot, whatever is above it.

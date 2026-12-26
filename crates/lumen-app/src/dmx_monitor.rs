@@ -84,7 +84,7 @@ pub fn ui(view: &mut View, ui: &mut egui::Ui) {
         let bg = if owner[ch].is_some() {
             Color32::from_rgb(v / 2 + 20, v / 2 + 20, (v as u16 * 3 / 4) as u8 + 30)
         } else {
-            Color32::from_gray(22)
+            crate::theme::current().raised
         };
         painter.rect_filled(rr.shrink(0.5), 1.0, bg);
         // start of each fixture

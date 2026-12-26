@@ -483,6 +483,7 @@ impl View<'_> {
                 let sel = here == i;
                 let b = egui::Button::new(egui::RichText::new(name).font(theme::bold(t.text_size - 0.5)).color(if sel { t.on_accent } else { t.weak }))
                     .fill(if sel { t.accent } else { Color32::TRANSPARENT })
+                    .stroke(egui::Stroke::NONE)
                     .min_size(Vec2::new(if i == 0 { 77.0 } else { 58.0 }, 36.0));
                 // (New effects: a dot by the word, and how many when it is pointed at.)
                 let new = (i == 3 && new_effects > 0).then(|| format!("{new_effects} new in the library: get them, no app update needed"));
@@ -827,7 +828,7 @@ impl View<'_> {
         let bad = self.session.save_error.is_some();
         let label = egui::RichText::new(show_label(&name, letters, bad)).font(theme::bold(t.text_size - 1.0));
         let label = if bad { label.color(t.err) } else { label };
-        let button = egui::Button::new(label).fill(Color32::TRANSPARENT).min_size(Vec2::new(0.0, 34.0));
+        let button = egui::Button::new(label).fill(Color32::TRANSPARENT).stroke(egui::Stroke::NONE).min_size(Vec2::new(0.0, 34.0));
         let mut action = None;
         let mut open_recent: Option<std::path::PathBuf> = None;
         let r = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
@@ -1078,13 +1079,13 @@ impl eframe::App for LumenApp {
         match v.mode {
             _ if !room => {}
             Mode::Watch => {
-                egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::from_rgb(4, 4, 4)).inner_margin(egui::Margin::same(12))).show(ui, |ui| watch_page(&mut v, ui));
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::current().bg).inner_margin(egui::Margin::same(12))).show(ui, |ui| watch_page(&mut v, ui));
             }
             Mode::Play if v.s.maker.is_some() => {
                 egui::CentralPanel::default().show(ui, |ui| maker_ui::ui(&mut v, ui));
             }
             Mode::Perform => {
-                egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::from_rgb(4, 4, 4)).inner_margin(egui::Margin { left: PAGE_MARGIN, right: PAGE_MARGIN, top: 10, bottom: 16 })).show(ui, |ui| play::perform_page(&mut v, ui));
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::current().bg).inner_margin(egui::Margin { left: PAGE_MARGIN, right: PAGE_MARGIN, top: 10, bottom: 16 })).show(ui, |ui| play::perform_page(&mut v, ui));
             }
             Mode::Play => {
                 // (The same margin all round, as the page was drawn.)

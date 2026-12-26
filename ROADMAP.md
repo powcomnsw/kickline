@@ -2,11 +2,9 @@
 
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
-**Now:** v0.15.0, for Mac and Windows (25 December 2026).
-**In testing:** Windows and Mac test builds, up to 203. Its changes are [listed below](#in-testing), and go out with the next release.
+**Now:** v0.15.1, for Mac and Windows (26 December 2026).
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
-- [In testing](#in-testing)
 - [Next](#next)
 - [Later](#later)
 - [Not planned](#not-planned)
@@ -14,73 +12,12 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 - [Done](#done)
 - [Architecture](#architecture)
 
-## In testing
-
-Built and in the test builds, not in a release yet. None of it has been played with
-on the Mac or on real lights. The newest one for the Mac is 198; the Mixxx add-on, Mixxx's library and the new Music page came after it.
-
-**Mixes**
-- [x] The next track named after about 3 seconds of sound, and its own look and colours faded in over the mix
-- [x] Both tracks followed until the mix is over; a finished track let go of within a second in the Mixxx mixes recorded so far
-- [x] A track playing alone isn't taken for a mix
-- [x] The same bars coming round again in a track don't move the lights to the wrong place
-- [x] The tempo of a pitched deck read from the whole sound, not only the kicks
-- [x] The lights keep the part they were in for up to 7 seconds between two tracks
-- [x] The lights go over once the old track starts to fade, up to 8 seconds sooner in recorded Mixxx mixes
-- [x] A track lost in a mix is followed until the next one has a name
-- [x] The next track named under an intro that repeats itself, and after a track that was faded in slowly (4 of 14 mixes showed none; 2 of those 4 do now)
-- [x] rekordbox's own samples are never taken for a track
-
-**By ear** (tracks Kickline doesn't know, measured on 34 of the DJ's own)
-- [x] The tempo from the whole sound, not only the kicks: right 94% of the time, was 72%
-- [x] The beat where it belongs 85% of the time, was 53%
-- [x] Tempos up to 206 BPM; nothing over 180 could be heard before
-- [x] The last track rekordbox logged no longer limits the tempo of another one
-- [x] A groove is shown as a drop less often: 35% of the time, was 58%
-- [x] Build-ups are shown: about a third of them, none were
-
-**Auto**
-- [x] Looks for one stage, each saying what every group does, saved in the stage profile; Auto plays one about every third look (Looks › This stage)
-- [x] A button for each of them in Performance mode, and they come first among the scenes
-- [x] A slower track (132 to 144 BPM) between hard dance tracks no longer turns the style to Trance
-- [x] Build-ups of a known track peak on the drop, whatever their length
-- [x] "Drop in 4 bars" in Auto's column
-- [x] The biggest drop gets the biggest look: the strongest looks and the whole rig are kept for it, and the drops before it hold back
-- [x] With the Mixxx add-on, the two tracks' looks blend with the crossfader, each on its own beat and in its own colours
-
-**On the beat**
-- [x] Tracks that change speed: the stretches at another tempo get their own beats (RAGE 29% to 86% right, Teddy Specter's L'amour Toujours 11% to 82%)
-- [x] A beat grid that wanders in a track's intro follows the rest of the track (Mozart sped up to 155 BPM for 8 seconds)
-- [x] On Windows the lights go before other programs, so a busy computer no longer holds them up
-
-**Installing**
-- [x] The Windows installer closes Kickline if it's open, and the show is saved first
-- [x] The Music page tidied: source, what is heard, your tracks, beat and timing, and the rest under Advanced. Everything on it is kept for next time
-- [x] Kickline opens again after being closed while minimised (it stopped at every start)
-
-**When the music stops**
-- [x] On Windows the lights go calm about 15 seconds later. They held on to the last sound: a drop went on for 16 minutes with nothing playing
-
-**On screen**
-- [x] The next part of the track shown ahead on the waveform, and the next track's waveform under the one playing
-- [x] A waveform strip in Performance mode
-- [x] On Windows, the window's buttons are in Kickline's own top bar; the bar in Windows' colours is gone
-- [x] New effects are a dot beside Effects, not a badge
-- [x] The beat stops showing when the music does
-- [x] The show's name no longer covers the **Setup** button with DMX on
-
-**Mixxx**
-- [x] Sets played from Mixxx are followed by their sound, for tracks that are also in the rekordbox library
-- [x] Mixxx's own library: its tracks are recognised and followed without being in rekordbox. The "1" of the bars, the waveform and the song parts are worked out from the music file, and a grid half a beat out is put right (98% the same parts as from rekordbox, over 14 tracks)
-- [x] Mixxx's history: what it plays shows within seconds
-- [x] An add-on for Mixxx, put in its folder with a button on the Music page. Mixxx then says itself which track each deck plays, where it is in it and where the faders are: the next track is named as soon as it is loaded, and the lights go over with the faders. Kickline listens when it isn't there, when it stops, and when another track is heard. (Windows needs loopMIDI. Played live for 33 minutes on the Windows PC: 9 of 9 mixes right, the next track's name up at least 1 min 44 s before each mix that could be timed. Not tried on the Mac)
-
 ## Next
 
 Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 
 **1. Prove it on the rig**
-- [ ] A Mac test build with everything above in it
+- [ ] v0.15.1 on the Mac, with rekordbox and the lights
 - [ ] A recorded set of an hour or more on the Mac with the lights, without touching the app
 
 **2. The lights go with the mix and the track**
@@ -91,7 +28,7 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 
 **After that**
 - [ ] From rekordbox, or Mixxx without the add-on: show the next track sooner (now up to 25 seconds into a mix)
-- [ ] The tempo in the first half minute after a mix: steadier in the test builds, but it still wobbles on some tracks
+- [ ] The tempo in the first half minute after a mix: steadier since v0.15.1, but it still wobbles on some tracks
 
 ## Later
 
@@ -144,6 +81,67 @@ is for lights, not video screens.
 - The Windows build has had less use than the Mac one, and we haven't tested it on real lights yet.
 
 ## Done
+
+### v0.15.1: Mixxx, better mixes, a softer look
+
+Not played with on the Mac or on real lights yet.
+
+**Mixes**
+- [x] The next track named after about 3 seconds of sound, and its own look and colours faded in over the mix
+- [x] Both tracks followed until the mix is over; a finished track let go of within a second in the Mixxx mixes recorded so far
+- [x] A track playing alone isn't taken for a mix
+- [x] The same bars coming round again in a track don't move the lights to the wrong place
+- [x] The tempo of a pitched deck read from the whole sound, not only the kicks
+- [x] The lights keep the part they were in for up to 7 seconds between two tracks
+- [x] The lights go over once the old track starts to fade, up to 8 seconds sooner in recorded Mixxx mixes
+- [x] A track lost in a mix is followed until the next one has a name
+- [x] The next track named under an intro that repeats itself, and after a track that was faded in slowly (4 of 14 mixes showed none; 2 of those 4 do now)
+- [x] rekordbox's own samples are never taken for a track
+
+**By ear** (tracks Kickline doesn't know, measured on 34 of the DJ's own)
+- [x] The tempo from the whole sound, not only the kicks: right 94% of the time, was 72%
+- [x] The beat where it belongs 85% of the time, was 53%
+- [x] Tempos up to 206 BPM; nothing over 180 could be heard before
+- [x] The last track rekordbox logged no longer limits the tempo of another one
+- [x] A groove is shown as a drop less often: 35% of the time, was 58%
+- [x] Build-ups are shown: about a third of them, none were
+
+**Auto**
+- [x] Looks for one stage, each saying what every group does, saved in the stage profile; Auto plays one about every third look (Looks › This stage)
+- [x] A button for each of them in Performance mode, and they come first among the scenes
+- [x] A slower track (132 to 144 BPM) between hard dance tracks no longer turns the style to Trance
+- [x] Build-ups of a known track peak on the drop, whatever their length
+- [x] "Drop in 4 bars" in Auto's column
+- [x] The biggest drop gets the biggest look: the strongest looks and the whole rig are kept for it, and the drops before it hold back
+- [x] With the Mixxx add-on, the two tracks' looks blend with the crossfader, each on its own beat and in its own colours
+
+**On the beat**
+- [x] Tracks that change speed: the stretches at another tempo get their own beats (RAGE 29% to 86% right, Teddy Specter's L'amour Toujours 11% to 82%)
+- [x] A beat grid that wanders in a track's intro follows the rest of the track (Mozart sped up to 155 BPM for 8 seconds)
+- [x] On Windows the lights go before other programs, so a busy computer no longer holds them up
+
+**Installing**
+- [x] The Windows installer closes Kickline if it's open, and the show is saved first
+- [x] The Music page tidied: source, what is heard, your tracks, beat and timing, and the rest under Advanced. Everything on it is kept for next time
+- [x] Kickline opens again after being closed while minimised (it stopped at every start)
+
+**When the music stops**
+- [x] On Windows the lights go calm about 15 seconds later. They held on to the last sound: a drop went on for 16 minutes with nothing playing
+
+**On screen**
+- [x] The next part of the track shown ahead on the waveform, and the next track's waveform under the one playing
+- [x] A waveform strip in Performance mode
+- [x] On Windows, the window's buttons are in Kickline's own top bar; the bar in Windows' colours is gone
+- [x] New effects are a dot beside Effects, not a badge
+- [x] The beat stops showing when the music does
+- [x] A softer look: blue-black instead of black, amber instead of yellow, rounder corners, a thin line round every card and button. The old colours are there as **High contrast**
+- [x] The show's name no longer covers the **Setup** button with DMX on
+
+**Mixxx**
+- [x] Sets played from Mixxx are followed by their sound, for tracks that are also in the rekordbox library
+- [x] Mixxx's own library: its tracks are recognised and followed without being in rekordbox. The "1" of the bars, the waveform and the song parts are worked out from the music file, and a grid half a beat out is put right (98% the same parts as from rekordbox, over 14 tracks)
+- [x] Mixxx's history: what it plays shows within seconds
+- [x] An add-on for Mixxx, put in its folder with a button on the Music page. Mixxx then says itself which track each deck plays, where it is in it and where the faders are: the next track is named as soon as it is loaded, and the lights go over with the faders. Kickline listens when it isn't there, when it stops, and when another track is heard. (Windows needs loopMIDI. Played live for 33 minutes on the Windows PC: 9 of 9 mixes right, the next track's name up at least 1 min 44 s before each mix that could be timed. Not tried on the Mac)
 
 ### v0.15.0: the new Live page, and blends
 - [x] The stage first, Auto in one column, scenes drawn on your own lights, Performance mode

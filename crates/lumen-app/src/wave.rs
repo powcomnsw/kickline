@@ -49,8 +49,8 @@ impl History {
     }
 }
 
-const BLUE: Color32 = Color32::from_rgb(40, 90, 255);
-const ORANGE: Color32 = Color32::from_rgb(255, 150, 40);
+const BLUE: Color32 = Color32::from_rgb(66, 112, 226);
+const ORANGE: Color32 = Color32::from_rgb(255, 160, 62);
 const WHITE: Color32 = Color32::from_rgb(245, 240, 230);
 
 /// The end of the track, where the parts have their colours.
@@ -164,7 +164,7 @@ fn draw(v: &mut View, ui: &mut egui::Ui, kind: Kind) {
     let height = if kind == Kind::Live { 88.0 } else { 78.0 };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, t.radius + 2, t.panel);
+    theme::card(&p, rect, t.radius + 2);
     let at = Place::new(rect, v.e.comp.bpm);
 
     behind(v, &p, &at, now);
@@ -172,6 +172,7 @@ fn draw(v: &mut View, ui: &mut egui::Ui, kind: Kind) {
     if kind == Kind::Perform {
         name(v, ui, &p, &at);
     }
+    p.rect_stroke(rect, t.radius + 2, theme::edge(), egui::StrokeKind::Inside);
     // Now.
     p.rect_filled(Rect::from_min_max(Pos2::new(at.now_x - 1.0, rect.top()), Pos2::new(at.now_x + 2.0, rect.bottom() - 3.0)), 0.0, Color32::WHITE);
     if kind == Kind::Live {
@@ -329,7 +330,7 @@ fn to_come(ui: &egui::Ui, p: &egui::Painter, at: &Place, a: &ahead::Ahead, (size
 /// The track's name, the time and how far it is followed, over the part already played.
 fn name(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
     let t = theme::current();
-    p.rect_filled(Rect::from_min_max(at.rect.min, Pos2::new(at.now_x - 1.0, at.rect.bottom() - LINE_ROOM)), t.radius + 2, Color32::from_black_alpha(184));
+    p.rect_filled(Rect::from_min_max(at.rect.min, Pos2::new(at.now_x - 1.0, at.rect.bottom() - LINE_ROOM)), t.radius + 2, t.panel.gamma_multiply(0.8));
     let (track, time) = v.e.now_playing(std::time::Instant::now()).map(|l| crate::play::track_and_time(&l)).unwrap_or(("No track recognised".into(), String::new()));
     let heard = v.e.track_lock.is_some();
     let time = p.layout_no_wrap(time, egui::FontId::proportional(20.0), theme::mix(t.weak, t.text, 0.5));
@@ -359,7 +360,7 @@ fn readouts(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
     let synced = src != lumen_core::ClockSource::Manual;
     let big = theme::bold(34.0);
     let small = egui::FontId::proportional(t.text_size - 3.0);
-    let back = t.panel.gamma_multiply(0.86);
+    let back = t.panel.gamma_multiply(0.93);
     let bpm_box = Rect::from_min_size(at.rect.min + Vec2::new(8.0, 8.0), Vec2::new(128.0, 62.0));
     p.rect_filled(bpm_box, t.radius, back);
     p.text(bpm_box.min + Vec2::new(10.0, 4.0), egui::Align2::LEFT_TOP, format!("{:.1}", v.e.comp.bpm), big.clone(), t.text);

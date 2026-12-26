@@ -169,7 +169,7 @@ pub fn node_status(o: &AdvancedOutput, lv: usize, nodes: &[SeenNode]) -> NodeSta
 /// The "Find nodes" list: every node that answered, with one-click setup.
 fn nodes_list(o: &mut AdvancedOutput, st: &mut State, nodes: &[SeenNode], watcher: &lumen_output::NodeWatcher, ui: &mut egui::Ui) {
     let t = crate::theme::current();
-    egui::Frame::new().fill(t.panel).corner_radius(t.radius).inner_margin(8).show(ui, |ui| {
+    egui::Frame::new().fill(t.panel).stroke(crate::theme::edge()).corner_radius(t.radius).inner_margin(8).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Nodes on the network").font(crate::theme::bold(t.text_size)));
             if ui.small_button("Search again").clicked() {

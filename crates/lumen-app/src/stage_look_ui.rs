@@ -148,7 +148,7 @@ fn group_row(v: &View, ui: &mut egui::Ui, ed: &mut Editing, i: usize, group: &st
     let t = theme::current();
     let chosen = ed.group.as_deref() == Some(group);
     let mut touched = false;
-    let r = egui::Frame::new().fill(t.panel).corner_radius(t.radius).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+    let r = egui::Frame::new().fill(t.panel).stroke(crate::theme::edge()).corner_radius(t.radius).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.allocate_ui_with_layout(Vec2::new(LABEL_W, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -245,7 +245,7 @@ fn buttons(v: &mut View, ui: &mut egui::Ui, ed: &mut Editing) -> bool {
 
 fn picture(v: &mut View, ui: &mut egui::Ui, ed: &mut Editing) {
     let t = theme::current();
-    egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+    egui::Frame::new().fill(t.panel).stroke(crate::theme::edge()).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let time = ui.input(|i| i.time);
         if time - ed.lights.0 > 0.032 || ed.lights.1.len() != v.e.output.fixtures.len() {

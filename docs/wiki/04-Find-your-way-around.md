@@ -86,8 +86,8 @@ Pick a page from the list on the left:
 | **DMX values** | Every channel being sent, live |
 | **Diagnostics** | Network checks, the log and problem reports. [Troubleshooting](12-Troubleshooting.md) |
 
-**Theme** (bottom left) switches between three dark themes made for dark venues:
-Tungsten, Gel and Stage.
+**Theme** (bottom left) switches between four dark themes made for dark venues:
+Tungsten, Gel, Stage, and High contrast (pure black and yellow, with the biggest text).
 
 ## Watch and Performance mode
 

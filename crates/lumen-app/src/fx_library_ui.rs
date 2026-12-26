@@ -287,7 +287,7 @@ fn tile(ui: &mut egui::Ui, i: &Item, w: f32, may: bool, beat: f64, audio: &Audio
     let t = theme::current();
     let mut look = false;
     let inner = w - 12.0;
-    egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+    egui::Frame::new().fill(t.panel).stroke(crate::theme::edge()).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(5)).show(ui, |ui| {
         ui.allocate_ui_with_layout(Vec2::new(inner, 254.0), egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.set_min_size(Vec2::new(inner, 254.0));
             ui.set_max_width(inner);

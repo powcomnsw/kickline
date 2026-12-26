@@ -58,6 +58,17 @@ how many tracks are ready. More in [Auto mode](07-Auto-mode.md).
 - **From Mixxx**, Kickline works out the bars and the song parts itself. That takes a few seconds a track, once.
 - **Mixxx on a Mac:** macOS may ask whether Kickline can access data from other apps. Say **Allow**.
 
+### The add-on for Mixxx
+
+Mixxx can tell Kickline which track each deck plays, where it is in it, and where
+the faders are. The next track is then known as soon as it's loaded, and in a mix
+the two tracks' looks blend with the crossfader. It only sends: nothing in Mixxx
+is changed. Without it, Kickline listens, as it always has.
+
+1. Click **Put the add-on in Mixxx** under **Mixxx add-on**.
+2. Follow the steps that show there. It needs a virtual MIDI port: **loopMIDI** on Windows, the **IAC Driver** on a Mac.
+3. When it works, the box says **Connected**.
+
 ## If it hears the drums wrong
 
 Open **Advanced** at the bottom of the page.

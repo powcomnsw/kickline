@@ -2,7 +2,7 @@
 
 Status: **built and released, not yet proven on the rig** (25 December 2026,
 v0.15.0). Phases 0 to 5 are in the app except where the table below says so. Work
-since then is in test builds only, up to build 203 (198 on the Mac), and is marked so here.
+since then, marked "test build" here, went out with v0.15.1.
 
 This is the working plan: where Auto stands, what's next, and the rules that
 still hold. The first plan (27 November 2026), with its reasoning and the

@@ -368,7 +368,7 @@ pub fn live_bar(v: &mut View, ui: &mut egui::Ui) {
     let listening = v.e.comp.sections.listening();
     let held = v.e.comp.director_rt.hold;
     let idle = v.e.comp.idle;
-    egui::Frame::new().fill(t.panel).corner_radius(t.radius).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+    egui::Frame::new().fill(t.panel).stroke(crate::theme::edge()).corner_radius(t.radius).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.set_min_height(50.0);
         // In a narrow panel (the Play screen) the buttons get a line of their own.
@@ -711,7 +711,7 @@ fn shown_in(item: &Item, picked: Option<usize>, playing: Section) -> Section {
 
 fn detail(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, height: f32, clicked: &mut Clicked) {
     let t = theme::current();
-    egui::Frame::new().fill(t.panel).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+    egui::Frame::new().fill(t.panel).stroke(crate::theme::edge()).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         // Large, on the stage itself. Thirty times a second is plenty, and leaves the engine alone.
         let section = shown_in(item, v.s.looks.part, v.e.comp.sections.current());

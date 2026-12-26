@@ -33,7 +33,7 @@ const fn c(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
-pub const PRESETS: [Theme; 3] = [
+pub const PRESETS: [Theme; 4] = [
     Theme {
         name: "Tungsten",
         note: "Warm black, amber like a lighting desk's work lights",
@@ -72,6 +72,24 @@ pub const PRESETS: [Theme; 3] = [
     },
     Theme {
         name: "Stage",
+        note: "Soft blue-black and amber, easy on the eyes in the dark",
+        bg: c(0x0C0E12),
+        panel: c(0x171A22),
+        raised: c(0x242934),
+        hover: c(0x313846),
+        line: c(0x2B303C),
+        text: c(0xF1F3F8),
+        weak: c(0x9BA2B1),
+        accent: c(0xFFB938),
+        on_accent: c(0x15110A),
+        ok: c(0x52D683),
+        warn: c(0xFF9B45),
+        err: c(0xF0505F),
+        radius: 6,
+        text_size: 15.5,
+    },
+    Theme {
+        name: "High contrast",
         note: "Pure black, white and console yellow; biggest text, for the booth",
         bg: c(0x000000),
         panel: c(0x0C0C0C),
@@ -184,12 +202,12 @@ pub fn apply(ctx: &egui::Context) {
     ] {
         wv.bg_fill = fill;
         wv.weak_bg_fill = fill;
-        wv.bg_stroke = Stroke::NONE;
+        wv.bg_stroke = Stroke::new(1.0, t.line);
         wv.fg_stroke = Stroke::new(1.5, fg);
         wv.corner_radius = r;
         wv.expansion = 0.0;
     }
-    w.hovered.bg_stroke = Stroke::new(1.0, t.line);
+    w.hovered.bg_stroke = Stroke::new(1.0, mix(t.line, t.text, 0.2));
     ctx.set_visuals_of(egui::Theme::Dark, v);
     ctx.style_mut_of(egui::Theme::Dark, |s| {
         let size = t.text_size;
@@ -206,6 +224,17 @@ pub fn apply(ctx: &egui::Context) {
         s.spacing.interact_size.y = size + 10.0;
         s.spacing.window_margin = egui::Margin::same(12);
     });
+}
+
+/// The thin line round a card or a button.
+pub fn edge() -> Stroke {
+    Stroke::new(1.0, current().line)
+}
+
+/// A card: a panel of its own on the window's background.
+pub fn card(p: &egui::Painter, rect: egui::Rect, radius: u8) {
+    p.rect_filled(rect, radius, current().panel);
+    p.rect_stroke(rect, radius, edge(), egui::StrokeKind::Inside);
 }
 
 /// A colour at a fraction of its brightness, keeping hue (for dim/lit indicators).
