@@ -23,6 +23,7 @@ Built, not in a release yet.
 - [x] A long drop keeps its look: the other way round, then in other colours, before another takes over
 - [x] A theme for each track: one kind of movement and its colours come back in every part
 - [x] Colours change with the look on the eight-bar line, not a bar after it
+- [x] Performance mode in a small window: the words and buttons no longer run into each other on a stage with looks of its own
 - [x] Kickline opens once: opening it again brings the open one to the front
 - [x] The guide's pictures and words brought up to date
 - [x] More room: Design, Looks and Effects have the whole window, and Setup's list fits without scrolling

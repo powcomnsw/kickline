@@ -430,8 +430,9 @@ fn own_buttons(own: &[StageLook], groups: &[String]) -> Vec<StageLook> {
 }
 
 /// A button for each of the stage's own looks, for Performance mode: one press
-/// plays it, in any part. Nothing at all on a stage without any.
-pub fn own_look_buttons(v: &mut View, ui: &mut egui::Ui) {
+/// plays it, in any part. Nothing at all on a stage without any. `low`: smaller
+/// ones, for a window with little height.
+pub fn own_look_buttons(v: &mut View, ui: &mut egui::Ui, low: bool) {
     let t = theme::current();
     let own = own_buttons(&v.e.comp.director.stage_looks, &v.e.output.group_names());
     if own.is_empty() {
@@ -440,8 +441,9 @@ pub fn own_look_buttons(v: &mut View, ui: &mut egui::Ui) {
     let on = v.e.comp.director.on;
     let live = looks::live(v).map(|l| l.0);
     let gap = ui.spacing().item_spacing.x;
-    let across = own.len().min((((ui.available_width() + gap) / (150.0 + gap)) as usize).max(1));
-    let size = Vec2::new(((ui.available_width() - gap * (across as f32 - 1.0)) / across as f32).floor(), 56.0);
+    let (least, high, text) = if low { (125.0, 46.0, 17.0) } else { (150.0, 56.0, 20.0) };
+    let across = own.len().min((((ui.available_width() + gap) / (least + gap)) as usize).max(1));
+    let size = Vec2::new(((ui.available_width() - gap * (across as f32 - 1.0)) / across as f32).floor(), high);
     let mut pick = None;
     for line in own.chunks(across) {
         ui.horizontal(|ui| {
@@ -449,7 +451,7 @@ pub fn own_look_buttons(v: &mut View, ui: &mut egui::Ui) {
                 let playing = if on { live.as_deref() == Some(&l.engine_id()) } else { stage_look_in_layers(&v.e.comp, l) };
                 let flash = v.e.comp.director.flash_safe && l.strobe();
                 let (fill, ink) = if playing { (t.accent, t.on_accent) } else { (t.raised, t.text) };
-                let r = ui.add_enabled_ui(!flash, |ui| util::two_line_button(ui, size, &l.name, l.section.name(), 20.0, fill, ink)).inner;
+                let r = ui.add_enabled_ui(!flash, |ui| util::two_line_button(ui, size, &l.name, l.section.name(), text, fill, ink)).inner;
                 let r = r.on_hover_text("Play it now").on_disabled_hover_text("It strobes, and Flash-safe is on.");
                 if r.clicked() {
                     pick = Some(Scene::Own(l.clone()));

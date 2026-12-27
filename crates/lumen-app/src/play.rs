@@ -852,6 +852,20 @@ fn countdown(v: &View, ui: &mut egui::Ui) {
     }
 }
 
+/// How large the part and what comes next are written beside a tall rig: by the
+/// page's height, and smaller when the buttons under them leave less than that takes.
+fn words_sizes(page: f32, left: f32, gap: f32) -> (f32, f32) {
+    let (word, next) = ((page * 0.2).clamp(60.0, 170.0), (page * 0.085).clamp(30.0, 64.0));
+    // (Of the two lines, and under them the countdown, the look and the BPM.)
+    let (lines, rest) = ((word + next) * LINE, UNDER_WORDS + 5.0 * gap);
+    let k = ((left - rest) / lines).clamp(0.4, 1.0);
+    (word * k, next * k)
+}
+
+/// How high a line of writing is for its size, and all that is under the two large ones.
+const LINE: f32 = 1.25;
+const UNDER_WORDS: f32 = 4.0 + 30.0 + 38.0 + 32.0;
+
 /// Performance mode: for a glance from two metres, mid-set. The waveform with
 /// the track's name on it, the part and what comes next, the set, three buttons.
 pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
@@ -889,7 +903,7 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
     if wide_rig(stage::lights_shape(v)) {
         // A wide rig has the full width: the words in a band above it, the buttons in a row under it.
         egui::Panel::bottom("perform_buttons_row").frame(egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 8, bottom: 0 })).show_separator_line(false).show(ui, |ui| {
-            perform::own_look_buttons(v, ui);
+            perform::own_look_buttons(v, ui, false);
             let w = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).floor();
             ui.horizontal(|ui| {
                 ui.allocate_ui_with_layout(Vec2::new(w, 84.0), egui::Layout::top_down(egui::Align::Min), |ui| three_buttons(v, ui, 84.0, false));
@@ -925,16 +939,20 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
             ui.allocate_ui_with_layout(Vec2::new(left, room.y), egui::Layout::top_down(egui::Align::Min), |ui| {
                 // The buttons keep the foot, whatever the words above come to.
                 egui::Panel::bottom("perform_buttons").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
-                    perform::own_look_buttons(v, ui);
-                    three_buttons(v, ui, 84.0, false);
+                    // (Lower in a low window: the words need the room.)
+                    let k = (room.y / 620.0).clamp(0.75, 1.0);
+                    perform::own_look_buttons(v, ui, k < 0.85);
+                    three_buttons(v, ui, (84.0 * k).round(), false);
                     ui.add_space(6.0);
                     let w = ui.available_width();
-                    perform::drop_button_sized(v, ui, Vec2::new(w, 72.0), 24.0);
+                    perform::drop_button_sized(v, ui, Vec2::new(w, (72.0 * k).round()), 24.0);
                 });
                 // (Shrunk to fit on one line: "BETWEEN TRACKS" is three times as long as "DROP".)
-                let size = (room.y * 0.2).clamp(60.0, 170.0).min(left / (word.chars().count() as f32 * 0.74));
+                // (And to what the buttons leave: with two rows of the stage's own looks the BPM ran into them.)
+                let (size, next_size) = words_sizes(room.y, ui.available_height(), ui.spacing().item_spacing.y);
+                let size = size.min(left / (word.chars().count() as f32 * 0.74));
                 ui.add(egui::Label::new(RichText::new(word).font(theme::bold(size)).color(colour)).extend());
-                ui.label(one_line(ui, &next, (room.y * 0.085).clamp(30.0, 64.0), 20.0));
+                ui.label(one_line(ui, &next, next_size, 20.0));
                 ui.add_space(4.0);
                 countdown(v, ui);
                 ui.add(egui::Label::new(RichText::new(look).font(theme::bold(30.0))).truncate());
@@ -1005,6 +1023,17 @@ mod tests {
         assert_eq!(blocks(8, 0), (8, 0));
         assert_eq!(blocks(8, 13), (13, 13));
         assert_eq!(blocks(64, 40), (16, 16));
+    }
+
+    /// A face with five looks of its own has two rows of buttons for them, and
+    /// in a small window the BPM was written over the first.
+    #[test]
+    fn the_words_shrink_to_what_the_buttons_leave() {
+        let high = |(a, b): (f32, f32)| (a + b) * LINE + UNDER_WORDS + 5.0 * 4.0;
+        for (page, left) in [(600.0, 300.0), (600.0, 240.0), (470.0, 200.0)] {
+            assert!(high(words_sizes(page, left, 4.0)) <= left + 0.1, "{page} {left}");
+        }
+        assert_eq!(words_sizes(600.0, 500.0, 4.0), (120.0, 51.0), "with room enough they are as large as ever");
     }
 
     /// A look's name begins with its part, which is said beside it already.
