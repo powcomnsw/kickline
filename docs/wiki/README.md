@@ -250,7 +250,7 @@ plays between tracks, all on one page.
 | 2 | **Part of the song** | Show the looks for one part. The number is how many are switched on. **Between tracks** is what plays when the music has stopped |
 | 3 | **Show** | Only the ones that are on, played more, or from the library and made by you. **Turn shown on / off** switches everything in view. **Search** (Ctrl+F) finds looks by name, effect or part |
 | 4 | **The looks** | The switch says whether Auto may play it. The bars say how often it plays: less, normal or more |
-| 5 | **Close up** | The one you clicked, on your own lights. **Try it on the lights now** plays it for real |
+| 5 | **Close up** | The one you clicked, on your own lights. **Modifiers** (beside On or Off) put something on top: mirror, trails and more. **Try it on the lights now** plays it for real |
 
 → [Choose what Auto plays](07-Auto-mode.md#choose-what-auto-plays)
 
@@ -352,4 +352,4 @@ a wash fills the panels. Click **Design**.
 
 Hover over almost anything in Kickline and it tells you what it does.
 
-<sub>Pictures in this guide are from Kickline 0.15.0, using the built-in example shows.</sub>
+<sub>Pictures in this guide are from Kickline 0.15.2, using the built-in example shows.</sub>

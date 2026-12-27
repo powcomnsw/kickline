@@ -126,6 +126,13 @@ when it comes back**.
 
 Don't want it? Untick **The lights follow your bass knob** under **Setup › Auto mode › Through a track**.
 
+### On every kick
+
+Some lights move on the kick, such as the eyes in the face's looks. In a loud drop
+the bass hides many kicks. When Kickline knows the track, the beat stands in for the
+ones it can't hear, as long as the bass is full. Elsewhere, and by ear, only the
+kicks it hears count.
+
 ### What the badge says
 
 The badge beside the track's name, at the top of the Live page:

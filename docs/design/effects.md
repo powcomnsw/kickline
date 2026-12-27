@@ -15,7 +15,7 @@ piece of code and an app update.
 | Step | State |
 |---|---|
 | **E1. Named presets, browser search and filters** | **Partly, and closed.** The effect browser has kinds (Movement, On the beat, Along strips, Washes). The library page has search and filters. The browser still shows one tile per effect, with no search |
-| **E2. Modifiers** | **Built, not in a release yet.** Mirror, rotate, reverse, repeat, zoom with a pump on the kick, trails, chops on the beat: on a look, one group in a look, or a layer. The six older ones on a layer (brightness, hue shift, invert, pulse, audio brightness, audio hue) stay |
+| **E2. Modifiers** | **Done, in 0.15.2.** Mirror, rotate, reverse, repeat, zoom with a pump on the kick, trails, chops on the beat: on a look, one group in a look, or a layer. The six older ones on a layer (brightness, hue shift, invert, pulse, audio brightness, audio hue) stay |
 | **E3. New effects** | **Done, by the library.** New effects are small files (`.kickfx`) that arrive with no app update: 32 so far, on top of 31 built in. The effect maker lets anyone make one |
 | **E4. Images and GIFs** | **Not built; an idea for later** |
 | **E5. Shaders** | **Not built; an idea for later.** Less pressing now that effect files exist |

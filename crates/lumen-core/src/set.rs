@@ -48,15 +48,19 @@ impl Phrase {
         self.new_bar = bar != prev;
         self.bar = bar;
         let before = self.bar_in_phrase;
-        self.bar_in_phrase = (bar - self.anchor_bar).rem_euclid(PHRASE_BARS as i64) as u32;
+        // (What is left of the bar before the one it counts from is part of that one.)
+        let into = if bar + 1 == self.anchor_bar { 0 } else { bar - self.anchor_bar };
+        self.bar_in_phrase = into.rem_euclid(PHRASE_BARS as i64) as u32;
         self.new_phrase = self.new_bar && self.bar_in_phrase < before;
         self.in_bar = (bar_pos.unwrap_or(beat.rem_euclid(k)) / k).clamp(0.0, 1.0) as f32;
     }
 
     /// A section that starts a phrase has begun here (a drop landed, the
-    /// groove came back): count from this bar.
+    /// groove came back): count from this bar. One that lands a moment before
+    /// the bar line counts from the bar it starts: from the one just ending,
+    /// long drops turned after 15 bars.
     pub fn anchor(&mut self) {
-        self.anchor_bar = self.bar;
+        self.anchor_bar = self.bar + (self.in_bar > 0.875) as i64;
         self.bar_in_phrase = 0;
     }
 }
@@ -127,6 +131,26 @@ mod tests {
         }
         assert_eq!(phrases, 2);
         assert!(p.bar_in_phrase < PHRASE_BARS);
+    }
+
+    /// 27 December: in 4 of 7 long drops the look turned after 15 bars. The
+    /// drop had landed a frame before the bar line.
+    #[test]
+    fn a_drop_a_moment_before_the_bar_line_counts_from_that_line() {
+        for early in [0.0, 0.01, 0.3] {
+            let (mut p, mut anchored, mut line) = (Phrase::default(), false, 0.0);
+            for i in 0..4000 {
+                let beat = i as f64 * 0.05;
+                p.update(beat, None, 4);
+                if !anchored && beat >= 20.0 - early - 1e-9 {
+                    p.anchor();
+                    anchored = true;
+                } else if anchored && line == 0.0 && p.new_bar && p.bar_in_phrase == 8 {
+                    line = beat;
+                }
+            }
+            assert!((line - 52.0).abs() < 0.06, "{early} early: {line}");
+        }
     }
 
     #[test]

@@ -563,7 +563,7 @@ impl Engine {
             "bar" => 2.0,
             _ => 1.0,
         });
-        let a = &self.comp.audio;
+        let a = &self.comp.heard;
         let r = self.set_rec.as_mut().unwrap();
         let mut f = vec![
             r.seconds(),
@@ -806,6 +806,7 @@ impl Engine {
         let bar_beats = self.comp.director.genre.profile().beats_per_bar.clamp(2, 12) as f64;
         self.comp.part_ahead = self.part_by_track.and(self.part_in_s).map(|s| (s * out.tempo / 60.0 / bar_beats) as f32);
         self.comp.drop_ahead = self.part_by_track.and(self.drop_in_s).map(|s| (s * out.tempo / 60.0) as f32);
+        self.comp.sure_drop = self.place_ok && self.part_by_track == Some(lumen_core::Section::Drop);
         self.comp.set_clock_out(&out);
         self.wrote_bpm = self.comp.bpm;
         self.clock_out = out;
@@ -1627,7 +1628,7 @@ impl Engine {
         self.watch_the_bass(dt);
         self.watch_for_the_drop(dt);
         self.comp.set_audio(self.bands);
-        self.bands = self.comp.audio; // includes Beat/Bar from the clock
+        self.bands = self.comp.heard; // includes Beat/Bar from the clock
         self.record_set_tick(Instant::now());
         if let Some(r) = &mut self.recorder {
             r.rec.push(lumen_core::recording::Frame {
@@ -1635,7 +1636,7 @@ impl Engine {
                 beat: self.comp.beat,
                 tempo: self.comp.bpm,
                 peers: self.link_status.as_ref().map_or(0, |l| l.peers as u32),
-                bands: self.comp.audio,
+                bands: self.comp.heard,
                 mark: r.mark,
                 track: None,
                 map: None,

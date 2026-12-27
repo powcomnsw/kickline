@@ -2010,6 +2010,41 @@ pub(crate) mod tests {
         }
     }
 
+    /// Kicks in the drops of known tracks in recorded sets, as heard and as the
+    /// lights get them. `KICKLINE_SET=a,b cargo test list_kicks_in_drops -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn list_kicks_in_drops() {
+        use lumen_core::AudioBand;
+        let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
+        let mut all = [0u64; 3];
+        for p in paths.split(',') {
+            let s = SetFile::read(Path::new(p.trim())).unwrap();
+            let col = |name: &str| s.fields.iter().position(|f| f == name);
+            let (Some(beat), Some(tempo), Some(sub), Some(bass), Some(kick), Some(hits), Some(ok), Some(part)) = (col("beat"), col("tempo"), col("v_sub"), col("v_bass"), col("v_kick"), col("hits_kick"), col("place_ok"), col("part_by_track")) else { continue };
+            let mut k = lumen_core::kicks::Kicks::default();
+            let mut was: Option<[u64; 3]> = None;
+            let mut sum = [0u64; 3];
+            for f in &s.frames {
+                let mut a = lumen_core::AudioBands::default();
+                for (b, i) in [(AudioBand::Sub, sub), (AudioBand::Bass, bass), (AudioBand::Kick, kick)] {
+                    a.set(b, f[i] as f32);
+                }
+                a.hits[0] = f[hits] as u64;
+                let on = f[ok] > 0.0 && f[part] == 5.0;
+                k.step(&mut a, f[beat], f[tempo], on);
+                let now = [f[beat].max(0.0) as u64, f[hits] as u64, a.hits[0]];
+                if let Some(w) = was.filter(|w| on && now[0] >= w[0] && now[0] - w[0] < 2) {
+                    (0..3).for_each(|i| sum[i] += now[i] - w[i]);
+                }
+                was = Some(now);
+            }
+            println!("KICKS {}: {} beats in drops, {} heard, {} for the lights", &p[p.len().saturating_sub(23)..], sum[0], sum[1], sum[2]);
+            (0..3).for_each(|i| all[i] += sum[i]);
+        }
+        println!("KICKS in all: {all:?}");
+    }
+
     /// Where the bass goes out by ear in recorded sets, and how soon a cut
     /// that is put in (6 s of every loud minute, the low end down by 30 dB) is
     /// noticed, and its end. `KICKLINE_SET=a,b cargo test list_bass_cuts -- --ignored --nocapture`

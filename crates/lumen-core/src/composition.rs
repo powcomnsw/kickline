@@ -360,6 +360,14 @@ pub struct Composition {
     /// The part of a track that has just taken over, until the detector is on it too (or this beat).
     #[serde(skip)]
     taken_over: Option<(Section, u32, f64)>,
+    /// In the drop of a known track, its beat sure (set by the engine): the beat stands in for kicks not heard.
+    #[serde(skip)]
+    pub sure_drop: bool,
+    #[serde(skip)]
+    kicks: crate::kicks::Kicks,
+    /// The sound as it was heard, with no such kicks.
+    #[serde(skip)]
+    pub heard: AudioBands,
     #[serde(skip)]
     mixed_at_s: f64,
     /// Seconds since the engine started (advanced by the engine).
@@ -412,6 +420,9 @@ impl Composition {
             other_track: None,
             beside: None,
             taken_over: None,
+            sure_drop: false,
+            kicks: Default::default(),
+            heard: AudioBands::default(),
             mixed_at_s: 0.0,
             time_s: 0.0,
             phrase: Default::default(),
@@ -571,7 +582,10 @@ impl Composition {
                 audio.set(b, audio.get(b) * (1.0 - self.bass_out.min(1.0)));
             }
         }
-        self.audio = audio;
+        self.heard = audio;
+        let mut shown = audio;
+        self.kicks.step(&mut shown, self.beat, self.bpm, self.sure_drop && self.steady && self.bass_out < 0.5);
+        self.audio = shown;
         self.palettes.update(&audio, self.beat);
         self.sections.set_profile(self.director.genre.profile());
         let bpb = self.sections.profile.beats_per_bar;
@@ -1121,6 +1135,21 @@ impl StripStage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is recorded and what tells the parts apart by ear is the sound as
+    /// it was: only the lights get the kicks nobody heard.
+    #[test]
+    fn a_kick_not_heard_is_for_the_lights_only() {
+        let mut c = Composition::new(4, 4, 1);
+        c.sure_drop = true;
+        for i in 1..200 {
+            c.set_clock_out(&crate::clock::ClockOut { render_beat: i as f64 * 0.05, analysis_beat: i as f64 * 0.05, tempo: 150.0, steady: true, ..Default::default() });
+            let mut a = AudioBands::default();
+            a.set(AudioBand::Bass, 0.9);
+            c.set_audio(a);
+        }
+        assert!(c.audio.hits[0] >= 8 && c.heard.hits[0] == 0, "{} {}", c.audio.hits[0], c.heard.hits[0]);
+    }
 
     #[test]
     fn strip_layers_skip_the_canvas_and_shade_pixels() {

@@ -1,8 +1,8 @@
 # Auto VJ: Kickline runs the whole set by itself
 
-Status: **built and released, not yet proven on the rig** (25 December 2026,
-v0.15.0). Phases 0 to 5 are in the app except where the table below says so. Work
-since then, marked "test build" here, went out with v0.15.1.
+Status: **built and released, not yet proven on the rig** (27 December 2026,
+v0.15.2). Phases 0 to 5 are in the app except where the table below says so. What is
+marked "test build" here is in v0.15.2.
 
 This is the working plan: where Auto stands, what's next, and the rules that
 still hold. The first plan (27 November 2026), with its reasoning and the
@@ -34,13 +34,12 @@ His music is hard techno and hardstyle, 145 to 206 BPM.
 | **1. The clock** | Done, and gone further than planned: tracks are recognised by their sound | Tempo just after a mix (next step 2). The first plan's numbers (beat within 30 ms) were never measured as such |
 | **2. The playbook** | Done. 53 looks, shuffled so none repeats back to back; stars, previews, Hold, Skip, Never use | Looks can't be put in an order of your own |
 | **3. Stage roles** | Done. Outline, Eyes, Path, Left, Right, Centre, Fill; path order; suggestions; face and dragon examples | |
-| **4. Effects** | Done. 31 built-in effects, and 25 more in the effects library | |
+| **4. Effects** | Done. 31 built-in effects, and 32 more in the effects library. Modifiers on top of any look, group or layer (0.15.2) | |
 | **5. Solid** | Built. 20 minutes of music run in every Mac build, idle look, recovery from an engine error, Show mode, a ready-or-not check | One full set on the rig without touching the app |
 
 ### What the recordings say
 
-27 recordings so far. The newest are from the Windows PC, with no lights: the last
-two were played from Mixxx.
+The newest recordings are from the Windows PC, with no lights.
 
 | | Measured |
 |---|---|
@@ -53,9 +52,10 @@ two were played from Mixxx.
 | Beats more than 40 ms off, four rekordbox sets replayed | 4% of the time (build 190) |
 | Tempo more than 1% off just after a change of track, same sets | 10% of the time (build 190; 8% on 188) |
 | Lights over to the next track, five Mixxx mixes | within 1 s (build 188) |
+| Dark just before a drop, 18 minutes with Mixxx (build 217) | 16 of 17 drops; Auto was off for the other |
+| Beats in the drops of known tracks with a kick heard, 21 sets | 58%. The beat stands in for the rest since 0.15.2 |
 
-**Not measured yet:** any of the 0.15 work, or anything since, on the Mac or on real
-lights. Build 190 has only been checked by replaying recordings.
+**Not measured yet:** any of the 0.15 work on the Mac or on real lights.
 
 ## What changed from the first plan
 
@@ -78,9 +78,9 @@ lights. Build 190 has only been checked by replaying recordings.
 ## Next
 
 The order across the whole app is in [the roadmap](../../ROADMAP.md#next). These are
-the steps of this plan; the "done when" lines are proposals. Two more are proposed
-there: the biggest drop gets the biggest look, and looks that blend with the
-crossfader when Mixxx's add-on is there.
+the steps of this plan; the "done when" lines are proposals. Both others that were proposed there,
+the biggest drop getting the biggest look and looks that blend with the crossfader,
+are in since 0.15.1.
 
 **1. Prove it on the rig.** A recorded set on the Mac with rekordbox and the
 lights. Everything after this is guesswork without it.

@@ -43,7 +43,7 @@ night, play the clips yourself, or do both at once.
    (it isn't signed by Apple yet; see [first launch](packaging/macos/INSTALL.txt)).
    On Windows, download `Kickline-<version>-Setup.exe` and run it. It isn't signed
    either, so Windows shows "Windows protected your PC": choose **More info**, then
-   **Run anyway**. The Windows build is new and has had less use than the Mac one.
+   **Run anyway**. The Windows build hasn't been tried with real lights yet.
 2. **Setup guide.** It opens the first time: it finds your controller, asks what
    lights you have (strips, panels or anything from the library), then lets you
    **test each light** for colour order and wiring direction. About five minutes.
@@ -259,7 +259,7 @@ plays between tracks, all on one page.
 | 2 | **Part of the song** | Show the looks for one part. The number is how many are switched on. **Between tracks** is what plays when the music has stopped |
 | 3 | **Show** | Only the ones that are on, played more, or from the library and made by you. **Turn shown on / off** switches everything in view. **Search** (Ctrl+F) finds looks by name, effect or part |
 | 4 | **The looks** | The switch says whether Auto may play it. The bars say how often it plays: less, normal or more |
-| 5 | **Close up** | The one you clicked, on your own lights. **Try it on the lights now** plays it for real |
+| 5 | **Close up** | The one you clicked, on your own lights. **Modifiers** (beside On or Off) put something on top: mirror, trails and more. **Try it on the lights now** plays it for real |
 
 → [Choose what Auto plays](docs/wiki/07-Auto-mode.md#choose-what-auto-plays)
 
@@ -359,6 +359,16 @@ a wash fills the panels. Click **Design**.
 <td valign="top">
 <h3>See the music</h3>
 <p>A waveform across the top of the Live page shows what has just played (bass in blue, mids in orange, highs in white) with the part of the song underneath, and what comes next once the track is known. <b>Performance mode</b> (<b>P</b>) shows the part, the look and your lights big enough to read from across the booth.</p>
+</td>
+</tr>
+<tr>
+<td valign="top">
+<h3>Modifiers on top of any look</h3>
+<p><b>Mirror</b> the stage, <b>rotate</b> or <b>reverse</b> an effect, <b>repeat</b> it, <b>zoom</b> with a pump on the kick, leave <b>trails</b>, or chop it on the beat. Put them on a whole look, one group in it or a layer of your own, as many together as you like.</p>
+</td>
+<td valign="top">
+<h3>Knows what Mixxx is playing</h3>
+<p>Play from Mixxx and its <a href="docs/wiki/03-Connect-music.md#the-add-on-for-mixxx">add-on</a> tells Kickline what is on each deck and where: the next track is named before the mix, both tracks' looks blend with your crossfader, and your bass knob dims the lights.</p>
 </td>
 </tr>
 <tr>
@@ -533,7 +543,7 @@ crash reports and (if you choose) your project. Nothing is uploaded.
 | Saving | Autosave, reopens your last show, recent shows, rolling backups, New / Open / Save as, undo and redo (⌘Z / ⌘⇧Z) that never stops what's playing |
 | Look | Three dark themes (Tungsten, Gel, Stage) for dark venues, Atkinson Hyperlegible font, live clip thumbnails, a colour per layer |
 | Live page | The stage first, Auto in one column, scenes drawn on your own lights, your layers on top of Auto or alone, Performance mode, a Watch page |
-| Auto | A lighting director that follows the song, 53 built-in looks to choose from by sight, how often each plays and in which drops, modifiers on top of any look (mirror, rotate, reverse, repeat, zoom, trails, chops), Hold / Skip / Never use, style auto-detect, calm looks between tracks |
+| Auto | A lighting director that follows the song, 53 built-in looks to choose from by sight, how often each plays and in which drops, modifiers on top of any look (mirror, rotate, reverse, repeat, zoom, trails, chops), Hold / Skip / Never use, style auto-detect, calm looks between tracks, dark just before a drop, long drops that develop, a theme for each track, and the lights follow your bass knob |
 | Composition | Layers × clip grid, column triggers, opacity / blend / bypass / effects / modifiers per layer, master, BPM clock, right-click clip editing |
 | Generators | Solid, Rainbow, Strobe, Chase, Plasma, Audio flash, Bands, Palette wash |
 | Strip effects | Run along every strip on its own, at any angle: Meteor (and bounce), Fill, Kick burst, Segments, Sparkle, Meter, Dashes, Alternate. Reverse, from-the-middle and a ripple across strips. Shown live in the preview |
@@ -547,13 +557,14 @@ crash reports and (if you choose) your project. Nothing is uploaded.
 | Fixtures | 1,781 built-in (QLC+), search by type and channel count, pinout preview per mode, "Kickline can drive" filter, `.qxf` import, pixel-grid editor, colour order presets |
 | Audio | Live input or loopback, 5 bands + level, kick / snare / hi-hat detection that works at any volume and through loud, sidechained masters, sensitivity per drum with a live meter, per-layer routing |
 | rekordbox | Direct capture on macOS 14.2+, loopback on Windows, Ableton Link tempo and beat sync, tracks recognised by their sound (the next one during a blend too), parts read from the music file |
+| Mixxx | An add-on that says what each deck plays, tracks recognised from its library and history, looks that blend with the crossfader |
 | Timing | Engine on its own thread at a fixed DMX rate (44 Hz default); hits sent about 1 ms after detection |
 | Recording a set | What Kickline heard and did, never the music itself, for tuning the lights afterwards |
 | Diagnostics | System, audio, network, Art-Net node discovery, project and performance checks; crash capture; exportable report |
 
 </details>
 
-Coming next: cue lists, moving heads and video clips. See the [roadmap](ROADMAP.md).
+Coming next: a full set proven on the rig, then cue lists and moving heads. See the [roadmap](ROADMAP.md).
 
 ## For developers
 

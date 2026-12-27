@@ -2,11 +2,9 @@
 
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
-**Now:** v0.15.1, for Mac and Windows (26 December 2026).
-**Coming next:** [listed below](#coming-next), not in a build yet.
+**Now:** v0.15.2, for Mac and Windows (27 December 2026).
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
-- [Coming next](#coming-next)
 - [Next](#next)
 - [Later](#later)
 - [Not planned](#not-planned)
@@ -14,34 +12,13 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 - [Done](#done)
 - [Architecture](#architecture)
 
-## Coming next
-
-Built, not in a release yet.
-
-- [x] Modifiers on top of any look, one group in a look, or a layer: mirror, rotate, reverse, repeat, zoom, pump on the kick, trails, chops on the beat
-- [x] The lights follow the bass knob: low while the bass is out, a hit when it slams back in. With the Mixxx add-on by the knob itself, otherwise by the sound of a recognised track
-- [x] Just before a drop the lights go, or only the eyes stay, on tracks Kickline knows
-- [x] A long drop keeps its look: the other way round, then in other colours, before another takes over
-- [x] A theme for each track: one kind of movement and its colours come back in every part
-- [x] Colours change with the look on the eight-bar line, not a bar after it
-- [x] Performance mode in a small window: the words and buttons no longer run into each other on a stage with looks of its own
-- [x] Kickline opens once: opening it again brings the open one to the front
-- [x] The guide's pictures and words brought up to date
-- [x] More room: Design, Looks and Effects have the whole window, and Setup's list fits without scrolling
-- [x] A bigger search on Looks and Effects (Ctrl+F). On Looks it also finds the effects in a look, and the parts of a song
-- [x] One DMX button that says whether the lights are being reached, with Record and Blackout as icons beside it
-- [x] Output and Design show the whole rig, whatever the window's size
-- [x] Looks page: how often each look plays (less, normal, more), and which drops a drop look is for (any, not the biggest, only the biggest)
-- [x] A beat grid that rekordbox lost in the middle of a track goes straight on with the music (Fight For Something: 112 instead of 150 BPM through a whole drop). Real changes of tempo stay
-- [x] With the Mixxx add-on, the lights go calm a second after Mixxx stops, not twelve
-
 ## Next
 
 Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 
 **1. Prove it on the rig**
-- [ ] v0.15.1 on the Mac, with rekordbox and the lights
-- [ ] The moment before the drop, drops that develop and track themes in a real set, and on the lights
+- [ ] v0.15.2 on the Mac, with rekordbox and the lights
+- [ ] The moment before the drop, drops that develop, track themes and modifiers, on the lights
 - [ ] The bass knob in a real set: a few cuts with rekordbox, to see how quickly it's noticed
 - [ ] A recorded set of an hour or more on the Mac with the lights, without touching the app
 
@@ -65,7 +42,7 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 **Auto**
 - [ ] Looks in an order of your own, and rules for each group
 - [ ] By ear: more of the parts right (63% of the time now)
-- [ ] Kick detection on loud tracks over 170 BPM (hard dance now goes by how full the low end is, so this matters less)
+- [ ] Kicks heard in loud tracks Kickline doesn't know (in the drops of tracks it knows, the beat stands in for them)
 
 **Effects** (new ones keep arriving through the [effects library](docs/design/effects.md))
 - [ ] Search in the effect browser
@@ -102,6 +79,37 @@ is for lights, not video screens.
 - The Windows build has had less use than the Mac one, and we haven't tested it on real lights yet.
 
 ## Done
+
+### v0.15.2: modifiers, and a track lit as one piece
+
+Played on Windows with Mixxx. Not played with on the Mac or on real lights yet.
+
+**Looks**
+- [x] Modifiers on top of any look, one group in a look, or a layer: mirror, rotate, reverse, repeat, zoom, pump on the kick, trails, chops on the beat
+- [x] How often each look plays (less, normal, more), and which drops a drop look is for (any, not the biggest, only the biggest)
+- [x] A bigger search on Looks and Effects (Ctrl+F). On Looks it also finds the effects in a look, and the parts of a song
+
+**Through a track**
+- [x] Just before a drop the lights go, or only the eyes stay, on tracks Kickline knows: 16 of 17 drops in the last recorded set, and Auto was off for the other
+- [x] A long drop keeps its look: the other way round, then in other colours, before another takes over
+- [x] A theme for each track: one kind of movement and its colours come back in every part
+- [x] The lights follow the bass knob: low while the bass is out, a hit when it slams back in. With the Mixxx add-on by the knob itself, otherwise by the sound of a recognised track
+
+**On the beat**
+- [x] Every kick in the drops of a known track: 58% of the beats had one before, over 21 recorded sets
+- [x] A long drop turns after 16 bars. It was often 15: a drop that landed a moment before the bar line counted from the bar just ending
+- [x] Colours change with the look on the eight-bar line, not a bar after it
+- [x] A beat grid that rekordbox lost in the middle of a track goes straight on with the music (Fight For Something: 112 instead of 150 BPM through a whole drop). Real changes of tempo stay
+- [x] With the Mixxx add-on, the lights go calm a second after Mixxx stops, not twelve
+- [x] Flash-safe limits chops on your own layers too
+
+**The app**
+- [x] More room: Design, Looks and Effects have the whole window, and Setup's list fits without scrolling
+- [x] One DMX button that says whether the lights are being reached, with Record and Blackout as icons beside it
+- [x] Output and Design show the whole rig, whatever the window's size
+- [x] Kickline opens once: opening it again brings the open one to the front
+- [x] Performance mode in a small window: the words and buttons no longer run into each other on a stage with looks of its own
+- [x] The guide's pictures and words brought up to date
 
 ### v0.15.1: Mixxx, better mixes, a softer look
 
