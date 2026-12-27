@@ -19,6 +19,7 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 Built, not in a release yet.
 
 - [x] The lights follow the bass knob: low while the bass is out, a hit when it slams back in. With the Mixxx add-on by the knob itself, otherwise by the sound of a recognised track
+- [x] Kickline opens once: opening it again brings the open one to the front
 - [x] The guide's pictures and words brought up to date
 - [x] More room: Design, Looks and Effects have the whole window, and Setup's list fits without scrolling
 - [x] A bigger search on Looks and Effects (Ctrl+F). On Looks it also finds the effects in a look, and the parts of a song

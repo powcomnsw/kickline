@@ -25,6 +25,7 @@ mod layout;
 mod library;
 mod log;
 mod looks;
+mod only_one;
 mod paths;
 /// Which build this is: "742 · parts2 · df1e037" (see build.rs).
 pub const BUILD: &str = env!("KICKLINE_BUILD");
@@ -1222,6 +1223,8 @@ fn opened_note(v: &mut View, ctx: &egui::Context) {
 
 fn main() -> eframe::Result {
     log::install_panic_hook();
+    // (Before anything is read or written: the other one has the same files.)
+    let Some(_open) = only_one::or_show_the_other() else { return Ok(()) };
     priority::before_other_programs();
     log::info(
         "app",
