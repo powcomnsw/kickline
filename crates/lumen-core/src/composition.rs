@@ -837,7 +837,7 @@ impl Composition {
     /// 1, or 0 in the dark half of a layer that is chopped on the beat.
     fn chopped(&self, l: &Layer) -> f32 {
         let beat = l.own.map_or(self.beat, |o| o.beat);
-        if l.modifiers.lit(beat, self.bpm, l.flash_safe) { 1.0 } else { 0.0 }
+        if l.modifiers.lit(beat, self.bpm, l.flash_safe || self.director.flash_safe) { 1.0 } else { 0.0 }
     }
 
     /// The trails on every light, and those on the lights of each group (`Modifiers::trails`).
@@ -914,7 +914,7 @@ impl Composition {
                 target: layer.target.clone(),
                 colors,
                 // (Each strip about its own middle: which way it runs on the stage isn't said.)
-                warp: layer.warp(&self.audio, (0.5, 0.5)),
+                warp: layer.warp(&self.audio, (0.5, 0.5)).along_a_strip(),
             });
         }
         StripStage { passes, palette, audio: self.audio, master: self.master * self.look_level }

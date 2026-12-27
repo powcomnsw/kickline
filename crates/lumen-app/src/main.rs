@@ -44,6 +44,7 @@ mod rekordbox;
 mod stage;
 mod stage_look_ui;
 mod theme;
+mod modifiers_ui;
 mod monitor;
 mod set_recording;
 #[cfg(test)]

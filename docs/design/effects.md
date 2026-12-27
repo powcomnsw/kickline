@@ -15,7 +15,7 @@ piece of code and an app update.
 | Step | State |
 |---|---|
 | **E1. Named presets, browser search and filters** | **Partly, and closed.** The effect browser has kinds (Movement, On the beat, Along strips, Washes). The library page has search and filters. The browser still shows one tile per effect, with no search |
-| **E2. Modifiers** | **Not built; an idea for later.** There are six, which only change colour and brightness: brightness, hue shift, invert, pulse, audio brightness, audio hue |
+| **E2. Modifiers** | **Built, not in a release yet.** Mirror, rotate, reverse, repeat, zoom with a pump on the kick, trails, chops on the beat: on a look, one group in a look, or a layer. The six older ones on a layer (brightness, hue shift, invert, pulse, audio brightness, audio hue) stay |
 | **E3. New effects** | **Done, by the library.** New effects are small files (`.kickfx`) that arrive with no app update: 32 so far, on top of 31 built in. The effect maker lets anyone make one |
 | **E4. Images and GIFs** | **Not built; an idea for later** |
 | **E5. Shaders** | **Not built; an idea for later.** Less pressing now that effect files exist |
@@ -39,28 +39,10 @@ chase).
 
 ## Ideas for later
 
-**Modifiers (E2).** Each one multiplies everything already there, and gives Auto a
-cheap way to make drop 2 differ from drop 1. Start with the few that matter most, then
-judge on the rig before doing more.
-
-| First | What it does |
-|---|---|
-| Mirror | left/right, top/bottom, or both |
-| Tile | repeats the picture in a grid |
-| Trails | each frame fades into the next |
-| Strobe gate | chops the layer on and off on the beat |
-| Zoom | a fixed size, or pumping with the bass |
-
-Later: kaleidoscope, rotate, scroll, pixelate, posterise, colourise, mask, slice
-shuffle, wave.
-
-- Each has one main amount, and that amount can follow the kick or the bass.
-- Trails needs memory. Keep it beside the layer and out of the saved show.
-- Order matters, so the list must be reorderable.
-- Strip effects are worked out per pixel, not drawn on the canvas. Give them only the
-  ones that make sense along a strip (strobe gate, trails) and hide the rest.
-- Each says which parts of a song it suits and how fast it flashes, so Auto and
-  Flash-safe can use it.
+**More modifiers.** The first ones are in ([what each does](../wiki/07-Auto-mode.md#modifiers)).
+They work in one fixed order, so there is no list to sort. Blur is left out: on this
+few lights it is mostly dim, and trails soften movement already. Perhaps later:
+kaleidoscope, scroll, colourise, mask, an amount that follows the bass.
 
 **Search in the effect browser.** Your own and library effects push it past what
 fits on a screen. Search by name, and a filter for what an effect reacts to.

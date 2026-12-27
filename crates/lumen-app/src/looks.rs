@@ -9,12 +9,13 @@
 //! large preview and how often each plays follow the mock-up made for the redesign.
 
 use crate::ahead::{self, Coming, Sight};
+use crate::modifiers_ui::{self, Opens};
 use crate::{auto, clips, stage, stage_look_ui, theme, View};
 use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::fx::registry;
 use lumen_core::stage_look::{self, StageLook};
 use lumen_core::playbook::{Drops, Often};
-use lumen_core::{playbook, Director, DirectorSettings, Paint, Section};
+use lumen_core::{playbook, Director, DirectorSettings, Modifiers, Paint, Section};
 use std::collections::BTreeMap;
 
 const CARD: Vec2 = Vec2::new(168.0, 132.0);
@@ -216,6 +217,14 @@ fn set_drops(d: &mut DirectorSettings, id: &str, drops: Drops) {
     }
 }
 
+fn set_modifiers(d: &mut DirectorSettings, id: &str, m: Modifiers) {
+    if m.is_none() {
+        d.look_modifiers.remove(engine_id(id));
+    } else {
+        d.look_modifiers.insert(engine_id(id).to_string(), m);
+    }
+}
+
 /// "Groove · Sweep": several parts have a Radar, a Bloom and a Bounce.
 pub fn look_name(l: &playbook::Look) -> String {
     format!("{} · {}", l.section.name(), auto::look_title(l.id))
@@ -349,18 +358,19 @@ pub(crate) fn paint_often(p: &egui::Painter, c: egui::Pos2, often: Often) {
 
 /// Several halves of one switch, in one box as wide as the room. Those with
 /// long words are as wide as their words. Returns the one clicked.
-fn choice<T: Copy + PartialEq>(ui: &mut egui::Ui, now: T, all: [(T, &str, &str); 3], size: f32) -> Option<T> {
+pub fn choice<T: Copy + PartialEq>(ui: &mut egui::Ui, now: T, all: &[(T, &str, &str)], size: f32) -> Option<T> {
     let t = theme::current();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
     ui.painter().rect_filled(rect, t.radius, t.raised);
     ui.painter().rect_stroke(rect, t.radius, theme::edge(), StrokeKind::Inside);
-    let words = all.map(|(_, word, _)| ui.painter().layout_no_wrap(word.into(), theme::bold(size), t.text).size().x);
+    let words: Vec<f32> = all.iter().map(|&(_, word, _)| ui.painter().layout_no_wrap(word.into(), theme::bold(size), t.text).size().x).collect();
+    let n = all.len() as f32;
     let (total, longest) = (words.iter().sum::<f32>(), words.iter().copied().fold(0.0, f32::max));
-    let even = longest + 12.0 < rect.width() / 3.0;
+    let even = longest + 12.0 < rect.width() / n;
     let mut x = rect.left();
     let mut clicked = None;
-    for ((what, word, why), w) in all.into_iter().zip(words) {
-        let wide = if even { rect.width() / 3.0 } else { w + (rect.width() - total) / 3.0 };
+    for (&(what, word, why), w) in all.iter().zip(words) {
+        let wide = if even { rect.width() / n } else { w + (rect.width() - total) / n };
         let part = Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(wide, rect.height())).shrink(2.0);
         let on = what == now;
         let r = ui.interact(part, ui.scope_id().with(("choice", word)), Sense::click());
@@ -504,6 +514,7 @@ struct Clicked {
     flip: Option<(String, bool)>,
     often: Option<(String, Often)>,
     drops: Option<(String, Drops)>,
+    modifiers: Option<(String, Modifiers)>,
     /// Play it on the lights now.
     try_it: Option<String>,
     /// Change one of the stage's own.
@@ -634,6 +645,9 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
     }
     if let Some((id, drops)) = clicked.drops {
         set_drops(&mut v.e.comp.director, &id, drops);
+    }
+    if let Some((id, m)) = clicked.modifiers {
+        set_modifiers(&mut v.e.comp.director, &id, m);
     }
     if let Some(id) = clicked.try_it {
         try_on_the_lights(v, &id);
@@ -834,12 +848,20 @@ fn detail(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, height: f3
             if item.own && ui.add(egui::Button::new("Edit").min_size(Vec2::new(0.0, 28.0))).clicked() {
                 clicked.edit = Some(item.id.clone());
             }
+            let d = &v.e.comp.director;
+            let mut m = d.look_modifiers.get(engine_id(&item.id)).copied().unwrap_or_default();
+            // (One of the stage's own can have them on its groups instead.)
+            let by_group = item.own && d.stage_looks.iter().any(|l| l.engine_id() == item.id && l.pieces.iter().any(|p| !p.modifiers.is_none()));
+            let w = ui.available_width();
+            if modifiers_ui::button(ui, &item.id, &item.title, if by_group { "Set by group" } else { "No modifiers" }, w, Opens::LeftOf(ui.max_rect().left() - 11.0), &mut m) {
+                clicked.modifiers = Some((item.id.clone(), m));
+            }
         });
         if item.has_say() {
             ui.add_space(2.0);
             ui.label(RichText::new("How often").color(t.weak).size(t.text_size - 2.0));
             let all = [(Often::Less, "Less", "Half as often as the other looks for its part"), (Often::Normal, "Normal", "As often as the others"), (Often::More, "More", "Twice as often as the others, and first among the scenes when it is this stage's")];
-            if let Some(often) = ui.push_id("often", |ui| choice(ui, item.often, all, t.text_size - 1.5)).inner {
+            if let Some(often) = ui.push_id("often", |ui| choice(ui, item.often, &all, t.text_size - 1.5)).inner {
                 clicked.often = Some((item.id.clone(), often));
             }
         }
@@ -851,7 +873,7 @@ fn detail(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, height: f3
                 (Drops::NotBiggest, "Not the biggest", "Every drop of a track but its biggest. By ear Kickline can't tell which that is: then it may play in any."),
                 (Drops::OnlyBiggest, "Only the biggest", "Kept for a track's biggest drop. By ear Kickline can't tell which that is: then it may play in any."),
             ];
-            if let Some(d) = ui.push_id("drops", |ui| choice(ui, item.drops, all, t.text_size - 3.5)).inner {
+            if let Some(d) = ui.push_id("drops", |ui| choice(ui, item.drops, &all, t.text_size - 3.5)).inner {
                 clicked.drops = Some((item.id.clone(), d));
             }
         }

@@ -186,8 +186,9 @@ play is here, each with a moving picture.
 2. Use the **switch** on a card to turn a look on or off.
 3. **How often** (click a card first): **Less** plays a look half as often as the others, **More** twice as often. The three bars on its card show it, and a click on them changes it.
 4. **In which drops** (drop looks): any drop, not the biggest one of a track, or only the biggest. Kickline keeps the strongest looks for the biggest drop until you say otherwise. It can't tell which drop is the biggest in a track it doesn't know: there, any may play.
-5. **Click a card** to see it close up on your own lights. **Try it on the lights now** plays it for real.
-6. **Turn shown on** and **Turn shown off** switch everything in view at once. Use them with the filters and the search box.
+5. **Modifiers** (beside On or Off): put something on top of a look, and see it at once in the picture. See [Modifiers](#modifiers).
+6. **Click a card** to see it close up on your own lights. **Try it on the lights now** plays it for real.
+7. **Turn shown on** and **Turn shown off** switch everything in view at once. Use them with the filters and the search box.
 
 **Library and home-made effects** are on the same page: choose **Library and yours**
 beside **Show**. Switched-on ones take turns with the looks in the parts of a song
@@ -214,6 +215,32 @@ If nothing is on for a part, the lights idle there, and the page warns you.
 > up well on that shape. Give your groups **roles** to help it more: see
 > [Groups and song sections](10-Groups-and-sections.md).
 
+## Modifiers
+
+Each one changes how an effect is drawn, so every look can have several faces. Use
+as many together as you like. Auto never adds any by itself.
+
+![The modifiers of a look](images/modifiers.png)
+
+| Modifier | What it does |
+|---|---|
+| **Mirror** | The left and right of the stage are each other's picture; or the top and bottom; or both |
+| **Rotate** | Turns the effect: a chase to the right goes down (90°) or up (270°). A single strip has only one direction, so there it does nothing |
+| **Reverse** | What went to the right goes to the left, along strips too. For one that moves up and down, use Rotate at 180° |
+| **Repeat** | The effect 2, 3 or 4 times over, in each group |
+| **Zoom** | The effect larger, about its middle. Good for shapes that fill the group; something small that travels is out of sight near its ends |
+| **Pump on kick** | Larger still on each kick |
+| **Trails** | What moves leaves light behind it that fades |
+| **Chops a beat** | On and off 1, 2 or 4 times a beat. With Flash-safe on, never more than three flashes a second |
+
+They can go on:
+
+- **a whole look**: Looks, click its card, the button beside On or Off
+- **one group in a look of your stage**: the last column under Edit. A group's own go before the look's
+- **one of your own layers**: click its name, then **Modifiers**
+
+**Reset** takes them all off.
+
 ## Looks for your own stage
 
 Under **Looks › This stage** are looks that belong to one stage. Each says what
@@ -222,7 +249,7 @@ on the kick. The dragon and face examples come with five each.
 
 1. Open **Looks** and press **This stage**.
 2. Press **+ New look for this stage**, name it and pick the part of the song.
-3. Give each group an effect, one of the palette's four colours and a brightness.
+3. Give each group an effect, one of the palette's four colours, a brightness and, if you like, [modifiers](#modifiers) of its own.
 4. Press **Save**.
 
 Auto plays one about every third look in its part. They are saved in the stage

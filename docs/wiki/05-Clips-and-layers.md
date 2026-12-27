@@ -139,6 +139,7 @@ Click the layer's **name**:
 | **Deck** | **A**, **B** or **Both**: which side of the A / B crossfader it's on (under **Stage mix**) |
 | **Reacts to** | Make the layer's opacity follow part of the music, for example the bass |
 | **Next clip on** | Step to the next clip on every **Kick**, **Snare**, **Hi-hat**, **Beat** or **Bar** |
+| **Modifiers** | Mirror, rotate, reverse, repeat, zoom, trails and chops, on top of whatever the layer plays ([what each does](07-Auto-mode.md#modifiers)) |
 | **In each part of the song** | Which clip plays in Groove, Melodic, Build-up, Pause and Drop (used when Auto looks is on) |
 | **Effects** | **+ Add effect** to change the whole layer: brightness, hue shift, invert, pulse, or brightness/hue that moves with the music |
 | **Stop layer / Remove layer** | Stop it, or delete it |

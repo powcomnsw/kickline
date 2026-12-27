@@ -1,6 +1,7 @@
 //! Looks that belong to the stage in the show: making and changing one
 //! (Looks › This stage › New look for this stage, or Edit).
 
+use crate::modifiers_ui::{self, Opens};
 use crate::{looks, stage, theme, View};
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::fx::registry;
@@ -88,6 +89,8 @@ fn choose(look: &mut StageLook, group: &str, effect: &str) {
 const LABEL_W: f32 = 118.0;
 const EFFECT_W: f32 = 170.0;
 const PICTURE_W: f32 = 340.0;
+const LEVEL_W: f32 = 136.0;
+const MODIFIERS_W: f32 = 104.0;
 
 /// The page while one is being made or changed.
 pub fn page(v: &mut View, ui: &mut egui::Ui) {
@@ -114,7 +117,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                for (name, w) in [("Group", LABEL_W), ("Effect", EFFECT_W), ("Colour", 4.0 * 24.0 + 3.0 * ui.spacing().item_spacing.x), ("Brightness", 90.0)] {
+                for (name, w) in [("Group", LABEL_W), ("Effect", EFFECT_W), ("Colour", 4.0 * 24.0 + 3.0 * ui.spacing().item_spacing.x), ("Brightness", LEVEL_W), ("Modifiers", MODIFIERS_W)] {
                     column(ui, w, RichText::new(name).color(t.weak).size(t.text_size - 1.0));
                 }
             });
@@ -196,11 +199,14 @@ fn group_row(v: &View, ui: &mut egui::Ui, ed: &mut Editing, i: usize, group: &st
                 }
             }
             let mut percent = (p.level * 100.0).round();
-            ui.spacing_mut().slider_width = (ui.available_width() - 62.0).clamp(50.0, 130.0);
+            ui.spacing_mut().slider_width = LEVEL_W - 62.0;
             if ui.add(egui::Slider::new(&mut percent, 10.0..=100.0).suffix("%").integer()).on_hover_text("How bright").changed() {
                 p.level = percent / 100.0;
                 touched = true;
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                touched |= modifiers_ui::button(ui, group, group, "None", MODIFIERS_W, Opens::Below, &mut p.modifiers);
+            });
         });
     });
     if chosen {
@@ -233,6 +239,7 @@ fn buttons(v: &mut View, ui: &mut egui::Ui, ed: &mut Editing) -> bool {
                 if ui.add(egui::Button::new(RichText::new(says).color(t.err)).min_size(Vec2::new(0.0, 30.0))).clicked() {
                     if ed.sure {
                         v.e.comp.director.stage_looks.retain(|l| l.id != ed.look.id);
+                        v.e.comp.director.look_modifiers.remove(&ed.look.engine_id());
                         stay = false;
                     }
                     ed.sure = true;

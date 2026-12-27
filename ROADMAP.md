@@ -18,6 +18,7 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 Built, not in a release yet.
 
+- [x] Modifiers on top of any look, one group in a look, or a layer: mirror, rotate, reverse, repeat, zoom, pump on the kick, trails, chops on the beat
 - [x] The lights follow the bass knob: low while the bass is out, a hit when it slams back in. With the Mixxx add-on by the knob itself, otherwise by the sound of a recognised track
 - [x] Just before a drop the lights go, or only the eyes stay, on tracks Kickline knows
 - [x] A long drop keeps its look: the other way round, then in other colours, before another takes over
@@ -67,7 +68,6 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 - [ ] Kick detection on loud tracks over 170 BPM (hard dance now goes by how full the low end is, so this matters less)
 
 **Effects** (new ones keep arriving through the [effects library](docs/design/effects.md))
-- [ ] Modifiers on top of any effect: mirror, tile, trails, strobe gate, zoom
 - [ ] Search in the effect browser
 - [ ] Images and GIFs as clips
 - [ ] Shader effects: a test first, then a decision

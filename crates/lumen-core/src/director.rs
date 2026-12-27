@@ -1410,11 +1410,12 @@ impl Director {
     }
 
     /// What is on top of the look showing, group by group: as it is set now, so
-    /// a change is seen at once. (A look going out keeps what it had.)
+    /// a change is seen at once. (A look going out keeps what it had.) In one of
+    /// the stage's own, a group's own go before those of the whole look.
     fn modify(&mut self, s: &DirectorSettings, auto: &mut [Layer]) {
         let own = self.look_name.strip_prefix(stage_look::PREFIX).and_then(|id| s.stage_looks.iter().find(|l| l.id == id).filter(|_| !self.tried).or(self.showing.as_ref()));
         let whole = s.look_modifiers.get(&self.look_name).copied().unwrap_or_default();
-        let of: Vec<Modifiers> = self.slots.iter().map(|sl| own.zip(sl.group.as_deref()).and_then(|(look, g)| look.piece(g)).map_or(whole, |p| p.modifiers)).collect();
+        let of: Vec<Modifiers> = self.slots.iter().map(|sl| own.zip(sl.group.as_deref()).and_then(|(look, g)| look.piece(g)).map(|p| p.modifiers).filter(|m| !m.is_none()).unwrap_or(whole)).collect();
         for ((si, sl), m) in self.slots.iter_mut().enumerate().zip(of) {
             let l = &mut auto[si * 2 + sl.cur];
             l.modifiers = m;

@@ -3523,6 +3523,8 @@ mod hearing_tests {
         let light = |v: &[f32]| v.iter().sum::<f32>();
         for (what, m) in [
             ("mirrored", Modifiers { mirror: Mirror::Sides, ..none }),
+            ("a quarter turn", Modifiers { rotate: 1, ..none }),
+            ("the other way", Modifiers { reverse: true, ..none }),
             ("three times", Modifiers { repeat: 3, ..none }),
             ("larger", Modifiers { zoom: 2.0, ..none }),
             ("larger on the kick", Modifiers { pump: 1.0, ..none }),
@@ -3554,6 +3556,8 @@ mod hearing_tests {
         let wings = |e: &'static str| [("Wing left", e, 0, 1.0), ("Wing right", e, 0, 1.0)];
         let list: Vec<(&str, Vec<(&str, &str, u8, f32)>, Modifiers)> = vec![
             ("mirror", [&wings("Chase")[..], &[("Head", "Chase", 1, 1.0), ("Belly", "Chase", 2, 1.0), ("Spine", "Meteor", 3, 1.0)]].concat(), Modifiers { mirror: Mirror::Sides, ..none }),
+            ("rotate", [&wings("Chase")[..], &[("Head", "Chase", 1, 1.0), ("Belly", "Chase", 2, 1.0), ("Spine", "Meteor", 3, 1.0)]].concat(), Modifiers { rotate: 3, ..none }),
+            ("reverse", [&wings("Wipe")[..], &[("Head", "Wipe", 1, 1.0), ("Belly", "Wipe", 2, 1.0), ("Spine", "Meteor", 3, 1.0)]].concat(), Modifiers { reverse: true, ..none }),
             ("repeat", [&wings("Left \u{2194} right")[..], &[("Head", "Bass bloom", 1, 1.0), ("Belly", "Left \u{2194} right", 2, 1.0), ("Spine", "Meteor", 3, 1.0)]].concat(), Modifiers { repeat: 3, ..none }),
             ("zoom", [&wings("Bass bloom")[..], &[("Head", "Bass bloom", 1, 1.0), ("Belly", "Bass bloom", 2, 1.0), ("Spine", "Meteor", 3, 0.6)]].concat(), Modifiers { zoom: 1.3, pump: 1.0, ..none }),
             ("trails", [&wings("Meteor bounce")[..], &[("Head", "Chase", 1, 1.0), ("Belly", "Chase", 2, 1.0), ("Spine", "Meteor bounce", 3, 1.0)]].concat(), Modifiers { trails: 0.6, ..none }),
@@ -3572,7 +3576,7 @@ mod hearing_tests {
                 };
                 a_track_on(crate::example_stages::dragon_show(), set, |e, pos| {
                     if last < 0 {
-                        let shape: Vec<_> = e.output.fixtures.iter().enumerate().map(|(i, f)| serde_json::json!({ "fixture": f, "pixels": e.lights.get(i).map_or(0, |l| l.len()), "size": e.output.types.get(f.type_id).map(|t| (t.columns, t.rows)) })).collect();
+                        let shape: Vec<_> = e.output.fixtures.iter().enumerate().map(|(i, f)| serde_json::json!({ "fixture": f, "pixels": e.lights.get(i).map_or(0, |l| l.len()), "places": e.output.types.get(f.type_id).map(|t| f.pixel_positions(e.output.aspect, t)) })).collect();
                         std::fs::write(format!("{dir}/dragon.json"), serde_json::json!({ "aspect": e.output.aspect, "fixtures": shape }).to_string()).unwrap();
                     }
                     let frame = (pos * 30.0) as i64;
@@ -3604,7 +3608,7 @@ mod hearing_tests {
                 },
                 |e, pos| {
                     if last < 0 {
-                        let shape: Vec<_> = e.output.fixtures.iter().enumerate().map(|(i, f)| serde_json::json!({ "fixture": f, "pixels": e.lights.get(i).map_or(0, |l| l.len()), "size": e.output.types.get(f.type_id).map(|t| (t.columns, t.rows)) })).collect();
+                        let shape: Vec<_> = e.output.fixtures.iter().enumerate().map(|(i, f)| serde_json::json!({ "fixture": f, "pixels": e.lights.get(i).map_or(0, |l| l.len()), "places": e.output.types.get(f.type_id).map(|t| f.pixel_positions(e.output.aspect, t)) })).collect();
                         std::fs::write(format!("{dir}/stage.json"), serde_json::json!({ "aspect": e.output.aspect, "fixtures": shape }).to_string()).unwrap();
                     }
                     if (pos * 30.0) as i64 == last {

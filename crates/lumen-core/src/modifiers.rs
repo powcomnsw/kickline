@@ -1,7 +1,8 @@
 //! Modifiers: changes on top of any effect, so that each of them has more
-//! than one look. Mirrored, repeated, larger, with trails, chopped on the beat.
+//! than one look. Mirrored, turned, the other way round, repeated, larger, with
+//! trails, chopped on the beat.
 //!
-//! The first two and the size only say where in the effect a light looks
+//! All but the last two only say where in the effect a light looks
 //! (`Warp`), so they are as sharp as the effect itself, on the canvas and
 //! along strips. Chopping is brightness on the beat. Trails need to remember
 //! what the lights showed: the engine does that, light by light (`Glow`).
@@ -26,8 +27,8 @@ impl Mirror {
     pub fn name(self) -> &'static str {
         match self {
             Mirror::Off => "Off",
-            Mirror::Sides => "Left and right",
-            Mirror::UpDown => "Top and bottom",
+            Mirror::Sides => "Sides",
+            Mirror::UpDown => "Up / down",
             Mirror::Both => "Both",
         }
     }
@@ -38,6 +39,10 @@ impl Mirror {
 #[serde(default)]
 pub struct Modifiers {
     pub mirror: Mirror,
+    /// So many quarter turns clockwise (0 to 3). Nothing along a strip.
+    pub rotate: u8,
+    /// What goes to the right goes to the left.
+    pub reverse: bool,
     /// So many times side by side and above each other (1: once, as it is).
     pub repeat: u8,
     /// So many times as large, about the middle (1 to 4).
@@ -52,7 +57,7 @@ pub struct Modifiers {
 
 impl Default for Modifiers {
     fn default() -> Self {
-        Modifiers { mirror: Mirror::Off, repeat: 1, zoom: 1.0, pump: 0.0, trails: 0.0, chop: 0 }
+        Modifiers { mirror: Mirror::Off, rotate: 0, reverse: false, repeat: 1, zoom: 1.0, pump: 0.0, trails: 0.0, chop: 0 }
     }
 }
 
@@ -60,9 +65,6 @@ impl Default for Modifiers {
 const SAFE_FLASHES: f64 = 3.0;
 
 impl Modifiers {
-    pub const REPEATS: [u8; 4] = [1, 2, 3, 4];
-    pub const CHOPS: [u8; 4] = [0, 1, 2, 4];
-
     pub fn is_none(&self) -> bool {
         *self == Modifiers::default()
     }
@@ -86,7 +88,8 @@ impl Modifiers {
             down: along(matches!(self.mirror, Mirror::UpDown | Mirror::Both), mid.1),
             repeat: self.repeat.clamp(1, 4),
             zoom,
-            turned,
+            rotate: self.rotate % 4,
+            turned: turned != self.reverse,
         }
     }
 
@@ -102,28 +105,21 @@ impl Modifiers {
         (beat * times).rem_euclid(1.0) < 0.5
     }
 
-    /// In words, for a look's card: "Mirrored · trails". Nothing when there are none.
+    /// In words, for its button: "Mirror, repeat 3, pump". Nothing when there are none.
     pub fn words(&self) -> String {
-        let mut w: Vec<String> = Vec::new();
-        match self.mirror {
-            Mirror::Off => {}
-            Mirror::Sides => w.push("mirrored".into()),
-            Mirror::UpDown => w.push("mirrored top and bottom".into()),
-            Mirror::Both => w.push("mirrored both ways".into()),
-        }
-        if self.repeat > 1 {
-            w.push(format!("{} times", self.repeat));
-        }
-        if self.zoom > 1.0 || self.pump > 0.0 {
-            w.push(if self.pump > 0.0 { "zoom on the kick".into() } else { "zoomed in".into() });
-        }
-        if self.trails > 0.0 {
-            w.push("trails".into());
-        }
-        if self.chop > 0 {
-            w.push("chopped".into());
-        }
-        w.join(" · ")
+        let all = [
+            (self.mirror != Mirror::Off, "mirror".to_string()),
+            (self.rotate % 4 > 0, "rotate".into()),
+            (self.reverse, "reverse".into()),
+            (self.repeat > 1, format!("repeat {}", self.repeat)),
+            (self.zoom > 1.0, "zoom".into()),
+            (self.pump > 0.0, "pump".into()),
+            (self.trails > 0.0, "trails".into()),
+            (self.chop > 0, "chop".into()),
+        ];
+        let words = all.into_iter().filter(|w| w.0).map(|w| w.1).collect::<Vec<_>>().join(", ");
+        let mut c = words.chars();
+        c.next().map_or(String::new(), |first| first.to_uppercase().chain(c).collect())
     }
 }
 
@@ -160,12 +156,14 @@ pub struct Warp {
     down: Fold,
     pub repeat: u8,
     pub zoom: f32,
+    /// Quarter turns clockwise.
+    pub rotate: u8,
     pub turned: bool,
 }
 
 impl Default for Warp {
     fn default() -> Self {
-        Warp { across: Fold::No, down: Fold::No, repeat: 1, zoom: 1.0, turned: false }
+        Warp { across: Fold::No, down: Fold::No, repeat: 1, zoom: 1.0, rotate: 0, turned: false }
     }
 }
 
@@ -183,7 +181,18 @@ impl Warp {
             if self.repeat <= 1 || !(0.0..=1.0).contains(&x) { x } else { x * n - (x * n).floor().min(n - 1.0) }
         };
         let (u, v) = (again(zoomed(self.across.at(u))), again(zoomed(self.down.at(v))));
+        let (u, v) = match self.rotate {
+            1 => (v, 1.0 - u),
+            2 => (1.0 - u, 1.0 - v),
+            3 => (1.0 - v, u),
+            _ => (u, v),
+        };
         (if self.turned { 1.0 - u } else { u }, v)
+    }
+
+    /// The same along a strip, which has only the one direction to turn to.
+    pub fn along_a_strip(self) -> Warp {
+        Warp { rotate: 0, ..self }
     }
 }
 
@@ -250,6 +259,29 @@ mod tests {
         assert!((off.at(0.4, 0.0).0 - 1.0).abs() < 1e-6 && off.at(0.0, 0.0).0 == 0.0 && off.at(1.0, 0.0).0 == 0.0);
     }
 
+    /// A chase to the right climbs down the wings, and mirrored it still does the same in both.
+    #[test]
+    fn rotated_what_came_from_the_left_comes_from_the_top() {
+        let turned = |n: u8| with(|m| m.rotate = n).warp(0.0, false, HERE);
+        assert_eq!(turned(1).at(0.3, 0.0).0, 0.0);
+        assert_eq!(turned(2).at(1.0, 0.3).0, 0.0);
+        assert_eq!(turned(3).at(0.3, 1.0).0, 0.0);
+        let w = with(|m| (m.rotate, m.mirror) = (1, Mirror::Sides)).warp(0.0, false, HERE);
+        assert_eq!(w.at(0.2, 0.7), w.at(0.8, 0.7));
+        // A strip only has the one direction.
+        assert_eq!(turned(1).along_a_strip().at(0.3, 0.5), (0.3, 0.5));
+    }
+
+    /// Auto turns a long drop's look round half way: one that is reversed goes back.
+    #[test]
+    fn reversed_it_goes_the_other_way_along_strips_too() {
+        let m = with(|m| m.reverse = true);
+        assert_eq!(m.warp(0.0, false, HERE).along_a_strip().at(0.25, 0.5), (0.75, 0.5));
+        assert_eq!(m.warp(0.0, true, HERE).at(0.25, 0.5), (0.25, 0.5));
+        // Rotated as well: from the bottom, not the top.
+        assert_eq!(with(|m| (m.reverse, m.rotate) = (true, 1)).warp(0.0, false, HERE).at(0.3, 1.0).0, 0.0);
+    }
+
     #[test]
     fn repeated_it_starts_again_in_each_part_and_ends_at_the_edge() {
         let w = with(|m| m.repeat = 3).warp(0.0, false, HERE);
@@ -290,6 +322,6 @@ mod tests {
         let m = with(|m| (m.mirror, m.trails, m.chop) = (Mirror::Both, 0.4, 2));
         assert_eq!(serde_json::from_str::<Modifiers>(&serde_json::to_string(&m).unwrap()).unwrap(), m);
         assert!(serde_json::from_str::<Modifiers>("{}").unwrap().is_none());
-        assert_eq!(m.words(), "mirrored both ways · trails · chopped");
+        assert_eq!(m.words(), "Mirror, trails, chop");
     }
 }

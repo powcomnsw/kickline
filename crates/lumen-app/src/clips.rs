@@ -642,6 +642,7 @@ fn layer_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, groups: &[Strin
     let mut stop = false;
     let cols = app.e.comp.columns;
     let layer = &mut app.e.comp.layers[li];
+    let side = ui.max_rect().left();
     egui::Grid::new(("layer_grid", li)).num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
         ui.label(RichText::new("Name").color(t.weak));
         ui.text_edit_singleline(&mut layer.name);
@@ -706,6 +707,11 @@ fn layer_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, groups: &[Strin
                 ui.selectable_value(&mut layer.advance_on, Some(b), b.name());
             }
         });
+        ui.end_row();
+        ui.label(RichText::new("Modifiers").color(t.weak));
+        let name = layer.name.clone();
+        let w = ui.available_width().clamp(100.0, 190.0);
+        crate::modifiers_ui::button(ui, ("layer", li), &name, "None", w, crate::modifiers_ui::Opens::LeftOf(side), &mut layer.modifiers);
         ui.end_row();
     });
 
