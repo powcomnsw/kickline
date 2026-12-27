@@ -419,7 +419,7 @@ fn lights(v: &mut View, ui: &mut egui::Ui) {
         for a in &v.s.guide.added {
             ui.weak(format!("  + {a}"));
         }
-        ui.weak("Add more, or move on. You can drag them around later in Advanced Output.");
+        ui.weak("Add more, or move on. You can drag them around later in Setup › Output.");
     }
     ui.add_space(10.0);
     ui.horizontal(|ui| {
@@ -449,7 +449,7 @@ fn test(v: &mut View, ui: &mut egui::Ui) {
         }
     });
     ui.add_space(6.0);
-    ui.weak("Nothing lights up? Check the controller's address and universe in Advanced Output, and Diagnostics for network problems.");
+    ui.weak("Nothing lights up? Check the controller's address and universe in Setup › Output, and Diagnostics for network problems.");
     ui.add_space(10.0);
     ui.horizontal(|ui| {
         if primary(ui, "Next") {
@@ -465,10 +465,10 @@ fn test(v: &mut View, ui: &mut egui::Ui) {
 
 fn done(v: &mut View, ui: &mut egui::Ui) {
     heading(ui, Step::Done, "You're ready to play");
-    ui.label("Your lights now show the picture on the right. A few things to try:");
+    ui.label("Your lights now show what the Stage preview shows. A few things to try:");
     ui.add_space(4.0);
     ui.label("•  Click a clip to launch it. Each row is a layer; layers mix on top of each other.");
-    ui.label("•  Click a palette above the clips to recolour everything.");
+    ui.label("•  Click a palette under the clips to recolour everything.");
     ui.label("•  Feed it music so the lights react to the kick, snare and bass.");
     ui.add_space(8.0);
     ui.horizontal(|ui| {

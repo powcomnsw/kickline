@@ -2,6 +2,7 @@
 //! composition (layers x clips) that is rendered every tick.
 
 pub mod anlz;
+pub mod basscut;
 pub mod audio;
 pub mod blend;
 pub mod clock;

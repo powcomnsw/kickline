@@ -78,7 +78,7 @@ The blue numbers on each picture match the table under it.
 | 3 | **DMX, Record, Blackout** | **DMX** must be on before real lights change, and says whether they're being reached. The **red dot** records the set: what Kickline heard and did. The **crossed-out bulb** is Blackout: every light off |
 | 4 | **The track** | The track Kickline recognises, how far in it is, and how sure it is: **By ear**, **Checking the track…** or **Following the track** |
 | 5 | **Tempo and menus** | **Link** locks to rekordbox, **Tap** sets the tempo by hand, the dots count the beat. Then **Music**, **Lights**, **Watch** and **Perform** |
-| 6 | **The music** | The last 16 bars, the BPM, and the part of the song: **DROP** here |
+| 6 | **The music** | The last bars, what comes next once the track is known, the BPM, and the part of the song: **DROP** here |
 | 7 | **Stage preview** | Your rig, showing what the lights are doing. **Preview only** means DMX is off |
 | 8 | **Colours** | Click a palette and the whole show recolours |
 | 9 | **Stage mix and Scenes** | Faders for left, centre, right and A / B, and every ready-made look |
@@ -257,7 +257,7 @@ plays between tracks, all on one page.
 |:-:|---|---|
 | 1 | **Live now** | What's on, with **Hold**, **Skip** and **Never use** |
 | 2 | **Part of the song** | Show the looks for one part. The number is how many are switched on. **Between tracks** is what plays when the music has stopped |
-| 3 | **Show** | Only the ones that are on, played more, or from the library and made by you. **Turn shown on / off** switches everything in view |
+| 3 | **Show** | Only the ones that are on, played more, or from the library and made by you. **Turn shown on / off** switches everything in view. **Search** (Ctrl+F) finds looks by name, effect or part |
 | 4 | **The looks** | The switch says whether Auto may play it. The bars say how often it plays: less, normal or more |
 | 5 | **Close up** | The one you clicked, on your own lights. **Try it on the lights now** plays it for real |
 
@@ -274,7 +274,7 @@ reaches every page.
 
 | # | Part | What it's for |
 |:-:|---|---|
-| 1 | **Setup pages** | Output, stage, looks, Auto, fixtures, effects, music, controllers, DMX values and diagnostics. **Theme** is at the bottom |
+| 1 | **Setup pages** | Your lights (output, fixture library, DMX values), the music, Auto, controllers and diagnostics. **Theme** is at the bottom |
 | 2 | **Controllers and fixtures** | **Find nodes** searches the network. Below it, every light and the universes it uses |
 | 3 | **Canvas** | Where each light sits. Drag to move, corner to resize, round handle to rotate |
 | 4 | **Settings** | For the controller or light you've selected: protocol, universe, IP address |
@@ -311,10 +311,10 @@ a wash fills the panels. Click **Design**.
 
 | # | Part | What it's for |
 |:-:|---|---|
-| 1 | **Song sections** | The part Kickline hears now, and a timeline of the set so far |
-| 2 | **Source** | Where the sound comes from. **Demo beat** works with no music |
-| 3 | **Track recognition** | Recognises tracks from your rekordbox and Mixxx libraries by their sound |
-| 4 | **Levels** | **Input gain** and a bar for each part of the sound. Drum hit counters are just below |
+| 1 | **Where the music comes from** | Pick the source. **Demo beat** works with no music |
+| 2 | **What Kickline hears** | A bar for each part of the sound, and a count of the drum hits |
+| 3 | **Your tracks** | Recognises tracks from your rekordbox and Mixxx libraries by their sound |
+| 4 | **Beat and timing** | Where the beat comes from, and how early the lights are sent |
 
 → [Connect your music](docs/wiki/03-Connect-music.md)
 
@@ -354,11 +354,11 @@ a wash fills the panels. Click **Design**.
 <tr>
 <td valign="top">
 <h3>Auto mode: a lighting director</h3>
-<p>Press <b>A</b> and Kickline runs a wash, motion for each group and accents on the drums by itself: calm in a breakdown, rising through a build-up, everything on the drop. It works out the style of music, <b>Hold</b> (<b>H</b>) keeps a look you like, <b>Skip</b> moves on, and <b>Never use</b> switches one off for good.</p>
+<p>Press <b>A</b> and Kickline runs a wash, motion for each group and accents on the drums by itself: calm in a breakdown, rising through a build-up, everything on the drop. It works out the style of music, <b>Hold</b> (<b>H</b>) keeps a look you like, <b>Skip</b> moves on, and <b>Never use</b> switches one off for good. Turn the bass down on your mixer and the lights go low with it, then hit when you slam it back in.</p>
 </td>
 <td valign="top">
 <h3>See the music</h3>
-<p>A waveform across the top of the Live page shows the last 16 bars (bass in blue, mids in orange, highs in white) with the part of the song underneath. <b>Performance mode</b> (<b>P</b>) shows the part, the look and your lights big enough to read from across the booth.</p>
+<p>A waveform across the top of the Live page shows what has just played (bass in blue, mids in orange, highs in white) with the part of the song underneath, and what comes next once the track is known. <b>Performance mode</b> (<b>P</b>) shows the part, the look and your lights big enough to read from across the booth.</p>
 </td>
 </tr>
 <tr>
@@ -443,7 +443,7 @@ Setup › **Fixture library**: search by brand, model, type or channel count:
 "16 channel moving head", "par 7ch", "pixel bar", "chauvet slimpar". Each result
 shows its type, the channel count of every mode and a coloured pinout (dimmer,
 RGB, pan/tilt, gobo, strobe…); hover it for the breakdown. Pick the mode your
-fixture is set to, then **Add and place in Advanced Output** (the Output page).
+fixture is set to, then **Add and place in Output**.
 
 Select a fixture under Setup › Output to see its **live channel values** as they're
 sent, and **Test this light** to check colour order and wiring.
@@ -543,7 +543,7 @@ crash reports and (if you choose) your project. Nothing is uploaded.
 | Output health | The DMX button on the top bar: live / failing / dead (red, and blinks), with the universes going out, Art-Net net/sub-net and rate on hover. Universe sweep with no fixtures needed. Live channel values for the selected fixture |
 | Smooth output | ArtSync so every universe changes on the same frame, per-controller refresh cap for pixel controllers that glitch when fed too fast |
 | Art-Net nodes | Find nodes (ArtPoll) with one-click setup; live status per lumiverse, wrong-universe warnings, alert when a node drops out |
-| Advanced Output | Art-Net / sACN lumiverses with their own universe, IP and network port; drag / resize / rotate fixtures; snake and reverse wiring; universe spill; overlap warnings; array tool; RGBW white modes |
+| Output | Art-Net / sACN lumiverses with their own universe, IP and network port; drag / resize / rotate fixtures; snake and reverse wiring; universe spill; overlap warnings; array tool; RGBW white modes |
 | Fixtures | 1,781 built-in (QLC+), search by type and channel count, pinout preview per mode, "Kickline can drive" filter, `.qxf` import, pixel-grid editor, colour order presets |
 | Audio | Live input or loopback, 5 bands + level, kick / snare / hi-hat detection that works at any volume and through loud, sidechained masters, sensitivity per drum with a live meter, per-layer routing |
 | rekordbox | Direct capture on macOS 14.2+, loopback on Windows, Ableton Link tempo and beat sync, tracks recognised by their sound (the next one during a blend too), parts read from the music file |
@@ -577,7 +577,7 @@ release named after the version in `Cargo.toml`.
 
 ```
 crates/lumen-core      frames, generators, effects, palettes, composition (no I/O)
-crates/lumen-fixtures  Advanced Output model: lumiverses, fixture types, arrays, canvas → DMX
+crates/lumen-fixtures  Output model: lumiverses, fixture types, arrays, canvas → DMX
 crates/lumen-output    Art-Net and sACN packets, network ports, node discovery
 crates/lumen-audio     filter bank, band levels, kick/snare/hat detection, audio input
 crates/lumen-app       the app (egui + wgpu)

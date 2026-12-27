@@ -69,7 +69,7 @@ The blue numbers on each picture match the table under it.
 | 3 | **DMX, Record, Blackout** | **DMX** must be on before real lights change, and says whether they're being reached. The **red dot** records the set: what Kickline heard and did. The **crossed-out bulb** is Blackout: every light off |
 | 4 | **The track** | The track Kickline recognises, how far in it is, and how sure it is: **By ear**, **Checking the track…** or **Following the track** |
 | 5 | **Tempo and menus** | **Link** locks to rekordbox, **Tap** sets the tempo by hand, the dots count the beat. Then **Music**, **Lights**, **Watch** and **Perform** |
-| 6 | **The music** | The last 16 bars, the BPM, and the part of the song: **DROP** here |
+| 6 | **The music** | The last bars, what comes next once the track is known, the BPM, and the part of the song: **DROP** here |
 | 7 | **Stage preview** | Your rig, showing what the lights are doing. **Preview only** means DMX is off |
 | 8 | **Colours** | Click a palette and the whole show recolours |
 | 9 | **Stage mix and Scenes** | Faders for left, centre, right and A / B, and every ready-made look |
@@ -248,7 +248,7 @@ plays between tracks, all on one page.
 |:-:|---|---|
 | 1 | **Live now** | What's on, with **Hold**, **Skip** and **Never use** |
 | 2 | **Part of the song** | Show the looks for one part. The number is how many are switched on. **Between tracks** is what plays when the music has stopped |
-| 3 | **Show** | Only the ones that are on, played more, or from the library and made by you. **Turn shown on / off** switches everything in view |
+| 3 | **Show** | Only the ones that are on, played more, or from the library and made by you. **Turn shown on / off** switches everything in view. **Search** (Ctrl+F) finds looks by name, effect or part |
 | 4 | **The looks** | The switch says whether Auto may play it. The bars say how often it plays: less, normal or more |
 | 5 | **Close up** | The one you clicked, on your own lights. **Try it on the lights now** plays it for real |
 
@@ -265,7 +265,7 @@ reaches every page.
 
 | # | Part | What it's for |
 |:-:|---|---|
-| 1 | **Setup pages** | Output, stage, looks, Auto, fixtures, effects, music, controllers, DMX values and diagnostics. **Theme** is at the bottom |
+| 1 | **Setup pages** | Your lights (output, fixture library, DMX values), the music, Auto, controllers and diagnostics. **Theme** is at the bottom |
 | 2 | **Controllers and fixtures** | **Find nodes** searches the network. Below it, every light and the universes it uses |
 | 3 | **Canvas** | Where each light sits. Drag to move, corner to resize, round handle to rotate |
 | 4 | **Settings** | For the controller or light you've selected: protocol, universe, IP address |
@@ -302,10 +302,10 @@ a wash fills the panels. Click **Design**.
 
 | # | Part | What it's for |
 |:-:|---|---|
-| 1 | **Song sections** | The part Kickline hears now, and a timeline of the set so far |
-| 2 | **Source** | Where the sound comes from. **Demo beat** works with no music |
-| 3 | **Track recognition** | Recognises tracks from your rekordbox and Mixxx libraries by their sound |
-| 4 | **Levels** | **Input gain** and a bar for each part of the sound. Drum hit counters are just below |
+| 1 | **Where the music comes from** | Pick the source. **Demo beat** works with no music |
+| 2 | **What Kickline hears** | A bar for each part of the sound, and a count of the drum hits |
+| 3 | **Your tracks** | Recognises tracks from your rekordbox and Mixxx libraries by their sound |
+| 4 | **Beat and timing** | Where the beat comes from, and how early the lights are sent |
 
 → [Connect your music](03-Connect-music.md)
 

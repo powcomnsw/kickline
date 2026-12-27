@@ -95,7 +95,7 @@ channel explained.
 2. Search by brand, model, type or channel count: *"par 7ch"*, *"16 channel moving head"*, *"pixel bar"*, *"chauvet slimpar"*.
 3. Click a result. Each shows its type, channel count and a coloured pinout of its channels.
 4. Pick the **mode** your light is set to (check the light's own menu).
-5. Click **Add and place in Advanced Output**.
+5. Click **Add and place in Output**.
 
 Tick **Only lights Kickline can drive** to hide ones it can't use yet.
 

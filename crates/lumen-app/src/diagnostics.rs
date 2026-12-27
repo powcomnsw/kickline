@@ -598,7 +598,7 @@ fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
             Status::Fail,
             pairs.join(", "),
         )
-        .hint("Change the start address in Advanced Output.")
+        .hint("Change the start address in Setup › Output.")
     });
     let broken: Vec<&str> = o
         .fixtures
@@ -614,7 +614,7 @@ fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
                 Status::Fail,
                 broken.join(", "),
             )
-            .hint("Pick a type and lumiverse for them in Advanced Output."),
+            .hint("Pick a type and lumiverse for them in Setup › Output."),
         );
     }
     let off: Vec<&str> = o
@@ -1163,7 +1163,7 @@ fn network_checks(
                 Some(p) => v.push(check("Network", format!("{name} port"), Status::Pass, format!("{} is connected", p.label()))),
                 None => v.push(
                     check("Network", format!("{name} port"), Status::Fail, format!("network port {port} isn't connected"))
-                        .hint("Plug the cable or adapter back in, or choose another port in Advanced Output. Kickline resumes by itself when it's back."),
+                        .hint("Plug the cable or adapter back in, or choose another port in Setup › Output. Kickline resumes by itself when it's back."),
                 ),
             }
         }
@@ -1727,7 +1727,7 @@ fn record_ui(app: &mut View, ui: &mut egui::Ui) {
     ui.add_space(6.0);
     ui.separator();
     ui.strong("Record a set");
-    ui.weak("Records what Kickline hears and decides (not the music) and rekordbox's tracks, so the set can be replayed and the lights tuned. While it plays you can press 1 Groove, 2 Melodic, 3 Build-up, 4 Pause, 5 Drop when the part changes (0 for none); it helps, but isn't needed. The same button is on the Play page.");
+    ui.weak("Records what Kickline hears and decides (not the music) and rekordbox's tracks, so the set can be replayed and the lights tuned. While it plays you can press 1 Groove, 2 Melodic, 3 Build-up, 4 Pause, 5 Drop when the part changes (0 for none); it helps, but isn't needed. The red dot in the top bar does the same.");
     app.set_recording_ui(ui);
 }
 

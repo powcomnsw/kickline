@@ -18,6 +18,8 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 Built, not in a release yet.
 
+- [x] The lights follow the bass knob: low while the bass is out, a hit when it slams back in. With the Mixxx add-on by the knob itself, otherwise by the sound of a recognised track
+- [x] The guide's pictures and words brought up to date
 - [x] More room: Design, Looks and Effects have the whole window, and Setup's list fits without scrolling
 - [x] A bigger search on Looks and Effects (Ctrl+F). On Looks it also finds the effects in a look, and the parts of a song
 - [x] One DMX button that says whether the lights are being reached, with Record and Blackout as icons beside it
@@ -32,12 +34,10 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 
 **1. Prove it on the rig**
 - [ ] v0.15.1 on the Mac, with rekordbox and the lights
+- [ ] The bass knob in a real set: a few cuts with rekordbox, to see how quickly it's noticed
 - [ ] A recorded set of an hour or more on the Mac with the lights, without touching the app
 
-**2. The lights go with the mix and the track**
-- [ ] *Proposed:* with the Mixxx add-on, the lights react to the bass knob: down when the bass is cut, back with a hit when it returns
-
-**3. Only what the crowd hears**
+**2. Only what the crowd hears**
 - [ ] Check whether the headphone cue leaks into the sound captured from rekordbox; if so, capture only the main outputs
 
 **After that**

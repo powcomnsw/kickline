@@ -174,6 +174,8 @@ pub struct DirectorSettings {
     pub change_bars: u32,
     /// Never pick strobing effects.
     pub flash_safe: bool,
+    /// The lights go down when the DJ takes the bass out, and hit when it slams back in.
+    pub bass_knob: bool,
     /// Let Auto change the palette too.
     pub palettes: bool,
     /// How much Auto lets down while one of your own layers plays (1 = not at all).
@@ -219,6 +221,7 @@ impl Default for DirectorSettings {
             energy: 0.5,
             change_bars: 4,
             flash_safe: true,
+            bass_knob: true,
             palettes: true,
             under_manual: 0.4,
             off_effects: Vec::new(),
@@ -374,6 +377,17 @@ fn drop_level(level: f32, role: Role, size: Option<f32>) -> f32 {
     }
 }
 
+/// With the bass out (0: all there, 1: gone) the lights are low and tense:
+/// what lies under it all nearly goes, and what moves with the tune stays.
+fn without_bass(role: Role, out: f32) -> f32 {
+    1.0 - out.clamp(0.0, 1.0)
+        * match role {
+            Role::Wash => 0.85,
+            Role::Motion => 0.5,
+            Role::Accent => 0.7,
+        }
+}
+
 /// How much the groups an effect wasn't written for join in, of the ones it
 /// was: hardly in a small drop, and the whole rig leads in the biggest.
 const SUPPORT: f32 = 0.4;
@@ -432,6 +446,8 @@ pub struct Director {
     /// Bars since the look was picked.
     bars_in_look: u32,
     impact_until: f64,
+    /// How far out the DJ has the bass (set by the composition).
+    pub bass_out: f32,
     /// How long that impact is in all.
     impact_beats: f64,
     /// A drop the sound just confirmed (see `hit`), until the next step takes it.
@@ -502,6 +518,7 @@ impl Default for Director {
             left: None,
             bars_in_look: 0,
             impact_until: -1.0,
+            bass_out: 0.0,
             impact_beats: 4.0,
             hit: false,
             new_track: None,
@@ -1442,6 +1459,7 @@ impl Director {
                 let k = ((self.impact_until - beat) / self.impact_beats).clamp(0.0, 1.0) as f32;
                 level = level + (1.0 - level) * k * if sl0.role == Role::Motion { 0.4 } else { 1.0 };
             }
+            level *= without_bass(sl0.role, self.bass_out);
             let sl = &mut self.slots[si];
             sl.fade = (sl.fade + dbeat as f32 / sl.fade_beats.max(0.01)).min(1.0);
             let (new, old) = (si * 2 + sl.cur, si * 2 + 1 - sl.cur);
@@ -2799,6 +2817,23 @@ mod tests {
         assert_eq!(count("groove-sweep"), 12, "{grooves:?}");
         assert_eq!(count("groove-meteors"), 6);
         assert!(grooves.windows(2).all(|w| w[0] != w[1]), "{grooves:?}");
+    }
+
+    /// The DJ takes the bass out: low, but never dark. Back in: all of it at once.
+    #[test]
+    fn the_lights_are_low_while_the_bass_is_out_and_hit_when_it_is_back() {
+        let mut r = Rig::new();
+        r.play(Section::Drop, 24);
+        let light = |r: &Rig| r.auto.iter().filter(|l| l.active.is_some()).map(|l| l.opacity).sum::<f32>();
+        let before = light(&r);
+        r.d.bass_out = 1.0;
+        r.play(Section::Drop, 4);
+        let low = light(&r);
+        assert!(low < before * 0.6 && low > before * 0.1, "{before} to {low}");
+        r.d.bass_out = 0.0;
+        r.d.hit();
+        r.play(Section::Drop, 1);
+        assert!(light(&r) > before, "{} after {before}", light(&r));
     }
 
     /// "2 - is it in the roadmap for user to control this sort of stuff?"

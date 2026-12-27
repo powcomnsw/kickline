@@ -90,6 +90,22 @@ Until a track is known, listening decides. A track whose music file couldn't be
 read is found by its beat alone, which is slower and less sure. A different version
 of a song (another edit or master) is not the same recording and isn't recognised.
 
+### Your bass knob
+
+Turn the bass down on your mixer and the lights go low with it. Slam it back in
+and they hit, as on a drop. While it's out, Auto's column says **Bass out: a hit
+when it comes back**.
+
+- **With the Mixxx add-on**, Kickline reads the knob itself.
+- **With rekordbox, or Mixxx without the add-on**, it goes by the sound: the track should
+  have bass here and none is heard. It takes about half a second to be sure, and
+  works once the track is recognised. A small turn is not enough: most of the bass has to go.
+- Swapping the bass from one track to the other in a mix doesn't count, and
+  neither does the end of a track, where the mix takes the bass out anyway.
+- Out for a minute, the lights take it as how you want the track to sound and carry on as normal.
+
+Don't want it? Untick **The lights follow your bass knob** under **Setup › Auto mode**.
+
 ### What the badge says
 
 The badge beside the track's name, at the top of the Live page:
@@ -167,7 +183,7 @@ If nothing is on for a part, the lights idle there, and the page warns you.
 ![Setup › Auto mode](images/setup-auto.png)
 
 - **Style of music**, with what each one means.
-- **Mood and pace** – energy, how often looks change, what happens while your own layers play, Flash-safe, and whether Auto may change the palette.
+- **Mood and pace** – energy, how often looks change, what happens while your own layers play, Flash-safe, your bass knob, and whether Auto may change the palette.
 - **Show mode** – keeps output and Auto on all night, and keeps looking for the music.
 - **Groups** – untick a group to keep Auto's motion off it.
 - **Palettes Auto may use**.

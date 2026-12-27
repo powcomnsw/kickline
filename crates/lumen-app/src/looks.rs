@@ -412,6 +412,7 @@ pub fn next_words(v: &View) -> String {
         (true, _) => "Held: this look stays until you release it".to_string(),
         _ if idle && Director::calm_now(&v.e.comp.director).len() > 1 => format!("Another calm look about every {CALM_BARS} bars, until the music is back"),
         _ if idle => "Until the music is back".to_string(),
+        _ if v.e.comp.bass_out > 0.5 && listening => "Bass out: a hit when it comes back".to_string(),
         _ if live(v).is_none() && listening => "Switch something on for this part on the Looks page".to_string(),
         (_, Some(n)) if v.e.comp.director_rt.trying() => format!("Trying it: Auto goes on in {n} bar{}, or with the next part", if n == 1 { "" } else { "s" }),
         (_, Some(1)) => "Next look in 1 bar".to_string(),

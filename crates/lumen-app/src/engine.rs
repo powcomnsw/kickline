@@ -270,6 +270,10 @@ pub struct Engine {
     quiet_s: f64,
     /// Mixxx is there, and none of its decks plays.
     decks_stopped: bool,
+    /// How much of the bass Mixxx has up, while the lights go by its decks.
+    decks_bass: Option<f32>,
+    /// The DJ's bass knob, by what is heard or by Mixxx's word.
+    bass_cut: lumen_core::basscut::BassCut,
     quiet_hits: u64,
     /// Times a tick panicked and the engine carried on.
     pub panics: u32,
@@ -376,6 +380,8 @@ impl Engine {
             set_log: Vec::new(),
             quiet_s: 0.0,
             decks_stopped: false,
+            decks_bass: None,
+            bass_cut: Default::default(),
             quiet_hits: 0,
             panics: 0,
             #[cfg(test)]
@@ -1094,6 +1100,7 @@ impl Engine {
         self.next_up = rb.next_lock.clone();
         self.next_waits = rb.decks.waiting.clone();
         self.decks_stopped = rb.decks.there && !rb.decks.decks.iter().any(|(_, plays, _)| *plays);
+        self.decks_bass = rb.decks.led.then_some(rb.decks.bass);
         self.other = rb.deck_other.clone();
         let by_deck = rb.lock.as_ref().filter(|l| l.from_deck).map(|l| l.track.content_id.clone());
         let known = by_deck.clone().or_else(|| rb.sound.as_ref().filter(|r| r.sure()).map(|r| r.id.clone())).and_then(|id| {
@@ -1562,6 +1569,29 @@ impl Engine {
         }
     }
 
+    /// The DJ takes the bass out, and slams it back in (see `lumen_core::basscut`).
+    fn watch_the_bass(&mut self, dt: f64) {
+        use lumen_core::basscut::{Heard, ENDING_S, LOOK_S};
+        use lumen_core::AudioBand as B;
+        let latency = self.metrics.input_latency_ms / 1000.0;
+        let now = Instant::now();
+        let place = self.track_lock.as_ref().filter(|l| l.place_known && self.place_ok).map(|l| (l, l.pos_s(now, latency) as f64));
+        let due = place.and_then(|(l, pos)| Some((track_number(&l.track.content_id), l.track.full_lately(pos, LOOK_S * l.pitch.max(0.1) as f64)?)));
+        let ending = place.is_some_and(|(l, pos)| (l.track.sound_ends_s() as f64 - pos) / (l.pitch.max(0.1) as f64) < ENDING_S);
+        let raw = |b: B| self.bands.raw[b.index()] as f64;
+        let heard = Heard { low: raw(B::Sub) + raw(B::Bass), rest: raw(B::LowMid) + raw(B::HighMid), due, ending, knob: self.decks_bass };
+        let back = self.bass_cut.tick(dt, heard);
+        let on = self.comp.director.bass_knob && !self.comp.idle;
+        self.comp.bass_out = if on { self.bass_cut.out() } else { 0.0 };
+        if back && on {
+            self.comp.bass_back();
+        }
+        if let Some(r) = &mut self.set_rec {
+            let out = self.bass_cut.out();
+            r.event("bass", &format!("{back} {}", (out * 4.0).ceil() as u32), serde_json::json!({ "out": out, "back": back, "by": if self.decks_bass.is_some() { "knob" } else { "ear" } }));
+        }
+    }
+
     /// Hand the analysis to the composition, now the clock is decided.
     fn update_audio(&mut self, dt: f64) {
         self.metrics.sample_audio(&self.audio);
@@ -1578,6 +1608,7 @@ impl Engine {
         self.comp.idle = self.quiet_s > after || self.comp.idle && self.quiet_s > 0.0;
         // (With no source, the beat is the one typed or tapped, or Link's.)
         self.comp.quiet = self.quiet_s > QUIET_AFTER_S && !matches!(self.audio, AudioSource::Off);
+        self.watch_the_bass(dt);
         self.watch_for_the_drop(dt);
         self.comp.set_audio(self.bands);
         self.bands = self.comp.audio; // includes Beat/Bar from the clock
@@ -2576,6 +2607,30 @@ mod tests {
             e.step(1.0 / 44.0, false, t0);
         }
         assert!(!e.comp.idle, "the music is back");
+    }
+
+    /// The bass knob in Mixxx, by its add-on's word; and the switch for it.
+    #[test]
+    fn the_lights_follow_the_bass_knob() {
+        let mut comp = Composition::new(32, 16, 6);
+        comp.director.on = true;
+        let mut e = Engine::new(comp, AdvancedOutput::demo());
+        let t0 = Instant::now();
+        let mut heard = AudioBands::default();
+        heard.set(lumen_core::AudioBand::Level, 0.7);
+        heard.set(lumen_core::AudioBand::Bass, 0.8);
+        e.bands_for_test = Some(heard);
+        e.set_audio(AudioSource::Live(AudioFeed::manual("loopback", 48_000, None)));
+        let turn = |e: &mut Engine, bass: f32| {
+            e.decks_bass = Some(bass);
+            (0..44).for_each(|_| e.step(1.0 / 44.0, false, t0));
+            e.comp.bass_out
+        };
+        assert_eq!(turn(&mut e, 1.0), 0.0);
+        assert!(turn(&mut e, 0.0) > 0.95 && e.comp.audio.get(lumen_core::AudioBand::Bass) < 0.1);
+        assert_eq!(turn(&mut e, 1.0), 0.0);
+        e.comp.director.bass_knob = false;
+        assert_eq!(turn(&mut e, 0.0), 0.0, "switched off");
     }
 
     /// Stopped in Mixxx in the middle of Mozart, the lights went on for twelve

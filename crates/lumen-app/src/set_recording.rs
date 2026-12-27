@@ -1941,6 +1941,86 @@ pub(crate) mod tests {
         }
     }
 
+    /// Where the bass goes out by ear in recorded sets, and how soon a cut
+    /// that is put in (6 s of every loud minute, the low end down by 30 dB) is
+    /// noticed, and its end. `KICKLINE_SET=a,b cargo test list_bass_cuts -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn list_bass_cuts() {
+        use lumen_core::basscut::{BassCut, Heard, LOOK_S};
+        let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
+        let (mut seconds, mut noticed, mut back, mut missed, mut late) = (0.0, Vec::new(), Vec::new(), 0, 0);
+        for p in paths.split(',') {
+            let s = SetFile::read(Path::new(p.trim())).unwrap();
+            let col = |name: &str| s.fields.iter().position(|f| f == name);
+            let (Some(t), Some(pos), Some(pitch), Some(sub), Some(bass), Some(mid), Some(high)) = (col("t"), col("lock_pos_s"), col("lock_pitch"), col("raw_sub"), col("raw_bass"), col("raw_lowmid"), col("raw_highmid")) else { continue };
+            let full: Vec<Option<lumen_core::trackparts::Fullness>> = s
+                .tracks
+                .iter()
+                .map(|t| {
+                    let times: Vec<f64> = t["grid"].as_array()?.iter().filter_map(|b| Some(b[0].as_f64()? / 1000.0)).collect();
+                    let low: Vec<u8> = t["low"].as_array()?.iter().filter_map(|x| Some(x.as_u64()? as u8)).collect();
+                    lumen_core::trackparts::Fullness::from_waveform(&times, &low, lumen_core::anlz::WAVE_RATE as f64)
+                })
+                .collect();
+            let ends: Vec<f64> = s.tracks.iter().map(|t| t["grid"].as_array().and_then(|g| g.last()?[0].as_f64()).unwrap_or(0.0) / 1000.0).chain([0.0]).collect();
+            for put_in in [false, true] {
+                let mut b = BassCut::default();
+                let (mut last, mut cut, mut next, mut was): (f64, Option<f64>, f64, f32) = (0.0, None, 60.0, 0.0);
+                let (mut seen, mut ended) = (false, None::<f64>);
+                let (mut since, mut deepest, mut how, mut left) = (0.0, 0.0f32, (0.0, 0.0), 0.0);
+                for (f, track) in s.frames.iter().zip(&s.active_track) {
+                    let now = f[t];
+                    let place = track.and_then(|k| Some((k as u64, full[k].as_ref()?.lately(f[pos], LOOK_S * f[pitch].max(0.1))?)));
+                    let loud = place.is_some_and(|p| p.1 > 0.75) && track.is_some_and(|k| ends[k] - f[pos] > 20.0);
+                    if put_in && cut.is_none() && ended.is_none() && now >= next && loud && b.out() == 0.0 && b.knows() {
+                        (cut, seen) = (Some(now), false);
+                    }
+                    if let Some(from) = cut.filter(|c| now > c + 6.0 && loud) {
+                        (cut, ended, next) = (None, Some(now), from + 60.0);
+                        missed += (!seen) as u32;
+                        if !seen {
+                            println!("MISSED {} {from:.1}: {:?} {:?}", &p[p.len().saturating_sub(23)..], place, b.how());
+                        }
+                    }
+                    let k = if cut.is_some() { 0.03 } else { 1.0 };
+                    let hit = b.tick(now - last, Heard { low: (f[sub] + f[bass]) * k, rest: f[mid] + f[high], due: place, ending: ends[track.unwrap_or(0)] - f[pos] < lumen_core::basscut::ENDING_S, knob: None });
+                    last = now;
+                    if put_in {
+                        if let Some(from) = cut.filter(|_| !seen && b.out() > 0.5) {
+                            seen = true;
+                            noticed.push(now - from);
+                        }
+                        if let Some(e) = ended {
+                            if hit || now > e + 1.5 {
+                                if hit { back.push(now - e) } else if seen { late += 1 }
+                                ended = None;
+                            }
+                        }
+                    } else {
+                        seconds += if place.is_some() { 1.0 / 44.0 } else { 0.0 };
+                        if was == 0.0 && b.out() > 0.0 {
+                            (since, deepest) = (now, 0.0);
+                            how = b.how();
+                            left = track.and_then(|k| s.tracks[k]["grid"].as_array()?.last()?[0].as_f64()).unwrap_or(0.0) / 1000.0 - f[pos];
+                        }
+                        deepest = b.out().max(deepest);
+                        if hit || was > 0.0 && b.out() == 0.0 {
+                            let mix = s.events.iter().filter(|e| e["e"] == "lock").filter_map(|e| e["t"].as_f64()).map(|x| x - since).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(0.0);
+                            println!("BASS {} {since:.1} for {:.1} s, {deepest:.2} out{}, nearest change of track {mix:.0} s, fell in {:.2} s, rest {:.2}, {left:.0} s left, {}", &p[p.len().saturating_sub(23)..], now - since, if hit { ", HIT" } else { "" }, how.0, how.1, track.map_or("", |k| s.tracks[k]["title"].as_str().unwrap_or("")));
+                        }
+                        was = b.out();
+                    }
+                }
+            }
+        }
+        for v in [&mut noticed, &mut back] {
+            v.sort_by(f64::total_cmp);
+        }
+        let at = |v: &[f64], q: f64| v.get(((v.len() as f64 * q) as usize).min(v.len().saturating_sub(1))).copied().unwrap_or(0.0);
+        println!("{:.0} minutes. Put in: {} noticed after {:.2} s ({:.2} at the latest), {missed} missed; hit after {:.2} s ({:.2}), {late} without", seconds / 60.0, noticed.len(), at(&noticed, 0.5), at(&noticed, 1.0), at(&back, 0.5), at(&back, 1.0));
+    }
+
     #[test]
     #[ignore]
     fn list_measured_parts() {

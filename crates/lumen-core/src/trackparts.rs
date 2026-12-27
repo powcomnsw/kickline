@@ -446,6 +446,25 @@ impl Fullness {
         Self::new(&times[..levels.len()], &levels)
     }
 
+    /// How full the track is over the `for_s` seconds up to this place. None outside the track.
+    pub fn lately(&self, pos_s: f64, for_s: f64) -> Option<f32> {
+        if pos_s < self.beats.first()?.0 || pos_s >= self.end_s {
+            return None;
+        }
+        let last = self.beats.partition_point(|b| b.0 <= pos_s) - 1;
+        let (mut sum, mut long) = (0.0f64, 0.0f64);
+        for i in (0..=last).rev() {
+            let to = self.beats.get(i + 1).map_or(self.end_s, |b| b.0).min(pos_s);
+            let from = self.beats[i].0.max(pos_s - for_s);
+            if to < from {
+                break;
+            }
+            sum += (to - from) * self.beats[i].1 as f64;
+            long += to - from;
+        }
+        Some(if long > 1e-9 { (sum / long) as f32 } else { self.beats[last].1 })
+    }
+
     /// How full the track has been over the last couple of seconds heard up
     /// to this place, played at `pitch` times its own speed: the newest
     /// counts most, as in `PlaceCheck`'s view of the sound. None outside the track.

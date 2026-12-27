@@ -421,11 +421,11 @@ fn browser(st: &mut State, ui: &mut egui::Ui) -> Option<(FixtureType, bool)> {
                                 }
                             });
                         });
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if ui.button("+ Add to fixture types").clicked() {
                                 result = Some((t.clone(), false));
                             }
-                            if ui.button("+ Add and place in Advanced Output").clicked() {
+                            if ui.button("+ Add and place in Output").clicked() {
                                 result = Some((t, true));
                             }
                         });
@@ -486,7 +486,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
             let in_use = o.type_in_use(st.selected);
             if ui
                 .add_enabled(st.selected < o.types.len() && !in_use, egui::Button::new("Delete"))
-                .on_disabled_hover_text("Still used by fixtures in Advanced Output")
+                .on_disabled_hover_text("Still used by fixtures in Output")
                 .clicked()
             {
                 o.remove_type(st.selected);
@@ -534,7 +534,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
                     open_output = true;
                     st.message = Some(format!("Added \"{name}\" and placed it at address {address} on {}.", o.lumiverses[lv].name));
                 } else {
-                    st.message = Some(format!("Added \"{name}\". Place it from Advanced Output."));
+                    st.message = Some(format!("Added \"{name}\". Place it in Setup › Output."));
                 }
                 log::info("fixtures", st.message.clone().unwrap());
             }

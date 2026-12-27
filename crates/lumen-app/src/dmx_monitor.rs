@@ -128,7 +128,7 @@ pub fn ui(view: &mut View, ui: &mut egui::Ui) {
         }
         None => {
             let used = owner.iter().filter(|o| o.is_some()).count();
-            ui.weak(format!("{used} of 512 channels patched. Green bars mark where each fixture starts. Hover for details."));
+            ui.weak(format!("{used} of 512 channels patched. Coloured bars mark where each fixture starts. Hover for details."));
         }
     }
 }

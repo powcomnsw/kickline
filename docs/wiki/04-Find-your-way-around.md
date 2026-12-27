@@ -10,7 +10,7 @@ you may need in a hurry.
 | **Live** | Running the show |
 | **Design** | The stage: groups, what each one does, stage profiles. [Groups and sections](10-Groups-and-sections.md) |
 | **Looks** | Everything Auto may play, each with its picture. [Auto mode](07-Auto-mode.md#choose-what-auto-plays) |
-| **Effects** | New effects to get. The badge counts the ones you haven't seen. [Effects library](05-Clips-and-layers.md#get-more-effects) |
+| **Effects** | New effects to get. A dot means there are some you haven't seen. [Effects library](05-Clips-and-layers.md#get-more-effects) |
 | **Setup** | Your lights, music, controllers and checks |
 
 On the right of the bar:
@@ -34,7 +34,7 @@ On the right of the bar:
 | 3 | **DMX, Record, Blackout** | See above |
 | 4 | **The track** | What Kickline recognises, how far in it is, and a badge for [how sure it is](#the-badge-beside-the-track) |
 | 5 | **Tempo and menus** | **Link**, **Tap** and the beat. **Music ›** has the source, alerts and song sections; **Lights ›** has your controllers. **Watch** and **Perform** change the page |
-| 6 | **Waveform** | The last 16 bars (bass blue, mids orange, highs white), the BPM and the part of the song |
+| 6 | **Waveform** | What has just played (bass blue, mids orange, highs white), what comes next once the track is known, the BPM and the part of the song |
 | 7 | **Stage preview** | Your rig, exactly as the lights show it. **Preview only** means DMX is off |
 | 8 | **Colours** | Palettes. Click one to recolour the show. See [Colours](06-Colours.md) |
 | 9 | **Stage mix, Scenes** | Faders for the sides of the stage, and ready-made looks. See [Performing live](08-Performing-live.md) |

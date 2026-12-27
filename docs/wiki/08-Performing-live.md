@@ -20,6 +20,11 @@ Everything you need during a set is on the **Live** page.
 Hold the big yellow button, or hold **Space**: the lights build up. Let go: the
 drop lands. It works in every mode, whatever Auto is doing.
 
+## Cut the bass
+
+With Auto on, turn the bass down on your mixer and the lights go low. Slam it back in
+and they hit. More in [Auto mode](07-Auto-mode.md#your-bass-knob).
+
 ## Scenes
 
 Scenes are the ready-made looks Auto uses, grouped by part of the song (Groove,

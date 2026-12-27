@@ -2,7 +2,7 @@
 
 # 12. Troubleshooting
 
-**First, look at the Live page.** The badge beside **DMX** says whether the lights are
+**First, look at the Live page.** The **DMX** button says whether the lights are
 being reached, and with Auto on, a line at the top of its column says in plain words
 what's wrong. **Music ›** lists any alerts. Then open **Setup › Diagnostics**: it checks
 everything Kickline depends on and explains each problem.

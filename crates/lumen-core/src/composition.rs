@@ -317,6 +317,9 @@ pub struct Composition {
     /// How big the drop playing is beside the track's others (set by the engine).
     #[serde(skip)]
     pub drop_size: Option<f32>,
+    /// How far out the DJ has the bass (0: all there, 1: gone; set by the engine).
+    #[serde(skip)]
+    pub bass_out: f32,
     /// The track playing, while it is known, and the other one in a mix (set by the engine).
     #[serde(skip)]
     pub track_id: Option<u64>,
@@ -373,6 +376,7 @@ impl Composition {
             steady: false,
             part_ahead: None,
             drop_size: None,
+            bass_out: 0.0,
             track_id: None,
             other_track: None,
             beside: None,
@@ -523,8 +527,19 @@ impl Composition {
         self.drop_hit = true;
     }
 
+    /// The bass has just slammed back in: everything hits, whatever the part.
+    pub fn bass_back(&mut self) {
+        self.director_rt.hit();
+    }
+
     pub fn set_audio(&mut self, mut audio: AudioBands) {
         self.clock_pulses(&mut audio);
+        // (Levelled out, what little is left of the bass would soon be turned up again.)
+        if self.bass_out > 0.0 {
+            for b in [AudioBand::Sub, AudioBand::Bass, AudioBand::Kick] {
+                audio.set(b, audio.get(b) * (1.0 - self.bass_out.min(1.0)));
+            }
+        }
         self.audio = audio;
         self.palettes.update(&audio, self.beat);
         self.sections.set_profile(self.director.genre.profile());
@@ -622,6 +637,7 @@ impl Composition {
             part_ahead: self.part_ahead,
             drop: self.drop_size,
         };
+        self.director_rt.bass_out = self.bass_out;
         self.director_rt.step(&self.director, &input, &mut self.auto, &mut self.palettes);
         self.run_beside(user_playing);
     }
@@ -663,6 +679,7 @@ impl Composition {
                 part_ahead: o.part_ahead,
                 drop: o.drop,
             };
+            b.director.bass_out = self.bass_out;
             b.director.step(&self.director, &input, &mut b.auto, &mut b.palettes);
         } else {
             // Not heard of any more: as it was, going out.

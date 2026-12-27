@@ -174,6 +174,8 @@ pub struct Say {
     pub waiting: Option<String>,
     /// Each deck: its track's name (once known), whether it plays, how loud it is.
     pub decks: Vec<(Option<String>, bool, f32)>,
+    /// How much of the bass is up in what is heard of all the decks (1: all of it).
+    pub bass: f32,
     pub lead: Option<usize>,
     pub off_ms: f32,
     pub delay_ms: f32,
@@ -252,13 +254,29 @@ impl Follower {
     /// How loud a deck is in the room, of its full: its fader, its side of the
     /// crossfader, and its bass, which is half of how loud this music sounds.
     fn loud(&self, d: &Deck) -> f64 {
+        self.up(d) * (0.5 + 0.5 * d.bass.clamp(0.0, 1.0))
+    }
+
+    /// The same by its faders alone.
+    fn up(&self, d: &Deck) -> f64 {
         // (Whichever curve is set, both are as loud in the middle.)
         let side = match d.side {
             0 => 1.0 - self.fader.max(0.0),
             2 => 1.0 + self.fader.min(0.0),
             _ => 1.0,
         };
-        d.volume * side.clamp(0.0, 1.0) * (0.5 + 0.5 * d.bass.clamp(0.0, 1.0))
+        d.volume * side.clamp(0.0, 1.0)
+    }
+
+    /// How much of the bass is up. (In a mix one deck's is enough: taking it
+    /// out of the track coming in, or swapping the two, isn't a cut.)
+    fn bass_heard(&self, now: Instant) -> f32 {
+        let (mut most, mut bass) = (0.0f64, 0.0f64);
+        for d in self.decks.iter().filter(|d| d.runs(now)) {
+            most = most.max(self.up(d));
+            bass += self.up(d) * d.bass.clamp(0.0, 1.0);
+        }
+        if most > HEARD { (bass / most).min(1.0) as f32 } else { 1.0 }
     }
 
     /// The decks with a track on them that hasn't been found in the library: deck, length and tempo.
@@ -373,7 +391,7 @@ impl Follower {
         let next = next.filter(|_| lock.is_some()).and_then(|(d, t)| lock_on(&d, &t));
         let other = other.filter(|_| lock.is_some()).and_then(|(d, t, leaving, share)| Some(Other { lock: lock_on(&d, &t)?, leaving, share }));
         let decks = self.decks.iter().zip(&loud).map(|(d, w)| (of(d).map(|t| t.label.clone()), d.runs(now), *w as f32)).collect();
-        let say = Say { there, led: lock.is_some(), another, waiting: waits.filter(|_| lock.is_some()), decks, lead: self.lead, off_ms: off as f32 * 1000.0, delay_ms: self.delay_ms as f32, port: None, problem: None };
+        let say = Say { there, led: lock.is_some(), another, waiting: waits.filter(|_| lock.is_some()), decks, bass: self.bass_heard(now), lead: self.lead, off_ms: off as f32 * 1000.0, delay_ms: self.delay_ms as f32, port: None, problem: None };
         (say, (lock, next, other))
     }
 }
@@ -699,6 +717,24 @@ pub(crate) mod tests {
 
     fn on(l: &Option<Lock>) -> Option<(&str, f32)> {
         l.as_ref().map(|l| (l.track.content_id.as_str(), l.end_s))
+    }
+
+    /// The bass knob, for the lights: out is out, but in a mix the bass of either track is enough.
+    #[test]
+    fn swapping_the_bass_of_two_tracks_is_no_cut() {
+        let mut s = Set::new();
+        s.load(0, "a");
+        s.load(1, "b");
+        s.plays = [Some(100.0), None];
+        assert_eq!(s.run(1.0).0.bass, 1.0);
+        s.f.take(Said::Bass([0.0, 1.0, 1.0, 1.0]), s.now(), 0);
+        assert_eq!(s.run(0.5).0.bass, 0.0);
+        (s.plays[1], s.fader) = (Some(0.0), 0.0);
+        assert_eq!(s.run(0.5).0.bass, 1.0, "the track coming in has its bass");
+        s.f.take(Said::Bass([1.0, 0.0, 1.0, 1.0]), s.now(), 0);
+        assert_eq!(s.run(0.5).0.bass, 1.0, "swapped");
+        s.f.take(Said::Bass([0.0, 0.0, 1.0, 1.0]), s.now(), 0);
+        assert_eq!(s.run(0.5).0.bass, 0.0, "both out");
     }
 
     /// By ear the next track was known 12 to 25 s into a mix, and once not at

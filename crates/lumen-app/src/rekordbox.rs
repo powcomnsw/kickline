@@ -181,8 +181,16 @@ impl Loaded {
         }
     }
 
+    /// How full the track is over the `for_s` seconds up to this place.
+    pub fn full_lately(&self, pos_s: f64, for_s: f64) -> Option<f32> {
+        match &self.fullness {
+            Some(f) => f.lately(pos_s, for_s),
+            None => self.own_fullness.get()?.lately(pos_s, for_s),
+        }
+    }
+
     /// Where the track's sound stops (seconds): by its own waveform, else at rekordbox's last beat.
-    fn sound_ends_s(&self) -> f32 {
+    pub fn sound_ends_s(&self) -> f32 {
         self.outline.get().map(|o| o.sound_ends_s() as f32).or_else(|| self.analysis.grid.last().map(|b| b.ms as f32 / 1000.0)).unwrap_or(0.0)
     }
 
