@@ -139,9 +139,10 @@ pub struct Loaded {
     /// Kickline's own beat-by-beat measurements of that file, once the
     /// background thread has made them (or why it couldn't).
     pub map: Arc<std::sync::OnceLock<Result<Arc<lumen_audio::trackmap::TrackMap>, String>>>,
-    /// The part playing in each bar, worked out from those measurements
+    /// The part playing in each bar, worked out from those measurements,
+    /// with what its DJ has put right
     /// (never set when there was too little to go on).
-    pub parts: Arc<std::sync::OnceLock<Arc<lumen_core::trackparts::TrackParts>>>,
+    pub parts: Arc<crate::my_parts::Parts>,
     /// The fullness by those measurements, for a track without rekordbox's low band.
     pub own_fullness: Arc<std::sync::OnceLock<Arc<lumen_core::trackparts::Fullness>>>,
     /// The file's sound print, once the background thread has made it: what
@@ -207,6 +208,7 @@ impl Loaded {
                 return self;
             }
         };
+        self.parts.of_file(&file);
         let work = move || {
             // Its waveform first: that is only reading a small file, when the library has it.
             if let Some(p) = picture.and_then(|p| std::fs::read(p).ok()).and_then(|b| Picture::from_bytes(&b)) {
@@ -691,7 +693,7 @@ fn said_lock(h: &Heard, t: &Loaded, r: &Recognised) -> Lock {
 /// its music file being measured in the background. `print`: its sound
 /// print, when the library already has it (`library` may have its picture
 /// too). None when neither rekordbox nor Mixxx has analysed the track.
-fn load_track(p: &Played, print: Option<Arc<Print>>, library: &Mutex<crate::library::Library>) -> Option<Loaded> {
+pub(crate) fn load_track(p: &Played, print: Option<Arc<Print>>, library: &Mutex<crate::library::Library>) -> Option<Loaded> {
     let a = analysis_of(p).ok().filter(|a| !a.grid.is_empty() && !a.wave.is_empty())?;
     let named = p.anlz.as_deref().and_then(|dat| std::fs::read(dat).ok()).and_then(|b| anlz::audio_path(&b));
     let track = Loaded::new(p.content_id.clone(), p.label(), a);

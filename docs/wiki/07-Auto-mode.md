@@ -76,6 +76,27 @@ makes a sound print, and it compares what it heard last with the prints.
 - **With the switch off**, or for a track not read yet, Kickline recognises a
   track once rekordbox has logged it, about half a minute in.
 
+### Put a track's parts right
+
+Some songs are hard to call: a drop that goes on for a minute, say, where only its
+second half is the drop to you. Kickline keeps what you say.
+
+![Correcting a track's parts](images/track-parts.png)
+
+1. While it plays, **right-click the waveform** at the top of Live and choose
+   **Correct this track's parts…** For any other track: **Setup › Music › Correct a track's parts…**
+2. **Drag across the music** to mark a stretch. It goes by whole bars. Take hold of an
+   end to move it, or use **‹ ›** for a bar at a time. A click marks the whole part.
+3. Say what it is: **Groove**, **Melodic**, **Build-up** or **Drop**.
+
+**What the lights do** says what will happen there, and **Show it on the lights** plays
+one of that part's looks. The lights carry on meanwhile, so it can be done during a set.
+
+A part you changed has a pencil on it. **Back to Drop** (or whatever it was) takes one
+back, **Back to how Kickline had it** all of them. It counts for the track whether you
+play it from rekordbox or Mixxx. It's all kept in `Documents/Kickline/Track parts.json`:
+copy that file to take it to another computer.
+
 ### Mixing from one track to the next
 
 While one track plays, Kickline takes it out of what it hears and looks for the

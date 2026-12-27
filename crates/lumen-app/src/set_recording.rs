@@ -71,6 +71,8 @@ pub struct SetRecorder {
     maps_written: Vec<String>,
     measured_written: Vec<String>,
     printed_written: Vec<String>,
+    /// What the DJ has said of each track's parts, as last written.
+    put_right: std::collections::HashMap<String, Vec<lumen_core::trackparts::Mine>>,
 }
 
 enum Line {
@@ -124,7 +126,7 @@ impl SetRecorder {
             tracks_written: Vec::new(),
             maps_written: Vec::new(),
             measured_written: Vec::new(),
-            printed_written: Vec::new(),
+            printed_written: Vec::new(), put_right: Default::default(),
         })
     }
 
@@ -198,6 +200,16 @@ impl SetRecorder {
         }
         self.measured_written.push(content_id.to_string());
         self.event("measure", "", serde_json::json!({ "content_id": content_id, "status": status }));
+    }
+
+    /// What the DJ has said of a track's parts (`my_parts`), each time it changes.
+    pub fn put_right(&mut self, content_id: &str, mine: Vec<lumen_core::trackparts::Mine>) {
+        let before = self.put_right.get(content_id);
+        if before == Some(&mine) || before.is_none() && mine.is_empty() {
+            return;
+        }
+        self.event("put_right", "", serde_json::json!({ "content_id": content_id, "parts": mine }));
+        self.put_right.insert(content_id.to_string(), mine);
     }
 
     /// That a track's sound print was made (what it is recognised by), once a track.

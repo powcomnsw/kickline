@@ -102,18 +102,23 @@ impl Place {
 
     /// Bass behind, mids over it, highs on top, mirrored around the middle.
     fn look(&self, p: &egui::Painter, x: f32, wide: f32, heights: [f32; 3], dimmed: f32) {
-        let (mid, half) = (self.area.center().y, self.area.height() / 2.0);
-        for (val, col, k) in [(heights[0], BLUE, 1.0f32), (heights[1], ORANGE, 0.7), (heights[2], WHITE, 0.4)] {
-            let h = val.clamp(0.0, 1.0) * half * k;
-            if h > 0.3 {
-                p.rect_filled(Rect::from_min_max(Pos2::new(x - wide * 0.5, mid - h), Pos2::new(x + wide * 0.5, mid + h)), 0.0, theme::mix(theme::current().panel, col, dimmed));
-            }
-        }
+        column(p, self.area, x, wide, heights, dimmed, theme::current().panel);
     }
 
     /// A stretch of the line of parts along the bottom.
     fn part(&self, p: &egui::Painter, from: f32, to: f32, high: f32, c: Color32) {
         p.rect_filled(Rect::from_min_max(Pos2::new(from, self.floor - high), Pos2::new(to, self.floor)), 0.0, c);
+    }
+}
+
+/// One look at the music in `area`, on `ground`.
+pub fn column(p: &egui::Painter, area: Rect, x: f32, wide: f32, heights: [f32; 3], dimmed: f32, ground: Color32) {
+    let (mid, half) = (area.center().y, area.height() / 2.0);
+    for (val, col, k) in [(heights[0], BLUE, 1.0f32), (heights[1], ORANGE, 0.7), (heights[2], WHITE, 0.4)] {
+        let h = val.clamp(0.0, 1.0) * half * k;
+        if h > 0.3 {
+            p.rect_filled(Rect::from_min_max(Pos2::new(x - wide * 0.5, mid - h), Pos2::new(x + wide * 0.5, mid + h)), 0.0, theme::mix(ground, col, dimmed));
+        }
     }
 }
 
@@ -162,7 +167,7 @@ fn draw(v: &mut View, ui: &mut egui::Ui, kind: Kind) {
     v.s.wave.push(sample);
 
     let height = if kind == Kind::Live { 88.0 } else { 78.0 };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), if kind == Kind::Live { Sense::click() } else { Sense::hover() });
     let p = ui.painter_at(rect);
     theme::card(&p, rect, t.radius + 2);
     let at = Place::new(rect, v.e.comp.bpm);
@@ -177,8 +182,10 @@ fn draw(v: &mut View, ui: &mut egui::Ui, kind: Kind) {
     p.rect_filled(Rect::from_min_max(Pos2::new(at.now_x - 1.0, rect.top()), Pos2::new(at.now_x + 2.0, rect.bottom() - 3.0)), 0.0, Color32::WHITE);
     if kind == Kind::Live {
         readouts(v, ui, &p, &at);
+        resp.context_menu(|ui| crate::parts_ui::menu(v, ui));
     }
-    resp.on_hover_text(format!("Left of the white line: the last {BEHIND:.0} bars, as Kickline heard them. Right of it: the next {AHEAD:.0}, from the track's own file, while the lights follow the track; in a mix the next track is under it. Blue is bass, orange the mids, white the highs; the line underneath is the song's parts."));
+    let right = if kind == Kind::Live { " Right-click to correct the track's parts." } else { "" };
+    resp.on_hover_text(format!("Left of the white line: the last {BEHIND:.0} bars, as Kickline heard them. Right of it: the next {AHEAD:.0}, from the track's own file, while the lights follow the track; in a mix the next track is under it. Blue is bass, orange the mids, white the highs; the line underneath is the song's parts.{right}"));
 }
 
 /// How far back a look at `x` is drawn: to the one before it, at `before`.

@@ -304,7 +304,7 @@ a wash fills the panels. Click **Design**.
 |:-:|---|---|
 | 1 | **Where the music comes from** | Pick the source. **Demo beat** works with no music |
 | 2 | **What Kickline hears** | A bar for each part of the sound, and a count of the drum hits |
-| 3 | **Your tracks** | Recognises tracks from your rekordbox and Mixxx libraries by their sound |
+| 3 | **Your tracks** | Recognises tracks from your rekordbox and Mixxx libraries by their sound. **Correct a track's parts** puts a drop or a build-up where you hear it |
 | 4 | **Beat and timing** | Where the beat comes from, and how early the lights are sent |
 
 → [Connect your music](03-Connect-music.md)

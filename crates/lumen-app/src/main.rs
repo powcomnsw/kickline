@@ -25,6 +25,7 @@ mod layout;
 mod library;
 mod log;
 mod looks;
+mod my_parts;
 mod only_one;
 mod paths;
 /// Which build this is: "742 · parts2 · df1e037" (see build.rs).
@@ -37,6 +38,7 @@ pub fn version_and_build() -> String {
 
 mod perform;
 mod priority;
+mod parts_ui;
 mod play;
 mod project;
 mod mixxx;
@@ -194,6 +196,8 @@ pub struct LumenApp {
     /// The effect maker, when it's open, and ones put aside half done.
     pub maker: Option<maker_ui::Maker>,
     pub maker_kept: Vec<maker_ui::Maker>,
+    /// A track's parts being put right.
+    pub parts: Option<parts_ui::State>,
     pub stage: stage::State,
     pub looks: looks::State,
     pub backdrop: backdrop::State,
@@ -290,6 +294,7 @@ impl LumenApp {
             fx_page: Default::default(),
             maker: None,
             maker_kept: Vec::new(),
+            parts: None,
             stage: Default::default(),
             looks: Default::default(),
             backdrop: Default::default(),
@@ -1101,6 +1106,10 @@ impl eframe::App for LumenApp {
             Mode::Watch => {
                 egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::current().bg).inner_margin(egui::Margin::same(12))).show(ui, |ui| watch_page(&mut v, ui));
             }
+            Mode::Play if v.s.parts.is_some() => {
+                let m = egui::Margin { left: PAGE_MARGIN, right: PAGE_MARGIN, top: 10, bottom: 10 };
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::current().bg).inner_margin(m)).show(ui, |ui| parts_ui::ui(&mut v, ui));
+            }
             Mode::Play if v.s.maker.is_some() => {
                 egui::CentralPanel::default().show(ui, |ui| maker_ui::ui(&mut v, ui));
             }
@@ -1397,6 +1406,8 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
                 (Some("palette"), _) => Some(clips::Inspect::Palette),
                 _ => None,
             };
+        } else if arg == "--parts" {
+            parts_ui::open_library(&mut v);
         } else if arg == "--maker" {
             maker_ui::open(&mut v, None);
         } else if let Some(id) = arg.strip_prefix("--effect=") {

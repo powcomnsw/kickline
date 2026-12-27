@@ -1146,6 +1146,7 @@ impl Engine {
                 }
                 if let Some(Ok(m)) = l.map.get() {
                     r.trackmap(&l.content_id, m);
+                    r.put_right(&l.content_id, l.parts.mine());
                 }
                 if l.print.get().is_some() {
                     r.printed(&l.content_id);
@@ -1236,6 +1237,7 @@ impl Engine {
             // The lights fire early to make up for the output's delay: the part is the one due by then.
             let fire_early_s = (self.sync.lookahead_ms.max(0.0) / 1000.0) as f64 * pitch;
             let parts = l.track.parts.get();
+            let parts = parts.as_deref();
             let ahead = parts.and_then(|p| p.until_change(pos_s + fire_early_s)).map(|s| s / pitch.max(0.1));
             Some((claim, parts.and_then(|p| p.at(pos_s + fire_early_s)), ahead, parts.and_then(|p| p.drop_at(pos_s + fire_early_s)), parts.and_then(|p| p.until_drop(pos_s + fire_early_s)).map(|s| s / pitch.max(0.1))))
         });
@@ -1403,14 +1405,14 @@ impl Engine {
         use crate::ahead::Sight;
         let Some(l) = self.track_lock.as_ref().filter(|l| l.place_known) else { return Sight::ByEar };
         match (self.part_by_track, l.track.parts.get()) {
-            (Some(_), Some(parts)) => Sight::Track(self.ahead_of(l, parts.clone(), now)),
+            (Some(_), Some(parts)) => Sight::Track(self.ahead_of(l, parts, now)),
             _ => Sight::Checking,
         }
     }
 
     /// The track heard coming in under the one playing: its name, and what is to come of it.
     pub fn next_sight(&self, now: Instant) -> Option<(String, crate::ahead::Ahead)> {
-        self.next_up.as_ref().map(|l| (l.track.label.clone(), self.ahead_of(l, l.track.parts.get().cloned().unwrap_or_default(), now)))
+        self.next_up.as_ref().map(|l| (l.track.label.clone(), self.ahead_of(l, l.track.parts.get().unwrap_or_default(), now)))
     }
 
     fn ahead_of(&self, l: &crate::rekordbox::Lock, parts: std::sync::Arc<lumen_core::trackparts::TrackParts>, now: Instant) -> crate::ahead::Ahead {
@@ -3415,7 +3417,7 @@ mod hearing_tests {
         let grid: Vec<GridBeat> = (0..bars.len() as u32 * 4 + 8).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 150.0, ms: b * 400 }).collect();
         let track = crate::rekordbox::Loaded::new("9".into(), "A track".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 160], low: vec![20; 150 * 160] });
         let drops = [(24, 48, 0.8), (64, 88, 1.0)].map(|(a, b, size)| DropSize { from_s: a as f64 * 1.6, to_s: b as f64 * 1.6, size }).to_vec();
-        track.parts.set(std::sync::Arc::new(TrackParts { bars: bars.iter().enumerate().map(|(i, p)| (i as f64 * 1.6, *p)).collect(), end_s: bars.len() as f64 * 1.6, drops })).unwrap();
+        track.parts.set(std::sync::Arc::new(TrackParts { bars: bars.iter().enumerate().map(|(i, p)| (i as f64 * 1.6, *p)).collect(), end_s: bars.len() as f64 * 1.6, drops, ..Default::default() })).unwrap();
         let mut e = Engine::new(p.composition, p.output);
         let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
         e.rekordbox = Some(rb.clone());
@@ -3450,6 +3452,32 @@ mod hearing_tests {
             e.step(dt, false, now);
             each(&e, pos);
         }
+    }
+
+    /// Behind These Hazel Eyes, 27 December: the first half of a long drop is a
+    /// groove to its DJ. Said while the track plays, the lights go by it: a
+    /// groove, the dark moment, and the drop where he hears it.
+    #[test]
+    fn a_part_put_right_moves_the_drop() {
+        use lumen_core::{trackparts::Mine, Section as S};
+        let (mut seen, mut gap, mut after) = (Vec::new(), 0u32, 0u32);
+        a_track_on_the_face(|d| d.before_drop = lumen_core::choreography::BeforeDrop::Dark, |e, pos| {
+            let l = e.track_lock.as_ref();
+            if (20.0..20.02).contains(&pos) {
+                let parts = &l.expect("locked").track.parts;
+                parts.of_file(std::path::Path::new("Put right while it plays.mp3"));
+                parts.keep("A track", vec![Mine { from_s: 38.4, to_s: 57.6, part: S::Groove }]).unwrap();
+            }
+            let light = || e.lights.iter().flatten().map(|p| p.iter().map(|c| *c as u32).sum::<u32>()).sum::<u32>();
+            match pos {
+                40.0..56.0 | 58.0..76.0 => seen.push((pos < 57.0, e.comp.sections.current())),
+                57.05..57.5 => gap += light(),
+                57.7..58.2 => after += light(),
+                _ => {}
+            }
+        });
+        assert!(seen.iter().all(|(first, s)| *s == if *first { S::Groove } else { S::Drop }));
+        assert!(gap == 0 && after > 0, "dark before the drop, then the drop: {gap} {after}");
     }
 
     /// All of it, through the engine to the lights: only the eyes in the two

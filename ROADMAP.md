@@ -5,12 +5,19 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 **Now:** v0.15.2, for Mac and Windows (27 December 2026).
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
+- [Coming next](#coming-next)
 - [Next](#next)
 - [Later](#later)
 - [Not planned](#not-planned)
 - [Known limitations](#known-limitations)
 - [Done](#done)
 - [Architecture](#architecture)
+
+## Coming next
+
+Built, not in a release yet.
+
+- [x] Put a track's parts right: mark a stretch of its waveform and say it's a groove, melodic, a build-up or a drop. Kept for the track, whichever program plays it
 
 ## Next
 

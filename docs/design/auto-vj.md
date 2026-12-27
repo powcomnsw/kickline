@@ -129,7 +129,8 @@ sound captured from rekordbox. If it does, capture only the main outputs.
   hearing the parts. The *render* beat is moved earlier so the lights land on the
   sound.
 - **Parts** come from the track when its place is known (`trackparts.rs`), and by
-  ear when it isn't (`sections.rs`).
+  ear when it isn't (`sections.rs`). What the DJ has put right goes over them
+  (`my_parts.rs`, kept by the music file's name and length).
 - **Set memory** (`set.rs`): bars in the phrase, drops so far, a new track.
 
 ### The playbook

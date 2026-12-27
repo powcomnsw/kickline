@@ -110,6 +110,41 @@ pub struct TrackParts {
     pub end_s: f64,
     /// Its drops, each with how big it is.
     pub drops: Vec<DropSize>,
+    /// How full each bar is against the track's fullest (empty: not known): what a drop's size goes by.
+    pub full: Vec<f32>,
+}
+
+/// A stretch of a track that its DJ says what it is.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Mine {
+    pub from_s: f64,
+    pub to_s: f64,
+    pub part: Section,
+}
+
+/// Say what a stretch is: whatever was said of any of it before makes way.
+pub fn say(mine: &mut Vec<Mine>, new: Mine) {
+    unsay(mine, new.from_s, new.to_s);
+    mine.push(new);
+    mine.sort_by(|a, b| a.from_s.total_cmp(&b.from_s));
+    // (Two side by side that say the same are one.)
+    mine.dedup_by(|b, a| {
+        let one = a.part == b.part && b.from_s - a.to_s < 0.05;
+        if one {
+            a.to_s = b.to_s;
+        }
+        one
+    });
+}
+
+/// Take back what was said of a stretch.
+pub fn unsay(mine: &mut Vec<Mine>, from_s: f64, to_s: f64) {
+    // (Less than this left over at an end is rounding, not a stretch.)
+    const LEAST_S: f64 = 0.3;
+    *mine = mine
+        .iter()
+        .flat_map(|m| [Mine { to_s: m.to_s.min(from_s), ..*m }, Mine { from_s: m.from_s.max(to_s), ..*m }].into_iter().filter(|m| m.to_s - m.from_s > LEAST_S).collect::<Vec<_>>())
+        .collect();
 }
 
 /// A drop, and how big it is beside the track's others.
@@ -242,11 +277,61 @@ impl TrackParts {
             }
         }
         settle(&mut parts);
-        let runs: Vec<_> = runs(&parts.iter().map(|p| *p == Section::Drop).collect::<Vec<_>>()).into_iter().filter(|r| parts[r.start] == Section::Drop).collect();
-        let full = |r: &std::ops::Range<usize>| r.clone().map(|i| (level[i] + bass[i].min(1.0) + high[i].min(1.0)) / 3.0).sum::<f32>() / r.len() as f32;
+        let full = (0..nb).map(|i| (level[i] + bass[i].min(1.0) + high[i].min(1.0)) / 3.0).collect();
+        let mut out = TrackParts { bars: (0..nb).map(|i| (time(starts[i]), parts[i])).collect(), end_s: time(starts[nb]), drops: Vec::new(), full };
+        out.drops = out.sized();
+        Some(out)
+    }
+
+    /// Its drops, and how big each is beside the others.
+    fn sized(&self) -> Vec<DropSize> {
+        let is: Vec<bool> = self.bars.iter().map(|b| b.1 == Section::Drop).collect();
+        let runs: Vec<_> = runs(&is).into_iter().filter(|r| is[r.start]).collect();
+        let full = |r: &std::ops::Range<usize>| r.clone().map(|i| self.full.get(i).copied().unwrap_or(1.0)).sum::<f32>() / r.len() as f32;
         let size = sizes(&runs.iter().map(|r| (r.len() as f32, full(r))).collect::<Vec<_>>());
-        let drops = runs.iter().zip(size).map(|(r, size)| DropSize { from_s: time(starts[r.start]), to_s: time(starts[r.end]), size }).collect();
-        Some(TrackParts { bars: (0..nb).map(|i| (time(starts[i]), parts[i])).collect(), end_s: time(starts[nb]), drops })
+        runs.iter().zip(size).map(|(r, size)| DropSize { from_s: self.bar_s(r.start), to_s: self.bar_s(r.end), size }).collect()
+    }
+
+    /// When a bar starts (seconds into the track); one past the last: when that ends.
+    pub fn bar_s(&self, bar: usize) -> f64 {
+        self.bars.get(bar).map_or(self.end_s, |b| b.0)
+    }
+
+    /// The bar line nearest to a place.
+    pub fn nearest_line(&self, pos_s: f64) -> usize {
+        let after = self.bars.partition_point(|b| b.0 <= pos_s);
+        if after > 0 && pos_s - self.bar_s(after - 1) < self.bar_s(after) - pos_s { after - 1 } else { after }
+    }
+
+    /// The bars that a stretch covers: those whose middle is in it. (A grid of
+    /// Mixxx's and one of rekordbox's need not have their bars in the same places.)
+    pub fn bars_in(&self, from_s: f64, to_s: f64) -> std::ops::Range<usize> {
+        let middle = |i: usize| (self.bar_s(i) + self.bar_s(i + 1)) / 2.0;
+        let line = |s: f64| (0..self.bars.len()).take_while(|&i| middle(i) < s).count();
+        line(from_s)..line(to_s).max(line(from_s))
+    }
+
+    /// These parts as their DJ has put them right.
+    pub fn corrected(&self, mine: &[Mine]) -> TrackParts {
+        let mut out = self.clone();
+        for m in mine {
+            for i in self.bars_in(m.from_s, m.to_s) {
+                out.bars[i].1 = m.part;
+            }
+        }
+        if !mine.is_empty() {
+            out.drops = out.sized();
+        }
+        out
+    }
+
+    /// The stretches of one part each: the bars it has, and the part.
+    pub fn stretches(&self) -> Vec<(std::ops::Range<usize>, Section)> {
+        let parts: Vec<Section> = self.bars.iter().map(|b| b.1).collect();
+        if parts.is_empty() {
+            return Vec::new();
+        }
+        runs(&parts).into_iter().map(|r| (r.clone(), parts[r.start])).collect()
     }
 
     /// The part at this place in the track (None before its first bar or past what was measured).
@@ -667,6 +752,40 @@ mod tests {
         let low: Vec<f32> = times.iter().map(|&t| if (40.0..60.0).contains(&t) { 0.02 } else { 0.1 }).collect();
         Fullness::new(&times, &low).expect("fullness")
     }
+
+    /// Behind These Hazel Eyes, 27 December: a drop of 28 bars whose first 16
+    /// its DJ calls a groove, so that the lights hit where the drop is.
+    #[test]
+    fn its_dj_can_put_a_part_right() {
+        let part = |i: usize| match i { 0..8 => Section::BuildUp, 8..36 => Section::Drop, 36..44 => Section::Melodic, _ => Section::Drop };
+        let own = TrackParts { bars: (0..60).map(|i| (i as f64 * 2.0, part(i))).collect(), end_s: 120.0, drops: Vec::new(), full: vec![0.9; 60] };
+        // (A grid half a second out covers the same bars.)
+        for off in [0.0, 0.5, -0.5] {
+            let c = own.corrected(&[Mine { from_s: 16.0 + off, to_s: 48.0 + off, part: Section::Groove }]);
+            assert_eq!((c.at(15.0), c.at(16.1), c.at(47.9), c.at(48.1)), (Some(Section::BuildUp), Some(Section::Groove), Some(Section::Groove), Some(Section::Drop)));
+            assert_eq!(c.until_drop(46.0), Some(2.0), "the moment before the drop is there");
+            assert_eq!(c.drops.iter().map(|d| (d.from_s, d.to_s)).collect::<Vec<_>>(), [(48.0, 72.0), (88.0, 120.0)]);
+            assert!(c.drops.iter().any(|d| d.size == 1.0));
+        }
+        assert_eq!(own.corrected(&[]), own);
+        assert_eq!((own.nearest_line(16.9), own.nearest_line(17.1), own.nearest_line(500.0)), (8, 9, 60));
+    }
+
+    #[test]
+    fn what_is_said_last_of_a_stretch_counts() {
+        let of = |from_s: f64, to_s: f64, part| Mine { from_s, to_s, part };
+        let mut m = Vec::new();
+        say(&mut m, of(10.0, 30.0, Section::Groove));
+        say(&mut m, of(16.0, 20.0, Section::Drop));
+        assert_eq!(m, [of(10.0, 16.0, Section::Groove), of(16.0, 20.0, Section::Drop), of(20.0, 30.0, Section::Groove)]);
+        say(&mut m, of(16.0, 20.0, Section::Groove));
+        assert_eq!(m, [of(10.0, 30.0, Section::Groove)]);
+        unsay(&mut m, 0.0, 12.0);
+        assert_eq!(m, [of(12.0, 30.0, Section::Groove)]);
+        unsay(&mut m, 0.0, 99.0);
+        assert!(m.is_empty());
+    }
+
 
     /// From a set on 25 December: a track faded out, and for the four seconds
     /// before the next was recognised the lights went through four parts.
@@ -1399,7 +1518,7 @@ mod tests {
     #[test]
     fn how_long_a_part_has_been_going_is_counted_from_where_it_began() {
         use crate::sections::Section::{Drop, Groove};
-        let p = TrackParts { bars: vec![(0.0, Groove), (2.0, Groove), (4.0, Drop), (6.0, Drop)], end_s: 8.0, drops: vec![DropSize { from_s: 4.0, to_s: 8.0, size: 1.0 }] };
+        let p = TrackParts { bars: vec![(0.0, Groove), (2.0, Groove), (4.0, Drop), (6.0, Drop)], end_s: 8.0, drops: vec![DropSize { from_s: 4.0, to_s: 8.0, size: 1.0 }], ..Default::default() };
         assert_eq!((p.since_change(3.0), p.since_change(7.5), p.since_change(8.0)), (Some(3.0), Some(3.5), None));
         assert_eq!((p.drop_at(3.9), p.drop_at(4.0)), (None, Some(1.0)));
     }

@@ -355,6 +355,10 @@ fn library_box(app: &mut View, ui: &mut egui::Ui) {
         let status = app.rekordbox.lock().ok().and_then(|rb| rb.library.lock().ok().map(|l| l.status()));
         ui.label(format!("Library: {}", status.as_deref().unwrap_or("busy")));
     }
+    let b = ui.button("Correct a track's parts…").on_hover_text("Where a drop, a build-up or a groove is in any track of your library, if Kickline has it wrong. For the one playing you can also right-click the waveform on Live.");
+    if b.clicked() {
+        crate::parts_ui::open_library(app);
+    }
 }
 
 /// The add-on for Mixxx: put in its folder with a button, then switched on in Mixxx.

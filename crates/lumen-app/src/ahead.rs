@@ -15,6 +15,9 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outline {
     rows: Vec<[u8; 3]>,
+    /// The same against the loudest of the whole track, for a picture of all
+    /// of it: there a breakdown is to look small beside a drop.
+    whole: Vec<[u8; 3]>,
     /// The place in the track of the first one's middle.
     first_s: f64,
 }
@@ -68,8 +71,10 @@ impl Outline {
             let full: [f32; 3] = std::array::from_fn(|k| loud(near, k).max(loudest[k] - QUIET_DB));
             out.extend(some.iter().map(|l| -> [u8; 3] { std::array::from_fn(|k| (((l[k] - full[k]) / DEPTH_DB + 1.0).clamp(0.0, 1.0).powf(BEND[k]) * 255.0).round() as u8) }));
         }
+        // (By power, not by dB: twice as loud stands twice as tall.)
+        let whole = levels.iter().map(|l| -> [u8; 3] { std::array::from_fn(|k| (10f32.powf((l[k] - loudest[k]) / 20.0).clamp(0.0, 1.0) * 255.0).round() as u8) }).collect();
         let half = SPECTRUM_WINDOW as f64 / lumen_audio::soundprint::FILE_RATE as f64 / 2.0;
-        Outline { rows: out, first_s: first_s as f64 - half }
+        Outline { rows: out, whole, first_s: first_s as f64 - half }
     }
 
     /// The place in the track its sound stops: files can go on in silence.
@@ -81,9 +86,26 @@ impl Outline {
     /// The looks from one place in the track to another: each one's place
     /// (seconds) and the heights of its bass, mids and highs, 0 to 1.
     pub fn between(&self, from_s: f64, to_s: f64) -> impl Iterator<Item = (f64, [f32; 3])> + '_ {
-        let row = |s: f64| (((s - self.first_s) * RATE as f64).ceil().max(0.0) as usize).min(self.rows.len());
+        self.of(&self.rows, from_s, to_s)
+    }
+
+    /// All of the track, one height for each of `across` steps up to `long_s`: the middling one of its looks.
+    pub fn all(&self, long_s: f64, across: usize) -> Vec<[f32; 3]> {
+        let mut out = vec![([0.0f32; 3], 0.0f32); across];
+        for (s, h) in self.of(&self.whole, 0.0, long_s) {
+            if let Some(c) = out.get_mut((s / long_s * across as f64).max(0.0) as usize) {
+                (0..3).for_each(|k| c.0[k] += h[k]);
+                c.1 += 1.0;
+            }
+        }
+        out.into_iter().map(|(h, n)| h.map(|v| v / n.max(1.0))).collect()
+    }
+
+    fn of<'a>(&self, rows: &'a [[u8; 3]], from_s: f64, to_s: f64) -> impl Iterator<Item = (f64, [f32; 3])> + use<'a> {
+        let first_s = self.first_s;
+        let row = |s: f64| (((s - self.first_s) * RATE as f64).ceil().max(0.0) as usize).min(rows.len());
         let (from, to) = (row(from_s), row(to_s));
-        self.rows[from..to.max(from)].iter().enumerate().map(move |(i, r)| (self.first_s + (from + i) as f64 / RATE as f64, r.map(|v| v as f32 / 255.0)))
+        rows[from..to.max(from)].iter().enumerate().map(move |(i, r)| (first_s + (from + i) as f64 / RATE as f64, r.map(|v| v as f32 / 255.0)))
     }
 }
 
@@ -188,7 +210,7 @@ mod tests {
     /// at once, its parts some seconds later, when its file has been measured.
     #[test]
     fn a_track_whose_parts_are_not_ready_ends_with_its_sound() {
-        let outline = Arc::new(Outline { rows: vec![[200; 3]; 100 * RATE as usize], first_s: 0.0 });
+        let outline = Arc::new(Outline { rows: vec![[200; 3]; 100 * RATE as usize], first_s: 0.0, ..Default::default() });
         let grid = Arc::new(lumen_core::anlz::Analysis { grid: Vec::new(), phrases: None, wave: Vec::new(), low: Vec::new() });
         let mut a = Ahead { pos_s: 5.0, pitch: 1.0, parts: Default::default(), outline: Some(outline), grid };
         assert_eq!(a.end_s(), 100.0);
