@@ -20,6 +20,7 @@ Built, not in a release yet.
 - [x] Put a track's parts right: mark a stretch of its waveform and say it's a groove, melodic, a build-up or a drop. Kept for the track, whichever program plays it
 - [x] An error on one of the pages no longer stops the lights: the window goes back to Live and says so. If Live itself is what fails, a plain page with Blackout takes its place until it works again
 - [x] Lights sent at the full 44 frames a second (it came out as 41 to 43)
+- [x] The next track from rekordbox, or Mixxx without the add-on, measured on 101 recorded mixes: known 7.5 seconds in as a rule with rekordbox, and up to half a minute in long Mixxx fades, where it is too faint to tell for sure any sooner. It is listened for every second now; any quicker and wrong names came up
 - [x] Crash reports say the build, the page that was open and the line of code (not yet seen on Windows)
 
 ## Next
@@ -36,7 +37,6 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 - [ ] Check whether the headphone cue leaks into the sound captured from rekordbox; if so, capture only the main outputs
 
 **After that**
-- [ ] From rekordbox, or Mixxx without the add-on: show the next track sooner (now up to 25 seconds into a mix)
 - [ ] The tempo in the first half minute after a mix: steadier since v0.15.1, but it still wobbles on some tracks
 
 ## Later

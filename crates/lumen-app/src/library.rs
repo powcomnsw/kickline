@@ -491,13 +491,15 @@ impl Finder {
         self.under.next()
     }
 
-    /// Pictures from one look to the next that are worth it: a second's while
-    /// another track may be coming in or none is held, else two seconds'. (Two as well when
-    /// looks are slow, as in a big library: the search under the held track
-    /// takes 1.5 ms a track and speed on one core, over a second for 500
-    /// tracks. Two looks that agree may be two seconds apart.)
+    /// Pictures from one look to the next that are worth it: a second's, or
+    /// two seconds' when looks are slow, as in a big library: the search under
+    /// the held track takes 1.5 ms a track and speed on one core, over a
+    /// second for 500 tracks. (It was two seconds while the held track seemed
+    /// to play alone, which it does with the next one still faint: over 101
+    /// recorded mixes the next track is known sooner in 16 this way and later
+    /// in 6. Two looks a second were sooner still, and named a wrong track in 6.)
     pub fn every(&self) -> u64 {
-        (if (self.under.busy() || self.recogniser.held().is_none()) && self.look_ms < SLOW_LOOK_MS { 1.0 } else { soundprint::STEP_S } * soundprint::RATE) as u64
+        (if self.look_ms < SLOW_LOOK_MS { 1.0 } else { soundprint::STEP_S } * soundprint::RATE) as u64
     }
 
     /// Look again: `logged` are the tracks rekordbox logged last (found by
@@ -648,6 +650,19 @@ impl Finder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Can You Feel My Heart into Lights Go Down, 26 December: the next track
+    /// was so faint that the one playing seemed alone, and a look was skipped just as it came through.
+    #[test]
+    fn a_track_that_seems_alone_is_looked_under_every_second_too() {
+        let mut f = Finder::default();
+        let r = Recognised { id: "a".into(), found: Found { end_s: 60.0, speed: 1.0, score: 0.8, rival: 0.2 }, mark: 500, how: soundprint::How::OneWindow, from: 350, borne_out: 3 };
+        f.recogniser.take(r);
+        assert!(!f.under.busy());
+        assert_eq!(f.every(), soundprint::RATE as u64);
+        f.look_ms = SLOW_LOOK_MS + 1.0;
+        assert_eq!(f.every(), 2 * soundprint::RATE as u64, "a slow look: half as often");
+    }
 
     /// A track at two tempos is looked for at both: at 186 BPM, a track rekordbox has at 150 had no speed to try.
     #[test]
