@@ -703,7 +703,7 @@ pub(crate) mod tests {
         // 4 s of drop, 2 s flipping between build-up and melodic every 0.1 s, 4 s of build-up.
         for k in 0..440 {
             let t = k as f64 / 44.0;
-            let mark = if t < 4.0 { 5 } else if t < 6.0 { if ((t - 4.0) * 10.0) as u32 % 2 == 0 { 3 } else { 2 } } else { 3 };
+            let mark = if t < 4.0 { 5 } else if t < 6.0 { if (((t - 4.0) * 10.0) as u32).is_multiple_of(2) { 3 } else { 2 } } else { 3 };
             push(&mut s, t, mark);
         }
         let r = s.to_recording();
@@ -1324,7 +1324,7 @@ pub(crate) mod tests {
             p.copy_from_slice(&s.spectra[j].1);
             heard.push(&p);
             n += 1;
-            if n % 50 == 0 {
+            if n.is_multiple_of(50) {
                 let newest: Vec<&String> = logged.iter().filter(|l| l.0 <= t).map(|l| &l.1).rev().take(2).collect();
                 // (The files' names start with an upload id of eight letters and a dash.)
                 let offered: Vec<(&str, &Print)> = prints.iter().filter(|(n, _)| !only_logged || newest.contains(&&plain(n.get(9..).unwrap_or(n)))).map(|(n, p)| (n.as_str(), p)).collect();

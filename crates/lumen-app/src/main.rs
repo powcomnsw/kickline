@@ -41,6 +41,7 @@ mod priority;
 mod parts_ui;
 mod play;
 mod project;
+mod mishap;
 mod mixxx;
 mod rekordbox;
 mod stage;
@@ -206,6 +207,8 @@ pub struct LumenApp {
     pub last_set: Option<Result<std::path::PathBuf, String>>,
     /// The last minute of music, for the strip on Play.
     pub wave: wave::History,
+    /// Faults in the pages, and what is shown after one.
+    pub mishaps: mishap::Mishaps,
 }
 
 /// What every UI function gets: the locked engine (`app.e`) plus UI state
@@ -294,6 +297,7 @@ impl LumenApp {
             fx_page: Default::default(),
             maker: None,
             maker_kept: Vec::new(),
+            mishaps: Default::default(),
             parts: None,
             stage: Default::default(),
             looks: Default::default(),
@@ -655,7 +659,7 @@ impl View<'_> {
         }
         for a in self.e.monitor.active.clone() {
             let colour = if a.level == "error" { t.err } else { t.warn };
-            ui.colored_label(colour, format!("{}", a.message)).on_hover_text(a.hint);
+            ui.colored_label(colour, a.message.to_string()).on_hover_text(a.hint);
         }
         self.set_recording_ui(ui);
         if let Ok(rb) = self.s.rekordbox.lock() {
@@ -980,32 +984,12 @@ fn keep_drawing(ctx: egui::Context, drawn: Arc<std::sync::atomic::AtomicBool>) {
     });
 }
 
-impl eframe::App for LumenApp {
-    /// Called by eframe every 30 seconds and on quitting, along with its own
-    /// saving of the window and what egui remembers.
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        layout::remember(storage, self.mode, self.page);
-        self.window_kept = layout::keep_window(storage, self.window_kept.take());
-        if let Ok(e) = self.engine.lock() {
-            layout::remember_full(storage, e.heard_full_level());
-        }
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        let dt = ctx.input(|i| i.unstable_dt).clamp(0.001, 0.25);
-        let engine = self.engine.clone();
-        let Ok(mut guard) = engine.lock() else {
-            log::error("app", "engine lock poisoned");
-            return;
-        };
-        guard.metrics.frame(dt * 1000.0);
-        self.drawn.store(true, std::sync::atomic::Ordering::Relaxed);
-        // (The lights wait while the window has the engine: if it is ever long, say on what.)
-        let since = std::time::Instant::now();
-        let showing = format!("{:?} / {:?}", self.mode, self.page);
+impl LumenApp {
+    /// The window's pages, and what goes with them each time they are drawn.
+    /// Gives back what there is to save once the engine is free.
+    fn pages(&mut self, e: &mut Engine, ui: &mut egui::Ui, ctx: &egui::Context) -> project::Deferred {
         let mut v = View {
-            e: &mut guard,
+            e,
             s: self,
         };
         diagnostics::poll(&mut v);
@@ -1017,7 +1001,7 @@ impl eframe::App for LumenApp {
         if v.restore_audio.is_some() {
             if !matches!(v.e.audio, AudioSource::Off) {
                 v.restore_audio = None;
-            } else if v.restore_tick % 120 == 0 {
+            } else if v.restore_tick.is_multiple_of(120) {
                 if let Some(what) = v.restore_audio.clone() {
                     if audio_panel::restore(&mut v, &what) {
                         v.restore_audio = None;
@@ -1036,7 +1020,7 @@ impl eframe::App for LumenApp {
         if v.e.comp.director.show_mode {
             v.restore_tick = v.restore_tick.wrapping_add(1);
         }
-        let deferred = project::tick(&mut v, &ctx);
+        let deferred = project::tick(&mut v, ctx);
         if let Some(at) = v.export_after {
             let up = log::uptime();
             if up > at - 3.0 && !v.export_probe_started && !v.diag.running() {
@@ -1054,10 +1038,10 @@ impl eframe::App for LumenApp {
 
         // rekordbox and the controllers are read by the engine itself (they keep
         // working when this window isn't being drawn).
-        backdrop::sync(&mut v, &ctx);
+        backdrop::sync(&mut v, ctx);
         v.route_windows();
         fx_library_ui::watch_page(&mut v);
-        files_dropped(&mut v, &ctx);
+        files_dropped(&mut v, ctx);
         maker_ui::keep_up(&mut v);
         // Poll for nodes while output is on or the patch is open.
         let patching = v.mode == Mode::Setup && matches!(v.page, Page::Output | Page::Diagnostics);
@@ -1101,6 +1085,7 @@ impl eframe::App for LumenApp {
         if room {
             egui::Panel::top("top").frame(bar).show(ui, |ui| v.top_bar(ui));
         }
+        ui.scope(|_| mishap::asked_for(&v));
         match v.mode {
             _ if !room => {}
             Mode::Watch => {
@@ -1170,21 +1155,66 @@ impl eframe::App for LumenApp {
                 }
             }
         }
-        v.s.layout.save_when_idle(&ctx);
-        v.s.nudge.watch(&ctx);
+        v.s.layout.save_when_idle(ctx);
+        v.s.nudge.watch(ctx);
         chrome::edges(ui);
         if room {
-            guide::ui(&mut v, &ctx);
-            opened_note(&mut v, &ctx);
+            guide::ui(&mut v, ctx);
+            opened_note(&mut v, ctx);
+            mishap::note(&mut v, ctx);
         }
         v.route_windows();
+        deferred
+    }
+}
+
+impl eframe::App for LumenApp {
+    /// Called by eframe every 30 seconds and on quitting, along with its own
+    /// saving of the window and what egui remembers.
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        layout::remember(storage, self.mode, self.page);
+        self.window_kept = layout::keep_window(storage, self.window_kept.take());
+        if let Ok(e) = self.engine.lock() {
+            layout::remember_full(storage, e.heard_full_level());
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let dt = ctx.input(|i| i.unstable_dt).clamp(0.001, 0.25);
+        let engine = self.engine.clone();
+        let Ok(mut guard) = engine.lock() else {
+            log::error("app", "engine lock poisoned");
+            return;
+        };
+        guard.metrics.frame(dt * 1000.0);
+        self.drawn.store(true, std::sync::atomic::Ordering::Relaxed);
+        // (The lights wait while the window has the engine: if it is ever long, say on what.)
+        let since = std::time::Instant::now();
+        let showing = format!("{:?} / {:?}", self.mode, self.page);
+        log::showing(&showing);
+        let now = std::time::Instant::now();
+        // (A fault in a page must not end the night: the lights are drawn by the
+        // engine's own thread, and go on as long as the program does.)
+        let deferred = if self.mishaps.plain(now) {
+            mishap::plain_page(&mut View { e: &mut guard, s: self }, ui);
+            None
+        } else {
+            let drawn = log::carry_on(|| self.pages(&mut guard, ui, &ctx));
+            if drawn.is_none() {
+                mishap::back_to_live(&mut View { e: &mut guard, s: self }, now);
+            }
+            drawn
+        };
         let held = since.elapsed().as_secs_f64();
         if held > guard.window_held.0 {
             guard.window_held = (held, showing);
         }
         drop(guard);
         // Comparing and saving the show happens with the engine free.
-        project::finish(&mut self.session, deferred);
+        if let Some(d) = deferred {
+            let _ = log::carry_on(|| project::finish(&mut self.session, d));
+        }
         // The preview only needs ~30 fps; DMX timing is the engine thread's job.
         ctx.request_repaint_after(Duration::from_millis(30));
     }
@@ -1233,6 +1263,11 @@ fn opened_note(v: &mut View, ctx: &egui::Context) {
 
 fn main() -> eframe::Result {
     log::install_panic_hook();
+    // (Before the window: GitHub's Windows machine, which checks that a crash
+    // report names its lines, may have nothing to draw one with.)
+    if std::env::args().any(|a| a == "--test-crash-now") {
+        panic!("test crash requested with --test-crash-now");
+    }
     // (Before anything is read or written: the other one has the same files.)
     let Some(_open) = only_one::or_show_the_other() else { return Ok(()) };
     priority::before_other_programs();
@@ -1307,7 +1342,7 @@ fn main() -> eframe::Result {
 }
 
 /// Handy for testing: --open=advanced,fixtures,dmx,audio,diagnostics  --audio=demo  --audio=file:song.mp3@60  --decks=<what Mixxx's add-on said beside that>  --dmx-out
-/// --target=IP  --select=N  --link  --export-report-after=SECS  --test-crash
+/// --target=IP  --select=N  --link  --export-report-after=SECS  --test-crash  --test-mishap=TIMES
 fn apply_args(app: &mut LumenApp, args: &[String]) {
     let engine = app.engine.clone();
     let mut guard = engine.lock().expect("engine");
@@ -1453,6 +1488,8 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
             v.e.blackout = true;
         } else if arg == "--test-crash" {
             panic!("test crash requested with --test-crash");
+        } else if let Some(n) = arg.strip_prefix("--test-mishap=") {
+            v.s.mishaps.test = n.parse().unwrap_or(1);
         }
     }
 }

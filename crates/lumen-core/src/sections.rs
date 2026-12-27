@@ -1336,7 +1336,7 @@ mod tests {
         assert_eq!(d.current(), Section::Drop);
         // 48 bars: each kick heard or missed at random, about half heard.
         let patchy = |a: &mut AudioBands, b: u32| {
-            let k = ((b.wrapping_mul(2654435761) >> 16) & 1) as u32;
+            let k = (b.wrapping_mul(2654435761) >> 16) & 1;
             beat_bands(k, 0, 1.0, 0.5, 1.0)(a)
         };
         let ch = play(&mut d, &mut a, &mut beat, 48 * 4, patchy);
@@ -1370,7 +1370,7 @@ mod tests {
     /// bands read full throughout, as the leveller has them in a long break.
     fn hd(low: f32, high: f32, level: f32) -> impl Fn(&mut AudioBands, u32) {
         move |a: &mut AudioBands, b: u32| {
-            beat_bands((b % 2 == 0) as u32, 0, low, high, level)(a);
+            beat_bands(b.is_multiple_of(2) as u32, 0, low, high, level)(a);
             a.values[AudioBand::Sub.index()] = 0.8;
             a.values[AudioBand::Bass.index()] = 0.8;
             a.values[AudioBand::High.index()] = 0.6;

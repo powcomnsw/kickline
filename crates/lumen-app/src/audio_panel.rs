@@ -368,7 +368,7 @@ fn mixxx_box(app: &mut View, ui: &mut egui::Ui, folder: &std::path::Path) {
     note(ui, "Mixxx can tell Kickline which track each deck plays, where it is in it, and where the faders are. Kickline then knows the next track as soon as it is loaded. It only sends: nothing in Mixxx is changed. Without it, Kickline listens.");
     let say = app.rekordbox.lock().map(|rb| rb.decks.clone()).unwrap_or_default();
     // (Looked at again now and then: reading two small files.)
-    let every = ui.ctx().cumulative_frame_nr() % 120 == 0;
+    let every = ui.ctx().cumulative_frame_nr().is_multiple_of(120);
     let how = match app.mixxx_addon.filter(|_| !every) {
         Some(h) => h,
         None => *app.mixxx_addon.insert(crate::decks::installed(folder)),
@@ -529,7 +529,7 @@ fn advanced(app: &mut View, ui: &mut egui::Ui) {
 
 /// Setup › Music.
 pub fn ui(app: &mut View, ui: &mut egui::Ui) {
-    if app.audio_devices.is_empty() && app.audio_apps.is_empty() && ui.ctx().cumulative_frame_nr() % 300 == 0 {
+    if app.audio_devices.is_empty() && app.audio_apps.is_empty() && ui.ctx().cumulative_frame_nr().is_multiple_of(300) {
         refresh_sources(app);
     }
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {

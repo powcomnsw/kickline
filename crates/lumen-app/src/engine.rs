@@ -146,6 +146,8 @@ pub struct Engine {
     /// The slowest the window was with the engine since then, and what it was showing.
     pub window_held: (f64, String),
     last_send: Instant,
+    /// When the next frame is to go out.
+    next_send: Instant,
     last_hit_seen: Option<Instant>,
     pub shutdown: bool,
     /// Fixture test in progress: everything else dark, this fixture cycles
@@ -366,6 +368,7 @@ impl Engine {
             held_up: Default::default(),
             window_held: Default::default(),
             last_send: Instant::now(),
+            next_send: Instant::now(),
             last_hit_seen: None,
             shutdown: false,
             test: None,
@@ -666,14 +669,14 @@ impl Engine {
     /// doing and carries on next tick, so one bad frame never ends the night.
     /// Returns false if it panicked.
     pub fn tick_guarded(&mut self, woke_by_hit: bool) -> bool {
-        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let ok = log::carry_on(|| {
             #[cfg(test)]
             if std::mem::take(&mut self.panic_next) {
                 panic!("test panic");
             }
             self.tick(woke_by_hit)
-        }))
-        .is_ok();
+        })
+        .is_some();
         if !ok {
             self.panics += 1;
             log::error("engine", format!("The engine hit an error and restarted its show state ({} so far); the lights carry on.", self.panics));
@@ -681,6 +684,7 @@ impl Engine {
             self.comp.auto.clear();
             self.last_tick = Instant::now();
             self.last_send = Instant::now();
+            self.next_send = self.last_send + self.period();
         }
         ok
     }
@@ -752,7 +756,7 @@ impl Engine {
                 self.tracker.whole_sound(self.time_s - age_s, tempo, tempo.and_then(|t| pulse.beat(t.bpm)));
             }
         }
-        if self.ticks % 88 == 0 {
+        if self.ticks.is_multiple_of(88) {
             self.tracker.resolve_bar();
         }
         let r = self.tracker.update(self.time_s);
@@ -853,6 +857,7 @@ impl Engine {
         drawn.judge();
         self.metrics.output_tick(dt as f32 * 1000.0);
         self.last_send = sent_at;
+        self.next_send = next_send(self.next_send, sent_at, self.period(), woke_by_hit);
         if self.trace.due(self.time_s) {
             self.record_trace(&r, link_clock.as_ref());
         }
@@ -2104,6 +2109,18 @@ pub fn spawn(engine: Arc<Mutex<Engine>>) -> std::thread::JoinHandle<()> {
         .expect("spawn engine thread")
 }
 
+/// When the frame after this one is to go out: a period after this one was
+/// due, not after it went, or the moment each is late by adds up. (44 a second
+/// came out as 41 to 43 in the sets recorded up to 27 December 2026.) One sent
+/// early, on a hit, starts the count again. After a hold-up the next ones
+/// follow a little closer, never in a burst.
+fn next_send(due: Instant, sent: Instant, period: Duration, early: bool) -> Instant {
+    if early {
+        return sent + period;
+    }
+    (due + period).max(sent + period.mul_f64(0.75))
+}
+
 fn run(engine: Arc<Mutex<Engine>>) {
     // The engine, and how long the window kept it.
     let mut waited = 0.0f64;
@@ -2119,7 +2136,7 @@ fn run(engine: Arc<Mutex<Engine>>) {
             if e.shutdown {
                 return;
             }
-            let due = e.last_send + e.period();
+            let due = e.next_send;
             (
                 e.wake.clone(),
                 due.saturating_duration_since(Instant::now()),
@@ -2132,7 +2149,7 @@ fn run(engine: Arc<Mutex<Engine>>) {
             woke = false;
             let left = {
                 let Some(e) = take(&mut waited) else { return };
-                (e.last_send + e.period()).saturating_duration_since(Instant::now())
+                e.next_send.saturating_duration_since(Instant::now())
             };
             std::thread::sleep(left);
         }
@@ -2432,6 +2449,26 @@ mod tests {
         e.comp.director.on = false;
         e.tick(false);
         assert!(e.comp.auto.is_empty());
+    }
+
+    /// The last seven sets went out at 41 to 43 frames a second, set to 44.
+    #[test]
+    fn frames_sent_a_moment_late_still_make_the_rate() {
+        let (period, start) = (Duration::from_secs_f64(1.0 / 44.0), Instant::now());
+        let mut due = start;
+        let mut sent = start;
+        for i in 0..440u64 {
+            sent = due + Duration::from_micros(1000 + 400 * (i % 4));
+            due = next_send(due, sent, period, false);
+        }
+        let took = (sent - start).as_secs_f64();
+        assert!((9.9..10.05).contains(&took), "440 frames took {took:.2} s");
+        // Held up for a second: no burst afterwards to catch up.
+        let late = due + Duration::from_secs(1);
+        assert!(next_send(due, late, period, false) - late >= period.mul_f64(0.7));
+        // Sent early, on a kick: the next one a whole period later.
+        let early = due - Duration::from_millis(9);
+        assert_eq!(next_send(due, early, period, true), early + period);
     }
 
     #[test]

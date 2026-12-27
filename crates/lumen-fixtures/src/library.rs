@@ -469,7 +469,7 @@ mod tests {
         let i = lib0.search("chauvet slimpar 56", 1)[0];
         std::fs::write(dir.join("sub/My-Par.qxf"), lib0.read(i).unwrap()).unwrap();
         std::fs::write(dir.join("broken.qxf"), "nope").unwrap();
-        let lib = Library::load(&[dir.clone()]);
+        let lib = Library::load(std::slice::from_ref(&dir));
         let mine: Vec<_> = lib.entries.iter().filter(|e| e.origin() == "your files").collect();
         assert_eq!(mine.len(), 1);
         assert_eq!(mine[0].model, "SlimPAR 56"); // real name from inside the file

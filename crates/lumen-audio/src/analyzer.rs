@@ -799,7 +799,7 @@ mod tests {
             // Kick: pitch falls 180 -> 48 Hz, long tail; every other one a bit softer.
             let f = 48.0 + 132.0 * (-tb * 30.0).exp();
             kph = (kph + f / FS).fract();
-            let vel = if n % 2 == 0 { 1.0 } else { 0.8 };
+            let vel = if n.is_multiple_of(2) { 1.0 } else { 0.8 };
             let kick = (kph * std::f32::consts::TAU).sin() * (-tb * 7.0).exp() * vel;
             // Rumble: low noise swelling back between the kicks.
             rumble += (noise(&mut seed) - rumble) * 0.004;

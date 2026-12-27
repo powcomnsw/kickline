@@ -38,6 +38,22 @@ jobs:
       - uses: ilammy/setup-nasm@v1
       - name: Build
         run: cargo build --release --locked -p lumen-app --bin lumen-app
+      # As installed: the program under its other name, its lines' file beside it
+      # and nowhere else. (Only a warning: a release is not held up for this.)
+      - name: A crash report says which line
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\as-installed"
+          New-Item -ItemType Directory $dir | Out-Null
+          Copy-Item target\release\lumen-app.exe "$dir\Kickline.exe"
+          Move-Item target\release\lumen_app.pdb "$dir\lumen_app.pdb"
+          Start-Process "$dir\Kickline.exe" -ArgumentList "--test-crash-now" -Wait
+          $report = Get-ChildItem "$env:APPDATA\Kickline\crashes\crash-*.txt" -ErrorAction SilentlyContinue | Select-Object -Last 1
+          if ($report) { Get-Content $report }
+          # (Under "Backtrace", that is: the line that failed is always at the top.)
+          if (-not $report -or -not (Select-String -Path $report -Pattern "^\s+at .*main\.rs:\d+" -Quiet)) { Write-Output "::warning::Crash reports don't name their lines" }
+          Move-Item "$dir\lumen_app.pdb" target\release\lumen_app.pdb
+          Get-Item target\release\lumen_app.pdb, target\release\lumen-app.exe | Format-Table Name, Length
       - name: Read version
         id: ver
         shell: bash

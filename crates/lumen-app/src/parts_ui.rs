@@ -12,6 +12,7 @@ use lumen_core::trackparts::{self, Mine, TrackParts};
 use lumen_core::{playbook, Section, StageRole};
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 /// What a stretch can be. (A pause is heard, not said.)
 const PARTS: [Section; 4] = [Section::Groove, Section::Melodic, Section::BuildUp, Section::Drop];
@@ -21,6 +22,7 @@ pub struct State {
     /// Where Done goes back to.
     back: (Mode, Page),
     search: String,
+    list: List,
 }
 
 enum Showing {
@@ -70,7 +72,7 @@ pub fn open_library(v: &mut View) {
 
 fn open(v: &mut View, show: Showing) {
     let back = (v.s.mode, v.s.page);
-    v.s.parts = Some(State { show, back, search: String::new() });
+    v.s.parts = Some(State { show, back, search: String::new(), list: List::default() });
     v.s.mode = Mode::Play;
 }
 
@@ -90,7 +92,7 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
     // (While searching, Escape clears the search first.)
     let escape = s.search.is_empty() && ui.input(|i| i.key_pressed(egui::Key::Escape));
     let stay = !escape & match &mut s.show {
-        Showing::Pick => pick(v, ui, &mut s.search, &mut next),
+        Showing::Pick => pick(v, ui, &mut s.search, &mut s.list, &mut next),
         Showing::Wait(name, ready) => wait(ui, name, ready, &mut next),
         Showing::Track(o) => track(v, ui, o),
     };
@@ -122,19 +124,60 @@ fn title(ui: &mut egui::Ui, text: &str, note: &str, done: &str, more: impl FnOnc
     stay
 }
 
+/// The library's tracks as listed. Copying, searching and sorting a thousand
+/// of them with every picture would hold the lights up, so it is done when the
+/// search changes, and every couple of seconds for what is new.
+#[derive(Default)]
+struct List {
+    made: Option<(Instant, String)>,
+    /// The tracks found, each with whether its parts were put right.
+    found: Vec<(bool, Played)>,
+    /// The library has none at all.
+    none: bool,
+}
+
+const LIST_LASTS: Duration = Duration::from_secs(2);
+
+impl List {
+    fn fresh(&self, search: &str, now: Instant) -> bool {
+        self.made.as_ref().is_some_and(|(at, s)| s == search && now.saturating_duration_since(*at) < LIST_LASTS)
+    }
+
+    /// Those with parts put right first (`mine`: their files), then by name.
+    fn make<'a>(&mut self, tracks: impl Iterator<Item = &'a Played>, mine: &[String], search: &str, now: Instant) {
+        let words = search.to_lowercase();
+        let file_of = |p: &Played| crate::rekordbox::music_file(&p.path, None).ok().and_then(|f| f.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
+        self.none = true;
+        let mut found: Vec<(bool, String, Played)> = Vec::new();
+        for p in tracks {
+            self.none = false;
+            let name = p.label().to_lowercase();
+            if words.split_whitespace().all(|w| name.contains(w)) {
+                found.push((mine.contains(&file_of(p)), name, p.clone()));
+            }
+        }
+        found.sort_by(|a, b| (!a.0, &a.1).cmp(&(!b.0, &b.1)));
+        self.found = found.into_iter().map(|(m, _, p)| (m, p)).collect();
+        self.made = Some((now, search.to_string()));
+    }
+}
+
 /// The library's tracks, those with parts put right first.
-fn pick(v: &mut View, ui: &mut egui::Ui, search: &mut String, next: &mut Option<Showing>) -> bool {
+fn pick(v: &mut View, ui: &mut egui::Ui, search: &mut String, list: &mut List, next: &mut Option<Showing>) -> bool {
     let t = theme::current();
     let stay = title(ui, "Correct a track's parts", "Pick a track. Kickline keeps what you change for when it plays.", "Done", |_| {});
     util::search_box(ui, search, "Search your tracks");
     ui.add_space(8.0);
-    let mine = crate::my_parts::files();
-    let file_of = |p: &Played| crate::rekordbox::music_file(&p.path, None).ok().and_then(|f| f.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
-    let mut all: Vec<(bool, Played)> = v.s.rekordbox.lock().ok().and_then(|rb| rb.library.lock().ok().map(|l| l.tracks.values().cloned().collect::<Vec<_>>())).unwrap_or_default().into_iter().map(|p| (mine.contains(&file_of(&p)), p)).collect();
-    let none = all.is_empty();
-    let words = search.to_lowercase();
-    all.retain(|(_, p)| words.split_whitespace().all(|w| p.label().to_lowercase().contains(w)));
-    all.sort_by_key(|(m, p)| (!*m, p.label().to_lowercase()));
+    let now = Instant::now();
+    if !list.fresh(search, now) {
+        let library = v.s.rekordbox.lock().ok().map(|rb| rb.library.clone());
+        if let Some(library) = library {
+            if let Ok(l) = library.lock() {
+                list.make(l.tracks.values(), &crate::my_parts::files(), search, now);
+            };
+        }
+    }
+    let (all, none) = (&list.found, list.none);
     if all.is_empty() {
         ui.label(RichText::new(if none { "No tracks yet. Kickline reads them from your rekordbox and Mixxx libraries: see Setup › Music." } else { "No track has all of those words in its name." }).color(t.weak));
         return stay;
@@ -515,6 +558,24 @@ fn around(parts: &TrackParts, bars: Range<usize>, before: Option<&str>) -> Vec<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The whole library was copied and sorted with every picture drawn.
+    #[test]
+    fn the_track_list_is_made_again_only_when_there_is_reason_to() {
+        let p = |title: &str| Played { title: title.into(), path: format!("/music/{title}.mp3"), ..Default::default() };
+        let tracks = [p("Made up B"), p("Made up A"), p("Another")];
+        let (mut l, t) = (List::default(), Instant::now());
+        assert!(!l.fresh("", t));
+        // (A path without a drive is no whole path on Windows.)
+        let mine = if cfg!(windows) { vec![] } else { vec!["Made up B.mp3".to_string()] };
+        l.make(tracks.iter(), &mine, "made", t);
+        let names: Vec<_> = l.found.iter().map(|(_, p)| p.title.as_str()).collect();
+        assert_eq!(names, if cfg!(windows) { ["Made up A", "Made up B"] } else { ["Made up B", "Made up A"] });
+        assert!(l.fresh("made", t + Duration::from_secs(1)));
+        assert!(!l.fresh("made up", t + Duration::from_secs(1)) && !l.fresh("made", t + Duration::from_secs(3)));
+        l.make([].iter(), &mine, "", t);
+        assert!(l.none && l.found.is_empty());
+    }
 
     /// 1:57 in Behind These Hazel Eyes: inside a drop nothing happens there; after a groove the drop hits.
     #[test]

@@ -419,7 +419,7 @@ mod tests {
         let mut t = t0;
         for b in 0..beats {
             let wob = ((b * 7919 % 13) as f64 / 13.0 - 0.5) * 2.0 * jitter;
-            tr.onset(t + wob, if (b + first) % 4 == 0 { 1.6 } else { 0.6 }, false);
+            tr.onset(t + wob, if (b + first).is_multiple_of(4) { 1.6 } else { 0.6 }, false);
             if (b + first) % 2 == 1 {
                 tr.onset(t + wob, 0.5, true);
             }

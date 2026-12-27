@@ -109,7 +109,7 @@ impl Modifiers {
     pub fn words(&self) -> String {
         let all = [
             (self.mirror != Mirror::Off, "mirror".to_string()),
-            (self.rotate % 4 > 0, "rotate".into()),
+            (!self.rotate.is_multiple_of(4), "rotate".into()),
             (self.reverse, "reverse".into()),
             (self.repeat > 1, format!("repeat {}", self.repeat)),
             (self.zoom > 1.0, "zoom".into()),

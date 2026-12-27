@@ -320,11 +320,10 @@ fn save_project(session: &mut Session, p: &Project) {
     session.epoch += 1;
     let path = session.path.clone();
     // Before overwriting, keep the previous version now and then.
-    if path.exists() && session.last_backup.is_none_or(|t| t.elapsed() >= BACKUP_EVERY) {
-        if backup(&path).is_ok() {
+    if path.exists() && session.last_backup.is_none_or(|t| t.elapsed() >= BACKUP_EVERY)
+        && backup(&path).is_ok() {
             session.last_backup = Some(Instant::now());
         }
-    }
     match write(&path, p) {
         Ok(()) => {
             session.dirty_since = None;

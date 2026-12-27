@@ -344,7 +344,7 @@ impl Bag {
         if self.pending.is_empty() {
             self.rounds += 1;
             // (With nothing but those, they are the others.)
-            let without = self.rounds % 2 == 0 && allowed.iter().any(|l| often(l) != Often::Less);
+            let without = self.rounds.is_multiple_of(2) && allowed.iter().any(|l| often(l) != Often::Less);
             let mut round: Vec<&'static str> = allowed.iter().filter(|l| !(without && often(l) == Often::Less)).map(|l| l.id).collect();
             round.extend(allowed.iter().filter(|l| often(l) == Often::More).map(|l| l.id));
             // Fisher-Yates.
@@ -527,7 +527,7 @@ mod tests {
         assert!(!effect_needs_beat("Plasma"));
         assert!(!effect_needs_beat("Kick burst"));
         assert!(effect_needs_beat("Chase"));
-        assert!(look("x", Groove, Some(mv("Plasma", 0, 1.0)), None, Some(mv("Kick burst", 0, 1.0))).needs_beat() == false);
+        assert!(!look("x", Groove, Some(mv("Plasma", 0, 1.0)), None, Some(mv("Kick burst", 0, 1.0))).needs_beat());
     }
 
     #[test]

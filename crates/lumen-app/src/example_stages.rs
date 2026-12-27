@@ -482,7 +482,7 @@ mod tests {
         // 1. "Analyse" the demo: what Kickline hears of it over 90 s.
         let mut e = Engine::new(p.composition.clone(), p.output.clone());
         e.start_demo_audio();
-        let spb = 60.0 / e.comp.bpm as f64;
+        let spb = 60.0 / e.comp.bpm;
         let t0 = Instant::now();
         let mut env: Vec<f32> = Vec::new();
         let mut taken = 0usize;

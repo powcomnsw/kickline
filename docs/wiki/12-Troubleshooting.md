@@ -97,6 +97,13 @@ See [Saving](11-Saving.md#backups).
 
 ---
 
+## "That page hit an error, so it was closed"
+
+Something went wrong on the page you had open. Kickline went back to Live, and your
+lights never stopped. If Live can't be shown either, you get a plain page with
+**Try again now** and **Blackout**; the lights carry on behind it. Either way
+Kickline has kept a report of what happened: please send it, as below.
+
 ## Send a problem report
 
 1. Open **Setup › Diagnostics**.

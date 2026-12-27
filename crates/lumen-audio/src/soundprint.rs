@@ -1113,7 +1113,7 @@ mod tests {
     fn hear(r: &mut Recogniser, l: &mut Listening, pictures: &[[u8; SPECTRUM_BANDS]], (from, to): (usize, usize), tracks: &[(&str, &Print)]) {
         for p in &pictures[from..to] {
             l.push(p);
-            if l.total() % 50 == 0 {
+            if l.total().is_multiple_of(50) {
                 r.step(l, tracks);
             }
         }
@@ -1122,7 +1122,7 @@ mod tests {
     fn hear_offered(r: &mut Recogniser, l: &mut Listening, pictures: &[[u8; SPECTRUM_BANDS]], (from, to): (usize, usize), tracks: &[Offered]) {
         for p in &pictures[from..to] {
             l.push(p);
-            if l.total() % 50 == 0 {
+            if l.total().is_multiple_of(50) {
                 r.step_offered(l, tracks);
             }
         }

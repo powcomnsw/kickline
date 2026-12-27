@@ -30,6 +30,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\..\target\release\lumen-app.exe"; DestDir: "{app}"; DestName: "Kickline.exe"; Flags: ignoreversion
+; (Which line is where, for crash reports. Windows looks for it under this very name.)
+Source: "..\..\target\release\lumen_app.pdb"; DestDir: "{app}"; Flags: ignoreversion
 Source: "icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

@@ -974,7 +974,7 @@ mod tests {
         assert!(!c.tick(1.0 / 44.0, 0.03, true, Some(Claim { track: 8, pos_s: 94.0, full: 1.0, newest: false, by_sound: false })));
         // The lock's small corrections (a tenth of a second here) are not jumps.
         let mut c = PlaceCheck::default();
-        let seen = run_claims(&mut c, &f, 10, |_| 0.03, |t| Some(5.0 + t + if (t * 2.0) as u32 % 2 == 0 { 0.1 } else { 0.0 }), true);
+        let seen = run_claims(&mut c, &f, 10, |_| 0.03, |t| Some(5.0 + t + if ((t * 2.0) as u32).is_multiple_of(2) { 0.1 } else { 0.0 }), true);
         assert!(seen[3..].iter().all(|b| *b), "{seen:?}");
     }
 

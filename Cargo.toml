@@ -20,3 +20,13 @@ opt-level = 2
 # not be what makes them slow.
 [profile.dev.package.lumen-core]
 opt-level = 2
+
+# So that a crash report can say which line went wrong. On Windows the names
+# are in a file of their own, lumen_app.pdb, which the installer puts beside
+# Kickline.exe; nothing is slower for it.
+[profile.release]
+debug = "line-tables-only"
+
+# (Kickline's own lines only: the libraries' would make that file several times the size.)
+[profile.release.package."*"]
+debug = false

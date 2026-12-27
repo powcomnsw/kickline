@@ -18,6 +18,9 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 Built, not in a release yet.
 
 - [x] Put a track's parts right: mark a stretch of its waveform and say it's a groove, melodic, a build-up or a drop. Kept for the track, whichever program plays it
+- [x] An error on one of the pages no longer stops the lights: the window goes back to Live and says so. If Live itself is what fails, a plain page with Blackout takes its place until it works again
+- [x] Lights sent at the full 44 frames a second (it came out as 41 to 43)
+- [x] Crash reports say the build, the page that was open and the line of code (not yet seen on Windows)
 
 ## Next
 

@@ -964,7 +964,7 @@ mod tests {
         let mut got = Vec::new();
         for p in pictures {
             l.push(p);
-            if l.total() % 50 == 0 {
+            if l.total().is_multiple_of(50) {
                 got.push(f.step(&heard(l, tempo), &[], lib));
             }
         }
@@ -1429,7 +1429,8 @@ mod tests {
         }
         // The same for one window (six seconds, every speed two hundredths apart).
         let shapes = Print::from_pictures(&music(1, 9000), 0.0).shapes().rough().to_bytes();
-        for (what, seconds, speeds) in [("one window", soundprint::ONE_WINDOW_S[1], (-4..=4).map(|i| 1.0 + i as f32 * 0.02).collect::<Vec<f32>>())] {
+        {
+            let (what, seconds, speeds) = ("one window", soundprint::ONE_WINDOW_S[1], (-4..=4).map(|i| 1.0 + i as f32 * 0.02).collect::<Vec<f32>>());
             let w = rough_window(&l.shapes(l.total(), (seconds * soundprint::RATE) as usize).unwrap());
             let tracks: Vec<Candidate> = (0..500).map(|k| (format!("t{k}"), Arc::new(shapes.clone()), speeds.clone())).collect();
             let t = Instant::now();

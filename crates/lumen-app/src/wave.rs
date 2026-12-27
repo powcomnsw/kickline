@@ -394,18 +394,6 @@ fn readouts(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
     p.text(sec_box.min + Vec2::new(10.0, 43.0), egui::Align2::LEFT_TOP, sub, small, t.weak);
 }
 
-/// Section names for a legend, if a caller wants one.
-#[allow(dead_code)]
-pub fn legend(ui: &mut egui::Ui) {
-    let t = theme::current();
-    ui.horizontal(|ui| {
-        for s in Section::ALL {
-            crate::util::dot(ui, stage::section_color(s));
-            ui.label(RichText::new(s.name()).color(t.weak).size(t.text_size - 3.0));
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

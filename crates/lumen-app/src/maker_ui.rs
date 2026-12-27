@@ -209,7 +209,7 @@ pub fn open(v: &mut View, slot: Option<(usize, usize)>) {
 }
 
 /// Close the maker, keeping what was being made if anything was changed.
-fn put_aside(v: &mut View) {
+pub fn put_aside(v: &mut View) {
     if let Some(mut m) = v.s.maker.take() {
         (m.on_lights, m.slot) = (false, None);
         if m.changed() {

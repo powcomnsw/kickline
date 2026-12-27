@@ -1485,7 +1485,7 @@ impl Director {
         if !before || inp.section == Section::Drop {
             self.drop_due = None;
         } else if let Some(beats) = inp.drop_ahead {
-            self.drop_due = (beats <= s.before_drop_beats as f32).then(|| beat + beats as f64);
+            self.drop_due = (beats <= s.before_drop_beats as f32).then_some(beat + beats as f64);
         }
         self.drop_due = self.drop_due.filter(|due| beat < due + DROP_LATE_BEATS);
         // (A hit heard in the gap, a last kick or a fill, isn't the drop: it would use up the drop's own.)
@@ -1517,7 +1517,7 @@ impl Director {
             self.bars_in_look += 1;
         }
         let min_bars = s.min_bars();
-        let line = inp.phrase.new_bar && inp.phrase.bar_in_phrase % LINE_BARS == 0;
+        let line = inp.phrase.new_bar && inp.phrase.bar_in_phrase.is_multiple_of(LINE_BARS);
         let long_section = !matches!(inp.section, Section::Pause | Section::Drop) || inp.beats_in >= bar_beats * 8;
         // A look is stale when it's no longer allowed. Needing a beat that's
         // unsure only counts if a beat-free look is there to change to:

@@ -375,7 +375,7 @@ mod tests {
         let w = NodeWatcher { inner: Arc::default(), active: Arc::new(AtomicBool::new(false)), poll_now: Arc::new(AtomicBool::new(false)) };
         let port = crate::NetIface { name: "en5".into(), ip: Ipv4Addr::new(2, 0, 0, 100), netmask: Ipv4Addr::new(255, 0, 0, 0), broadcast: Ipv4Addr::new(2, 255, 255, 255), index: None };
         let n = parse_artpoll_reply(&fake_reply()).unwrap();
-        w.record(n.clone(), &[port.clone()]);
+        w.record(n.clone(), std::slice::from_ref(&port));
         w.record(n, &[port]);
         let seen = w.nodes();
         assert_eq!(seen.len(), 1);
