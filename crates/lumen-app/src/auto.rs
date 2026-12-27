@@ -6,6 +6,7 @@
 
 use crate::{theme, View};
 use eframe::egui::{self, Color32, RichText, Vec2};
+use lumen_core::choreography::BeforeDrop;
 use lumen_core::{playbook, scenes, AutoMix, Genre};
 
 /// Add `name` to `list` when it is switched off, take it out when it is on.
@@ -196,11 +197,42 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 });
             }
             ui.checkbox(&mut v.e.comp.director.flash_safe, "Flash-safe: never use strobing effects");
-            ui.checkbox(&mut v.e.comp.director.bass_knob, "The lights follow your bass knob: low while the bass is out, and a hit when it slams back in")
-                .on_hover_text("With Mixxx's add-on Kickline sees the knob. With rekordbox it hears that the bass a track should have is missing, so it works on tracks it knows, not in their last 16 seconds.");
             ui.checkbox(&mut v.e.comp.director.palettes, "Let Auto change the colour palette");
             ui.checkbox(&mut v.e.comp.director.show_mode, "Show mode: keep output and Auto on all night, and keep looking for the music")
                 .on_hover_text("Saved with the show. When the app opens it switches output and Auto on and keeps trying to find your last music source (for example rekordbox) until it does.");
+        });
+        section_box(ui, "Through a track", |ui| {
+            ui.horizontal(|ui| {
+                let d = &mut v.e.comp.director;
+                ui.label("Just before a drop").on_hover_text("On tracks Kickline knows. By ear there is no telling when the drop comes, and Auto plays on.");
+                for b in BeforeDrop::ALL {
+                    if ui.selectable_label(d.before_drop == b, b.name()).clicked() {
+                        d.before_drop = b;
+                    }
+                }
+                ui.add_enabled_ui(d.before_drop != BeforeDrop::Nothing, |ui| {
+                    ui.label("for the last");
+                    for n in BeforeDrop::BEATS {
+                        let words = match n {
+                            1 => "beat".to_string(),
+                            4 => "bar".to_string(),
+                            n => format!("{n} beats"),
+                        };
+                        if ui.selectable_label(d.before_drop_beats == n, words).clicked() {
+                            d.before_drop_beats = n;
+                        }
+                    }
+                });
+            });
+            if v.e.comp.director.before_drop == BeforeDrop::Eyes && v.e.output.roles.direct(lumen_core::StageRole::Eyes, &v.e.output.group_names()).is_empty() {
+                ui.label(RichText::new("This stage has no eyes, so it goes dark. Give a group the role Eyes under Design.").color(t.weak).size(t.text_size - 2.0));
+            }
+            ui.checkbox(&mut v.e.comp.director.drops_develop, "A long drop keeps its look: the other way round, then in other colours, and only then another")
+                .on_hover_text("Off, the look makes way for another each time its bars are up. Your own looks keep their colours.");
+            ui.checkbox(&mut v.e.comp.director.track_theme, "Each track has a theme: one kind of movement and its colours come back in every part")
+                .on_hover_text("The theme opens a part where a look of its kind is on and suits the drop. After that the looks take turns as always. Another track, another theme.");
+            ui.checkbox(&mut v.e.comp.director.bass_knob, "The lights follow your bass knob: low while the bass is out, and a hit when it slams back in")
+                .on_hover_text("With Mixxx's add-on Kickline sees the knob. With rekordbox it hears that the bass a track should have is missing, so it works on tracks it knows, not in their last 16 seconds.");
         });
         let groups = v.e.output.group_names();
         let shapes = crate::engine::group_shapes(&v.e.output);

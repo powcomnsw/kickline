@@ -354,7 +354,7 @@ a wash fills the panels. Click **Design**.
 <tr>
 <td valign="top">
 <h3>Auto mode: a lighting director</h3>
-<p>Press <b>A</b> and Kickline runs a wash, motion for each group and accents on the drums by itself: calm in a breakdown, rising through a build-up, everything on the drop. It works out the style of music, <b>Hold</b> (<b>H</b>) keeps a look you like, <b>Skip</b> moves on, and <b>Never use</b> switches one off for good. Turn the bass down on your mixer and the lights go low with it, then hit when you slam it back in.</p>
+<p>Press <b>A</b> and Kickline runs a wash, motion for each group and accents on the drums by itself: calm in a breakdown, rising through a build-up, everything on the drop. It works out the style of music, <b>Hold</b> (<b>H</b>) keeps a look you like, <b>Skip</b> moves on, and <b>Never use</b> switches one off for good. On a track it knows the lights go just before the drop, and each track has a theme that comes back. Turn the bass down on your mixer and the lights go low with it, then hit when you slam it back in.</p>
 </td>
 <td valign="top">
 <h3>See the music</h3>

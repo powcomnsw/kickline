@@ -58,6 +58,18 @@ impl Frame {
         self.get(x, y)
     }
 
+    /// Swap left and right, about the middle of `area`.
+    pub fn mirror(&mut self) {
+        let w = self.width;
+        let across = ((self.area[0] + self.area[2]) * w as f32).round() as i64 - 1;
+        for row in self.pixels.chunks_mut(w.max(1)) {
+            let was = row.to_vec();
+            for (x, p) in row.iter_mut().enumerate() {
+                *p = usize::try_from(across - x as i64).ok().and_then(|from| was.get(from)).copied().unwrap_or(Rgba::TRANSPARENT);
+            }
+        }
+    }
+
     /// Fill every pixel from `f(u, v)` where u,v are pixel-centre coordinates
     /// in 0..1 across `area` (outside it they run past 0..1).
     pub fn fill_with(&mut self, mut f: impl FnMut(f32, f32) -> Rgba) {
@@ -71,5 +83,20 @@ impl Frame {
                 self.pixels[y * w + x] = f(u, v);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// About the middle of the group, not of the whole canvas.
+    #[test]
+    fn a_group_is_mirrored_in_its_own_place() {
+        let mut f = Frame::transparent(8, 1);
+        f.area = [0.5, 0.0, 1.0, 1.0];
+        f.pixels[4] = Rgba::rgb(1.0, 0.0, 0.0);
+        f.mirror();
+        assert_eq!(f.pixels.iter().position(|p| p.r > 0.0), Some(7));
     }
 }

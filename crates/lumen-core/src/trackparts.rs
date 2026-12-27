@@ -276,6 +276,12 @@ impl TrackParts {
         let i = self.bars.partition_point(|b| b.0 <= pos_s);
         self.bars[i..].iter().find(|b| b.1 != now).map(|b| b.0 - pos_s)
     }
+
+    /// Seconds from this place until a drop, when that is the next part (None: another part is, or it is a drop already).
+    pub fn until_drop(&self, pos_s: f64) -> Option<f64> {
+        let s = self.until_change(pos_s)?;
+        (self.at(pos_s + s + 1e-3) == Some(Section::Drop)).then_some(s)
+    }
 }
 
 /// How closely `v` follows a straight line (its correlation with one: 1 for

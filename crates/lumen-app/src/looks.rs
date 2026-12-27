@@ -415,6 +415,10 @@ pub fn next_words(v: &View) -> String {
         _ if v.e.comp.bass_out > 0.5 && listening => "Bass out: a hit when it comes back".to_string(),
         _ if live(v).is_none() && listening => "Switch something on for this part on the Looks page".to_string(),
         (_, Some(n)) if v.e.comp.director_rt.trying() => format!("Trying it: Auto goes on in {n} bar{}, or with the next part", if n == 1 { "" } else { "s" }),
+        (_, Some(n)) if v.e.comp.director_rt.next_change(&v.e.comp.director).is_some() => {
+            let what = v.e.comp.director_rt.next_change(&v.e.comp.director).unwrap_or_default();
+            format!("{what} in {n} bar{}", if n == 1 { "" } else { "s" })
+        }
         (_, Some(1)) => "Next look in 1 bar".to_string(),
         (_, Some(n)) => format!("Next look in {n} bars"),
         _ => "The next look comes with the next part of the song".to_string(),

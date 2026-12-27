@@ -238,6 +238,8 @@ pub struct Engine {
     handover: lumen_core::trackparts::Handover,
     /// Seconds until the track's parts say another one starts.
     part_in_s: Option<f64>,
+    /// Seconds until a drop, when that is the next part.
+    drop_in_s: Option<f64>,
     /// Where in the playing track Kickline found the DJ (set by the screen from the rekordbox matcher).
     pub track_lock: Option<crate::rekordbox::Lock>,
     /// Which rule recognised the track by its sound, and whether it is sure yet: its id, for a recording's events.
@@ -332,6 +334,7 @@ impl Engine {
             other: None,
             handover: Default::default(),
             part_in_s: None,
+            drop_in_s: None,
             impacts: 0,
             track_lock: None,
             named_by: None,
@@ -587,7 +590,7 @@ impl Engine {
         let rt = &self.comp.director_rt;
         // (New colours for the look that is on already are written down too, as what they are.)
         let why = if r.looks_seen == rt.picked { "colours" } else { rt.why };
-        if r.event("look", &format!("{}|{}", rt.look_name, rt.palette_name), serde_json::json!({ "section": self.comp.sections.current().name(), "look": rt.look_name, "palette": rt.palette_name, "why": why })) {
+        if r.event("look", &format!("{}|{}|{}", rt.look_name, rt.palette_name, rt.turn()), serde_json::json!({ "section": self.comp.sections.current().name(), "look": rt.look_name, "palette": rt.palette_name, "why": why, "theme": rt.theme().map(|t| t.name()) })) {
             r.looks_seen = rt.picked;
         }
         r.event("track", &self.rekordbox_track, serde_json::json!({ "title": self.rekordbox_track, "bpm": self.track_bpm, "genre": self.track_genre }));
@@ -598,6 +601,7 @@ impl Engine {
         let other = self.comp.beside.as_ref().map(|b| (b.director.look_name.clone(), b.share));
         let key = other.as_ref().map_or(String::new(), |(look, share)| format!("{look} {}", (share * 5.0) as u32));
         r.event("beside", &key, serde_json::json!({ "look": other.as_ref().map(|o| &o.0), "share": other.as_ref().map(|o| o.1), "drop": self.comp.drop_size }));
+        r.event("before", &rt.waits_for_a_drop().to_string(), serde_json::json!({ "dark": rt.waits_for_a_drop() }));
         let d = &self.comp.director;
         r.event("style", &format!("{}|{}", d.genre.name(), d.auto_style), serde_json::json!({ "style": d.genre.name(), "auto_detect": d.auto_style, "why": self.style_why }));
     }
@@ -795,6 +799,7 @@ impl Engine {
         // How far off the next part is, in bars at the tempo playing.
         let bar_beats = self.comp.director.genre.profile().beats_per_bar.clamp(2, 12) as f64;
         self.comp.part_ahead = self.part_by_track.and(self.part_in_s).map(|s| (s * out.tempo / 60.0 / bar_beats) as f32);
+        self.comp.drop_ahead = self.part_by_track.and(self.drop_in_s).map(|s| (s * out.tempo / 60.0) as f32);
         self.comp.set_clock_out(&out);
         self.wrote_bpm = self.comp.bpm;
         self.clock_out = out;
@@ -1222,10 +1227,11 @@ impl Engine {
             let fire_early_s = (self.sync.lookahead_ms.max(0.0) / 1000.0) as f64 * pitch;
             let parts = l.track.parts.get();
             let ahead = parts.and_then(|p| p.until_change(pos_s + fire_early_s)).map(|s| s / pitch.max(0.1));
-            Some((claim, parts.and_then(|p| p.at(pos_s + fire_early_s)), ahead, parts.and_then(|p| p.drop_at(pos_s + fire_early_s))))
+            Some((claim, parts.and_then(|p| p.at(pos_s + fire_early_s)), ahead, parts.and_then(|p| p.drop_at(pos_s + fire_early_s)), parts.and_then(|p| p.until_drop(pos_s + fire_early_s)).map(|s| s / pitch.max(0.1))))
         });
         self.part_in_s = claimed.and_then(|c| c.2);
         self.comp.drop_size = claimed.and_then(|c| c.3);
+        self.drop_in_s = claimed.and_then(|c| c.4);
         let low = (self.bands.raw[B::Sub.index()] + self.bands.raw[B::Bass.index()]) as f64;
         let playing = self.bands.raw[B::Level.index()] > MUSIC_LEVEL;
         self.place_ok = self.place_check.tick(dt, low, playing, claimed.map(|c| c.0));
@@ -1253,6 +1259,7 @@ impl Engine {
             beats_in: beats(parts.since_change(pos_s)?) as u32,
             part_ahead: parts.until_change(pos_s).map(|s| (beats(s) / bar_beats) as f32),
             drop: parts.drop_at(pos_s),
+            drop_ahead: parts.until_drop(pos_s).map(|s| beats(s) as f32),
         })
     }
 
@@ -1681,6 +1688,7 @@ impl Engine {
             idle: false,
             drop: None,
             part_ahead: None,
+            drop_ahead: None,
             shapes: &shapes,
         };
         let mut show = Composition::new(self.comp.width, self.comp.height, 1);
@@ -3327,6 +3335,131 @@ mod hearing_tests {
         let after = run(&b, 39.5, 6.0, None);
         assert_eq!(after.len(), 2, "one new look, for the new track: {after:?}");
         assert!(after[1].0 < 1.0 && after[1].2.contains("the next track"), "{after:?}");
+    }
+
+    /// The face, with a known track of 150 BPM on it from the first bar: 8
+    /// bars of groove, 8 of breakdown, 8 of build-up, 24 of drop, 8 of
+    /// breakdown, 8 of build-up and 24 of the biggest drop. `each` gets the
+    /// engine and the place in the track, 44 times a second.
+    fn a_track_on_the_face(settings: impl Fn(&mut lumen_core::DirectorSettings), mut each: impl FnMut(&Engine, f64)) {
+        use lumen_core::anlz::{Analysis, GridBeat};
+        use lumen_core::trackparts::{DropSize, TrackParts};
+        use lumen_core::{AudioBand as B, Section as S};
+        let bars: Vec<S> = [(S::Groove, 8), (S::Melodic, 8), (S::BuildUp, 8), (S::Drop, 24), (S::Melodic, 8), (S::BuildUp, 8), (S::Drop, 24)].into_iter().flat_map(|(p, n)| vec![p; n]).collect();
+        let grid: Vec<GridBeat> = (0..bars.len() as u32 * 4 + 8).map(|b| GridBeat { in_bar: (b % 4 + 1) as u16, bpm: 150.0, ms: b * 400 }).collect();
+        let track = crate::rekordbox::Loaded::new("9".into(), "A track".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 160], low: vec![20; 150 * 160] });
+        let drops = [(24, 48, 0.8), (64, 88, 1.0)].map(|(a, b, size)| DropSize { from_s: a as f64 * 1.6, to_s: b as f64 * 1.6, size }).to_vec();
+        track.parts.set(std::sync::Arc::new(TrackParts { bars: bars.iter().enumerate().map(|(i, p)| (i as f64 * 1.6, *p)).collect(), end_s: bars.len() as f64 * 1.6, drops })).unwrap();
+        let p = crate::example_stages::face_show();
+        let mut e = Engine::new(p.composition, p.output);
+        let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
+        e.rekordbox = Some(rb.clone());
+        e.sync.lookahead_ms = 0.0;
+        e.comp.director_rt.seed(3);
+        let d = &mut e.comp.director;
+        (d.on, d.genre, d.auto_style) = (true, lumen_core::Genre::HardDance, false);
+        settings(d);
+        let dt = 1.0 / 44.0;
+        let start = Instant::now();
+        for k in 0..(bars.len() as f64 * 1.6 / dt) as usize {
+            let (pos, now) = (k as f64 * dt, start + std::time::Duration::from_secs_f64(k as f64 * dt));
+            rb.lock().unwrap().lock = Some(lock_at(&track, pos, now));
+            let (beat, part) = (pos / 0.4, bars[(pos / 1.6) as usize]);
+            let kick = matches!(part, S::Groove | S::Drop);
+            let since = beat.fract() as f32 * 0.4;
+            let mut a = AudioBands::default();
+            let on = |x: f32, k: bool| if k { x } else { 0.0 };
+            a.set(B::Kick, on((-since / 0.18).exp(), kick));
+            a.set(B::Snare, on((-since / 0.15).exp(), beat as u64 % 2 == 1));
+            a.set(B::HiHat, (-((beat * 2.0).fract() as f32 * 0.2) / 0.07).exp());
+            a.set(B::Bass, on(0.25 + 0.7 * (-((beat + 0.5).fract() as f32 * 0.4) / 0.25).exp(), kick));
+            a.set(B::Sub, on(0.3 + 0.6 * (-since / 0.2).exp(), kick));
+            (a.values[B::LowMid.index()], a.values[B::HighMid.index()], a.values[B::High.index()]) = (0.5, 0.5, 0.4);
+            a.set(B::Level, if kick { 0.9 } else { 0.5 });
+            for b in [B::Sub, B::Bass] {
+                a.raw[b.index()] = if kick { 0.15 } else { 0.02 };
+            }
+            a.raw[B::Level.index()] = 0.2;
+            a.hits = [beat as u64, beat as u64 / 2, (beat * 2.0) as u64, beat as u64, beat as u64 / 4].map(|x| x as _);
+            e.bands_for_test = Some(a);
+            e.step(dt, false, now);
+            each(&e, pos);
+        }
+    }
+
+    /// All of it, through the engine to the lights: only the eyes in the two
+    /// beats before each drop, everything at once on it, the drop's look the
+    /// other way round after eight bars and in other colours after sixteen,
+    /// and the drop's colours back in the second one.
+    #[test]
+    fn a_known_track_is_lit_as_one_piece() {
+        let light = |e: &Engine, eyes: bool| e.output.fixtures.iter().zip(&e.lights).filter(|(f, _)| f.name.starts_with("Eye") == eyes).flat_map(|(_, l)| l).map(|p| p.iter().map(|c| *c as f64).sum::<f64>()).sum::<f64>();
+        let (mut before, mut gap, mut after, mut turns, mut colours) = (vec![], vec![], vec![], vec![], vec![]);
+        a_track_on_the_face(|_| {}, |e, pos| {
+            for drop in [24.0 * 1.6, 64.0 * 1.6] {
+                match pos - drop {
+                    x if (-1.6..-0.9).contains(&x) => before.push(light(e, false)),
+                    x if (-0.6..-0.05).contains(&x) => gap.push((light(e, false), light(e, true))),
+                    x if (0.1..0.9).contains(&x) => after.push(light(e, false)),
+                    x if x > 1.0 && x < 38.0 => {
+                        let now = (drop as i64, e.comp.director_rt.look_name.clone(), e.comp.director_rt.turn());
+                        if turns.last() != Some(&now) {
+                            turns.push(now);
+                        }
+                        if x < 2.0 && colours.len() < 2 && !colours.iter().any(|c: &(i64, String)| c.0 == drop as i64) {
+                            colours.push((drop as i64, e.comp.director_rt.palette_name.clone()));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        assert!(gap.iter().all(|g| g.0 == 0.0 && g.1 > 0.0), "only the eyes: {gap:?}");
+        assert!(mean(&before) > 0.0 && mean(&after) > mean(&before), "{} before, {} after", mean(&before), mean(&after));
+        let [first, second] = [38, 102].map(|d| turns.iter().filter(|t| t.0 == d).map(|t| (t.1.as_str(), t.2)).collect::<Vec<_>>());
+        for drop in [&first, &second] {
+            let own = drop[0].0.starts_with("stage:");
+            assert!(drop.len() >= if own { 2 } else { 3 } && drop[1] == (drop[0].0, 1), "{drop:?}");
+        }
+        assert_ne!(first[0].0, second[0].0);
+        assert_eq!(colours[0].1, colours[1].1, "the drops share their colours");
+    }
+
+    /// The same track as a film: a row a frame of every light, for a video of
+    /// how it is with and without. KICKLINE_FILM is the folder to write in.
+    #[test]
+    #[ignore]
+    fn film_a_track() {
+        use std::io::Write;
+        let Ok(dir) = std::env::var("KICKLINE_FILM") else { return };
+        for (name, on, dark) in [("before", false, false), ("eyes", true, false), ("dark", true, true)] {
+            let mut out = std::io::BufWriter::new(std::fs::File::create(format!("{dir}/{name}.rgb")).unwrap());
+            let mut notes = std::io::BufWriter::new(std::fs::File::create(format!("{dir}/{name}.tsv")).unwrap());
+            let mut last = -1i64;
+            a_track_on_the_face(
+                |d| {
+                    use lumen_core::choreography::BeforeDrop as Before;
+                    d.before_drop = if !on { Before::Nothing } else if dark { Before::Dark } else { Before::Eyes };
+                    (d.drops_develop, d.track_theme) = (on, on);
+                },
+                |e, pos| {
+                    if last < 0 {
+                        let shape: Vec<_> = e.output.fixtures.iter().enumerate().map(|(i, f)| serde_json::json!({ "fixture": f, "pixels": e.lights.get(i).map_or(0, |l| l.len()), "size": e.output.types.get(f.type_id).map(|t| (t.columns, t.rows)) })).collect();
+                        std::fs::write(format!("{dir}/stage.json"), serde_json::json!({ "aspect": e.output.aspect, "fixtures": shape }).to_string()).unwrap();
+                    }
+                    if (pos * 30.0) as i64 == last {
+                        return;
+                    }
+                    last = (pos * 30.0) as i64;
+                    for p in e.lights.iter().flatten() {
+                        out.write_all(p).unwrap();
+                    }
+                    let d = &e.comp.director_rt;
+                    writeln!(notes, "{pos:.3}\t{}\t{}\t{}\t{}\t{}\t{}", e.comp.sections.current().name(), d.look_name, d.turn(), d.palette_name, d.theme().map_or("", |t| t.name()), d.why).unwrap();
+                },
+            );
+        }
     }
 
     /// The first track of a night, and one found after minutes by ear, change nothing by themselves.

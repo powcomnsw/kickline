@@ -98,6 +98,9 @@ pub struct Layer {
     /// Beat at which the clip was told to stop and is fading out.
     #[serde(skip)]
     pub released_at: Option<f64>,
+    /// Drawn mirrored, left for right (Auto turns a look round in a long drop).
+    #[serde(skip)]
+    pub mirrored: bool,
     /// A beat and colours of its own, while it belongs to another track than the one the show goes by.
     #[serde(skip)]
     pub own: Option<Own>,
@@ -126,6 +129,8 @@ pub struct OtherTrack {
     pub section: Section,
     pub beats_in: u32,
     pub part_ahead: Option<f32>,
+    /// Beats until its next drop, when that is its next part.
+    pub drop_ahead: Option<f32>,
     pub drop: Option<f32>,
 }
 
@@ -223,6 +228,7 @@ impl Layer {
             deck: Deck::Both,
             seen_hits: None,
             released_at: None,
+            mirrored: false,
             own: None,
         }
     }
@@ -314,6 +320,9 @@ pub struct Composition {
     /// Bars until the song's part changes, where the track's own parts say so (set by the engine).
     #[serde(skip)]
     pub part_ahead: Option<f32>,
+    /// Beats until a drop, when that is the next part (set by the engine).
+    #[serde(skip)]
+    pub drop_ahead: Option<f32>,
     /// How big the drop playing is beside the track's others (set by the engine).
     #[serde(skip)]
     pub drop_size: Option<f32>,
@@ -375,6 +384,7 @@ impl Composition {
             bar_pos: None,
             steady: false,
             part_ahead: None,
+            drop_ahead: None,
             drop_size: None,
             bass_out: 0.0,
             track_id: None,
@@ -635,6 +645,7 @@ impl Composition {
             shapes: &self.auto_shapes,
             idle: self.idle,
             part_ahead: self.part_ahead,
+            drop_ahead: self.drop_ahead,
             drop: self.drop_size,
         };
         self.director_rt.bass_out = self.bass_out;
@@ -677,6 +688,7 @@ impl Composition {
                 shapes: &self.auto_shapes,
                 idle: false,
                 part_ahead: o.part_ahead,
+                drop_ahead: o.drop_ahead,
                 drop: o.drop,
             };
             b.director.bass_out = self.bass_out;
@@ -824,7 +836,7 @@ impl Composition {
         if let Some(t) = &self.trial {
             let p = t.player(self.beat, &self.audio, &palette);
             if p.effect.is_strip() {
-                passes.push(StripPass { source: StripSource::Library(Box::new(p)), beat: self.beat, opacity: 1.0, blend: crate::BlendMode::Normal, effects: Vec::new(), target: None, colors: palette });
+                passes.push(StripPass { source: StripSource::Library(Box::new(p)), beat: self.beat, opacity: 1.0, blend: crate::BlendMode::Normal, effects: Vec::new(), target: None, colors: palette, mirrored: false });
             }
             return StripStage { passes, palette, audio: self.audio, master: self.master };
         }
@@ -861,6 +873,7 @@ impl Composition {
                 effects: layer.effects.clone(),
                 target: layer.target.clone(),
                 colors,
+                mirrored: layer.mirrored,
             });
         }
         StripStage { passes, palette, audio: self.audio, master: self.master * self.look_level }
@@ -922,6 +935,9 @@ impl Composition {
                     drawn.took(&c.id, started.elapsed().as_secs_f32() * 1000.0);
                     drawn.pictures.push((at, scratch.area, scratch.pixels.clone()));
                 }
+            }
+            if layer.mirrored {
+                scratch.mirror();
             }
             for e in &layer.effects {
                 e.apply(&mut scratch, local_beat, &self.audio);
@@ -993,6 +1009,8 @@ pub struct StripPass {
     /// Only fixtures in this group.
     pub target: Option<String>,
     pub colors: [crate::palette::Rgb; 4],
+    /// From the far end of each strip.
+    pub mirrored: bool,
 }
 
 /// The strip layers of one frame, ready to shade pixels.
@@ -1042,6 +1060,7 @@ impl StripStage {
                     None => continue,
                 },
             };
+            let p = if pass.mirrored { crate::strip::StripPixel { x: 1.0 - p.x, ..p } } else { p };
             let mut c = match &pass.source {
                 StripSource::Built(clip) => clip.shade(p, pass.beat, &self.audio, &pass.colors),
                 StripSource::Library(player) => player.shade(p),
@@ -1590,7 +1609,7 @@ mod tests {
 
     /// A mix from Mixxx's decks: `share` of what is heard is the other track.
     fn mixing(share: f32, leaving: bool, id: u64, beat: f64) -> OtherTrack {
-        OtherTrack { id, leaving, share, beat, bar_pos: Some(beat.rem_euclid(4.0)), section: Section::Melodic, beats_in: 8, part_ahead: Some(8.0), drop: None }
+        OtherTrack { id, leaving, share, beat, bar_pos: Some(beat.rem_euclid(4.0)), section: Section::Melodic, beats_in: 8, part_ahead: Some(8.0), drop_ahead: None, drop: None }
     }
 
     fn run(c: &mut Composition, seconds: f64, other: impl Fn(f64) -> Option<OtherTrack>) {

@@ -361,6 +361,23 @@ impl Bag {
         find(id)
     }
 
+    /// The next look that is `within` those wanted, not `not`: one still to
+    /// come this round if there is, else one that has had its turn. None when
+    /// there is none: then the round goes on as it would. Those to play less
+    /// only when it is their turn.
+    pub fn next_within(&mut self, section: Section, ok: impl Fn(&Look) -> bool, within: impl Fn(&Look) -> bool, often: impl Fn(&Look) -> Often, not: Option<&str>, mut rand: impl FnMut() -> f32) -> Option<&'static Look> {
+        let may = |l: &Look| ok(l) && within(l) && Some(l.id) != not && Some(l.id) != self.last;
+        let id = match self.pending.iter().rposition(|id| find(id).is_some_and(&may)) {
+            Some(i) => self.pending.remove(i),
+            None => {
+                let had: Vec<&'static Look> = looks_for(section).filter(|l| may(l) && often(l) != Often::Less).collect();
+                had.get((rand() * had.len() as f32) as usize)?.id
+            }
+        };
+        self.last = Some(id);
+        find(id)
+    }
+
     pub fn last(&self) -> Option<&'static str> {
         self.last
     }

@@ -19,6 +19,10 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 Built, not in a release yet.
 
 - [x] The lights follow the bass knob: low while the bass is out, a hit when it slams back in. With the Mixxx add-on by the knob itself, otherwise by the sound of a recognised track
+- [x] Just before a drop the lights go, or only the eyes stay, on tracks Kickline knows
+- [x] A long drop keeps its look: the other way round, then in other colours, before another takes over
+- [x] A theme for each track: one kind of movement and its colours come back in every part
+- [x] Colours change with the look on the eight-bar line, not a bar after it
 - [x] Kickline opens once: opening it again brings the open one to the front
 - [x] The guide's pictures and words brought up to date
 - [x] More room: Design, Looks and Effects have the whole window, and Setup's list fits without scrolling
@@ -35,6 +39,7 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 
 **1. Prove it on the rig**
 - [ ] v0.15.1 on the Mac, with rekordbox and the lights
+- [ ] The moment before the drop, drops that develop and track themes in a real set, and on the lights
 - [ ] The bass knob in a real set: a few cuts with rekordbox, to see how quickly it's noticed
 - [ ] A recorded set of an hour or more on the Mac with the lights, without touching the app
 

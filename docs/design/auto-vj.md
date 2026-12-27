@@ -150,6 +150,16 @@ sound captured from rekordbox. If it does, capture only the main outputs.
 | Pause | dark, one small element at most | 10 |
 | Drop | strobes, flashes and bursts on the kick, and effects driven by the bass | 10 (2 strobe) |
 
+### Over a whole track
+
+`choreography.rs`, asked for on 27 December. All on by default, each with a switch.
+
+- **Before a drop:** dark, or only the eyes, from one, two or four beats ahead until it lands. Over
+  his 20 newest recordings (7 hours): 325 of 343 drops of known tracks, and once with no drop after it.
+- **A long drop develops:** turned round, then in the next colours, then another look.
+- **A theme:** the first look of a part is of the track's kind of movement; the rest of
+  the shuffle is as before. Two drops in a row still never look the same.
+
 ### Stage roles
 
 - One role per group, saved with the show and the stage profile. An effect goes to

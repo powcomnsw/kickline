@@ -5,6 +5,7 @@ pub mod anlz;
 pub mod basscut;
 pub mod audio;
 pub mod blend;
+pub mod choreography;
 pub mod clock;
 pub mod color;
 pub mod composition;

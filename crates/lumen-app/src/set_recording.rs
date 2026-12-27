@@ -1116,7 +1116,7 @@ pub(crate) mod tests {
                     }
                     (part, began, in_part) = (Some(section), beat, 0);
                 }
-                let inp = lumen_core::director::Input { audio: &audio, beat: g("beat"), section, beats_in: (beat - began).max(0.0) as u32, groups: &[], user_playing: false, phrase, steady: g("steady") > 0.5, drops: 0, roles: &roles, idle: false, part_ahead: None, drop: None, shapes: &[] };
+                let inp = lumen_core::director::Input { audio: &audio, beat: g("beat"), section, beats_in: (beat - began).max(0.0) as u32, groups: &[], user_playing: false, phrase, steady: g("steady") > 0.5, drops: 0, roles: &roles, idle: false, part_ahead: None, drop_ahead: None, drop: None, shapes: &[] };
                 d.step(&settings, &inp, &mut auto, &mut pal);
                 if d.look_name != look {
                     let t = g("t");
@@ -1128,6 +1128,75 @@ pub(crate) mod tests {
                 }
             }
             println!("{p}: {looks} looks, {bars} bars counted, {} within four bars of the last in the same part: {}", quick.len(), quick.join(" "));
+        }
+    }
+
+    /// The lights gone before each drop of the recorded sets, had they been:
+    /// for how long, and whether the drop came. Those with no drop after them,
+    /// and the drops that came without, are listed. KICKLINE_SET as below.
+    #[test]
+    #[ignore]
+    fn list_dark_before_drops() {
+        use lumen_core::Section;
+        let Ok(paths) = std::env::var("KICKLINE_SET") else { return };
+        for p in paths.split(',') {
+            let s = SetFile::read(Path::new(p.trim())).unwrap();
+            let parts: Vec<_> = s.tracks.iter().map(|t| parts_of(&s, t)).collect();
+            let settings = lumen_core::DirectorSettings { on: true, genre: lumen_core::Genre::HardDance, ..Default::default() };
+            let early = s.header["settings"]["fire_early_ms"].as_f64().unwrap_or(0.0) / 1000.0;
+            let mixes: Vec<(f64, bool)> = s.events.iter().filter(|e| e["e"] == "next").filter_map(|e| Some((e["t"].as_f64()?, !e["content_id"].is_null()))).collect();
+            let (mut d, mut auto, mut pal, mut phrase) = (lumen_core::Director::default(), Vec::new(), lumen_core::Palettes::default(), lumen_core::Phrase::default());
+            let (roles, audio) = (Default::default(), lumen_core::AudioBands::default());
+            let (mut part, mut began, mut track) = (None, 0.0, None);
+            // (when it went dark, beats of it so far)
+            let mut dark: Option<(f64, f64)> = None;
+            let (mut good, mut false_ones, mut without, mut drops, mut looks) = (Vec::new(), Vec::new(), Vec::new(), 0, Vec::new());
+            let mut last_beat = 0.0;
+            for i in 0..s.frames.len() {
+                let g = |k: &str| s.get(i, k).unwrap_or(-1.0);
+                let Some(section) = lumen_core::recording::section_for_mark(g("section").max(0.0) as u8) else { continue };
+                let (t, beat, tempo, pitch) = (g("t"), g("beat"), g("tempo"), g("lock_pitch"));
+                phrase.update(beat, Some(g("bar_pos")).filter(|b| *b >= 0.0), 4);
+                let id = s.active_track[i].filter(|_| g("part_by_track") > 0.0 && g("lock_level") == 3.0 && pitch > 0.0);
+                if id.is_some() && track != id {
+                    if track.is_some() {
+                        d.new_track(4.0);
+                    }
+                    track = id;
+                }
+                let pos = g("lock_pos_s") + early * pitch;
+                let known = id.and_then(|id| parts[id].as_ref());
+                let bars = |x: f64| (x / pitch * tempo / 60.0) as f32;
+                if part != Some(section) {
+                    if section == Section::Drop {
+                        phrase.anchor();
+                        drops += known.is_some() as u32;
+                        match dark.take() {
+                            Some((_, beats)) => good.push(beats),
+                            None if known.is_some() => without.push(format!("{t:.1}")),
+                            None => {}
+                        }
+                    }
+                    (part, began) = (Some(section), beat);
+                }
+                d.mixing(mixes.iter().rev().find(|m| m.0 <= t).is_some_and(|m| m.1));
+                let inp = lumen_core::director::Input { audio: &audio, beat, section, beats_in: (beat - began).max(0.0) as u32, groups: &[], user_playing: false, phrase, steady: g("steady") > 0.5, drops: 0, roles: &roles, idle: false, part_ahead: known.and_then(|p| p.until_change(pos)).map(|x| bars(x) / 4.0), drop_ahead: known.and_then(|p| p.until_drop(pos)).map(bars), drop: known.and_then(|p| p.drop_at(pos)), shapes: &[] };
+                d.step(&settings, &inp, &mut auto, &mut pal);
+                looks.push((d.look_name.clone(), d.turn(), d.theme().map(|t| t.name())));
+                looks.dedup();
+                dark = match (d.waits_for_a_drop(), dark) {
+                    (true, None) => Some((t, 0.0)),
+                    (true, Some((at, b))) => Some((at, b + (beat - last_beat).clamp(0.0, 1.0))),
+                    (false, Some((at, b))) => {
+                        false_ones.push(format!("{at:.1} ({b:.1} beats)"));
+                        None
+                    }
+                    _ => None,
+                };
+                last_beat = beat;
+            }
+            good.sort_by(f64::total_cmp);
+            println!("{}: {} min, {drops} drops of known tracks, {} dark first (beats {:.1} to {:.1}, middle {:.1}); no drop after: {:?}; drops without: {:?}; {} looks, {} turned, {} recoloured", p.rsplit('/').next().unwrap_or(p), (s.get(s.frames.len() - 1, "t").unwrap_or(0.0) / 60.0) as u32, good.len(), good.first().unwrap_or(&0.0), good.last().unwrap_or(&0.0), good.get(good.len() / 2).unwrap_or(&0.0), false_ones, without, looks.iter().filter(|l| l.1 == 0).count(), looks.iter().filter(|l| l.1 == 1).count(), looks.iter().filter(|l| l.1 == 2).count());
         }
     }
 

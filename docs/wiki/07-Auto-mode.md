@@ -90,6 +90,26 @@ Until a track is known, listening decides. A track whose music file couldn't be
 read is found by its beat alone, which is slower and less sure. A different version
 of a song (another edit or master) is not the same recording and isn't recognised.
 
+### Through a track
+
+Three things tie a track's looks together. Each has its own setting under
+**Setup › Auto mode › Through a track**.
+
+![Setup › Auto mode › Through a track](images/through-a-track.png)
+
+- **Just before a drop** the lights go, so the drop has something to jump from. Pick
+  **Only the eyes** (white; a stage without a group in the role Eyes goes dark), **Go
+  dark** or **Play on**, and whether it's for the last beat, two beats or bar. It needs a track
+  Kickline knows: by ear there is no telling when the drop comes. Your own layers
+  aren't touched, and neither is a look you hold.
+- **A long drop keeps its look.** When the look's bars are up it goes on the other way
+  round, then in other colours, and only then does another take its place. Auto's column says which
+  is next, for example **The other way round in 4 bars**. A look you made yourself turns
+  round but keeps its colours. An effect with no way round, like a flash, goes straight to other colours.
+- **Each track has a theme:** runners, sweeps, rings or blocks. Each part opens with a look
+  that moves that way, where one is on and suits it, and never the same look twice running. The
+  colours a part had come back when the part does. The next track gets another theme.
+
 ### Your bass knob
 
 Turn the bass down on your mixer and the lights go low with it. Slam it back in
@@ -104,7 +124,7 @@ when it comes back**.
   neither does the end of a track, where the mix takes the bass out anyway.
 - Out for a minute, the lights take it as how you want the track to sound and carry on as normal.
 
-Don't want it? Untick **The lights follow your bass knob** under **Setup › Auto mode**.
+Don't want it? Untick **The lights follow your bass knob** under **Setup › Auto mode › Through a track**.
 
 ### What the badge says
 
@@ -183,7 +203,8 @@ If nothing is on for a part, the lights idle there, and the page warns you.
 ![Setup › Auto mode](images/setup-auto.png)
 
 - **Style of music**, with what each one means.
-- **Mood and pace** – energy, how often looks change, what happens while your own layers play, Flash-safe, your bass knob, and whether Auto may change the palette.
+- **Mood and pace** – energy, how often looks change, what happens while your own layers play, Flash-safe, and whether Auto may change the palette.
+- **Through a track** – what happens just before a drop, how a long drop develops, a theme for each track, and your bass knob.
 - **Show mode** – keeps output and Auto on all night, and keeps looking for the music.
 - **Groups** – untick a group to keep Auto's motion off it.
 - **Palettes Auto may use**.
