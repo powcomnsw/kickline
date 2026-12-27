@@ -8,6 +8,7 @@
 
 use crate::fx::{registry, LibraryClip};
 use crate::generator::Generator;
+use crate::modifiers::Modifiers;
 use crate::palette::Paint;
 use crate::playbook::{self, Drops, Move, Often, Ramp};
 use crate::scenes;
@@ -24,6 +25,9 @@ pub struct Piece {
     pub slot: u8,
     /// How bright (0..1).
     pub level: f32,
+    /// On top of it: mirrored, trails and so on.
+    #[serde(default, skip_serializing_if = "Modifiers::is_none")]
+    pub modifiers: Modifiers,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -57,7 +61,7 @@ pub const PREFIX: &str = "stage:";
 
 impl StageLook {
     pub fn new(id: &str, name: &str, section: Section, pieces: &[(&str, &str, u8, f32)]) -> Self {
-        let pieces = pieces.iter().map(|&(group, effect, slot, level)| Piece { group: group.into(), effect: effect.into(), slot, level }).collect();
+        let pieces = pieces.iter().map(|&(group, effect, slot, level)| Piece { group: group.into(), effect: effect.into(), slot, level, modifiers: Modifiers::default() }).collect();
         StageLook { id: id.into(), name: name.into(), section, on: true, fav: false, less: false, drops: Drops::Any, pieces }
     }
 

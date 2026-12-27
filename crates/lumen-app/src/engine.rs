@@ -237,6 +237,9 @@ pub struct Engine {
     pub other: Option<crate::decks::Other>,
     handover: lumen_core::trackparts::Handover,
     /// Seconds until the track's parts say another one starts.
+    /// What the lights showed at the last tick (trails), and how long ago that was.
+    glow: Glow,
+    tick_s: f32,
     part_in_s: Option<f64>,
     /// Seconds until a drop, when that is the next part.
     drop_in_s: Option<f64>,
@@ -333,6 +336,8 @@ impl Engine {
             next_waits: None,
             other: None,
             handover: Default::default(),
+            glow: Vec::new(),
+            tick_s: 0.0,
             part_in_s: None,
             drop_in_s: None,
             impacts: 0,
@@ -685,6 +690,7 @@ impl Engine {
         // (What is heard is kept by the clock on the wall, freeze or not.)
         let real = dt + std::mem::take(&mut self.missed_s);
         self.time_s += dt;
+        self.tick_s = dt as f32;
         self.comp.time_s = self.time_s;
 
         // The tempo the user set by hand: anything that isn't what we wrote last tick.
@@ -816,6 +822,9 @@ impl Engine {
 
         // Auto mode gives each group its own motion: tell it the groups now and then.
         self.ticks = self.ticks.wrapping_add(1);
+        if self.ticks % 20 == 1 {
+            self.comp.stage_mid = stage_mid(&self.output);
+        }
         if self.comp.director.on && self.ticks % 20 == 1 {
             let groups = self.output.group_names();
             if self.comp.auto_groups != groups {
@@ -1693,13 +1702,24 @@ impl Engine {
         };
         let mut show = Composition::new(self.comp.width, self.comp.height, 1);
         show.auto = layers(&self.comp.director, &input);
+        show.stage_mid = stage_mid(&self.output);
         show.palettes = self.comp.palettes.clone();
         show.audio = self.comp.audio;
-        show.beat = self.comp.beat;
-        // Not timed: a picture mustn't get an effect switched off as too slow.
-        let mut drawn = lumen_core::Drawn::default();
-        let main = show.render_drawn(&|_| None, &mut drawn);
-        onto_the_lights(&self.output, &show, &main, &show.strip_stage(), &mut drawn, &|_| None).1
+        (show.beat, show.bpm) = (self.comp.beat, self.comp.bpm);
+        // (A picture has no moment before it to leave trails: those are drawn first.)
+        let (mut glow, (all, of)) = (Glow::new(), show.trails());
+        let longest = of.iter().map(|t| t.1).fold(all, f32::max);
+        let steps = if longest > 0.0 { 6 } else { 0 };
+        let apart_s = longest * 0.13;
+        let mut lights = Vec::new();
+        for k in (0..=steps).rev() {
+            show.beat = self.comp.beat - k as f64 * apart_s as f64 * self.comp.bpm / 60.0;
+            // Not timed: a picture mustn't get an effect switched off as too slow.
+            let mut drawn = lumen_core::Drawn::default();
+            let main = show.render_drawn(&|_| None, &mut drawn);
+            lights = onto_the_lights(&self.output, &show, &main, &show.strip_stage(), &mut drawn, &|_| None, Some((&mut glow, apart_s))).1;
+        }
+        lights
     }
 
     fn send_dmx(&mut self, drawn: &mut lumen_core::Drawn) {
@@ -1714,6 +1734,9 @@ impl Engine {
         stage.time(&count, drawn);
         let test = self.test.filter(|t| t.fixture < self.output.fixtures.len()).map(|t| (t.fixture, t.step(), t.phase()));
         let blackout = self.blackout;
+        if blackout {
+            self.glow.clear();
+        }
         let instead = |p: &StripPixel| match test {
             None => blackout.then_some(Rgba::BLACK),
             Some((fixture, step, k)) => {
@@ -1741,7 +1764,7 @@ impl Engine {
                 })
             }
         };
-        (self.dmx, self.lights) = onto_the_lights(&self.output, &self.comp, &self.frame, &stage, drawn, &instead);
+        (self.dmx, self.lights) = onto_the_lights(&self.output, &self.comp, &self.frame, &stage, drawn, &instead, Some((&mut self.glow, self.tick_s)));
         if let Some(sw) = &self.sweep {
             if let Some(l) = self.output.lumiverses.get(sw.lumiverse) {
                 let base = l.universe;
@@ -2804,11 +2827,14 @@ mod tests {
 
 type Dmx = BTreeMap<(usize, u16), [u8; UNIVERSE_SIZE]>;
 
+/// What each light of each fixture showed a moment ago, for the trails.
+type Glow = Vec<Vec<[f32; 3]>>;
+
 /// Lay a show over the lights: `main` is its picture for fixtures outside
 /// every group and `stage` its strip clips. `instead` can give a light another
 /// colour altogether (the fixture test, blackout). Returns the DMX, and what
 /// each light of each fixture shows.
-fn onto_the_lights(output: &AdvancedOutput, comp: &Composition, main: &Frame, stage: &lumen_core::composition::StripStage, drawn: &mut lumen_core::Drawn, instead: &dyn Fn(&StripPixel) -> Option<Rgba>) -> (Dmx, Vec<Vec<[u8; 3]>>) {
+fn onto_the_lights(output: &AdvancedOutput, comp: &Composition, main: &Frame, stage: &lumen_core::composition::StripStage, drawn: &mut lumen_core::Drawn, instead: &dyn Fn(&StripPixel) -> Option<Rgba>, glow: Option<(&mut Glow, f32)>) -> (Dmx, Vec<Vec<[u8; 3]>>) {
     let fixtures = &output.fixtures;
     // Layers aimed at groups: every distinct set of targeted groups a
     // fixture is in gets its own picture.
@@ -2842,6 +2868,17 @@ fn onto_the_lights(output: &AdvancedOutput, comp: &Composition, main: &Frame, st
     let lights = std::cell::RefCell::new(fixtures.iter().map(|f| vec![[0u8; 3]; output.types.get(f.type_id).map_or(0, |t| t.pixel_count())]).collect::<Vec<_>>());
     // Left, centre and right faders, per fixture, from the roles of its groups.
     let role_gain: Vec<f32> = fixtures.iter().map(|f| comp.gains.for_roles(f.groups.iter().filter_map(|g| output.roles.get(g)))).collect();
+    // Trails: how much of what a light showed is left by now, fixture by fixture.
+    let (all, of) = comp.trails();
+    let trailing = glow.and_then(|(was, dt)| {
+        if all <= 0.0 && of.is_empty() {
+            was.clear();
+            return None;
+        }
+        let left: Vec<f32> = fixtures.iter().map(|f| lumen_core::modifiers::left_of(of.iter().filter(|t| f.groups.iter().any(|g| g == t.0)).map(|t| t.1).fold(all, f32::max), dt)).collect();
+        was.resize(fixtures.len(), Vec::new());
+        Some((std::cell::RefCell::new(was), left))
+    });
     let dmx = output.render_dmx_each(&|fi| frames.get(frame_of[fi]).unwrap_or(main), &|p, sampled| {
         let c = instead(&p).unwrap_or_else(|| {
             let c = if stage.is_empty() {
@@ -2858,6 +2895,19 @@ fn onto_the_lights(output: &AdvancedOutput, comp: &Composition, main: &Frame, st
                     Some((m.iter().position(|&i| i == p.fixture)?, m.len()))
                 })
             };
+            let c = match &trailing {
+                Some((was, left)) => {
+                    let mut was = was.borrow_mut();
+                    let was = &mut was[p.fixture];
+                    if was.len() <= p.index {
+                        was.resize(p.count.max(p.index + 1), [0.0; 3]);
+                    }
+                    let (w, k) = (&mut was[p.index], left[p.fixture]);
+                    *w = [c.r.max(w[0] * k), c.g.max(w[1] * k), c.b.max(w[2] * k)];
+                    Rgba { r: w[0], g: w[1], b: w[2], a: c.a }
+                }
+                None => c,
+            };
             match role_gain.get(p.fixture) {
                 Some(&g) if g < 1.0 => Rgba { r: c.r * g, g: c.g * g, b: c.b * g, a: c.a },
                 _ => c,
@@ -2869,6 +2919,16 @@ fn onto_the_lights(output: &AdvancedOutput, comp: &Composition, main: &Frame, st
         c
     });
     (dmx, lights.into_inner())
+}
+
+/// The middle of the rig on the canvas.
+fn stage_mid(o: &AdvancedOutput) -> (f32, f32) {
+    let corners = || o.fixtures.iter().flat_map(|f| f.corners(o.aspect));
+    let middle = |of: &dyn Fn((f32, f32)) -> f32| {
+        let (lo, hi) = corners().map(of).fold((f32::MAX, f32::MIN), |(l, h), x| (l.min(x), h.max(x)));
+        if lo > hi { 0.5 } else { (lo + hi) / 2.0 }
+    };
+    (middle(&|c| c.0), middle(&|c| c.1))
 }
 
 /// The shape each group makes on the stage, from where its fixtures sit.
@@ -3341,7 +3401,12 @@ mod hearing_tests {
     /// bars of groove, 8 of breakdown, 8 of build-up, 24 of drop, 8 of
     /// breakdown, 8 of build-up and 24 of the biggest drop. `each` gets the
     /// engine and the place in the track, 44 times a second.
-    fn a_track_on_the_face(settings: impl Fn(&mut lumen_core::DirectorSettings), mut each: impl FnMut(&Engine, f64)) {
+    fn a_track_on_the_face(settings: impl Fn(&mut lumen_core::DirectorSettings), each: impl FnMut(&Engine, f64)) {
+        a_track_on(crate::example_stages::face_show(), settings, each);
+    }
+
+    /// The same on another stage.
+    fn a_track_on(p: crate::project::Project, settings: impl Fn(&mut lumen_core::DirectorSettings), mut each: impl FnMut(&Engine, f64)) {
         use lumen_core::anlz::{Analysis, GridBeat};
         use lumen_core::trackparts::{DropSize, TrackParts};
         use lumen_core::{AudioBand as B, Section as S};
@@ -3350,7 +3415,6 @@ mod hearing_tests {
         let track = crate::rekordbox::Loaded::new("9".into(), "A track".into(), Analysis { grid, phrases: None, wave: vec![20; 150 * 160], low: vec![20; 150 * 160] });
         let drops = [(24, 48, 0.8), (64, 88, 1.0)].map(|(a, b, size)| DropSize { from_s: a as f64 * 1.6, to_s: b as f64 * 1.6, size }).to_vec();
         track.parts.set(std::sync::Arc::new(TrackParts { bars: bars.iter().enumerate().map(|(i, p)| (i as f64 * 1.6, *p)).collect(), end_s: bars.len() as f64 * 1.6, drops })).unwrap();
-        let p = crate::example_stages::face_show();
         let mut e = Engine::new(p.composition, p.output);
         let rb = std::sync::Arc::new(std::sync::Mutex::new(crate::rekordbox::Status::default()));
         e.rekordbox = Some(rb.clone());
@@ -3424,6 +3488,101 @@ mod hearing_tests {
         }
         assert_ne!(first[0].0, second[0].0);
         assert_eq!(colours[0].1, colours[1].1, "the drops share their colours");
+    }
+
+    /// Only this look in drops, and nothing else that changes it.
+    fn only(d: &mut lumen_core::DirectorSettings, look: &str, m: lumen_core::Modifiers) {
+        d.off_looks = lumen_core::playbook::looks_for(lumen_core::Section::Drop).filter(|l| l.id != look).map(|l| l.id.to_string()).collect();
+        d.look_modifiers.insert(look.into(), m);
+        d.stage_looks.clear();
+        (d.drops_develop, d.track_theme, d.palettes) = (false, false, false);
+    }
+
+    /// Each modifier through the engine to the lights: it is seen, and what is
+    /// dark for a drop or blacked out is dark at once, trails or not.
+    #[test]
+    fn modifiers_reach_the_lights() {
+        use lumen_core::{Mirror, Modifiers};
+        let none = Modifiers::default();
+        // Every light over a second of the first drop, and the light in the gap before the second.
+        let play = |m: Modifiers| {
+            let (mut seen, mut gap) = (Vec::new(), 0u32);
+            a_track_on_the_face(|d| {
+                only(d, "drop-bounce", m);
+                d.before_drop = lumen_core::choreography::BeforeDrop::Dark;
+            }, |e, pos| {
+                if (44.0..45.0).contains(&pos) {
+                    seen.extend(e.lights.iter().flatten().flat_map(|p| p.map(|c| c as f32)));
+                } else if (102.4 - 0.6..102.4 - 0.05).contains(&pos) {
+                    gap += e.lights.iter().flatten().map(|p| p.iter().map(|c| *c as u32).sum::<u32>()).sum::<u32>();
+                }
+            });
+            (seen, gap)
+        };
+        let plain = play(none).0;
+        let light = |v: &[f32]| v.iter().sum::<f32>();
+        for (what, m) in [
+            ("mirrored", Modifiers { mirror: Mirror::Sides, ..none }),
+            ("three times", Modifiers { repeat: 3, ..none }),
+            ("larger", Modifiers { zoom: 2.0, ..none }),
+            ("larger on the kick", Modifiers { pump: 1.0, ..none }),
+            ("trails", Modifiers { trails: 0.6, ..none }),
+            ("chopped", Modifiers { chop: 1, ..none }),
+        ] {
+            let (seen, gap) = play(m);
+            let off = seen.iter().zip(&plain).map(|(a, b)| (a - b).abs()).sum::<f32>() / light(&plain);
+            assert!(off > 0.03, "{what}: no different ({off})");
+            assert_eq!(gap, 0, "{what}: dark before the drop");
+            match what {
+                "trails" => assert!(light(&seen) > 1.02 * light(&plain), "more is lit"),
+                "chopped" => assert!((0.3..0.7).contains(&(light(&seen) / light(&plain))), "half the time: {}", light(&seen) / light(&plain)),
+                _ => {}
+            }
+        }
+    }
+
+    /// Every modifier on a look that shows it, for a video. KICKLINE_FILM is the folder to write in.
+    #[test]
+    #[ignore]
+    fn film_the_modifiers() {
+        use lumen_core::{Mirror, Modifiers};
+        use std::io::Write;
+        let Ok(dir) = std::env::var("KICKLINE_FILM") else { return };
+        use lumen_core::stage_look::StageLook;
+        let none = Modifiers::default();
+        // (Looks made for the dragon: what each group does, and what is put on top.)
+        let wings = |e: &'static str| [("Wing left", e, 0, 1.0), ("Wing right", e, 0, 1.0)];
+        let list: Vec<(&str, Vec<(&str, &str, u8, f32)>, Modifiers)> = vec![
+            ("mirror", [&wings("Chase")[..], &[("Head", "Chase", 1, 1.0), ("Belly", "Chase", 2, 1.0), ("Spine", "Meteor", 3, 1.0)]].concat(), Modifiers { mirror: Mirror::Sides, ..none }),
+            ("repeat", [&wings("Left \u{2194} right")[..], &[("Head", "Bass bloom", 1, 1.0), ("Belly", "Left \u{2194} right", 2, 1.0), ("Spine", "Meteor", 3, 1.0)]].concat(), Modifiers { repeat: 3, ..none }),
+            ("zoom", [&wings("Bass bloom")[..], &[("Head", "Bass bloom", 1, 1.0), ("Belly", "Bass bloom", 2, 1.0), ("Spine", "Meteor", 3, 0.6)]].concat(), Modifiers { zoom: 1.3, pump: 1.0, ..none }),
+            ("trails", [&wings("Meteor bounce")[..], &[("Head", "Chase", 1, 1.0), ("Belly", "Chase", 2, 1.0), ("Spine", "Meteor bounce", 3, 1.0)]].concat(), Modifiers { trails: 0.6, ..none }),
+            ("chop", [&wings("Plasma")[..], &[("Head", "Solid", 1, 1.0), ("Belly", "Plasma", 2, 1.0), ("Spine", "Solid", 3, 1.0)]].concat(), Modifiers { chop: 1, ..none }),
+            ("two", [&wings("Chase")[..], &[("Head", "Chase", 1, 1.0), ("Belly", "Chase", 2, 1.0), ("Spine", "Meteor bounce", 3, 1.0)]].concat(), Modifiers { mirror: Mirror::Sides, trails: 0.6, ..none }),
+        ];
+        for (name, pieces, m) in &list {
+            for (which, m) in [("plain", none), ("with", *m)] {
+                let mut out = std::io::BufWriter::new(std::fs::File::create(format!("{dir}/dragon-{name}-{which}.rgb")).unwrap());
+                let mut last = -1i64;
+                let set = |d: &mut lumen_core::DirectorSettings| {
+                    only(d, "", none);
+                    let mut look = StageLook::new("x", "X", lumen_core::Section::Drop, pieces);
+                    look.pieces.iter_mut().for_each(|p| p.modifiers = m);
+                    d.stage_looks = vec![look];
+                };
+                a_track_on(crate::example_stages::dragon_show(), set, |e, pos| {
+                    if last < 0 {
+                        let shape: Vec<_> = e.output.fixtures.iter().enumerate().map(|(i, f)| serde_json::json!({ "fixture": f, "pixels": e.lights.get(i).map_or(0, |l| l.len()), "size": e.output.types.get(f.type_id).map(|t| (t.columns, t.rows)) })).collect();
+                        std::fs::write(format!("{dir}/dragon.json"), serde_json::json!({ "aspect": e.output.aspect, "fixtures": shape }).to_string()).unwrap();
+                    }
+                    let frame = (pos * 30.0) as i64;
+                    if (44.8..51.2).contains(&pos) && frame != last {
+                        e.lights.iter().flatten().for_each(|p| out.write_all(p).unwrap());
+                    }
+                    last = frame;
+                });
+            }
+        }
     }
 
     /// The same track as a film: a row a frame of every light, for a video of

@@ -5,6 +5,7 @@ use crate::blend::{composite, BlendMode};
 use crate::effect::Effect;
 use crate::frame::{Frame, Rgba};
 use crate::generator::Generator;
+use crate::modifiers::{Modifiers, Warp};
 use crate::palette::{Paint, Palettes};
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,10 @@ pub struct Clip {
 
 fn clip_speed() -> f32 {
     1.0
+}
+
+fn centre() -> (f32, f32) {
+    (0.5, 0.5)
 }
 
 fn half() -> f32 {
@@ -101,6 +106,12 @@ pub struct Layer {
     /// Drawn mirrored, left for right (Auto turns a look round in a long drop).
     #[serde(skip)]
     pub mirrored: bool,
+    /// On top of whatever it plays: mirrored, repeated, larger, trails, chopped.
+    #[serde(default, skip_serializing_if = "Modifiers::is_none")]
+    pub modifiers: Modifiers,
+    /// Chopped no faster than flash-safe allows (Auto's own).
+    #[serde(skip)]
+    pub flash_safe: bool,
     /// A beat and colours of its own, while it belongs to another track than the one the show goes by.
     #[serde(skip)]
     pub own: Option<Own>,
@@ -161,6 +172,10 @@ fn blend(share: f32) -> f32 {
 const FADER_S: f64 = 0.25;
 
 impl Layer {
+    fn warp(&self, audio: &AudioBands, mid: (f32, f32)) -> Warp {
+        self.modifiers.warp(audio.get(AudioBand::Kick), self.mirrored, mid)
+    }
+
     /// How much of the layer the crossfader lets through.
     pub fn deck_gain(&self, crossfade: f32) -> f32 {
         let x = crossfade.clamp(0.0, 1.0);
@@ -229,6 +244,8 @@ impl Layer {
             seen_hits: None,
             released_at: None,
             mirrored: false,
+            modifiers: Modifiers::default(),
+            flash_safe: false,
             own: None,
         }
     }
@@ -295,6 +312,9 @@ pub struct Composition {
     /// The shape each group makes (set by the engine from the stage).
     #[serde(skip)]
     pub auto_shapes: Vec<(String, crate::shape::Shape)>,
+    /// The middle of the rig on the canvas (set by the engine).
+    #[serde(skip, default = "centre")]
+    pub stage_mid: (f32, f32),
     /// The music has stopped for good (set by the engine).
     #[serde(skip)]
     pub idle: bool,
@@ -373,6 +393,7 @@ impl Composition {
             auto: Vec::new(),
             director_rt: Director::default(),
             drop_hit: false,
+            stage_mid: centre(),
             auto_groups: Vec::new(),
             auto_roles: Default::default(),
             auto_shapes: Vec::new(),
@@ -813,6 +834,25 @@ impl Composition {
         }
     }
 
+    /// 1, or 0 in the dark half of a layer that is chopped on the beat.
+    fn chopped(&self, l: &Layer) -> f32 {
+        let beat = l.own.map_or(self.beat, |o| o.beat);
+        if l.modifiers.lit(beat, self.bpm, l.flash_safe) { 1.0 } else { 0.0 }
+    }
+
+    /// The trails on every light, and those on the lights of each group (`Modifiers::trails`).
+    pub fn trails(&self) -> (f32, Vec<(&str, f32)>) {
+        let (mut all, mut of) = (0.0f32, Vec::new());
+        for l in self.stack().filter(|l| l.modifiers.trails > 0.0 && !l.bypass && l.active.is_some()) {
+            let t = crate::modifiers::trails_at(l.modifiers.trails, l.opacity);
+            match &l.target {
+                None => all = all.max(t),
+                Some(g) => of.push((g.as_str(), t)),
+            }
+        }
+        (all, of)
+    }
+
     /// Groups that active layers are aimed at (each once).
     pub fn targeted_groups(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
@@ -836,7 +876,7 @@ impl Composition {
         if let Some(t) = &self.trial {
             let p = t.player(self.beat, &self.audio, &palette);
             if p.effect.is_strip() {
-                passes.push(StripPass { source: StripSource::Library(Box::new(p)), beat: self.beat, opacity: 1.0, blend: crate::BlendMode::Normal, effects: Vec::new(), target: None, colors: palette, mirrored: false });
+                passes.push(StripPass { source: StripSource::Library(Box::new(p)), beat: self.beat, opacity: 1.0, blend: crate::BlendMode::Normal, effects: Vec::new(), target: None, colors: palette, warp: Warp::default() });
             }
             return StripStage { passes, palette, audio: self.audio, master: self.master };
         }
@@ -858,7 +898,7 @@ impl Composition {
                 },
                 _ => continue,
             };
-            let mut opacity = layer.opacity * fade * layer.deck_gain(self.crossfade);
+            let mut opacity = layer.opacity * fade * layer.deck_gain(self.crossfade) * self.chopped(layer);
             if let Some(link) = layer.audio_opacity {
                 opacity *= link.factor(&self.audio);
             }
@@ -873,7 +913,8 @@ impl Composition {
                 effects: layer.effects.clone(),
                 target: layer.target.clone(),
                 colors,
-                mirrored: layer.mirrored,
+                // (Each strip about its own middle: which way it runs on the stage isn't said.)
+                warp: layer.warp(&self.audio, (0.5, 0.5)),
             });
         }
         StripStage { passes, palette, audio: self.audio, master: self.master * self.look_level }
@@ -922,6 +963,8 @@ impl Composition {
                     None => continue,
                 },
             };
+            let [x0, y0, x1, y1] = scratch.area;
+            scratch.warp = layer.warp(&self.audio, ((self.stage_mid.0 - x0) / (x1 - x0).max(1e-4), (self.stage_mid.1 - y0) / (y1 - y0).max(1e-4)));
             let palette = layer.own.map_or(palette, |o| o.colors);
             let Some((local_beat, fade)) = layer.playing(layer.own.map_or(self.beat, |o| o.beat)) else { continue };
             let before = drawn.pictures.iter().find(|d| d.0 == at && d.1 == scratch.area);
@@ -936,13 +979,10 @@ impl Composition {
                     drawn.pictures.push((at, scratch.area, scratch.pixels.clone()));
                 }
             }
-            if layer.mirrored {
-                scratch.mirror();
-            }
             for e in &layer.effects {
                 e.apply(&mut scratch, local_beat, &self.audio);
             }
-            let mut opacity = layer.opacity * fade * layer.deck_gain(self.crossfade);
+            let mut opacity = layer.opacity * fade * layer.deck_gain(self.crossfade) * self.chopped(layer);
             if let Some(link) = layer.audio_opacity {
                 opacity *= link.factor(&self.audio);
             }
@@ -1009,8 +1049,8 @@ pub struct StripPass {
     /// Only fixtures in this group.
     pub target: Option<String>,
     pub colors: [crate::palette::Rgb; 4],
-    /// From the far end of each strip.
-    pub mirrored: bool,
+    /// Where along the effect each light of a strip looks.
+    pub warp: Warp,
 }
 
 /// The strip layers of one frame, ready to shade pixels.
@@ -1060,7 +1100,7 @@ impl StripStage {
                     None => continue,
                 },
             };
-            let p = if pass.mirrored { crate::strip::StripPixel { x: 1.0 - p.x, ..p } } else { p };
+            let p = if pass.warp.is_none() { p } else { crate::strip::StripPixel { x: pass.warp.at(p.x, p.y).0.clamp(0.0, 1.0), ..p } };
             let mut c = match &pass.source {
                 StripSource::Built(clip) => clip.shade(p, pass.beat, &self.audio, &pass.colors),
                 StripSource::Library(player) => player.shade(p),

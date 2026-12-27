@@ -32,11 +32,13 @@ pub struct Frame {
     /// group of fixtures uses the group's bounding box, so a sweep runs
     /// across that group instead of the whole stage.
     pub area: [f32; 4],
+    /// Where in the effect each place of the area looks (mirrored, repeated, larger).
+    pub warp: crate::modifiers::Warp,
 }
 
 impl Frame {
     pub fn new(width: usize, height: usize, fill: Rgba) -> Self {
-        Frame { width, height, pixels: vec![fill; width * height], area: [0.0, 0.0, 1.0, 1.0] }
+        Frame { width, height, pixels: vec![fill; width * height], area: [0.0, 0.0, 1.0, 1.0], warp: Default::default() }
     }
 
     pub fn transparent(width: usize, height: usize) -> Self {
@@ -58,28 +60,18 @@ impl Frame {
         self.get(x, y)
     }
 
-    /// Swap left and right, about the middle of `area`.
-    pub fn mirror(&mut self) {
-        let w = self.width;
-        let across = ((self.area[0] + self.area[2]) * w as f32).round() as i64 - 1;
-        for row in self.pixels.chunks_mut(w.max(1)) {
-            let was = row.to_vec();
-            for (x, p) in row.iter_mut().enumerate() {
-                *p = usize::try_from(across - x as i64).ok().and_then(|from| was.get(from)).copied().unwrap_or(Rgba::TRANSPARENT);
-            }
-        }
-    }
-
     /// Fill every pixel from `f(u, v)` where u,v are pixel-centre coordinates
     /// in 0..1 across `area` (outside it they run past 0..1).
     pub fn fill_with(&mut self, mut f: impl FnMut(f32, f32) -> Rgba) {
         let (w, h) = (self.width, self.height);
         let [x0, y0, x1, y1] = self.area;
         let (aw, ah) = ((x1 - x0).max(1e-4), (y1 - y0).max(1e-4));
+        let (warp, plain) = (self.warp, self.warp.is_none());
         for y in 0..h {
             for x in 0..w {
                 let u = ((x as f32 + 0.5) / w as f32 - x0) / aw;
                 let v = ((y as f32 + 0.5) / h as f32 - y0) / ah;
+                let (u, v) = if plain { (u, v) } else { warp.at(u, v) };
                 self.pixels[y * w + x] = f(u, v);
             }
         }
@@ -95,8 +87,8 @@ mod tests {
     fn a_group_is_mirrored_in_its_own_place() {
         let mut f = Frame::transparent(8, 1);
         f.area = [0.5, 0.0, 1.0, 1.0];
-        f.pixels[4] = Rgba::rgb(1.0, 0.0, 0.0);
-        f.mirror();
+        f.warp.turned = true;
+        f.fill_with(|u, _| if (0.0..0.25).contains(&u) { Rgba::rgb(1.0, 0.0, 0.0) } else { Rgba::TRANSPARENT });
         assert_eq!(f.pixels.iter().position(|p| p.r > 0.0), Some(7));
     }
 }

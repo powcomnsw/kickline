@@ -19,6 +19,7 @@ use crate::audio::{AudioBand, AudioBands};
 use crate::composition::{Clip, Layer};
 use crate::blend::BlendMode;
 use crate::choreography::{self, BeforeDrop, Theme};
+use crate::modifiers::{Mirror, Modifiers};
 use crate::palette::Palettes;
 use crate::scenes::{self, Role};
 use crate::playbook::{self, Bag, Drops, Look, Often, Ramp};
@@ -204,6 +205,9 @@ pub struct DirectorSettings {
     /// What plays between tracks, in turn: ids of `playbook::calm_looks`, or
     /// "fx:<id>" for an effect file. With none that can play, Slow breathe does.
     pub calm_looks: Vec<String>,
+    /// What is put on top of a look, by its id (or "fx:<id>"): mirrored, trails and so on.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub look_modifiers: BTreeMap<String, Modifiers>,
     /// The looks that belong to this stage.
     pub stage_looks: Vec<StageLook>,
     /// Palettes Auto must not use.
@@ -243,6 +247,7 @@ impl Default for DirectorSettings {
             less_looks: Vec::new(),
             drop_looks: BTreeMap::new(),
             calm_looks: vec![playbook::IDLE.id.into()],
+            look_modifiers: BTreeMap::new(),
             stage_looks: Vec::new(),
             off_palettes: Vec::new(),
             off_groups: Vec::new(),
@@ -367,11 +372,13 @@ struct Slot {
     ramp: Ramp,
     move_level: f32,
     speed: f32,
+    /// Half a cycle behind the other half of its pair.
+    answers: bool,
 }
 
 impl Slot {
     fn new(role: Role, group: Option<String>) -> Self {
-        Slot { role, group, cur: 0, fade: 1.0, fade_beats: 1.0, last_pick: -1e9, name: String::new(), base: None, ramp: Ramp::NONE, move_level: 1.0, speed: 1.0 }
+        Slot { role, group, cur: 0, fade: 1.0, fade_beats: 1.0, last_pick: -1e9, name: String::new(), base: None, ramp: Ramp::NONE, move_level: 1.0, speed: 1.0, answers: false }
     }
 }
 
@@ -523,6 +530,10 @@ pub struct Director {
     of_stage: Option<StageLook>,
     /// Looks each part has had, and those of the stage's own among them.
     stage_turns: [(u32, usize); 5],
+    /// The slots of the right halves of pairs.
+    rights: Vec<usize>,
+    /// The stage's own look that is on, as it was put on.
+    showing: Option<StageLook>,
     /// One of the stage's own that is being made: tried before it is saved.
     pub draft: Option<StageLook>,
     /// A look is being shown by hand: no effect files in it.
@@ -583,6 +594,8 @@ impl Default for Director {
             alone_next: [0; 5],
             of_stage: None,
             stage_turns: Default::default(),
+            rights: Vec::new(),
+            showing: None,
             draft: None,
             skip: false,
             next_in_bars: None,
@@ -1020,7 +1033,8 @@ impl Director {
                     // (From a whole beat: a look put on between two, for another track or by hand, pulsed between them ever after.)
                     l.trigger_beat = beat.round();
                     // The right half of a pair answers the left, half a cycle behind.
-                    if role == Role::Motion && sl.group.as_ref().is_some_and(|g| inp.roles.get(g) == Some(crate::roles::StageRole::Right)) {
+                    sl.answers = role == Role::Motion && sl.group.as_ref().is_some_and(|g| inp.roles.get(g) == Some(crate::roles::StageRole::Right));
+                    if sl.answers {
                         l.trigger_beat = beat.round() - 2.0;
                     }
                     sl.name = name;
@@ -1152,6 +1166,7 @@ impl Director {
     /// slot, and nothing over the whole stage.
     fn apply_stage(&mut self, s: &DirectorSettings, l: StageLook, inp: &Input, auto: &mut [Layer], instant: bool, beat: f64) {
         let name = l.engine_id();
+        self.showing = Some(l.clone());
         self.of_stage = Some(l);
         self.apply_look(s, &playbook::FILE_ONLY[inp.section.index()], inp, auto, instant, false, beat);
         self.look_name = name;
@@ -1333,6 +1348,7 @@ impl Director {
                 wanted.push((Role::Accent, Some(g)));
             }
         }
+        self.rights = wanted.iter().enumerate().filter(|(_, w)| w.1.as_ref().is_some_and(|g| inp.roles.get(g) == Some(crate::roles::StageRole::Right))).map(|x| x.0).collect();
         let same = self.slots.len() == wanted.len() && self.slots.iter().zip(&wanted).all(|(a, b)| a.role == b.0 && a.group == b.1);
         if !same {
             auto.clear();
@@ -1393,8 +1409,29 @@ impl Director {
         auto
     }
 
+    /// What is on top of the look showing, group by group: as it is set now, so
+    /// a change is seen at once. (A look going out keeps what it had.)
+    fn modify(&mut self, s: &DirectorSettings, auto: &mut [Layer]) {
+        let own = self.look_name.strip_prefix(stage_look::PREFIX).and_then(|id| s.stage_looks.iter().find(|l| l.id == id).filter(|_| !self.tried).or(self.showing.as_ref()));
+        let whole = s.look_modifiers.get(&self.look_name).copied().unwrap_or_default();
+        let of: Vec<Modifiers> = self.slots.iter().map(|sl| own.zip(sl.group.as_deref()).and_then(|(look, g)| look.piece(g)).map_or(whole, |p| p.modifiers)).collect();
+        for ((si, sl), m) in self.slots.iter_mut().enumerate().zip(of) {
+            let l = &mut auto[si * 2 + sl.cur];
+            l.modifiers = m;
+            // (Mirrored, the two halves of a pair go together: neither answers the other.)
+            let right = sl.role == Role::Motion && l.active.is_some() && self.rights.contains(&si);
+            let answers = right && !matches!(m.mirror, Mirror::Sides | Mirror::Both);
+            if answers != sl.answers {
+                l.trigger_beat += if answers { -2.0 } else { 2.0 };
+                sl.answers = answers;
+            }
+            l.flash_safe = s.flash_safe;
+        }
+    }
+
     /// Everything just put on as it is once faded in, at full energy.
-    fn settled(&self, s: &DirectorSettings, inp: &Input, auto: &mut [Layer]) {
+    fn settled(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut [Layer]) {
+        self.modify(s, auto);
         let progress = way_up(inp, 1.0);
         for (si, sl) in self.slots.iter().enumerate() {
             let l = &mut auto[si * 2 + sl.cur];
@@ -1659,6 +1696,7 @@ impl Director {
             self.pick_palette(s, palettes, look_changed.then_some(inp.section), beat, over);
         }
 
+        self.modify(s, auto);
         // Levels and the crossfade.
         for si in 0..self.slots.len() {
             let sl0 = &self.slots[si];

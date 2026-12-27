@@ -81,7 +81,7 @@ fn choose(look: &mut StageLook, group: &str, effect: &str) {
     } else if let Some(p) = look.pieces.iter_mut().find(|p| p.group == group) {
         p.effect = effect.into();
     } else {
-        look.pieces.push(Piece { group: group.into(), effect: effect.into(), slot: 0, level: 1.0 });
+        look.pieces.push(Piece { group: group.into(), effect: effect.into(), slot: 0, level: 1.0, modifiers: Default::default() });
     }
 }
 

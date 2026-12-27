@@ -144,6 +144,7 @@ impl Player {
         let mut out = [[0.0f32; BLOCK]; 2];
         let mut at = [0usize; BLOCK];
         let mut n = 0;
+        let warp = frame.warp;
         let mut flush = |ins: &[[f32; BLOCK]; MAX_INPUTS], at: &[usize]| {
             self.effect.program.run_block(ins, &mut out);
             for (i, p) in at.iter().enumerate() {
@@ -152,8 +153,8 @@ impl Player {
         };
         for y in rows {
             for x in cols.clone() {
-                ins[u][n] = (((x as f32 + 0.5) / w as f32 - x0) / aw).clamp(0.0, 1.0);
-                ins[v][n] = (((y as f32 + 0.5) / h as f32 - y0) / ah).clamp(0.0, 1.0);
+                let at_uv = warp.at((((x as f32 + 0.5) / w as f32 - x0) / aw).clamp(0.0, 1.0), (((y as f32 + 0.5) / h as f32 - y0) / ah).clamp(0.0, 1.0));
+                (ins[u][n], ins[v][n]) = (at_uv.0.clamp(0.0, 1.0), at_uv.1.clamp(0.0, 1.0));
                 at[n] = y * w + x;
                 n += 1;
                 if n == BLOCK {
