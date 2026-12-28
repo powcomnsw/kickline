@@ -89,6 +89,15 @@ second half is the drop to you. Kickline keeps what you say.
    end to move it, or use **‹ ›** for a bar at a time. A click marks the whole part.
 3. Say what it is: **Groove**, **Melodic**, **Build-up** or **Drop**.
 
+**Listen while you do it.** The row under the music plays the track: **▶** or the space bar.
+A click on the music goes there. **Loop this stretch** plays round and round from a bar
+before the stretch you marked to a bar after it. The stage shows what the lights do at
+that moment, so change a part and hear and see it again. Your real lights only join in
+with **Real lights follow it too** ticked.
+
+While Mixxx or rekordbox plays, the speakers belong to your set: under **Plays in**, pick
+your headphones. The real lights stay with the set.
+
 **What the lights do** says what will happen there, and **Show it on the lights** plays
 one of that part's looks. The lights carry on meanwhile, so it can be done during a set.
 

@@ -1,16 +1,21 @@
 //! Putting a track's parts right: the whole track with the parts Kickline
 //! worked out under it. Drag across the music to mark a stretch, then say
 //! what it is (`my_parts` keeps it). Opened from the strip at the top of Live
-//! for the track that is playing, or from Setup › Music for any other.
+//! for the track that is playing, or from Setup › Music for any other. The
+//! track can be listened to there (`listen`), with the lights it gets beside it.
 
+use crate::engine::Hears;
+use crate::listen::{Listening, Now};
 use crate::looks::choice;
 use crate::rekordbox::{Loaded, Played};
 use crate::{stage, theme, util, Mode, Page, View};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
+use lumen_audio::player::Output;
 use lumen_core::choreography::BeforeDrop;
 use lumen_core::trackparts::{self, Mine, TrackParts};
 use lumen_core::{playbook, Section, StageRole};
 use std::ops::Range;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -45,12 +50,80 @@ struct Open {
     /// Shown on the lights so far (each time another look).
     tried: usize,
     problem: Option<String>,
+    listening: Option<Listening>,
+    /// Play the stretch marked round and round.
+    round: bool,
+    /// What the player was last told to play round (seconds).
+    told: Option<(f64, f64)>,
+    how: Playback,
 }
 
 impl Open {
     fn new(track: Loaded) -> Box<Open> {
-        Box::new(Open { track, marked: None, fixed: None, drawn: Vec::new(), tried: 0, problem: None })
+        Box::new(Open { track, marked: None, fixed: None, drawn: Vec::new(), tried: 0, problem: None, listening: None, round: true, told: None, how: Playback::begin() })
     }
+}
+
+/// Where the player plays and how loud, kept between starts of the app.
+struct Playback {
+    /// The output picked, by name (none: what the computer uses).
+    picked: Option<String>,
+    volume: f32,
+    /// The outputs there are, once they have been looked for.
+    outputs: Arc<OnceLock<Vec<Output>>>,
+    /// Saved like this.
+    saved: String,
+}
+
+impl Playback {
+    fn file() -> std::path::PathBuf {
+        crate::paths::data_dir().join("player.txt")
+    }
+
+    fn begin() -> Playback {
+        let mut p = Playback { picked: None, volume: 0.7, outputs: Default::default(), saved: std::fs::read_to_string(Self::file()).unwrap_or_default() };
+        (p.picked, p.volume) = Self::read(&p.saved);
+        p.look();
+        p
+    }
+
+    /// The first line is how loud, the second where.
+    fn read(text: &str) -> (Option<String>, f32) {
+        let mut l = text.lines();
+        let volume = l.next().and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(0.7).clamp(0.0, 1.0);
+        (l.next().map(str::to_string).filter(|n| !n.is_empty()), volume)
+    }
+
+    fn text(&self) -> String {
+        format!("{:.2}\n{}\n", self.volume, self.picked.as_deref().unwrap_or(""))
+    }
+
+    fn save(&mut self) {
+        let text = self.text();
+        if text != self.saved {
+            let _ = std::fs::write(Self::file(), &text);
+            self.saved = text;
+        }
+    }
+
+    /// Look for the outputs, beside the window: it can take a moment.
+    fn look(&mut self) {
+        let cell = Arc::new(OnceLock::new());
+        self.outputs = cell.clone();
+        let _ = std::thread::Builder::new().name("outputs".into()).spawn(move || cell.set(lumen_audio::player::outputs()));
+    }
+
+    /// The one to play on: the one picked while it is there, else the computer's own.
+    fn output(&self) -> Option<&Output> {
+        let all = self.outputs.get()?;
+        self.picked.as_ref().and_then(|n| all.iter().find(|o| o.name == *n)).or_else(|| all.iter().find(|o| o.usual)).or(all.first())
+    }
+}
+
+/// Why the player can't play on this output now: a set would have it on its speakers.
+fn refused(v: &View, o: &Output) -> Option<String> {
+    let who = v.e.set_playing()?;
+    (o.usual || v.e.listens_to(o) != Hears::Nothing).then(|| format!("{who} is playing. Pick your headphones to listen here."))
 }
 
 /// The track the lights follow, if its parts can be put right.
@@ -255,13 +328,27 @@ fn clock(s: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-const WAVE_H: f32 = 190.0;
+/// The page as drawn, and how much the waveform and the boxes under it give way in a lower window.
+const PAGE_H: f32 = 712.0;
+const WAVE_H: f32 = 152.0;
+const WAVE_GIVES: f32 = 54.0;
+const LOW_GIVES: f32 = 70.0;
+
+/// How high the waveform and the boxes under it are with this much room.
+fn heights(room: f32) -> (f32, f32) {
+    let short = (PAGE_H - room).clamp(0.0, WAVE_GIVES + LOW_GIVES) / (WAVE_GIVES + LOW_GIVES);
+    (WAVE_H - WAVE_GIVES * short, LOW_H - LOW_GIVES * short)
+}
 const BAND_H: f32 = 30.0;
 
 fn track(v: &mut View, ui: &mut egui::Ui, o: &mut Open) -> bool {
     let t = theme::current();
     let (Some(own), Some(parts)) = (o.track.parts.own().cloned(), o.track.parts.get()) else { return false };
     let mine = o.track.parts.mine();
+    // (Before any button that has the keyboard takes it for a press of its own. There is nothing to type into here.)
+    let space = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space));
+    let now_s = keep_listening(v, o, &parts);
+    let (wave_h, low_h) = heights(ui.available_height());
     let mut reset = false;
     let stay = title(ui, "Parts of this track", "Drag across the music to mark a stretch, then say what it is. It goes by whole bars. A click marks the whole part.", "Done", |ui| {
         if !mine.is_empty() {
@@ -283,7 +370,8 @@ fn track(v: &mut View, ui: &mut egui::Ui, o: &mut Open) -> bool {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(format!("{:.0} BPM    {}", o.track.bpm(), clock(o.track.sound_ends_s() as f64))).color(t.weak)));
         });
         ui.add_space(4.0);
-        music(v, ui, o, &parts, &mine);
+        music(v, ui, o, &parts, &mine, &now_s, wave_h);
+        player(v, ui, o, &parts, &now_s, space);
         let (note, colour) = match &o.problem {
             Some(p) => (p.as_str(), t.err),
             None if mine.is_empty() => ("This is how Kickline has it, from the kick, the bass and how loud it is.", t.weak),
@@ -299,10 +387,27 @@ fn track(v: &mut View, ui: &mut egui::Ui, o: &mut Open) -> bool {
     });
     ui.add_space(12.0);
     let mut now = None;
-    if let Some(bars) = o.marked.clone() {
-        ui.columns(2, |c| {
-            card(&mut c[0], Some(186.0), &mut |ui| now = now.take().or(stretch(v, ui, o, &own, &parts, &mine, bars.clone())));
-            card(&mut c[1], Some(186.0), &mut |ui| lights(v, ui, &parts, bars.clone()));
+    // (With nothing marked: what the lights do in the part the player is at.)
+    let here = parts.stretches().into_iter().map(|s| s.0).find(|b| b.contains(&parts.bars.partition_point(|x| x.0 <= now_s.place_s).saturating_sub(1)));
+    if let Some(bars) = o.marked.clone().or(here) {
+        let marked = o.marked.is_some();
+        let room = ui.available_width();
+        let left = (room * 0.38).clamp(400.0, 520.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let half = |ui: &mut egui::Ui, w: f32, add: &mut dyn FnMut(&mut egui::Ui)| {
+                ui.allocate_ui_with_layout(Vec2::new(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_width(w);
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    card(ui, Some(low_h), add);
+                });
+            };
+            half(ui, left, &mut |ui| if marked {
+                now = now.take().or(stretch(v, ui, o, &own, &parts, &mine, bars.clone()));
+            } else {
+                ui.label(RichText::new("Nothing marked yet. Click a part, or drag across the music.").color(t.weak));
+            });
+            half(ui, room - left - 12.0, &mut |ui| lights(v, ui, o, &parts, bars.clone(), &now_s, low_h));
         });
     } else {
         ui.label(RichText::new("Nothing marked yet.").color(t.weak));
@@ -317,10 +422,10 @@ fn track(v: &mut View, ui: &mut egui::Ui, o: &mut Open) -> bool {
 }
 
 /// The waveform with the parts under it, and the marking of a stretch.
-fn music(v: &mut View, ui: &mut egui::Ui, o: &mut Open, parts: &TrackParts, mine: &[Mine]) {
+fn music(v: &mut View, ui: &mut egui::Ui, o: &mut Open, parts: &TrackParts, mine: &[Mine], heard: &Now, wave_h: f32) {
     let t = theme::current();
-    let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), WAVE_H + BAND_H + 28.0), Sense::click_and_drag());
-    let wave = Rect::from_min_size(rect.min, Vec2::new(rect.width(), WAVE_H));
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), wave_h + BAND_H + 28.0), Sense::click_and_drag());
+    let wave = Rect::from_min_size(rect.min, Vec2::new(rect.width(), wave_h));
     let band = Rect::from_min_size(Pos2::new(rect.left(), wave.bottom() + 8.0), Vec2::new(rect.width(), BAND_H));
     let long = parts.end_s.max(o.track.sound_ends_s() as f64).max(1.0);
     let x = |s: f64| rect.left() + (s / long) as f32 * rect.width();
@@ -349,10 +454,15 @@ fn music(v: &mut View, ui: &mut egui::Ui, o: &mut Open, parts: &TrackParts, mine
     }
     if r.drag_stopped() {
         o.fixed = None;
+        // Played round: from its start, unless it is somewhere in it already.
+        if let Some(ends) = round(o, parts).filter(|(a, b)| !(*a..*b).contains(&heard.place_s)) {
+            go_to(o, ends.0);
+        }
     }
     if let Some(at) = r.interact_pointer_pos().filter(|_| r.clicked()) {
         let s = ((at.x - rect.left()) / rect.width()) as f64 * long;
         o.marked = parts.stretches().into_iter().map(|s| s.0).find(|b| parts.bar_s(b.start) <= s && s < parts.bar_s(b.end)).or(o.marked.take());
+        go_to(o, s);
     }
     if let Some(at) = r.hover_pos() {
         let icon = if end_near(at, &o.marked).is_some() { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::Text };
@@ -409,15 +519,164 @@ fn music(v: &mut View, ui: &mut egui::Ui, o: &mut Open, parts: &TrackParts, mine
     }
     let pos = v.e.track_lock.as_ref().filter(|l| l.place_known && l.track.content_id == o.track.content_id).map(|l| l.pos_s(std::time::Instant::now(), 0.0) as f64);
     if let Some(s) = pos.filter(|s| *s < long) {
-        p.rect_filled(Rect::from_min_max(Pos2::new(x(s) - 1.0, wave.top()), Pos2::new(x(s) + 1.0, band.bottom())), 0.0, Color32::WHITE);
-        let g = p.layout_no_wrap(format!("playing {}", clock(s)), theme::bold(t.text_size - 3.0), t.text);
+        p.rect_filled(Rect::from_min_max(Pos2::new(x(s) - 1.0, wave.top()), Pos2::new(x(s) + 1.0, band.bottom())), 0.0, t.weak);
+        let by = if v.e.track_lock.as_ref().is_some_and(|l| l.from_deck) { "Mixxx" } else { "your set" };
+        let g = p.layout_no_wrap(format!("{by} {}", clock(s)), theme::bold(t.text_size - 3.0), t.text);
         let left = if x(s) + g.size().x + 16.0 > rect.right() { x(s) - g.size().x - 14.0 } else { x(s) + 5.0 };
         let tag = Rect::from_min_size(Pos2::new(left, wave.top() + 2.0), g.size() + Vec2::new(10.0, 2.0));
         p.rect_filled(tag, 3.0, t.panel.gamma_multiply(0.86));
         p.galley(tag.min + Vec2::new(5.0, 1.0), g, t.text);
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
     }
+    // Where the player is.
+    if o.listening.is_some() {
+        let at = x(heard.place_s.min(long));
+        p.rect_filled(Rect::from_min_max(Pos2::new(at - 1.25, wave.top()), Pos2::new(at + 1.25, band.bottom())), 0.0, Color32::WHITE);
+        p.add(egui::Shape::convex_polygon(vec![Pos2::new(at - 7.0, wave.top()), Pos2::new(at + 7.0, wave.top()), Pos2::new(at, wave.top() + 9.0)], Color32::WHITE, Stroke::NONE));
+    }
 }
+
+fn go_to(o: &Open, s: f64) {
+    if let Some(l) = &o.listening {
+        l.go_to(s);
+    }
+}
+
+/// What is played round: the stretch marked with a bar before it and a bar after.
+fn round(o: &Open, parts: &TrackParts) -> Option<(f64, f64)> {
+    let m = o.marked.as_ref().filter(|_| o.round)?;
+    Some((parts.bar_s(m.start.saturating_sub(1)), parts.bar_s((m.end + 1).min(parts.bars.len()))))
+}
+
+/// The player, made when the page is first shown, told of what changed since, and what it does now.
+fn keep_listening(v: &mut View, o: &mut Open, parts: &TrackParts) -> Now {
+    if o.listening.is_none() && o.problem.is_none() {
+        if let Some(out) = o.how.output().cloned() {
+            let show = crate::project::Project { composition: v.e.comp.clone(), output: v.e.output.clone() };
+            // (The playing track where it is, another where its parts begin.)
+            let at = v.e.track_lock.as_ref().filter(|l| l.place_known && l.track.content_id == o.track.content_id).map(|l| l.pos_s(Instant::now(), 0.0) as f64);
+            o.listening = Listening::new(&o.track, show, v.e, out.id, o.how.volume, at.unwrap_or(parts.bar_s(0)));
+            o.told = None;
+        }
+    }
+    let around = round(o, parts);
+    let Some(l) = &o.listening else { return Now::default() };
+    if o.told != around {
+        o.told = around;
+        l.around(around);
+    }
+    l.master(v.e.comp.master);
+    if v.e.player.as_ref().and_then(|p| p.upgrade()).is_none_or(|p| !Arc::ptr_eq(&p, &l.shown)) {
+        v.e.player = Some(Arc::downgrade(&l.shown));
+    }
+    let now = l.shown.now();
+    if let Some(out) = o.how.output() {
+        let hears = v.e.listens_to(out);
+        l.shown.heard_by_kickline.store(hears != Hears::Nothing, Ordering::Relaxed);
+        l.shown.comparable.store(hears == Hears::All, Ordering::Relaxed);
+        if now.playing && refused(v, out).is_some() {
+            l.shown.stop.store(true, Ordering::Relaxed);
+        }
+    }
+    now
+}
+
+/// The row under the waveform: play, round and round, where it plays and how loud.
+fn player(v: &mut View, ui: &mut egui::Ui, o: &mut Open, parts: &TrackParts, now: &Now, space: bool) {
+    let t = theme::current();
+    if now.playing {
+        ui.ctx().request_repaint();
+    }
+    let out = o.how.output().cloned();
+    let no = out.as_ref().and_then(|out| refused(v, out));
+    ui.horizontal(|ui| {
+        ui.set_min_height(34.0);
+        let can = o.listening.is_some() && no.is_none();
+        let (rect, r) = ui.allocate_exact_size(Vec2::new(46.0, 34.0), if can { Sense::click() } else { Sense::hover() });
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, can, if now.playing { "Pause" } else { "Play" }));
+        let (fill, ink) = if can { (t.accent, t.on_accent) } else { (t.raised, theme::mix(t.raised, t.weak, 0.5)) };
+        ui.painter().rect(rect, t.radius, if r.hovered() && can { theme::mix(fill, Color32::WHITE, 0.15) } else { fill }, theme::edge(), StrokeKind::Inside);
+        let c = rect.center();
+        if now.playing {
+            for dx in [-4.0, 4.0] {
+                ui.painter().rect_filled(Rect::from_center_size(c + Vec2::new(dx, 0.0), Vec2::new(4.5, 14.0)), 1.0, ink);
+            }
+        } else {
+            ui.painter().add(egui::Shape::convex_polygon(vec![c + Vec2::new(-5.0, -7.5), c + Vec2::new(7.5, 0.0), c + Vec2::new(-5.0, 7.5)], ink, Stroke::NONE));
+        }
+        let pressed = r.on_hover_text(if now.playing { "Pause (space bar)" } else { "Play from the white line (space bar)" }).clicked() || space && can;
+        if let Some(l) = o.listening.as_ref().filter(|_| pressed) {
+            if !now.playing {
+                // (From outside what goes round: from its start.)
+                if let Some((a, _)) = round(o, parts).filter(|(a, b)| !(*a..*b).contains(&now.place_s)) {
+                    l.go_to(a);
+                }
+            }
+            l.play(!now.playing);
+        }
+        let (at, _) = ui.allocate_exact_size(Vec2::new(48.0, 34.0), Sense::hover());
+        ui.painter().text(at.left_center() + Vec2::new(4.0, 0.0), Align2::LEFT_CENTER, clock(now.place_s.floor()), theme::bold(t.text_size + 2.0), t.text);
+        let on = o.round;
+        let b = egui::Button::new(RichText::new("Loop this stretch").font(theme::bold(t.text_size)).color(if on { t.on_accent } else { t.text })).fill(if on { t.accent } else { t.raised }).min_size(Vec2::new(0.0, 34.0));
+        if ui.add(b).on_hover_text("Round and round, from a bar before the stretch marked to a bar after it").clicked() {
+            o.round = !on;
+        }
+        let (words, colour) = match (&no, &now.problem) {
+            (Some(n), _) => (n.as_str(), t.warn),
+            (None, Some(p)) => (p.as_str(), t.err),
+            _ if o.track.file.is_none() => ("Its music file isn't where the library says.", t.warn),
+            _ if o.round && o.marked.is_some() => ("From a bar before it to a bar after", t.weak),
+            _ => ("", t.weak),
+        };
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().slider_width = 96.0;
+            if ui.add(egui::Slider::new(&mut o.how.volume, 0.0..=1.0).show_value(false)).changed() {
+                if let Some(l) = &o.listening {
+                    l.volume(o.how.volume);
+                }
+            }
+            ui.label(RichText::new("Volume").color(t.weak).size(t.text_size - 1.5));
+            let name = out.as_ref().map_or("Looking…", |o| o.name.as_str());
+            let short: String = if name.chars().count() > 26 { name.chars().take(25).chain(['…']).collect() } else { name.into() };
+            let (all, mut pick) = (o.how.outputs.clone(), None);
+            util::drop_menu(ui, &short, t.text_size, Vec2::new(150.0, 34.0), |ui| {
+                ui.set_width(300.0);
+                for one in all.get().into_iter().flatten() {
+                    let why = refused(v, one);
+                    let on = out.as_ref() == Some(one);
+                    let b = egui::Button::new(RichText::new(&one.name).color(if on { t.on_accent } else { t.text })).fill(if on { t.accent } else { Color32::TRANSPARENT }).min_size(Vec2::new(300.0, 32.0)).truncate();
+                    if ui.add(b).on_hover_text(why.map_or(one.name.clone(), |_| "Your set is on these speakers".into())).clicked() {
+                        pick = Some(one.clone());
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                if ui.button("Look again").on_hover_text("For headphones plugged in just now").clicked() {
+                    o.how.look();
+                }
+            })
+            .on_hover_text(name);
+            if let Some(one) = pick {
+                if let Some(l) = &o.listening {
+                    if refused(v, &one).is_some() {
+                        l.play(false);
+                    }
+                    l.on(one.id.clone());
+                }
+                o.how.picked = Some(one.name);
+            }
+            ui.label(RichText::new("Plays in").color(t.weak).size(t.text_size - 1.5));
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(RichText::new(words).color(colour).size(t.text_size - 1.5)).truncate()));
+        });
+    });
+    if !ui.input(|i| i.pointer.any_down()) {
+        o.how.save();
+    }
+}
+
+/// How high the two boxes under the music are, and how wide the stage is in the second.
+const LOW_H: f32 = 252.0;
+const STAGE_W: f32 = 470.0;
 
 /// A small pencil: changed by hand.
 fn pencil(p: &egui::Painter, c: Pos2, colour: Color32) {
@@ -506,9 +765,46 @@ fn look_for(v: &View, part: Section, n: usize) -> Option<String> {
 }
 
 /// What the lights do around the stretch marked, in words.
-fn lights(v: &View, ui: &mut egui::Ui, parts: &TrackParts, bars: Range<usize>) {
+fn lights(v: &View, ui: &mut egui::Ui, o: &Open, parts: &TrackParts, bars: Range<usize>, now: &Now, high: f32) {
+    let room = ui.available_width();
+    let stage_w = STAGE_W.min(room * 0.62);
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(Vec2::new(room - stage_w - 12.0, high), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_width(room - stage_w - 12.0);
+            in_words(v, ui, parts, bars);
+        });
+        ui.allocate_ui_with_layout(Vec2::new(stage_w, high), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_width(stage_w);
+            on_the_stage(v, ui, o, now, Vec2::new(stage_w, high - 32.0));
+        });
+    });
+}
+
+/// The stage with the lights as they would be at the place heard.
+fn on_the_stage(v: &View, ui: &mut egui::Ui, o: &Open, now: &Now, size: Vec2) {
     let t = theme::current();
-    ui.label(RichText::new("What the lights do").font(theme::bold(t.text_size + 2.0)));
+    let r = stage::paint_close_up(ui, v, &now.lights, size);
+    if let Some(p) = now.section {
+        // (On its own ground: there may be lights behind it.)
+        let g = ui.painter().layout_no_wrap(p.name().into(), theme::bold(t.text_size), stage::section_color(p));
+        let tag = Rect::from_min_size(r.rect.left_top() + Vec2::splat(4.0), g.size() + Vec2::new(12.0, 6.0));
+        ui.painter().rect_filled(tag, t.radius, t.panel.gamma_multiply(0.86));
+        ui.painter().galley(tag.min + Vec2::new(6.0, 3.0), g, t.text);
+    }
+    let Some(l) = &o.listening else { return };
+    if v.e.set_playing().is_some() {
+        ui.label(RichText::new("Only here. The real lights stay with your set.").color(t.weak).size(t.text_size - 1.0));
+    } else {
+        let mut follow = l.shown.follow.load(Ordering::Relaxed);
+        if util::tick_box(ui, &mut follow, "Real lights follow it too").on_hover_text("Your lights show this while DMX is on, until you leave this page or a set begins").changed() {
+            l.shown.follow.store(follow, Ordering::Relaxed);
+        }
+    }
+}
+
+fn in_words(v: &View, ui: &mut egui::Ui, parts: &TrackParts, bars: Range<usize>) {
+    let t = theme::current();
+    ui.label(RichText::new("What the lights do").font(theme::bold(t.text_size + 2.0))).on_hover_text("With Auto on. A change to the part that is playing shows at once.");
     ui.add_space(6.0);
     let d = &v.e.comp.director;
     let eyes = !v.e.output.roles.direct(StageRole::Eyes, &v.e.output.group_names()).is_empty();
@@ -526,11 +822,9 @@ fn lights(v: &View, ui: &mut egui::Ui, parts: &TrackParts, bars: Range<usize>) {
                 ui.set_min_width(44.0);
                 ui.label(RichText::new(clock(at)).font(theme::bold(t.text_size)));
             });
-            ui.add(egui::Label::new(words).truncate());
+            ui.add(egui::Label::new(words).wrap());
         });
     }
-    ui.add_space(4.0);
-    ui.label(RichText::new("With Auto on. The lights carry on while you do this, and a change to the part that is playing shows at once.").color(t.weak).size(t.text_size - 2.0));
 }
 
 /// What happens where the stretch starts, where it ends, and at the next part after that.

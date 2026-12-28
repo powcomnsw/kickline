@@ -17,6 +17,7 @@ use lumen_fixtures::{AdvancedOutput, UNIVERSE_SIZE};
 use lumen_output::{SendStats, Sender};
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -102,6 +103,33 @@ const STOPPED_AFTER_S: f64 = 1.0;
 /// The oldest a hit's sound is ever taken to be when timing the beat grid.
 const MAX_HIT_AGE_S: f64 = 0.25;
 
+/// Nothing heard for this long: no set is playing. (A pause in a track is shorter.)
+const SET_STOPS_S: f64 = 4.0;
+/// Looks in a row, half a second apart, at which what is heard isn't what the player plays.
+const UNLIKE_IS_A_SET: u32 = 4;
+
+/// What Kickline listens to, put aside while only its own player is heard there.
+struct Aside {
+    audio: AudioSource,
+    /// How loud it is over time, to compare with what the player plays.
+    level: std::collections::VecDeque<f32>,
+    bin: f64,
+    look: f64,
+    unlike: u32,
+    /// Seconds since the player stopped.
+    over: f64,
+}
+
+/// Whether an output is heard by Kickline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hears {
+    Nothing,
+    /// Through a microphone, say.
+    Perhaps,
+    /// Just what is played there.
+    All,
+}
+
 /// One change in what Auto was showing, kept so a night can be reviewed.
 #[derive(Clone, Debug)]
 pub struct SetEvent {
@@ -138,6 +166,14 @@ pub struct Engine {
     pub metrics: Metrics,
     pub wake: Arc<Wake>,
     last_tick: Instant,
+    /// The moment this tick is for.
+    tick_at: Instant,
+    /// The player of the page where a track's parts are put right, while that is open (`listen`).
+    pub player: Option<std::sync::Weak<crate::listen::Shown>>,
+    /// What Kickline listens to, while it is only the player that is heard there.
+    set_aside: Option<Aside>,
+    /// One of Mixxx's decks plays.
+    decks_play: bool,
     /// Time that went by before this tick beyond the longest a tick may be: a freeze.
     missed_s: f64,
     /// Seconds since the last tick spent waiting for the window to let go of
@@ -366,6 +402,10 @@ impl Engine {
             metrics: Metrics::default(),
             wake: Arc::new(Wake::default()),
             last_tick: Instant::now(),
+            tick_at: Instant::now(),
+            player: None,
+            set_aside: None,
+            decks_play: false,
             missed_s: 0.0,
             held_up: Default::default(),
             window_held: Default::default(),
@@ -406,6 +446,7 @@ impl Engine {
     pub fn set_audio(&mut self, src: AudioSource) {
         log::info("audio", format!("source: {}", src.label()));
         self.audio = src;
+        self.set_aside = None;
         self.metrics.audio_started = Some(Instant::now());
         self.metrics.hits_at_start = [0; 3];
         self.metrics.reset_audio();
@@ -702,6 +743,8 @@ impl Engine {
         let real = dt + std::mem::take(&mut self.missed_s);
         self.time_s += dt;
         self.tick_s = dt as f32;
+        self.tick_at = now;
+        self.mind_the_player(dt, now);
         self.comp.time_s = self.time_s;
 
         // The tempo the user set by hand: anything that isn't what we wrote last tick.
@@ -1128,6 +1171,7 @@ impl Engine {
         self.next_up = rb.next_lock.clone();
         self.next_waits = rb.decks.waiting.clone();
         self.decks_stopped = rb.decks.there && !rb.decks.decks.iter().any(|(_, plays, _)| *plays);
+        self.decks_play = rb.decks.there && rb.decks.decks.iter().any(|(_, plays, _)| *plays);
         self.decks_bass = rb.decks.led.then_some(rb.decks.bass);
         self.other = rb.deck_other.clone();
         let by_deck = rb.lock.as_ref().filter(|l| l.from_deck).map(|l| l.track.content_id.clone());
@@ -1584,7 +1628,7 @@ impl Engine {
         use lumen_core::AudioBand as B;
         self.impact_t += dt;
         let latency = self.metrics.input_latency_ms / 1000.0;
-        let now = Instant::now();
+        let now = self.tick_at;
         let place = self.track_lock.as_ref().filter(|l| l.place_known).and_then(|l| {
             let pos = l.pos_s(now, latency) as f64;
             Some(lumen_core::impact::Place { track: track_number(&l.track.content_id), pos, pitch: l.pitch as f64, cues: l.track.cues.as_deref()?, in_bars: l.track.bars.as_ref().is_some_and(|b| b.at(pos * 1000.0).is_some()) })
@@ -1606,7 +1650,7 @@ impl Engine {
         use lumen_core::basscut::{Heard, ENDING_S, LOOK_S};
         use lumen_core::AudioBand as B;
         let latency = self.metrics.input_latency_ms / 1000.0;
-        let now = Instant::now();
+        let now = self.tick_at;
         let place = self.track_lock.as_ref().filter(|l| l.place_known && self.place_ok).map(|l| (l, l.pos_s(now, latency) as f64));
         let due = place.and_then(|(l, pos)| Some((track_number(&l.track.content_id), l.track.full_lately(pos, LOOK_S * l.pitch.max(0.1) as f64)?)));
         let ending = place.is_some_and(|(l, pos)| (l.track.sound_ends_s() as f64 - pos) / (l.pitch.max(0.1) as f64) < ENDING_S);
@@ -1622,6 +1666,105 @@ impl Engine {
             let out = self.bass_cut.out();
             r.event("bass", &format!("{back} {}", (out * 4.0).ceil() as u32), serde_json::json!({ "out": out, "back": back, "by": if self.decks_bass.is_some() { "knob" } else { "ear" } }));
         }
+    }
+
+    /// What the lights get instead of Auto's, while they follow the player on the parts page.
+    fn follows_the_player(&self) -> Option<crate::listen::Now> {
+        if self.blackout || self.test.is_some() || self.set_playing().is_some() {
+            return None;
+        }
+        self.player.as_ref()?.upgrade()?.for_the_lights(Instant::now()).filter(|n| n.lights.len() == self.output.fixtures.len() && !n.dmx.is_empty())
+    }
+
+    /// Who plays a set now, if anyone does: the player may not be heard over it, nor take the lights.
+    pub fn set_playing(&self) -> Option<&'static str> {
+        if self.decks_play {
+            return Some("Mixxx");
+        }
+        let heard = matches!(self.audio, AudioSource::Live(_)) && self.set_aside.is_none() && self.quiet_s < SET_STOPS_S && self.metrics.audio_started.is_some_and(|t| t.elapsed().as_secs_f64() > 1.0);
+        heard.then_some("Music")
+    }
+
+    /// Whether what is played on this output is what Kickline listens to.
+    pub fn listens_to(&self, o: &lumen_audio::player::Output) -> Hears {
+        let audio = self.set_aside.as_ref().map_or(&self.audio, |a| &a.audio);
+        match audio {
+            AudioSource::Live(f) => match f.kind {
+                lumen_audio::FeedKind::Loopback if f.name == o.name => Hears::All,
+                // (A microphone hears the speakers; an interface may well not.)
+                lumen_audio::FeedKind::Device if o.usual => Hears::Perhaps,
+                _ => Hears::Nothing,
+            },
+            _ => Hears::Nothing,
+        }
+    }
+
+    /// While the parts page plays a track where Kickline listens, Kickline
+    /// must not take that for a set: it hears silence meanwhile. Should
+    /// a set begin after all, the player stops and the set is heard at once.
+    fn mind_the_player(&mut self, dt: f64, now: Instant) {
+        let shown = self.player.as_ref().and_then(|p| p.upgrade());
+        if self.player.is_some() && shown.is_none() {
+            self.player = None;
+        }
+        let here = shown.as_ref().filter(|s| s.heard_by_kickline.load(Ordering::Relaxed));
+        let plays = here.is_some_and(|s| s.playing());
+        if self.decks_play && plays {
+            if let Some(s) = here {
+                s.stop.store(true, Ordering::Relaxed);
+            }
+        }
+        if self.set_aside.is_none() && plays && !self.decks_play {
+            if let AudioSource::Live(f) = &self.audio {
+                let silence = AudioFeed::manual(&f.name, f.sample_rate, None);
+                silence.push(&[0.0; 64]);
+                let audio = std::mem::replace(&mut self.audio, AudioSource::Live(silence));
+                self.set_aside = Some(Aside { audio, level: Default::default(), bin: 0.0, look: 0.0, unlike: 0, over: 0.0 });
+            }
+        }
+        let Some(a) = &mut self.set_aside else { return };
+        // (What it played last is still on its way for a moment.)
+        a.over = if plays { 0.0 } else { a.over + dt };
+        let mut set = self.decks_play;
+        if let AudioSource::Live(f) = &a.audio {
+            f.fill_silence();
+            let level = f.bands().raw[lumen_core::AudioBand::Level.index()];
+            a.bin += dt * lumen_core::tracklock::RATE as f64;
+            while a.bin >= 1.0 {
+                a.bin -= 1.0;
+                a.level.push_back(level);
+            }
+            while a.level.len() > (6.0 * lumen_core::tracklock::RATE) as usize {
+                a.level.pop_front();
+            }
+        }
+        a.look += dt;
+        if a.look >= 0.5 && plays {
+            a.look = 0.0;
+            if let Some(s) = here.filter(|s| s.comparable.load(Ordering::Relaxed)) {
+                let like = s.level().and_then(|p| crate::listen::alike(&(a.level.iter().copied().collect(), now), &p));
+                a.unlike = if like.is_some_and(|l| l < crate::listen::SAME) { a.unlike + 1 } else { 0 };
+                // (A second and a half of it: a jump to another place takes a moment to be heard.)
+                set |= a.unlike >= UNLIKE_IS_A_SET;
+            }
+        }
+        if set {
+            if let Some(s) = here {
+                s.stop.store(true, Ordering::Relaxed);
+            }
+            log::info("audio", "a set began: the player on the parts page has stopped".to_string());
+        }
+        if set || a.over > 1.0 {
+            if let Some(a) = self.set_aside.take() {
+                self.audio = a.audio;
+            }
+        }
+    }
+
+    /// How loud it was lately, `tracklock::RATE` a second, and up to when.
+    pub fn level_lately(&self) -> Option<(Vec<f32>, Instant)> {
+        let n = self.heard_env.len().min((6.0 * lumen_core::tracklock::RATE) as usize);
+        Some((self.heard_env.iter().skip(self.heard_env.len() - n).copied().collect(), self.heard_at?))
     }
 
     /// Hand the analysis to the composition, now the clock is decided.
@@ -1782,6 +1925,9 @@ impl Engine {
         };
         (self.dmx, self.lights) = onto_the_lights(&self.output, &self.comp, &self.frame, &stage, drawn, &instead, Some((&mut self.glow, self.tick_s)), &self.heads.now);
         self.heads.seen(&self.lights);
+        if let Some(n) = self.follows_the_player() {
+            (self.dmx, self.lights) = (n.dmx, n.lights);
+        }
         if let Some(sw) = &self.sweep {
             if let Some(l) = self.output.lumiverses.get(sw.lumiverse) {
                 let base = l.universe;
@@ -2690,6 +2836,83 @@ mod tests {
     }
 
     /// The bass knob in Mixxx, by its add-on's word; and the switch for it.
+    /// What the parts page plays on the speakers Kickline listens to is no
+    /// set: the lights stay calm. A set that starts over it stops the player,
+    /// and is heard at once.
+    #[test]
+    fn the_player_on_the_parts_page_is_not_taken_for_a_set() {
+        let mut e = Engine::new(Composition::demo(), AdvancedOutput::demo());
+        let real = AudioFeed::manual("speakers", 48_000, None);
+        e.set_audio(AudioSource::Live(real.clone()));
+        let (shown, heard) = (Arc::new(crate::listen::Shown::default()), |bpm: f32, from: usize, n: usize| {
+            let mut b = lumen_audio::DemoBeat::new(48_000.0, bpm);
+            let mut out = vec![0.0; from + n];
+            b.fill(&mut out);
+            out.split_off(from)
+        });
+        shown.heard_by_kickline.store(true, Ordering::Relaxed);
+        shown.comparable.store(true, Ordering::Relaxed);
+        e.player = Some(Arc::downgrade(&shown));
+        let (ours, set) = (heard(150.0, 0, 48_000 * 20), heard(137.0, 9_000, 48_000 * 20));
+        let mut a = lumen_audio::Analyzer::new(48_000.0);
+        let mut level: Vec<f32> = Vec::new();
+        let (step, t0) = (960usize, Instant::now());
+        let mut stopped = None;
+        for k in 0..1000 {
+            let now = t0 + Duration::from_millis(20 * k as u64);
+            let (from, to) = (k * step, (k + 1) * step);
+            a.process(&ours[from..to]);
+            level.push(a.bands().raw[lumen_core::AudioBand::Level.index()]);
+            shown.set_for_test(stopped.is_none(), Some((level[level.len().saturating_sub(300)..].to_vec(), now)));
+            // From ten seconds in a set plays too.
+            let mix: Vec<f32> = (from..to).map(|i| (if stopped.is_none() { ours[i] } else { 0.0 }) + if k >= 500 { set[i] } else { 0.0 }).collect();
+            real.push(&mix);
+            e.step(0.02, false, now);
+            if k == 480 {
+                assert!(e.bands.get(lumen_core::AudioBand::Level) < 0.01 && e.set_playing().is_none(), "it hears the player");
+            }
+            if stopped.is_none() && shown.stop.load(Ordering::Relaxed) {
+                stopped = Some(k);
+            }
+        }
+        let at = stopped.expect("the player went on over a set") as f64 * 0.02;
+        assert!((10.5..14.0).contains(&at), "{at}");
+        assert!(e.bands.get(lumen_core::AudioBand::Level) > 0.05, "the set is heard");
+        // The page is left while it plays: Kickline listens again.
+        shown.stop.store(false, Ordering::Relaxed);
+        shown.set_for_test(true, None);
+        e.step(0.02, false, t0);
+        drop(shown);
+        for _ in 0..60 {
+            e.step(0.02, false, t0);
+        }
+        assert!(e.set_aside.is_none() && e.player.is_none());
+    }
+
+    /// The real lights do as the preview does only when asked to, never
+    /// in a blackout or while a set plays, and not after it has stopped coming.
+    #[test]
+    fn the_lights_follow_the_player_only_when_told_to() {
+        let mut e = Engine::new(Composition::demo(), AdvancedOutput::demo());
+        let red: Vec<Vec<[u8; 3]>> = e.output.fixtures.iter().map(|_| vec![[200, 0, 0]; 4]).collect();
+        let shown = Arc::new(crate::listen::Shown::default());
+        e.player = Some(Arc::downgrade(&shown));
+        shown.lights_for_test(crate::listen::Now { playing: true, lights: red.clone(), dmx: [((0, 0), [77; UNIVERSE_SIZE])].into(), at: Some(Instant::now()), ..Default::default() });
+        let mut is = |f: &dyn Fn(&mut Engine)| {
+            f(&mut e);
+            e.step(0.02, false, Instant::now());
+            e.lights == red && e.dmx.len() == 1
+        };
+        assert!(!is(&|_| {}), "not asked to");
+        shown.follow.store(true, Ordering::Relaxed);
+        assert!(is(&|_| {}));
+        assert!(!is(&|e| e.blackout = true) && is(&|e| e.blackout = false));
+        assert!(!is(&|e| e.decks_play = true), "a set plays");
+        assert!(is(&|e| e.decks_play = false));
+        shown.lights_for_test(crate::listen::Now { playing: true, lights: red.clone(), dmx: [((0, 0), [77; UNIVERSE_SIZE])].into(), at: Instant::now().checked_sub(Duration::from_secs(3)), ..Default::default() });
+        assert!(!is(&|_| {}), "it stands still");
+    }
+
     #[test]
     fn the_lights_follow_the_bass_knob() {
         let mut comp = Composition::new(32, 16, 6);
