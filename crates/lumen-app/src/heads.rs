@@ -76,6 +76,13 @@ fn bright(mut all: Vec<f32>) -> f32 {
 }
 
 impl Heads {
+    /// Another order of moves each time the app starts.
+    pub fn begin() -> Heads {
+        let mut h = Heads::default();
+        h.picker.seed(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_millis() as u64));
+        h
+    }
+
     pub fn any(&self) -> bool {
         !self.of.is_empty()
     }

@@ -364,16 +364,29 @@ pub struct Picker {
     of: (String, Option<Section>),
     /// Picked by hand: it stays until the next look.
     pub by_hand: bool,
+    /// The part changed at this beat, and its look hasn't come yet.
+    look_due: Option<f64>,
+    /// The last move each part had.
+    last: Vec<(Section, Move)>,
     seed: u64,
 }
 
+/// A look this soon after its part (beats) belongs to it: the move for it plays already.
+const LOOK_FOLLOWS: f64 = 4.0;
+
 impl Default for Picker {
     fn default() -> Self {
-        Picker { now: Playing { what: Move::Still, since: 0.0 }, of: Default::default(), by_hand: false, seed: 0x9E37_79B9_7F4A_7C15 }
+        Picker { now: Playing { what: Move::Still, since: 0.0 }, of: Default::default(), by_hand: false, look_due: None, last: Vec::new(), seed: 0x9E37_79B9_7F4A_7C15 }
     }
 }
 
 impl Picker {
+    /// Where its choices begin.
+    pub fn seed(&mut self, seed: u64) {
+        // (Spread out, so that seeds next to each other begin far apart; never 0.)
+        self.seed = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    }
+
     pub fn now(&self) -> Playing {
         self.now
     }
@@ -389,7 +402,7 @@ impl Picker {
             if !self.by_hand && self.now.what != Move::Still {
                 self.now = Playing { what: Move::Still, since: beat };
             }
-            self.of = Default::default();
+            (self.of, self.look_due) = (Default::default(), None);
             return;
         }
         let of = (look.to_string(), Some(part));
@@ -398,7 +411,14 @@ impl Picker {
         }
         // (A pick made while Auto was off, or with nothing known yet, isn't the last look's.)
         let first = self.of.1.is_none();
+        let (new_look, new_part) = (of.0 != self.of.0, of.1 != self.of.1);
         self.of = of;
+        let due = self.look_due.take();
+        if new_part && !new_look {
+            self.look_due = Some(beat);
+        } else if !new_part && due.is_some_and(|d| (0.0..LOOK_FOLLOWS).contains(&(beat - d))) {
+            return;
+        }
         if self.by_hand && first {
             return;
         }
@@ -407,6 +427,8 @@ impl Picker {
             return;
         }
         let what = self.pick(moves, part);
+        self.last.retain(|l| l.0 != part);
+        self.last.push((part, what));
         if what != self.now.what || what.builds() {
             self.now = Playing { what, since: beat };
         }
@@ -424,6 +446,13 @@ impl Picker {
         }).collect();
         if may.len() > 1 {
             may.retain(|m| m.0 != self.now.what);
+        }
+        // Not what this part had last time either, unless it's to play more often than the others.
+        let last = self.last.iter().find(|l| l.0 == part).map(|l| l.1);
+        if let Some(l) = may.iter().copied().find(|m| Some(m.0) == last) {
+            if may.iter().any(|m| m.0 != l.0 && m.1 >= l.1) {
+                may.retain(|m| m.0 != l.0);
+            }
         }
         let all: u64 = may.iter().map(|m| m.1).sum();
         if all == 0 {
@@ -692,6 +721,61 @@ mod tests {
         let before = p.now();
         p.step(&moves, true, "pause", Section::Pause, 9020.0);
         assert_eq!(p.now(), before, "a pause changes nothing");
+    }
+
+    /// In the set of 28 December the look came 0.4 s after the part, and the
+    /// heads began one move and dropped it for another.
+    #[test]
+    fn a_look_that_follows_its_part_does_not_change_the_move_again() {
+        let (moves, mut p) = (Moves::new(), Picker::default());
+        for k in 0..20 {
+            let at = k as f64 * 64.0;
+            p.step(&moves, true, &format!("drop {k}"), Section::Drop, at);
+            p.step(&moves, true, &format!("drop {k}"), Section::Groove, at + 32.0);
+            let first = p.now();
+            assert!(say(&moves, first.what).parts.contains(&Section::Groove), "at once with the part: {first:?}");
+            p.step(&moves, true, &format!("groove {k}"), Section::Groove, at + 33.1);
+            assert_eq!(p.now(), first, "its look, a beat later");
+            p.step(&moves, true, &format!("groove {k}, another"), Section::Groove, at + 48.0);
+            assert_ne!(p.now().what, first.what, "a look of its own brings a move");
+        }
+        // One picked by hand in between belongs to the look that is coming.
+        p.step(&moves, true, "groove 19, another", Section::Drop, 5000.0);
+        p.by_hand(Move::Circle, 5001.0);
+        p.step(&moves, true, "y", Section::Drop, 5002.0);
+        assert_eq!((p.now().what, p.by_hand), (Move::Circle, true));
+    }
+
+    /// Four build-ups in that set, and Rise in all of them.
+    #[test]
+    fn the_next_build_up_gets_the_other_move() {
+        let (mut moves, mut p) = (Moves::new(), Picker::default());
+        let builds = |p: &mut Picker, moves: &Moves| -> Vec<Move> {
+            (0..40).map(|k| {
+                p.step(moves, true, &format!("d{k}"), Section::Drop, k as f64 * 64.0);
+                p.step(moves, true, &format!("b{k}"), Section::BuildUp, k as f64 * 64.0 + 32.0);
+                p.now().what
+            }).collect()
+        };
+        let b = builds(&mut p, &moves);
+        assert!(b.windows(2).all(|w| w[0] != w[1]), "{b:?}");
+        // "More" still means more.
+        set_say(&mut moves, Move::Gather, MoveSay { often: Often::More, ..Move::Gather.usual() });
+        let b = builds(&mut p, &moves);
+        let gathers = b.iter().filter(|m| **m == Move::Gather).count();
+        assert!((22..38).contains(&gathers), "{gathers} of 40");
+    }
+
+    /// Each start of the app had the same moves in the same order.
+    #[test]
+    fn another_seed_is_another_order() {
+        let order = |seed| {
+            let (moves, mut p) = (Moves::new(), Picker::default());
+            p.seed(seed);
+            (0..24).map(|k| { p.step(&moves, true, &format!("{k}"), Section::Groove, k as f64 * 32.0); p.now().what }).collect::<Vec<_>>()
+        };
+        assert_eq!(order(5), order(5));
+        assert_ne!(order(5), order(6));
     }
 
     #[test]

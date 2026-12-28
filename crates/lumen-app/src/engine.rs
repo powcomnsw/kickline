@@ -371,7 +371,7 @@ impl Engine {
             window_held: Default::default(),
             last_send: Instant::now(),
             next_send: Instant::now(),
-            heads: Default::default(),
+            heads: crate::heads::Heads::begin(),
             last_hit_seen: None,
             shutdown: false,
             test: None,
