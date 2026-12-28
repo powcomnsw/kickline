@@ -244,6 +244,10 @@ pub struct Engine {
     pub rekordbox: Option<std::sync::Arc<std::sync::Mutex<crate::rekordbox::Status>>>,
     rekordbox_synced: f64,
     pub controls_io: Option<std::sync::Arc<std::sync::Mutex<crate::control::Io>>>,
+    /// The music source that should be playing and isn't there, by name (see `lose_audio`).
+    pub missing: Option<String>,
+    /// The tempo was tapped or typed since the music source last changed.
+    pub tempo_by_hand: bool,
     /// Recent taps of the TAP button.
     taps: Vec<Instant>,
     /// The beat tracker's last tempo, and whether it hears a clear beat.
@@ -357,6 +361,8 @@ impl Engine {
             rekordbox: None,
             rekordbox_synced: f64::NEG_INFINITY,
             controls_io: None,
+            missing: None,
+            tempo_by_hand: false,
             taps: Vec::new(),
             tracker_seen: (0.0, false),
             whole_sound_at: 0.0,
@@ -446,10 +452,20 @@ impl Engine {
     pub fn set_audio(&mut self, src: AudioSource) {
         log::info("audio", format!("source: {}", src.label()));
         self.audio = src;
+        self.missing = None;
+        self.tempo_by_hand = false;
         self.set_aside = None;
         self.metrics.audio_started = Some(Instant::now());
         self.metrics.hits_at_start = [0; 3];
         self.metrics.reset_audio();
+    }
+
+    /// The music source isn't there: a sound card pulled out, or not plugged
+    /// in yet. Not the same as Off, where you mean to run without sound.
+    pub fn lose_audio(&mut self, name: String) {
+        self.set_audio(AudioSource::Off);
+        log::warn("audio", format!("{name} isn't connected; looking for it"));
+        self.missing = Some(name);
     }
 
     /// Start recording what the analyser hears and what the clock says.
@@ -1241,6 +1257,7 @@ impl Engine {
     }
 
     pub(crate) fn tap_at(&mut self, shift: bool, now: Instant) {
+        self.tempo_by_hand = true;
         let taps = &mut self.taps;
         if taps.last().is_some_and(|l| now.saturating_duration_since(*l).as_secs_f64() > 2.0) {
             taps.clear();
@@ -1781,8 +1798,10 @@ impl Engine {
         // (Once calm, calm until something is heard: Mixxx may be closed in between.)
         let after = if self.decks_stopped { STOPPED_AFTER_S } else { IDLE_AFTER_S };
         self.comp.idle = self.quiet_s > after || self.comp.idle && self.quiet_s > 0.0;
-        // (With no source, the beat is the one typed or tapped, or Link's.)
-        self.comp.quiet = self.quiet_s > QUIET_AFTER_S && !matches!(self.audio, AudioSource::Off);
+        // (With no source, the beat is the one typed or tapped, or Link's. With the source missing, only if there is one.)
+        let given = self.tempo_by_hand || self.clock_out.source != lumen_core::ClockSource::Manual;
+        let without_sound = matches!(self.audio, AudioSource::Off) && (self.missing.is_none() || given);
+        self.comp.quiet = self.quiet_s > QUIET_AFTER_S && !without_sound;
         self.watch_the_bass(dt);
         self.watch_for_the_drop(dt);
         self.comp.set_audio(self.bands);
@@ -2812,6 +2831,28 @@ mod tests {
         assert!(e.comp.quiet && most(&mut e, 3.0) == 0.0, "nothing is heard");
         e.bands_for_test = Some(heard);
         assert!(most(&mut e, 1.0) > 0.8, "and at once when it is back");
+    }
+
+    /// On 29 December the sound card chosen the time before wasn't plugged in.
+    /// Kickline heard nothing at all, and Beat and Bar went on at 150 BPM.
+    #[test]
+    fn with_the_sound_card_missing_the_beat_waits_unless_you_tap_one() {
+        let mut e = Engine::new(Composition::new(32, 16, 6), AdvancedOutput::demo());
+        let now = Instant::now();
+        let most = |e: &mut Engine, s: f64| (0..(44.0 * s) as usize).fold(0.0f32, |m, _| {
+            e.step(1.0 / 44.0, false, now);
+            m.max(e.bands.get(lumen_core::AudioBand::Beat))
+        });
+        e.lose_audio("USB speakers".into());
+        assert_eq!(e.missing.as_deref(), Some("USB speakers"));
+        most(&mut e, 2.5);
+        assert!(most(&mut e, 3.0) == 0.0, "nothing is heard and nobody gave a tempo");
+        e.tap(false);
+        assert!(most(&mut e, 3.0) > 0.8, "a tapped beat runs the lights without sound");
+        // Turned off by hand is not missing: the tempo beats on, as it always did.
+        e.lose_audio("USB speakers".into());
+        e.set_audio(AudioSource::Off);
+        assert!(e.missing.is_none() && most(&mut e, 5.0) > 0.8);
     }
 
     #[test]

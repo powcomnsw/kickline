@@ -172,8 +172,11 @@ pub struct LumenApp {
     pub diag: diagnostics::State,
     export_after: Option<f64>,
     /// Audio source from last time, reopened once it is available.
-    restore_audio: Option<String>,
-    restore_tick: u32,
+    /// The music source being looked for, when it isn't there.
+    wanted: Option<audio_panel::Wanted>,
+    source_watch: audio_panel::Watch,
+    /// When show mode last saw to the output, Auto and the music source.
+    show_kept: std::time::Instant,
     /// The window's size and place as last saved while it could be used.
     window_kept: Option<String>,
     /// What is set on the Music page, as last saved.
@@ -277,8 +280,9 @@ impl LumenApp {
             mixxx_problem: None,
             diag: diagnostics::State::new(gpu),
             export_after: None,
-            restore_audio: audio_panel::saved(),
-            restore_tick: 0,
+            wanted: audio_panel::Wanted::from_last_time(),
+            source_watch: Default::default(),
+            show_kept: std::time::Instant::now(),
             window_kept: None,
             music_saved,
             export_probe_started: false,
@@ -626,7 +630,9 @@ impl View<'_> {
             self.tap(shift);
         }
         if !synced {
-            ui.add(egui::DragValue::new(&mut self.e.comp.bpm).range(20.0..=300.0).speed(0.25).max_decimals(1).suffix(" BPM"));
+            if ui.add(egui::DragValue::new(&mut self.e.comp.bpm).range(20.0..=300.0).speed(0.25).max_decimals(1).suffix(" BPM")).changed() {
+                self.e.tempo_by_hand = true;
+            }
         }
         util::beat_dots(ui, &self.e.comp);
     }
@@ -1006,29 +1012,13 @@ impl LumenApp {
         let mut saved = std::mem::take(&mut v.music_saved);
         audio_panel::keep_settings(v.e, &mut saved, ctx.input(|i| i.pointer.any_down()));
         v.music_saved = saved;
-        // Reopen last time's audio source (the app may still be starting, so
-        // keep trying every couple of seconds for a few minutes).
-        if v.restore_audio.is_some() {
-            if !matches!(v.e.audio, AudioSource::Off) {
-                v.restore_audio = None;
-            } else if v.restore_tick.is_multiple_of(120) {
-                if let Some(what) = v.restore_audio.clone() {
-                    if audio_panel::restore(&mut v, &what) {
-                        v.restore_audio = None;
-                    }
-                }
-            }
-            v.restore_tick += 1;
-            if v.restore_tick > 120 * 150 && !v.e.comp.director.show_mode {
-                v.restore_audio = None;
-            }
-        }
+        audio_panel::mind_the_source(&mut v);
         // Show mode: all night, keep output and Auto on and keep looking for the music.
-        if v.e.comp.director.show_mode && v.restore_tick % 120 == 60 && v.e.keep_show_going() && v.restore_audio.is_none() {
-            v.restore_audio = audio_panel::saved();
-        }
-        if v.e.comp.director.show_mode {
-            v.restore_tick = v.restore_tick.wrapping_add(1);
+        if v.show_kept.elapsed() >= Duration::from_secs(2) {
+            v.show_kept = std::time::Instant::now();
+            if v.e.keep_show_going() && v.wanted.is_none() {
+                v.wanted = audio_panel::Wanted::from_last_time();
+            }
         }
         let deferred = project::tick(&mut v, ctx);
         if let Some(at) = v.export_after {

@@ -755,7 +755,9 @@ fn auto_card(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
     // (DMX off is said twice already: the top bar, and "Preview only" on the stage.)
     let only_preview = !v.e.blackout && !v.e.output.fixtures.is_empty() && v.e.health.state(v.e.output_enabled) == crate::engine::OutputState::Off;
-    if perform::state(v).0 != perform::Level::Ok && !only_preview {
+    // (Nor is a missing music source: that is where the music would be, on the waveform.)
+    let no_source = v.e.missing.is_some() && !v.e.blackout && !v.e.output.fixtures.is_empty();
+    if perform::state(v).0 != perform::Level::Ok && !only_preview && !no_source {
         perform::state_line(v, ui);
     }
     ui.horizontal(|ui| {

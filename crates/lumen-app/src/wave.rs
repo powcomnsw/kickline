@@ -174,6 +174,7 @@ fn draw(v: &mut View, ui: &mut egui::Ui, kind: Kind) {
 
     behind(v, &p, &at, now);
     ahead(v, ui, &p, &at, kind);
+    missing(v, ui, &p, &at);
     if kind == Kind::Perform {
         name(v, ui, &p, &at);
     }
@@ -186,6 +187,30 @@ fn draw(v: &mut View, ui: &mut egui::Ui, kind: Kind) {
     }
     let right = if kind == Kind::Live { " Right-click to correct the track's parts." } else { "" };
     resp.on_hover_text(format!("Left of the white line: the last {BEHIND:.0} bars, as Kickline heard them. Right of it: the next {AHEAD:.0}, from the track's own file, while the lights follow the track; in a mix the next track is under it. Blue is bass, orange the mids, white the highs; the line underneath is the song's parts.{right}"));
+}
+
+/// The music source that isn't there, where the music would be. At a gig
+/// nobody looks in Setup › Music to find out why the lights don't move.
+fn missing(v: &mut View, ui: &mut egui::Ui, p: &egui::Painter, at: &Place) {
+    let Some(name) = v.e.missing.clone() else { return };
+    let t = theme::current();
+    let (x, mid) = (at.now_x + 24.0, at.area.center().y);
+    // (The words first, then what to do about it; a long name is cut short to leave it room.)
+    let wide = 136.0;
+    let mut job = egui::text::LayoutJob::simple_singleline(format!("No music: {name} isn't connected"), theme::bold(16.0), t.text);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((at.rect.right() - x - 16.0 - wide - 32.0).max(80.0));
+    let words = ui.painter().layout_job(job);
+    let button = Rect::from_min_size(Pos2::new(x + 16.0 + words.size().x.max(250.0) + 20.0, mid - 17.0), Vec2::new(wide, 34.0));
+    p.circle_filled(Pos2::new(x + 4.0, mid - 11.0), 4.0, t.warn);
+    p.galley(Pos2::new(x + 16.0, mid - 11.0 - words.size().y / 2.0), words, t.text);
+    p.text(Pos2::new(x + 16.0, mid + 11.0), egui::Align2::LEFT_CENTER, "Kickline uses it as soon as it is back", egui::FontId::proportional(t.text_size - 1.0), t.weak);
+    // (In a place of its own: `ui.put` would pull what comes below up under it.)
+    let mut place = ui.new_child(egui::UiBuilder::new().max_rect(button));
+    let word = egui::RichText::new("Choose another").font(theme::bold(t.text_size - 1.0));
+    if place.add_sized(button.size(), egui::Button::new(word)).clicked() {
+        v.s.mode = crate::Mode::Setup;
+        v.s.page = crate::Page::Music;
+    }
 }
 
 /// How far back a look at `x` is drawn: to the one before it, at `before`.
@@ -239,6 +264,8 @@ fn ahead(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place, kind: Kind) {
         p.text(Pos2::new(at.now_x + 24.0, at.area.center().y), egui::Align2::LEFT_CENTER, words, egui::FontId::proportional(size), t.weak);
     };
     let a = match v.e.sight(std::time::Instant::now()) {
+        // (Which one, and a way to choose another: `missing`.)
+        _ if v.e.missing.is_some() => return,
         _ if off => return note("Pick an audio source to see the music here"),
         Sight::Track(a) => a,
         Sight::Checking => {
@@ -380,8 +407,8 @@ fn readouts(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
 
     let sec = v.e.comp.sections.current();
     let listening = v.e.comp.sections.listening() && !matches!(v.e.audio, crate::engine::AudioSource::Off);
-    let (name, col) = if listening { (sec.name().to_uppercase(), stage::section_color(sec)) } else { ("LISTENING".to_string(), t.weak) };
-    let sub = if listening { beats_line(v.e.comp.sections.beats_in, (!v.e.comp.sections.following_map() && !v.e.comp.quiet).then_some(v.e.comp.sections.reading.confidence)) } else { "waiting for music".to_string() };
+    let (name, col) = if listening { (sec.name().to_uppercase(), stage::section_color(sec)) } else { (if v.e.missing.is_some() { "NO MUSIC" } else { "LISTENING" }.to_string(), t.weak) };
+    let sub = if listening { beats_line(v.e.comp.sections.beats_in, (!v.e.comp.sections.following_map() && !v.e.comp.quiet).then_some(v.e.comp.sections.reading.confidence)) } else { if v.e.missing.is_some() { "" } else { "waiting for music" }.to_string() };
     let left = bpm_box.right() + 10.0;
     let sec_box = Rect::from_min_size(Pos2::new(left, bpm_box.top()), Vec2::new((at.now_x - 6.0 - left).min(200.0), 62.0));
     p.rect_filled(sec_box, t.radius, back);

@@ -7,8 +7,11 @@ use crate::theme;
 use crate::util::band_color;
 use crate::View;
 use eframe::egui::{self, Rect, RichText, Sense, Vec2};
-use lumen_audio::{list_devices, AudioInput, KickResponse, Settings};
+use lumen_audio::mac_tap::AppInfo;
+use lumen_audio::{list_devices, AudioInput, DeviceInfo, KickResponse, Settings};
 use lumen_core::{AudioBand, ClockSource, Effect, Generator};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 fn meter(ui: &mut egui::Ui, band: AudioBand, wide: f32, v: f32, hits: Option<u64>) {
     ui.horizontal(|ui| {
@@ -51,6 +54,7 @@ fn routing(app: &View) -> Vec<(String, AudioBand)> {
     out
 }
 
+#[derive(Debug, PartialEq)]
 enum Pick {
     Off,
     Demo,
@@ -68,8 +72,19 @@ fn source_file() -> std::path::PathBuf {
 }
 
 /// Remember the source for next launch: "off", "demo", "app:<bundle id>" or "device:<id>".
-fn remember(what: &str) {
+/// Its name goes in a file of its own, to say which one is missing.
+fn remember(what: &str, name: &str) {
     let _ = std::fs::write(source_file(), what);
+    let _ = std::fs::write(source_name_file(), name);
+}
+
+fn source_name_file() -> std::path::PathBuf {
+    crate::paths::data_dir().join("audio_source_name.txt")
+}
+
+fn saved_name() -> Option<String> {
+    let s = std::fs::read_to_string(source_name_file()).ok()?;
+    (!s.trim().is_empty()).then(|| s.trim().to_string())
 }
 
 /// The source used last time, if any.
@@ -170,82 +185,178 @@ pub fn keep_settings(e: &Engine, saved: &mut String, dragging: bool) {
     }
 }
 
-/// Reopen the source from last time. Returns true when finished (opened, or
-/// not worth trying again); false when the app isn't running yet.
-pub fn restore(app: &mut View, what: &str) -> bool {
-    refresh_sources(app);
+/// What is there to listen to: the devices, and the apps that can be captured directly.
+type Sources = (Vec<DeviceInfo>, Vec<AppInfo>);
+
+/// How often to look what is there, while the music source isn't or may not be.
+const LOOK_EVERY: Duration = Duration::from_secs(3);
+
+/// Looking what there is to listen to, off the screen's thread: asking every device takes a moment.
+#[derive(Default)]
+pub struct Look {
+    at: Option<Instant>,
+    told: Option<mpsc::Receiver<Sources>>,
+}
+
+impl Look {
+    /// What is there, each time a look is done; and the next one is begun when it is time.
+    fn poll(&mut self) -> Option<Sources> {
+        if let Some(told) = &self.told {
+            let there = told.try_recv();
+            if there != Err(mpsc::TryRecvError::Empty) {
+                self.told = None;
+            }
+            return there.ok();
+        }
+        if self.at.is_none_or(|t| t.elapsed() >= LOOK_EVERY) {
+            let (tell, told) = mpsc::channel();
+            let look = move || {
+                let _ = tell.send((list_devices(), lumen_audio::mac_tap::list_audio_apps()));
+            };
+            self.at = Some(Instant::now());
+            self.told = std::thread::Builder::new().name("find-source".into()).spawn(look).is_ok().then_some(told);
+        }
+        None
+    }
+}
+
+/// The music source that should be playing and isn't there: from last time and
+/// not found yet, or gone in the middle of a set. It is looked for until it is
+/// back or another is chosen. (A device used to be looked for once, at the
+/// start, and one pulled out later never came back by itself.)
+pub struct Wanted {
+    /// As in `source_file`: "app:<bundle id>" or "device:<id>".
+    what: String,
+    name: Option<String>,
+    look: Look,
+    /// Why it couldn't be opened though it is there, said once in the log.
+    problem: Option<String>,
+}
+
+impl Wanted {
+    /// The source from last time, if there was one.
+    pub fn from_last_time() -> Option<Wanted> {
+        saved().map(|what| Wanted { what, name: saved_name(), look: Look::default(), problem: None })
+    }
+
+    /// What to call it on the screen.
+    fn called(&self) -> String {
+        self.name.clone().unwrap_or_else(|| "your last music source".into())
+    }
+}
+
+/// Watches that the device being listened to is still there. Not every system
+/// says so when one is pulled out, and one that plays nothing sends nothing
+/// either: so when nothing arrives, look.
+#[derive(Default)]
+pub struct Watch {
+    arrived: u64,
+    since: Option<Instant>,
+    look: Look,
+}
+
+impl Watch {
+    fn gone(&mut self, arrived: u64, id: &str) -> bool {
+        if arrived != self.arrived || self.since.is_none() {
+            (self.arrived, self.since) = (arrived, Some(Instant::now()));
+            self.look = Look::default();
+        }
+        self.since.is_some_and(|t| t.elapsed() >= LOOK_EVERY) && self.look.poll().is_some_and(|(devices, _)| !devices.iter().any(|d| d.id == id))
+    }
+}
+
+/// Which of what is there is the one from last time. A USB sound card in
+/// another socket has another id: then the only one of its name is it.
+fn find(what: &str, name: Option<&str>, devices: &[DeviceInfo], apps: &[AppInfo]) -> Option<Pick> {
     if what == "demo" {
-        app.start_demo_audio();
-        return true;
+        return Some(Pick::Demo);
     }
     if let Some(bundle) = what.strip_prefix("app:") {
         let b = bundle.to_ascii_lowercase();
-        let found = app.audio_apps.iter().position(|a| a.bundle_id.to_ascii_lowercase() == b).or_else(|| {
-            if b.contains("rekordbox") {
-                lumen_audio::mac_tap::find_rekordbox(&app.audio_apps)
-                    .and_then(|r| app.audio_apps.iter().position(|a| a.pid == r.pid))
-            } else {
-                None
-            }
-        });
-        return match found {
-            Some(i) => {
-                start(app, Pick::App(i));
-                true
-            }
-            None => false,
-        };
+        let same = apps.iter().position(|a| a.bundle_id.to_ascii_lowercase() == b);
+        let rekordbox = || lumen_audio::mac_tap::find_rekordbox(apps).and_then(|r| apps.iter().position(|a| a.pid == r.pid));
+        return same.or_else(|| b.contains("rekordbox").then(rekordbox).flatten()).map(Pick::App);
     }
-    if let Some(id) = what.strip_prefix("device:") {
-        if let Some(i) = app.audio_devices.iter().position(|d| d.id == id) {
-            start(app, Pick::Device(i));
-        } else {
-            app.audio_status = "Last audio device isn't connected".into();
-        }
-        return true;
-    }
-    true
+    let id = what.strip_prefix("device:")?;
+    let by_name = || {
+        let mut same = devices.iter().enumerate().filter(|(_, d)| Some(d.label().as_str()) == name);
+        same.next().filter(|_| same.next().is_none()).map(|(i, _)| i)
+    };
+    devices.iter().position(|d| d.id == id).or_else(by_name).map(Pick::Device)
 }
 
+/// Every frame: notice a source that has gone, and look for one that is missing.
+pub fn mind_the_source(app: &mut View) {
+    if let (AudioSource::Live(f), Some(input)) = (&app.e.audio, &app.s.audio_input) {
+        let arrived = f.health.callbacks.load(std::sync::atomic::Ordering::Relaxed);
+        let name = f.label();
+        if f.gone() || input.device.as_ref().is_some_and(|id| app.s.source_watch.gone(arrived, id)) {
+            app.audio_input = None;
+            app.wanted = Wanted::from_last_time().map(|w| Wanted { name: Some(name.clone()), ..w });
+            app.e.lose_audio(name);
+        }
+    }
+    let Some(mut w) = app.wanted.take() else { return };
+    // (Another was chosen in between.)
+    if !matches!(app.e.audio, AudioSource::Off) {
+        return;
+    }
+    if let Some(there) = w.look.poll() {
+        (app.audio_devices, app.audio_apps) = there;
+        if let Some(pick) = find(&w.what, w.name.as_deref(), &app.audio_devices, &app.audio_apps) {
+            match open(app, pick) {
+                Ok(()) => return,
+                Err(e) if w.problem.as_ref() != Some(&e) => {
+                    crate::log::error("audio", e.clone());
+                    w.problem = Some(e);
+                }
+                Err(_) => {}
+            }
+        }
+        let name = w.called();
+        if app.e.missing.as_ref() != Some(&name) {
+            app.e.lose_audio(name);
+        }
+        app.audio_status = w.problem.clone().unwrap_or_else(|| "It isn't connected. Kickline uses it as soon as it is back.".into());
+    }
+    app.wanted = Some(w);
+}
+
+/// Choose a source by hand: whatever was being looked for no longer is.
 fn start(app: &mut View, pick: Pick) {
+    app.wanted = None;
+    if let Err(e) = open(app, pick) {
+        crate::log::error("audio", e.clone());
+        app.audio_status = e;
+    }
+}
+
+fn open(app: &mut View, pick: Pick) -> Result<(), String> {
     match pick {
         Pick::Off => {
             app.stop_audio();
-            remember("off");
+            remember("off", "");
         }
         Pick::Demo => {
             app.start_demo_audio();
-            remember("demo");
+            remember("demo", "");
         }
         Pick::App(i) => {
             let info = app.audio_apps[i].clone();
             app.audio_input = None; // stop the old stream first
-            match lumen_audio::mac_tap::start_app_capture(&info, Some(app.wake())) {
-                Ok(input) => {
-                    app.use_input(input);
-                    remember(&format!("app:{}", info.bundle_id));
-                }
-                Err(e) => {
-                    app.audio_status = format!("Couldn't capture {}: {e}", info.name);
-                    crate::log::error("audio", app.audio_status.clone());
-                }
-            }
+            let input = lumen_audio::mac_tap::start_app_capture(&info, Some(app.wake())).map_err(|e| format!("Couldn't capture {}: {e}", info.name))?;
+            app.use_input(input);
+            remember(&format!("app:{}", info.bundle_id), &info.name);
         }
         Pick::Device(i) => {
             let d = app.audio_devices[i].clone();
             app.audio_input = None;
-            match AudioInput::start(Some(&d.id), Some(app.wake())) {
-                Ok(input) => {
-                    app.use_input(input);
-                    remember(&format!("device:{}", d.id));
-                }
-                Err(e) => {
-                    app.audio_status = format!("Couldn't open device: {e}");
-                    crate::log::error("audio", format!("couldn't open {}: {e}", d.label()));
-                }
-            }
+            let input = AudioInput::start(Some(&d.id), Some(app.wake())).map_err(|e| format!("Couldn't open {}: {e}", d.label()))?;
+            app.use_input(input);
+            remember(&format!("device:{}", d.id), &d.label());
         }
     }
+    Ok(())
 }
 
 /// A line of explanation, as on the other Setup pages.
@@ -267,9 +378,13 @@ fn how_to(ui: &mut egui::Ui) {
 
 fn source_box(app: &mut View, ui: &mut egui::Ui) {
     let mut pick: Option<Pick> = None;
+    let chosen = match &app.e.missing {
+        Some(name) => format!("{name}: not connected"),
+        None => app.e.audio.label(),
+    };
     ui.horizontal(|ui| {
         ui.label("Source");
-        egui::ComboBox::from_id_salt("audiosrc").width(360.0).selected_text(app.e.audio.label()).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("audiosrc").width(360.0).selected_text(chosen).show_ui(ui, |ui| {
             if ui.selectable_label(matches!(app.e.audio, AudioSource::Off), "Off").clicked() {
                 pick = Some(Pick::Off);
             }
@@ -421,12 +536,13 @@ fn timing_box(app: &mut View, ui: &mut egui::Ui) {
             ClockSource::Audio => "from listening",
             ClockSource::Link => "from Ableton Link",
             ClockSource::Track => "from the track",
-            ClockSource::Manual => "typed or tapped",
+            ClockSource::Manual if app.e.tempo_by_hand => "typed or tapped",
+            ClockSource::Manual => "is the last tempo. Tap or type one on Live to change it",
         };
         let sure = if o.source == ClockSource::Audio { format!(", {:.0}% sure", r.tempo_conf * 100.0) } else { String::new() };
         // (The last tempo is kept for when the music is back.)
         if app.e.comp.quiet {
-            ui.label(format!("No music. The last was {:.1} BPM", o.tempo));
+            ui.label(format!("No music. The last tempo was {:.1} BPM", o.tempo));
         } else {
             ui.label(format!("{:.1} BPM {from}{sure}{}", o.tempo, if o.steady { "" } else { ". Not steady, so only looks without a beat" }));
         }
@@ -576,6 +692,24 @@ fn drum_tuning(app: &mut View, ui: &mut egui::Ui) {
 #[cfg(test)]
 mod settings_tests {
     use super::*;
+
+    /// "Last audio device isn't connected", and that was it: Kickline looked
+    /// for it once. Now it looks on, and knows it again in another USB socket.
+    #[test]
+    fn the_source_from_last_time_is_known_when_it_is_back() {
+        let d = |id: &str, name: &str, loopback| DeviceInfo { id: id.into(), name: name.into(), loopback };
+        let usb = Some("Speakers (loopback)");
+        let there = [d("1", "Monitor", true), d("2", "Speakers", true), d("3", "Speakers", false)];
+        assert_eq!(find("device:2", None, &there, &[]), Some(Pick::Device(1)));
+        assert_eq!(find("device:9", usb, &there, &[]), Some(Pick::Device(1)), "another socket, another id, the same name");
+        assert_eq!(find("device:9", None, &there, &[]), None, "no name to go by");
+        assert_eq!(find("device:9", usb, &there[..1], &[]), None, "never another device in its place");
+        let two = [d("4", "Speakers", true), d("5", "Speakers", true)];
+        assert_eq!(find("device:9", usb, &two, &[]), None, "two of that name: it can't tell which");
+        let app = AppInfo { pid: 7, name: "Mixxx".into(), bundle_id: "org.mixxx.mixxx".into(), playing: false };
+        assert_eq!(find("app:org.mixxx.Mixxx", None, &there, &[app]), Some(Pick::App(0)));
+        assert_eq!(find("app:org.mixxx.Mixxx", None, &there, &[]), None);
+    }
 
     fn read(text: &str) -> (SyncSettings, Settings) {
         let (mut sync, mut a) = (SyncSettings::default(), Settings::default());

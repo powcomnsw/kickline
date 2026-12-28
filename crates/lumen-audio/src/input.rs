@@ -16,7 +16,7 @@ use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 use lumen_core::AudioBands;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Counters updated from the audio thread so the probe can tell whether
 /// sound is really arriving (a stream can open fine and deliver silence,
@@ -36,6 +36,8 @@ pub struct StreamHealth {
     pub input_latency_us: AtomicU64,
     pub errors: AtomicU64,
     pub last_error: Mutex<Option<String>>,
+    /// The device went away (pulled out, switched off): nothing more comes of this stream.
+    gone: std::sync::atomic::AtomicBool,
 }
 
 impl StreamHealth {
@@ -59,6 +61,16 @@ impl StreamHealth {
         if let Ok(mut l) = self.last_error.lock() {
             *l = Some(e);
         }
+    }
+
+    /// An error from the running stream, and whether it was its last.
+    fn note_stream_error(&self, e: &cpal::Error) {
+        use cpal::ErrorKind::*;
+        // (Late once, told the system chose another device, or not given the priority it asked for: it goes on.)
+        if !matches!(e.kind(), Xrun | DeviceChanged | RealtimeDenied) {
+            self.gone.store(true, Ordering::Relaxed);
+        }
+        self.note_error(e.to_string());
     }
 
     /// Book-keeping for one buffer of mono samples, then analyse it.
@@ -151,6 +163,11 @@ impl AudioFeed {
         }
     }
 
+    /// The device it came from is no longer there.
+    pub fn gone(&self) -> bool {
+        self.health.gone.load(Ordering::Relaxed)
+    }
+
     pub fn bands(&self) -> AudioBands {
         self.analyzer.lock().map(|a| a.bands()).unwrap_or_default()
     }
@@ -167,12 +184,40 @@ impl AudioFeed {
 /// A running capture. Keep it alive on the UI thread; dropping it stops the audio.
 pub struct AudioInput {
     pub feed: AudioFeed,
-    _keep: Box<dyn std::any::Any>,
+    /// The device it is, when it is one and not an app.
+    pub device: Option<String>,
+    stream: Option<cpal::Stream>,
+    _keep: Option<Box<dyn std::any::Any>>,
+}
+
+/// Closing the stream waits for its thread, and the system can keep that one
+/// waiting for good once the sound card is pulled out: the window and the
+/// lights would stand still with it. So it is closed to one side, and waited
+/// for only as long as closing one takes.
+impl Drop for AudioInput {
+    fn drop(&mut self) {
+        if let Some(stream) = self.stream.take() {
+            aside(move || drop(stream), Duration::from_millis(250));
+        }
+    }
+}
+
+/// Do `work` on a thread of its own, and wait for it up to `most`.
+fn aside(work: impl FnOnce() + Send + 'static, most: Duration) {
+    let (tell, told) = std::sync::mpsc::channel();
+    let run = move || {
+        work();
+        let _ = tell.send(());
+    };
+    if std::thread::Builder::new().name("close-sound".into()).spawn(run).is_ok() {
+        let _ = told.recv_timeout(most);
+    }
 }
 
 impl AudioInput {
+    #[cfg(target_os = "macos")]
     pub(crate) fn new(feed: AudioFeed, keep: Box<dyn std::any::Any>) -> Self {
-        AudioInput { feed, _keep: keep }
+        AudioInput { feed, device: None, stream: None, _keep: Some(keep) }
     }
 
     /// Start capturing from a device. `id = None` uses the default input.
@@ -203,7 +248,7 @@ impl AudioInput {
             other => Err(format!("unsupported sample format {other}")),
         }?;
         stream.play().map_err(|e| e.to_string())?;
-        Ok(AudioInput::new(feed, Box::new(stream)))
+        Ok(AudioInput { feed, device: id.map(str::to_string), stream: Some(stream), _keep: None })
     }
 }
 
@@ -262,7 +307,7 @@ where
                 );
                 feed.health.deliver(feed.started, &feed.analyzer, &mono);
             },
-            move |e| err_health.note_error(e.to_string()),
+            move |e| err_health.note_stream_error(&e),
             None,
         )
         .map_err(|e| e.to_string())
@@ -285,6 +330,38 @@ pub fn host_name() -> String {
 mod tests {
     use super::*;
     use lumen_core::AudioBand;
+
+    /// Trying it with a sound card taken away: the window and the lights
+    /// stood still for good, waiting for its stream to close.
+    #[test]
+    fn a_stream_that_never_closes_holds_nobody_up() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let t = Instant::now();
+        aside(move || { let _ = held.recv(); }, Duration::from_millis(50));
+        assert!(t.elapsed() < Duration::from_millis(1000));
+        drop(release);
+        let done = Arc::new(AtomicU64::new(0));
+        let d = done.clone();
+        aside(move || d.store(1, Ordering::Relaxed), Duration::from_secs(5));
+        assert_eq!(done.load(Ordering::Relaxed), 1, "one that closes is waited for");
+    }
+
+    /// A sound card pulled out in the middle of a set: Kickline went on
+    /// listening to it, heard nothing for the rest of the night, and never
+    /// took it up again when it was back.
+    #[test]
+    fn a_device_pulled_out_is_known_to_be_gone_and_a_hiccup_is_not() {
+        use cpal::ErrorKind;
+        let after = |kind: ErrorKind| {
+            let feed = AudioFeed::manual("a sound card", 48_000, None);
+            feed.health.note_stream_error(&cpal::Error::new(kind));
+            assert_eq!(feed.health.errors.load(Ordering::Relaxed), 1);
+            feed.gone()
+        };
+        assert!(after(ErrorKind::DeviceNotAvailable) && after(ErrorKind::StreamInvalidated));
+        assert!(!after(ErrorKind::Xrun) && !after(ErrorKind::DeviceChanged) && !after(ErrorKind::RealtimeDenied));
+        assert!(!AudioFeed::manual("a sound card", 48_000, None).gone());
+    }
 
     /// Music, and then nothing at all, not even silence: Windows with every
     /// player closed. The level stood still at 0.18 for 16 minutes.
