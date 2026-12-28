@@ -2,7 +2,7 @@
 
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
-**Now:** v0.15.3, for Mac and Windows (28 December 2026).
+**Now:** v0.15.4, for Mac and Windows (29 December 2026).
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
 - [Coming next](#coming-next)
@@ -15,15 +15,14 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 ## Coming next
 
-- [x] Listen to a track while you put its parts right, with the lights it gets beside it. Built, not in a release yet
-- [x] Moving heads: aim them, positions, limits (kept out of people's eyes), and ten moves on the beat that Auto picks. Built, not in a release: **not tried on a real light yet**
+Nothing waiting: it's all in v0.15.4.
 
 ## Next
 
 Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 
 **1. Prove it on the rig**
-- [ ] v0.15.3 on the Mac, with rekordbox and the lights
+- [ ] v0.15.4 on the Mac, with rekordbox and the lights
 - [ ] The moment before the drop, drops that develop, track themes and modifiers, on the lights
 - [ ] The bass knob in a real set: a few cuts with rekordbox, to see how quickly it's noticed
 - [ ] A recorded set of an hour or more on the Mac with the lights, without touching the app
@@ -85,6 +84,14 @@ is for lights, not video screens.
 - The Windows build has had less use than the Mac one, and we haven't tested it on real lights yet.
 
 ## Done
+
+### v0.15.4: moving heads, and a player for a track's parts
+
+Played on Windows with Mixxx. Not played with on the Mac or on real lights yet.
+
+- [x] Moving heads: aim them, positions, limits (kept out of people's eyes), ten moves on the beat that Auto picks by the part of the song, and their beams on the stage preview. **Not tried on a real light yet**
+- [x] Lights with only a shutter to dim them with go dark when they should (86 kinds of moving head stayed lit)
+- [x] Listen to a track while you put its parts right, round and round if you like, with the lights it gets beside it; in the headphones during a set
 
 ### v0.15.3: put a track's parts right, and steadier lights
 

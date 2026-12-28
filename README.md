@@ -313,7 +313,7 @@ a wash fills the panels. Click **Design**.
 |:-:|---|---|
 | 1 | **Where the music comes from** | Pick the source. **Demo beat** works with no music |
 | 2 | **What Kickline hears** | A bar for each part of the sound, and a count of the drum hits |
-| 3 | **Your tracks** | Recognises tracks from your rekordbox and Mixxx libraries by their sound. **Correct a track's parts** puts a drop or a build-up where you hear it |
+| 3 | **Your tracks** | Recognises tracks from your rekordbox and Mixxx libraries by their sound. **Correct a track's parts** puts a drop or a build-up where you hear it, and plays the track while you do |
 | 4 | **Beat and timing** | Where the beat comes from, and how early the lights are sent |
 
 → [Connect your music](docs/wiki/03-Connect-music.md)
@@ -369,6 +369,16 @@ a wash fills the panels. Click **Design**.
 <td valign="top">
 <h3>Knows what Mixxx is playing</h3>
 <p>Play from Mixxx and its <a href="docs/wiki/03-Connect-music.md#the-add-on-for-mixxx">add-on</a> tells Kickline what is on each deck and where: the next track is named before the mix, both tracks' looks blend with your crossfader, and your bass knob dims the lights.</p>
+</td>
+</tr>
+<tr>
+<td valign="top">
+<h3>Moving heads <sub>(not tried on a real light yet)</sub></h3>
+<p>Aim them by dragging, as mirrored pairs, and keep the beams out of people's eyes. Auto picks from <b>ten moves</b> on the beat to suit the part of the song, and the stage preview shows the beams. Try it with example heads. <a href="docs/wiki/09-Setting-up-your-lights.md#moving-heads">More</a></p>
+</td>
+<td valign="top">
+<h3>Listen while you put a track right</h3>
+<p>Play a track in Kickline, loop the stretch you mean, say it's a groove and not a drop, and see on the stage what the lights do there. During a set it plays in your headphones only. <a href="docs/wiki/07-Auto-mode.md#put-a-tracks-parts-right">More</a></p>
 </td>
 </tr>
 <tr>
