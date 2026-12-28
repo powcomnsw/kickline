@@ -148,6 +148,8 @@ pub struct Engine {
     last_send: Instant,
     /// When the next frame is to go out.
     next_send: Instant,
+    /// The moving heads.
+    pub heads: crate::heads::Heads,
     last_hit_seen: Option<Instant>,
     pub shutdown: bool,
     /// Fixture test in progress: everything else dark, this fixture cycles
@@ -369,6 +371,7 @@ impl Engine {
             window_held: Default::default(),
             last_send: Instant::now(),
             next_send: Instant::now(),
+            heads: Default::default(),
             last_hit_seen: None,
             shutdown: false,
             test: None,
@@ -609,6 +612,10 @@ impl Engine {
         let other = self.comp.beside.as_ref().map(|b| (b.director.look_name.clone(), b.share));
         let key = other.as_ref().map_or(String::new(), |(look, share)| format!("{look} {}", (share * 5.0) as u32));
         r.event("beside", &key, serde_json::json!({ "look": other.as_ref().map(|o| &o.0), "share": other.as_ref().map(|o| o.1), "drop": self.comp.drop_size }));
+        if self.heads.any() {
+            let m = self.heads.playing();
+            r.event("heads", m.id(), serde_json::json!({ "move": m.name(), "by_hand": self.heads.picker.by_hand }));
+        }
         r.event("before", &rt.waits_for_a_drop().to_string(), serde_json::json!({ "dark": rt.waits_for_a_drop() }));
         let d = &self.comp.director;
         r.event("style", &format!("{}|{}", d.genre.name(), d.auto_style), serde_json::json!({ "style": d.genre.name(), "auto_detect": d.auto_style, "why": self.style_why }));
@@ -848,6 +855,7 @@ impl Engine {
         let mut drawn = lumen_core::Drawn::default();
         self.frame = self.comp.render_drawn(&|_| None, &mut drawn);
         self.log_set();
+        self.heads.step(&self.output, &self.comp, &self.frame, dt as f32);
         Metrics::smooth(
             &mut self.metrics.render_ms,
             t.elapsed().as_secs_f32() * 1000.0,
@@ -1725,7 +1733,7 @@ impl Engine {
             // Not timed: a picture mustn't get an effect switched off as too slow.
             let mut drawn = lumen_core::Drawn::default();
             let main = show.render_drawn(&|_| None, &mut drawn);
-            lights = onto_the_lights(&self.output, &show, &main, &show.strip_stage(), &mut drawn, &|_| None, Some((&mut glow, apart_s))).1;
+            lights = onto_the_lights(&self.output, &show, &main, &show.strip_stage(), &mut drawn, &|_| None, Some((&mut glow, apart_s)), &Default::default()).1;
         }
         lights
     }
@@ -1772,7 +1780,8 @@ impl Engine {
                 })
             }
         };
-        (self.dmx, self.lights) = onto_the_lights(&self.output, &self.comp, &self.frame, &stage, drawn, &instead, Some((&mut self.glow, self.tick_s)));
+        (self.dmx, self.lights) = onto_the_lights(&self.output, &self.comp, &self.frame, &stage, drawn, &instead, Some((&mut self.glow, self.tick_s)), &self.heads.now);
+        self.heads.seen(&self.lights);
         if let Some(sw) = &self.sweep {
             if let Some(l) = self.output.lumiverses.get(sw.lumiverse) {
                 let base = l.universe;
@@ -2874,7 +2883,7 @@ type Glow = Vec<Vec<[f32; 3]>>;
 /// every group and `stage` its strip clips. `instead` can give a light another
 /// colour altogether (the fixture test, blackout). Returns the DMX, and what
 /// each light of each fixture shows.
-fn onto_the_lights(output: &AdvancedOutput, comp: &Composition, main: &Frame, stage: &lumen_core::composition::StripStage, drawn: &mut lumen_core::Drawn, instead: &dyn Fn(&StripPixel) -> Option<Rgba>, glow: Option<(&mut Glow, f32)>) -> (Dmx, Vec<Vec<[u8; 3]>>) {
+fn onto_the_lights(output: &AdvancedOutput, comp: &Composition, main: &Frame, stage: &lumen_core::composition::StripStage, drawn: &mut lumen_core::Drawn, instead: &dyn Fn(&StripPixel) -> Option<Rgba>, glow: Option<(&mut Glow, f32)>, heads: &crate::heads::Now) -> (Dmx, Vec<Vec<[u8; 3]>>) {
     let fixtures = &output.fixtures;
     // Layers aimed at groups: every distinct set of targeted groups a
     // fixture is in gets its own picture.
@@ -2919,7 +2928,7 @@ fn onto_the_lights(output: &AdvancedOutput, comp: &Composition, main: &Frame, st
         was.resize(fixtures.len(), Vec::new());
         Some((std::cell::RefCell::new(was), left))
     });
-    let dmx = output.render_dmx_each(&|fi| frames.get(frame_of[fi]).unwrap_or(main), &|p, sampled| {
+    let dmx = output.render_dmx_pointed(&|fi| frames.get(frame_of[fi]).unwrap_or(main), &|p, sampled| {
         let c = instead(&p).unwrap_or_else(|| {
             let c = if stage.is_empty() {
                 sampled
@@ -2948,6 +2957,7 @@ fn onto_the_lights(output: &AdvancedOutput, comp: &Composition, main: &Frame, st
                 }
                 None => c,
             };
+            let c = heads.colour(p.fixture, c);
             match role_gain.get(p.fixture) {
                 Some(&g) if g < 1.0 => Rgba { r: c.r * g, g: c.g * g, b: c.b * g, a: c.a },
                 _ => c,
@@ -2957,7 +2967,7 @@ fn onto_the_lights(output: &AdvancedOutput, comp: &Composition, main: &Frame, st
             *px = c.to_u8();
         }
         c
-    });
+    }, &|fi| heads.turns(fi));
     (dmx, lights.into_inner())
 }
 

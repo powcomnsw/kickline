@@ -208,6 +208,9 @@ pub struct DirectorSettings {
     /// What is put on top of a look, by its id (or "fx:<id>"): mirrored, trails and so on.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub look_modifiers: BTreeMap<String, Modifiers>,
+    /// What the DJ has said about the moving heads' moves.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub head_moves: crate::heads::Moves,
     /// The looks that belong to this stage.
     pub stage_looks: Vec<StageLook>,
     /// Palettes Auto must not use.
@@ -248,6 +251,7 @@ impl Default for DirectorSettings {
             drop_looks: BTreeMap::new(),
             calm_looks: vec![playbook::IDLE.id.into()],
             look_modifiers: BTreeMap::new(),
+            head_moves: BTreeMap::new(),
             stage_looks: Vec::new(),
             off_palettes: Vec::new(),
             off_groups: Vec::new(),

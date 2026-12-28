@@ -47,7 +47,9 @@ pub fn section_color(s: Section) -> Color32 {
 /// Draw what every fixture is being sent, pixel by pixel. Returns the
 /// canvas rect.
 pub fn paint_lights(ui: &mut egui::Ui, v: &View, size: Vec2, outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
-    paint_these_lights(ui, v, &v.e.lights, size, outline)
+    let resp = paint_these_lights(ui, v, &v.e.lights, size, outline);
+    beams_now(ui, v, resp.rect);
+    resp
 }
 
 /// The same, showing these colours instead.
@@ -62,13 +64,110 @@ pub fn paint_close_up(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size
 
 /// The same, with some of the fixtures outlined.
 pub fn paint_close_up_outlined(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2, outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
+    paint_part_of(ui, v, lights, size, close_up(v, size), outline)
+}
+
+/// The part of the stage a close-up of this size shows.
+fn close_up(v: &View, size: Vec2) -> [f32; 4] {
+    close_up_with(v, size, 0.0)
+}
+
+fn close_up_with(v: &View, size: Vec2, above: f32) -> [f32; 4] {
     let mut b = lights_box(&v.e.output);
+    b[1] -= (b[3] - b[1]) * above;
     // Widened or heightened to the picture's own shape, with the lights in the middle.
     let aspect = v.e.output.aspect.max(0.1);
     let (w, h, want) = ((b[2] - b[0]) * aspect, b[3] - b[1], size.x / size.y.max(1.0));
     let (dw, dh) = ((h * want - w).max(0.0) / aspect / 2.0, (w / want - h).max(0.0) / 2.0);
-    b = [b[0] - dw, b[1] - dh, b[2] + dw, b[3] + dh];
-    paint_part_of(ui, v, lights, size, b, outline)
+    [b[0] - dw, b[1] - dh, b[2] + dw, b[3] + dh]
+}
+
+/// The lights as they are now, close up, with the moving heads' beams.
+pub fn paint_live(ui: &mut egui::Ui, v: &View, size: Vec2) -> egui::Response {
+    let resp = paint_close_up(ui, v, &v.e.lights, size);
+    let whole = whole_stage(resp.rect, close_up(v, size));
+    beams_now(ui, v, whole);
+    resp
+}
+
+/// Close up, for a picture of something else than what the lights show. Says where the whole stage would be.
+/// `above`: how much room to leave over it, as a share of its height (for beams that go up).
+pub fn paint_dim(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2, above: f32) -> Rect {
+    let part = close_up_with(v, size, above);
+    let resp = paint_part_of(ui, v, lights, size, part, &|_| None);
+    whole_stage(resp.rect, part)
+}
+
+/// Where the whole stage would be, for this part of it to fill the picture.
+fn whole_stage(picture: Rect, part: [f32; 4]) -> Rect {
+    let whole = Vec2::new(picture.width() / (part[2] - part[0]), picture.height() / (part[3] - part[1]));
+    Rect::from_min_size(picture.min - Vec2::new(part[0] * whole.x, part[1] * whole.y), whole)
+}
+
+/// The heads' beams over a stage drawn in `whole`, as they are now.
+fn beams_now(ui: &egui::Ui, v: &View, whole: Rect) {
+    for (fi, fx) in v.e.output.fixtures.iter().enumerate() {
+        let Some(h) = v.e.heads.now.get(fi) else { continue };
+        let c = v.e.lights.get(fi).and_then(|l| l.first()).copied().unwrap_or([0, 0, 0]);
+        let at = util::to_screen(whole, fx.x, fx.y);
+        beam(ui.painter(), at, h.told.direction, fx.head.floor, whole.height() * 0.95, c, 0.75);
+        lamp_body(ui.painter(), at, whole.height() / 420.0, false);
+    }
+}
+
+/// The head itself, so that it can be seen where it is while it is dark.
+pub fn lamp_body(p: &egui::Painter, at: egui::Pos2, k: f32, picked: bool) {
+    let t = theme::current();
+    let size = Vec2::new(18.0, 12.0) * k.clamp(0.5, 1.2);
+    p.rect_filled(Rect::from_center_size(at, size), 3.0 * k.clamp(0.5, 1.2), if picked { t.accent } else { theme::mix(t.weak, t.text, 0.4) });
+}
+
+/// A beam from `at`, as seen from the front: `long` when it goes straight up,
+/// down or to a side, and shorter and wider the more it comes towards you.
+/// `share`: how strong it is. (It is light: it adds to what is under it.)
+pub fn beam(p: &egui::Painter, at: egui::Pos2, d: [f32; 3], floor: bool, long: f32, c: [u8; 3], share: f32) {
+    if c == [0, 0, 0] {
+        return;
+    }
+    let along = Vec2::new(d[0], if floor { -d[1] } else { d[1] });
+    let near = d[2].max(0.0);
+    let end = at + along * long;
+    let wide = long * (0.055 + 0.075 * near);
+    let way = if along.length() > 1e-3 { along.normalized() } else { Vec2::new(0.0, 1.0) };
+    let across = Vec2::new(-way.y, way.x);
+    let ink = |k: f32| {
+        let v = |x: u8| (x as f32 * k * share) as u8;
+        Color32::from_rgba_premultiplied(v(c[0]), v(c[1]), v(c[2]), 0)
+    };
+    let mut m = egui::Mesh::default();
+    // Along it five times: bright at the lamp, gone at the end; and soft at both edges.
+    const STEPS: u32 = 5;
+    for k in 0..=STEPS {
+        let f = k as f32 / STEPS as f32;
+        let (mid, half) = (at + (end - at) * f, long * 0.008 + (wide - long * 0.008) * f);
+        let light = (1.0 - f).powf(1.2) * 0.9 + 0.05 * (1.0 - f);
+        m.colored_vertex(mid - across * half, ink(0.0));
+        m.colored_vertex(mid - across * half * 0.55, ink(light * 0.8));
+        m.colored_vertex(mid + across * half * 0.55, ink(light * 0.8));
+        m.colored_vertex(mid + across * half, ink(0.0));
+        if k > 0 {
+            let (a, b) = ((k - 1) * 4, k * 4);
+            for j in 0..3 {
+                m.add_triangle(a + j, a + j + 1, b + j);
+                m.add_triangle(a + j + 1, b + j + 1, b + j);
+            }
+        }
+    }
+    // The pool of light where it lands.
+    let (first, r) = (m.vertices.len() as u32, wide * 1.35);
+    m.colored_vertex(end, ink(0.35 + 0.35 * near));
+    for k in 0..=20 {
+        m.colored_vertex(end + Vec2::angled(k as f32 / 20.0 * std::f32::consts::TAU) * r, ink(0.0));
+        if k > 0 {
+            m.add_triangle(first, first + k, first + k + 1);
+        }
+    }
+    p.add(m);
 }
 
 /// The box the lights sit in, with a little room round it: left, top, right
@@ -168,9 +267,7 @@ fn paint_part_of(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec
     let (resp, painter) = ui.allocate_painter(Vec2::new(w, w / shape), Sense::click());
     painter.rect_filled(resp.rect, t.radius, t.bg);
     dots(&painter, resp.rect);
-    // Where the whole stage would be, for this part of it to fill the picture.
-    let whole = Vec2::new(w / pw, w / shape / ph);
-    let r = Rect::from_min_size(resp.rect.min - Vec2::new(part[0] * whole.x, part[1] * whole.y), whole);
+    let r = whole_stage(resp.rect, part);
     crate::backdrop::paint(&painter, r, v);
     let dot = (r.width() / 300.0).clamp(1.3, 3.2);
     for (fi, fx) in v.e.output.fixtures.iter().enumerate() {
@@ -648,6 +745,7 @@ pub fn example_show() -> project::Project {
         universe_offset: (out - 1) * 4,
         path_order: 0,
         path_reverse: false,
+        head: Default::default(),
         white: WhiteMode::default(),
         groups: groups.iter().map(|g| g.to_string()).collect(),
     };

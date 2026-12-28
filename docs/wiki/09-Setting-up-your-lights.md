@@ -105,5 +105,32 @@ as a **QLC+ fixture** (`.qxf`) and drag the file onto the Kickline window.
 **Making your own** pixel panel or strip: **+ New**, then set the pixels across
 and down, colour order and channels per pixel.
 
+## Moving heads
+
+> **Not tried on a real light yet.** Kickline's moving heads were made and checked without
+> one. For your first, stand where the beam can't reach you, and use **Slow test**.
+
+Add them from the fixture library like any other light, then open **Setup › Moving heads**.
+None yet? **Put four example heads on the stage** shows how it works. They send nothing.
+
+![Aiming moving heads](images/heads-aim.png)
+
+1. Pick a head. With **Mirrored pairs** ticked, the one opposite moves the other way.
+2. Say whether it is **hung** or **on the floor**.
+3. **Drag the dot**: left and right is pan, up and down is tilt. The real heads follow in white while DMX is on, until you leave the page.
+4. Turns the wrong way? **Flip pan** or **Flip tilt**, for that head only.
+5. Aim them all, then press **Set** beside a **position**. The moves Hold still, Gather and Snap use them.
+
+**Limits:** the stripes are where a beam would meet people's eyes. You can't aim there, and a
+move that crosses them goes dark until it's past. **Change the area** to fit your room, and
+check it with your own eyes: Kickline can't see where people stand. **Fastest** is how fast
+the motors may turn.
+
+Colour wheels, gobos and strobe aren't used yet: a head with a colour wheel stays white.
+A few heads can't be made dark over DMX at all. Those take no part in the moves and stay at
+the first position. The page says so when you pick one.
+
+What they do to the music is in [Moves for moving heads](07-Auto-mode.md#moves-for-moving-heads).
+
 ---
 [← Performing live](08-Performing-live.md) · [Next: Groups and song sections →](10-Groups-and-sections.md)

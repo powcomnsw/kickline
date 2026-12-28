@@ -52,6 +52,7 @@ impl Builder {
             universe_offset: (out - 1) * 4,
             path_order: 0,
             path_reverse: false,
+            head: Default::default(),
             white: Default::default(),
             groups: groups.iter().map(|g| g.to_string()).collect(),
         });

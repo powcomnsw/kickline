@@ -279,7 +279,7 @@ pub fn scale_speed(g: &Generator, f: f32) -> Generator {
 }
 
 /// How often Auto plays a look, of the ones for its part.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Often {
     /// Half as often as the others.
     Less,

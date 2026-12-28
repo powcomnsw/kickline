@@ -548,10 +548,19 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         return;
     }
     let t = theme::current();
+    // (With moving heads on the stage the page has a second half: their moves.)
+    let heads = v.e.heads.any();
+    if heads && v.s.heads.moves_open {
+        crate::heads_ui::moves_page(v, ui);
+        return;
+    }
     let items = items(v);
     let flash_safe = v.e.comp.director.flash_safe;
     ui.horizontal(|ui| {
         ui.label(RichText::new("Looks").font(theme::bold(t.text_size + 6.0)));
+        if heads {
+            crate::heads_ui::halves(v, ui);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| crate::util::search_box(ui, &mut v.s.looks.search, "Search looks: name, effect or part"));
     });
     ui.label(RichText::new("Auto only plays what is on. Click one to see it large; use its switch to turn it on or off.").color(t.weak));

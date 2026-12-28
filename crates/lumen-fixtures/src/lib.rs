@@ -12,6 +12,7 @@
 pub mod library;
 pub mod qxf;
 
+use lumen_core::heads::{HeadRig, HeadsRig, Turns};
 use lumen_core::{Frame, Rgba, StripPixel};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -108,6 +109,59 @@ pub struct Slot {
     /// Low byte of a 16-bit pair.
     #[serde(default)]
     pub fine: bool,
+    /// It turns the light. (`func` is still a held value, the middle: that is
+    /// what a Kickline from before December 2026 reads, and sends.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis: Option<Axis>,
+    /// The shutter of a light with nothing else to dim it with: what is sent
+    /// instead of `func` while it is to be dark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<u8>,
+}
+
+/// Under this a light that can only be open or shut is shut.
+const DARK: f32 = 0.02;
+
+/// The two ways a moving head turns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Axis {
+    Pan,
+    Tilt,
+}
+
+impl Axis {
+    pub fn name(self) -> &'static str {
+        match self {
+            Axis::Pan => "Pan",
+            Axis::Tilt => "Tilt",
+        }
+    }
+
+    /// From a channel's name, for heads imported before the kind of a channel
+    /// was kept: "Pan", "Tilt fine", "Pan (16 bit)", but not "Pan/Tilt speed".
+    fn named(name: &str) -> Option<Axis> {
+        let name = name.to_lowercase();
+        let words: Vec<&str> = name.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect();
+        let other = ["speed", "time", "macro", "macros", "program", "effect", "mode", "rotation", "rotate", "continuous", "movement", "function", "control", "auto", "reset", "limit", "range", "delay"];
+        if words.iter().any(|w| other.contains(w)) {
+            return None;
+        }
+        match (words.contains(&"pan"), words.contains(&"tilt")) {
+            (true, false) => Some(Axis::Pan),
+            (false, true) => Some(Axis::Tilt),
+            _ => None,
+        }
+    }
+}
+
+impl Slot {
+    /// Which way it turns the light, if it does. (Set to something else in the editor, it is that.)
+    pub fn turns(&self) -> Option<Axis> {
+        if !matches!(self.func, ChannelFn::Fixed(_)) {
+            return None;
+        }
+        self.axis.or_else(|| Axis::named(&self.name))
+    }
 }
 
 /// A fixture definition, as made in the Fixture Editor or imported.
@@ -128,6 +182,9 @@ pub struct FixtureType {
     /// Where it came from, e.g. "QLC+ library: Chauvet/Chauvet-SlimPAR-56.qxf".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// A moving head: how far it turns (none said: as far as most do).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turns: Option<Turns>,
 }
 
 /// A pixel's colour broken down for every kind of emitter.
@@ -195,7 +252,17 @@ fn to_byte(v: f32, fine: bool) -> u8 {
 
 impl FixtureType {
     pub fn new(name: &str, columns: usize, rows: usize, order: &str) -> Self {
-        FixtureType { name: name.into(), columns, rows, pixel: color_order(order), header: Vec::new(), slots: None, source: None }
+        FixtureType { name: name.into(), columns, rows, pixel: color_order(order), header: Vec::new(), slots: None, source: None, turns: None }
+    }
+
+    /// It can be pointed: it has pan or tilt.
+    pub fn moves(&self) -> bool {
+        self.slots.iter().flatten().any(|s| s.turns().is_some())
+    }
+
+    /// Kickline can make it dark: it can be dimmed, or shut.
+    pub fn goes_dark(&self) -> bool {
+        self.slots.as_ref().is_none_or(|s| s.iter().any(|s| s.closed.is_some() || !matches!(s.func, ChannelFn::Fixed(_))))
     }
 
     pub fn pixel_count(&self) -> usize {
@@ -240,7 +307,7 @@ impl FixtureType {
     }
 
     /// Encode an imported fixture: `colors[i]` is pixel i's sampled colour.
-    fn encode_slots(&self, slots: &[Slot], colors: &[Rgba], white: WhiteMode, out: &mut Vec<u8>) {
+    fn encode_slots(&self, slots: &[Slot], colors: &[Rgba], white: WhiteMode, pointed: Option<(f32, f32)>, out: &mut Vec<u8>) {
         let n = colors.len().max(1);
         let funcs: Vec<Vec<ChannelFn>> = (0..n)
             .map(|p| slots.iter().filter(|s| s.pixel == Some(p)).map(|s| s.func).collect())
@@ -258,11 +325,16 @@ impl FixtureType {
             let global: Vec<ChannelFn> = slots.iter().filter(|s| s.pixel.is_none()).map(|s| s.func).collect();
             PixelColor::with_white(Rgba::rgb(a.r, a.g, a.b), &global, white)
         };
+        let dark = colors.iter().all(|c| c.r.max(c.g).max(c.b) < DARK);
         let pixels_have_colour = funcs.iter().any(|f| f.iter().any(|x| !matches!(x, ChannelFn::Fixed(_) | ChannelFn::Dimmer)));
         for s in slots {
+            if let (Some((pan, tilt)), Some(axis)) = (pointed, s.turns()) {
+                out.push(to_byte(if axis == Axis::Pan { pan } else { tilt }, s.fine));
+                continue;
+            }
             let v = match (s.func, s.pixel) {
                 (ChannelFn::Fixed(v), _) => {
-                    out.push(v);
+                    out.push(s.closed.filter(|_| dark).unwrap_or(v));
                     continue;
                 }
                 (f, Some(p)) => pcs.get(p).map(|pc| pc.value(f)).unwrap_or(0.0),
@@ -373,6 +445,9 @@ pub struct Fixture {
     /// This fixture runs backwards along its Path.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub path_reverse: bool,
+    /// A moving head: how it is put up, and its positions.
+    #[serde(default, skip_serializing_if = "HeadRig::is_usual")]
+    pub head: HeadRig,
     /// Groups ("slices") this fixture is in, e.g. "Left panel", "Triangle".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<String>,
@@ -545,11 +620,14 @@ pub struct AdvancedOutput {
     /// A photo behind the stage (not part of what the lights show).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backdrop: Option<Backdrop>,
+    /// The moving heads' positions, limits and speed.
+    #[serde(default, skip_serializing_if = "HeadsRig::is_usual")]
+    pub heads: HeadsRig,
 }
 
 impl Default for AdvancedOutput {
     fn default() -> Self {
-        AdvancedOutput { aspect: default_aspect(), lumiverses: Vec::new(), types: Vec::new(), fixtures: Vec::new(), groups: Vec::new(), roles: Default::default(), backdrop: None }
+        AdvancedOutput { aspect: default_aspect(), lumiverses: Vec::new(), types: Vec::new(), fixtures: Vec::new(), groups: Vec::new(), roles: Default::default(), backdrop: None, heads: Default::default() }
     }
 }
 
@@ -576,6 +654,7 @@ impl AdvancedOutput {
             universe_offset: 0,
             path_order: 0,
             path_reverse: false,
+            head: Default::default(),
             white: Default::default(),
             groups: Vec::new(),
         };
@@ -597,6 +676,7 @@ impl AdvancedOutput {
                 universe_offset: 0,
                 path_order: 0,
                 path_reverse: false,
+                head: Default::default(),
                 white: Default::default(),
                 groups: Vec::new(),
             });
@@ -616,10 +696,21 @@ impl AdvancedOutput {
             universe_offset: 0,
             path_order: 0,
             path_reverse: false,
+            head: Default::default(),
             white: Default::default(),
             groups: Vec::new(),
         });
         o
+    }
+
+    /// The moving heads, from left to right on the stage (those above each other: the upper first).
+    pub fn moving_heads(&self) -> Vec<usize> {
+        let mut all: Vec<usize> = (0..self.fixtures.len()).filter(|&i| self.types.get(self.fixtures[i].type_id).is_some_and(|t| t.moves())).collect();
+        all.sort_by(|&a, &b| {
+            let (a, b) = (&self.fixtures[a], &self.fixtures[b]);
+            a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y))
+        });
+        all
     }
 
     /// Where each pixel (and the header) of a fixture lands. Header and each
@@ -676,6 +767,17 @@ impl AdvancedOutput {
         frame_for: &dyn Fn(usize) -> &'a Frame,
         f: &dyn Fn(StripPixel, Rgba) -> Rgba,
     ) -> BTreeMap<(usize, u16), [u8; UNIVERSE_SIZE]> {
+        self.render_dmx_pointed(frame_for, f, &|_| None)
+    }
+
+    /// The same, with the moving heads pointed: `pointed(fixture index)` is its
+    /// pan and tilt, 0 to 1 of the whole turn (none: held in the middle).
+    pub fn render_dmx_pointed<'a>(
+        &self,
+        frame_for: &dyn Fn(usize) -> &'a Frame,
+        f: &dyn Fn(StripPixel, Rgba) -> Rgba,
+        pointed: &dyn Fn(usize) -> Option<(f32, f32)>,
+    ) -> BTreeMap<(usize, u16), [u8; UNIVERSE_SIZE]> {
         let fixtures = self.fixtures.len();
         let at = |fi: usize, i: usize, n: usize, lx: f32, ly: f32| StripPixel {
             fixture: fi,
@@ -701,7 +803,7 @@ impl AdvancedOutput {
                     .map(|(i, (lx, ly))| f(at(fi, i, n, lx, ly), fx.sample_cell(self.aspect, t, frame, lx, ly)))
                     .collect();
                 bytes.clear();
-                t.encode_slots(slots, &colors, fx.white, &mut bytes);
+                t.encode_slots(slots, &colors, fx.white, pointed(fi), &mut bytes);
                 write(&mut out, fx.lumiverse, lv.universe + seg.universe_offset, seg.start, &bytes);
                 continue;
             }
@@ -1070,6 +1172,7 @@ impl AdvancedOutput {
                 universe_offset: out as u16 * s.universes_per_output,
                 path_order: 0,
                 path_reverse: false,
+                head: Default::default(),
                 white: WhiteMode::default(),
                 groups: vec![s.name.clone()],
             });
@@ -1119,6 +1222,7 @@ impl AdvancedOutput {
                 universe_offset: uni,
                 path_order: 0,
                 path_reverse: false,
+                head: Default::default(),
                 white: WhiteMode::default(),
                 groups: Vec::new(),
             };
@@ -1317,7 +1421,7 @@ mod tests {
     use super::*;
 
     fn one(t: FixtureType, fx: Fixture) -> AdvancedOutput {
-        AdvancedOutput { aspect: 1.0, lumiverses: vec![Lumiverse::new("L", 3)], types: vec![t], fixtures: vec![fx], groups: Vec::new(), roles: Default::default(), backdrop: None }
+        AdvancedOutput { aspect: 1.0, lumiverses: vec![Lumiverse::new("L", 3)], types: vec![t], fixtures: vec![fx], groups: Vec::new(), roles: Default::default(), backdrop: None, heads: Default::default() }
     }
 
     fn fx(address: u16) -> Fixture {
@@ -1336,6 +1440,7 @@ mod tests {
             universe_offset: 0,
             path_order: 0,
             path_reverse: false,
+            head: Default::default(),
             white: Default::default(),
             groups: Vec::new(),
         }
@@ -1475,6 +1580,7 @@ mod tests {
             groups: Vec::new(),
             roles: Default::default(),
             backdrop: None,
+            heads: Default::default(),
         }
     }
 

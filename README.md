@@ -564,7 +564,7 @@ crash reports and (if you choose) your project. Nothing is uploaded.
 
 </details>
 
-Coming next: a full set proven on the rig, then cue lists and moving heads. See the [roadmap](ROADMAP.md).
+Coming next: a full set proven on the rig, then moving heads on a real light, and cue lists. See the [roadmap](ROADMAP.md).
 
 ## For developers
 

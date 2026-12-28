@@ -225,6 +225,23 @@ strobes waits until Flash-safe is off.
 
 If nothing is on for a part, the lights idle there, and the page warns you.
 
+## Moves for moving heads
+
+With moving heads on the stage, the **Looks** page has a second half: **Moves for heads**.
+
+![Moves for heads](images/heads-moves.png)
+
+Each move is for a part of the song: **Fan out**, **Cross over** and **Snap** for a drop,
+**Gather** and **Rise** for a build-up, **Wave**, **Circle** and **Left and right** for a
+groove, **Slow sweep** and **Hold still** for melodic parts. Click one to change its parts,
+**speed**, **size** and **how often** it plays. Its switch turns it on or off. The colours come
+from the look that's playing.
+
+On **Live**, **Heads** in Auto's column says which move is on. Pick another there: it stays
+until the next look, then Auto chooses again.
+
+Aiming and limits are in [Moving heads](09-Setting-up-your-lights.md#moving-heads).
+
 ## More Auto settings
 
 **Setup › Auto mode** has the rest:

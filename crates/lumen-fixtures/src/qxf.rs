@@ -10,7 +10,8 @@
 //!   safe value: the channel's default, "shutter open", "no function", or
 //!   centre for pan/tilt.
 
-use crate::{ChannelFn, FixtureType, Slot};
+use crate::{Axis, ChannelFn, FixtureType, Slot};
+use lumen_core::heads::Turns;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct QxfChannel {
@@ -19,6 +20,8 @@ pub struct QxfChannel {
     pub fine: bool,
     /// QLC+ group / preset, for display ("Shutter", "PositionPan"...).
     pub kind: String,
+    /// A shutter: the value that closes it.
+    pub closed: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +42,26 @@ pub struct QxfFixture {
     pub channels: Vec<QxfChannel>,
     pub modes: Vec<QxfMode>,
     pub layout: Option<(usize, usize)>,
+    /// How far a moving head turns, where the file says.
+    pub turns: Option<Turns>,
+}
+
+impl QxfChannel {
+    fn axis(&self) -> Option<Axis> {
+        match self.kind.as_str() {
+            "PositionPan" | "PositionPanFine" | "Pan" => Some(Axis::Pan),
+            "PositionTilt" | "PositionTiltFine" | "Tilt" => Some(Axis::Tilt),
+            _ => None,
+        }
+    }
+}
+
+fn turns_of(physical: Option<roxmltree::Node>) -> Option<Turns> {
+    let f = child(physical?, "Focus")?;
+    let most = |name: &str, usual: u16| f.attribute(name).and_then(|v| v.parse::<u16>().ok()).filter(|v| *v > 0).unwrap_or(usual);
+    let usual = Turns::default();
+    let t = Turns { pan: most("PanMax", usual.pan), tilt: most("TiltMax", usual.tilt) };
+    (t != usual).then_some(t)
 }
 
 fn child<'a, 'i>(n: roxmltree::Node<'a, 'i>, name: &str) -> Option<roxmltree::Node<'a, 'i>> {
@@ -103,8 +126,7 @@ fn hold_value(ch: roxmltree::Node, preset: Option<&str>) -> u8 {
     if let Some(c) = caps.iter().find(|c| c.attribute("Preset") == Some("ShutterOpen")) {
         return min(c);
     }
-    let group = text(child(ch, "Group"));
-    if group == "Shutter" {
+    if is_shutter(ch) {
         if let Some(c) = caps.iter().find(|c| {
             let t = c.text().unwrap_or("").to_ascii_lowercase();
             t.contains("open") || t.contains("no strobe") || t.contains("no function")
@@ -120,11 +142,25 @@ fn hold_value(ch: roxmltree::Node, preset: Option<&str>) -> u8 {
     0
 }
 
+fn is_shutter(ch: roxmltree::Node) -> bool {
+    text(child(ch, "Group")) == "Shutter" || ch.attribute("Name").unwrap_or("").to_ascii_lowercase().contains("shutter")
+}
+
+/// The value that shuts a shutter, if its maker says.
+fn closed_value(ch: roxmltree::Node) -> Option<u8> {
+    let shutter = is_shutter(ch);
+    let c = children(ch, "Capability").find(|c| {
+        let t = c.text().unwrap_or("").trim().to_ascii_lowercase();
+        c.attribute("Preset") == Some("ShutterClose") || shutter && ["closed", "shutter closed", "blackout", "black out", "shutter close"].contains(&t.as_str())
+    })?;
+    c.attribute("Min").and_then(|m| m.parse().ok())
+}
+
 fn parse_channel(ch: roxmltree::Node) -> QxfChannel {
     let name = ch.attribute("Name").unwrap_or("").to_string();
     let preset = ch.attribute("Preset");
     if let Some((func, fine)) = preset.and_then(preset_fn) {
-        return QxfChannel { name, func, fine, kind: preset.unwrap_or("").to_string() };
+        return QxfChannel { name, func, fine, kind: preset.unwrap_or("").to_string(), closed: None };
     }
     let group = child(ch, "Group");
     let gname = text(group);
@@ -132,11 +168,12 @@ fn parse_channel(ch: roxmltree::Node) -> QxfChannel {
         || preset.is_some_and(|p| p.ends_with("Fine"));
     if gname == "Intensity" && preset.is_none() {
         let func = colour_fn(&text(child(ch, "Colour"))).unwrap_or(ChannelFn::Dimmer);
-        return QxfChannel { name, func, fine, kind: "Intensity".into() };
+        return QxfChannel { name, func, fine, kind: "Intensity".into(), closed: None };
     }
     let kind = preset.map(str::to_string).unwrap_or(gname);
     let v = if fine { 0 } else { hold_value(ch, preset) };
-    QxfChannel { name, func: ChannelFn::Fixed(v), fine, kind }
+    let closed = if fine { None } else { closed_value(ch).filter(|c| *c != v) };
+    QxfChannel { name, func: ChannelFn::Fixed(v), fine, kind, closed }
 }
 
 pub fn parse(xml: &str) -> Result<QxfFixture, String> {
@@ -177,6 +214,7 @@ pub fn parse(xml: &str) -> Result<QxfFixture, String> {
         channels,
         modes,
         layout: layout_of(child(root, "Physical")),
+        turns: turns_of(child(root, "Physical")),
     })
 }
 
@@ -194,6 +232,8 @@ impl QxfFixture {
         let m = self.modes.get(mode).ok_or("no such mode")?;
         let head_of = |i: usize| m.heads.iter().position(|h| h.contains(&i));
         let single = m.heads.len() <= 1;
+        // Nothing to dim it with: then its shutter is what makes it dark.
+        let no_dimmer = self.driven_channels(mode) == 0;
         let slots: Vec<Slot> = m
             .channels
             .iter()
@@ -204,7 +244,7 @@ impl QxfFixture {
                 let drives_light = !matches!(func, ChannelFn::Fixed(_));
                 // Single-head fixtures: every colour/dimmer channel belongs to pixel 0.
                 let pixel = if single { drives_light.then_some(0) } else { head_of(i) };
-                Slot { name: name.clone(), func, pixel, fine: ch.is_some_and(|c| c.fine) }
+                Slot { name: name.clone(), func, pixel, fine: ch.is_some_and(|c| c.fine), axis: ch.and_then(|c| c.axis()), closed: ch.and_then(|c| c.closed).filter(|_| no_dimmer) }
             })
             .collect();
         if slots.is_empty() {
@@ -223,6 +263,7 @@ impl QxfFixture {
             header: Vec::new(),
             slots: Some(slots),
             source: Some(source.to_string()),
+            turns: self.turns,
         })
     }
 
@@ -316,12 +357,14 @@ mod tests {
                 universe_offset: 0,
                 path_order: 0,
                 path_reverse: false,
+                head: Default::default(),
                 white: Default::default(),
                 groups: Vec::new(),
             }],
             groups: Vec::new(),
             roles: Default::default(),
             backdrop: None,
+            heads: Default::default(),
         };
         o.render_dmx(frame)[&(0, 0)][..n].to_vec()
     }
@@ -355,6 +398,56 @@ mod tests {
         // master open (pixels carry colour), shutter open at 240 (found by "Open" text), pan centred,
         // head 1 red, head 2 blue, master fine = low byte of full = 255
         assert_eq!(dmx, vec![255, 240, 128, 255, 0, 0, 0, 0, 255, 255]);
+    }
+
+    /// Fine channels of their own, a speed channel that is no axis, and a turn less than most.
+    const HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
+ <Manufacturer>Test</Manufacturer><Model>Mover</Model><Type>Moving Head</Type>
+ <Channel Name="Pan" Preset="PositionPan"/>
+ <Channel Name="Pan fine" Preset="PositionPanFine"/>
+ <Channel Name="Y"><Group Byte="0">Tilt</Group></Channel>
+ <Channel Name="Y low"><Group Byte="1">Tilt</Group></Channel>
+ <Channel Name="Pan/Tilt speed" Preset="SpeedPanTiltFastSlow"/>
+ <Channel Name="Dimmer" Preset="IntensityMasterDimmer"/>
+ <Channel Name="Red" Preset="IntensityRed"/><Channel Name="Green" Preset="IntensityGreen"/><Channel Name="Blue" Preset="IntensityBlue"/>
+ <Mode Name="9ch">
+  <Channel Number="0">Pan</Channel><Channel Number="1">Pan fine</Channel><Channel Number="2">Y</Channel><Channel Number="3">Y low</Channel>
+  <Channel Number="4">Pan/Tilt speed</Channel><Channel Number="5">Dimmer</Channel><Channel Number="6">Red</Channel><Channel Number="7">Green</Channel><Channel Number="8">Blue</Channel>
+ </Mode>
+ <Physical><Focus Type="Head" PanMax="360" TiltMax="180"/></Physical>
+</FixtureDefinition>"#;
+
+    #[test]
+    fn a_moving_head_is_pointed_on_its_own_channels_and_no_other() {
+        let t = parse(HEAD).unwrap().to_type(0, "test").unwrap();
+        assert!(t.moves() && t.turns == Some(Turns { pan: 360, tilt: 180 }));
+        let mut o = AdvancedOutput::demo();
+        o.types.push(t);
+        let fx = Fixture { type_id: o.types.len() - 1, address: 1, lumiverse: 0, ..o.fixtures[0].clone() };
+        o.fixtures = vec![fx];
+        assert_eq!(o.moving_heads(), [0]);
+        let red = Frame::new(1, 1, Rgba::rgb(1.0, 0.0, 0.0));
+        let sent = |at: Option<(f32, f32)>| o.render_dmx_pointed(&|_| &red, &|_, c| c, &|_| at)[&(0, 0)][..9].to_vec();
+        assert_eq!(sent(Some((1.0, 0.0))), [255, 255, 0, 0, 0, 255, 255, 0, 0]);
+        assert_eq!(sent(Some((0.25, 0.5))), [64, 0, 128, 0, 0, 255, 255, 0, 0]);
+        assert_eq!(sent(None), [128, 0, 0, 0, 0, 255, 255, 0, 0], "as before when nothing points it");
+    }
+
+    /// A show saved before heads could move has their channels as held values
+    /// with a name. They move too, and one saved now opens in an older Kickline.
+    #[test]
+    fn heads_in_shows_from_before_can_be_pointed() {
+        let mut t = parse(HEAD).unwrap().to_type(0, "test").unwrap();
+        for s in t.slots.iter_mut().flatten() {
+            s.axis = None;
+        }
+        t.slots.as_mut().unwrap()[2].name = "Tilt".into();
+        t.slots.as_mut().unwrap()[3].name = "Tilt fine".into();
+        let axes: Vec<_> = t.slots.iter().flatten().map(|s| s.turns()).collect();
+        assert_eq!(axes[..6], [Some(Axis::Pan), Some(Axis::Pan), Some(Axis::Tilt), Some(Axis::Tilt), None, None]);
+        let now = parse(HEAD).unwrap().to_type(0, "test").unwrap();
+        assert!(now.slots.iter().flatten().take(5).all(|s| matches!(s.func, ChannelFn::Fixed(_))), "held values, for a Kickline that knows no better");
     }
 
     #[test]

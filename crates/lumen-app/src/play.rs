@@ -321,7 +321,7 @@ fn stage_picture(v: &mut View, ui: &mut egui::Ui, rect: Rect, details: bool) {
     }
     ui.painter().rect_stroke(rect, t.radius + 1, theme::edge(), egui::StrokeKind::Inside);
     let lights = if wide { Rect::from_min_max(rect.min + Vec2::new(8.0, 34.0), rect.max - Vec2::new(8.0, 24.0)) } else { rect.shrink(4.0) };
-    at(ui, lights, down(), |ui| stage::paint_close_up(ui, v, &v.e.lights, lights.size()));
+    at(ui, lights, down(), |ui| stage::paint_live(ui, v, lights.size()));
     at(ui, rect.shrink2(Vec2::new(14.0, 8.0)), down(), |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         let title = RichText::new("Stage preview").font(theme::bold(t.text_size + 1.0));
@@ -342,7 +342,10 @@ fn stage_picture(v: &mut View, ui: &mut egui::Ui, rect: Rect, details: bool) {
     });
     let n = v.e.output.fixtures.len();
     let px: usize = v.e.lights.iter().map(|l| l.len()).sum();
-    let numbers = [format!("{n} fixtures"), format!("{px} pixels"), format!("{} universes", v.e.dmx.len())];
+    let mut numbers = vec![format!("{n} fixtures"), format!("{px} pixels"), format!("{} universes", v.e.dmx.len())];
+    if v.e.heads.any() {
+        numbers.insert(2, format!("{} moving heads", v.e.output.moving_heads().len()));
+    }
     let words = if wide { numbers.join(" · ") } else { numbers.join("\n") };
     ui.painter().text(rect.left_bottom() + Vec2::new(14.0, if wide { -4.0 } else { -10.0 }), egui::Align2::LEFT_BOTTOM, words, egui::FontId::proportional(t.text_size - 3.0), t.weak);
     if details && rect.width() > 560.0 && rect.height() > 300.0 {
@@ -417,7 +420,7 @@ fn stage_beside(v: &mut View, ui: &mut egui::Ui, rect: Rect) {
     // (In the middle of its room: a wide rig would hang from the top of it.)
     let h = lights.height().min(lights.width() / stage::lights_shape(v).max(0.01));
     let lights = Rect::from_center_size(lights.center(), Vec2::new(lights.width(), h));
-    at(ui, lights, down(), |ui| stage::paint_close_up(ui, v, &v.e.lights, lights.size()));
+    at(ui, lights, down(), |ui| stage::paint_live(ui, v, lights.size()));
     let top = Rect::from_min_size(inner.min + Vec2::new(12.0, 8.0), Vec2::new(inner.width() - 20.0, head - 8.0));
     at(ui, top, down(), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -784,7 +787,10 @@ fn auto_card(v: &mut View, ui: &mut egui::Ui) {
     let (slot, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), egui::Sense::hover());
     at(ui, slot, down(), |ui| next_line(v, ui, t.text_size - 1.0, false));
     three_buttons(v, ui, 52.0, true);
-    undo_line(v, ui, 24.0);
+    // (With moving heads on the stage, their line has the slot while there is nothing to undo.)
+    if v.s.looks.removed.is_some() || !crate::heads_ui::live_row(v, ui) {
+        undo_line(v, ui, 24.0);
+    }
     ui.separator();
     ui.add_space(4.0);
     ui.horizontal(|ui| {
@@ -930,7 +936,7 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
         });
         ui.add_space(2.0);
         let size = ui.available_size();
-        stage::paint_close_up(ui, v, &v.e.lights, size);
+        stage::paint_live(ui, v, size);
     } else {
         ui.add_space(8.0);
         let room = ui.available_size();
@@ -962,7 +968,7 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
                 // (Clear of the words at the top right.)
                 ui.add_space(18.0);
                 let size = ui.available_size();
-                stage::paint_close_up(ui, v, &v.e.lights, size);
+                stage::paint_live(ui, v, size);
             });
         });
     }

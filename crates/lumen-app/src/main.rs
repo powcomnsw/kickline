@@ -20,6 +20,8 @@ mod fx_library;
 mod fx_library_ui;
 mod maker_ui;
 mod guide;
+mod heads;
+mod heads_ui;
 mod link;
 mod layout;
 mod library;
@@ -82,6 +84,7 @@ pub enum Page {
     Output,
     Stage,
     Library,
+    Heads,
     Effects,
     Auto,
     Looks,
@@ -95,7 +98,7 @@ impl Page {
     /// What Setup lists, by what it is about. The pages with a button of their
     /// own in the top bar (Design, Looks and Effects) aren't in it: they have the whole window.
     const LISTED: [(&'static str, &'static [Page]); 3] = [
-        ("Your lights", &[Page::Output, Page::Library, Page::Dmx]),
+        ("Your lights", &[Page::Output, Page::Library, Page::Heads, Page::Dmx]),
         ("The music", &[Page::Music, Page::Auto]),
         ("Controls and help", &[Page::Controllers, Page::Diagnostics]),
     ];
@@ -109,6 +112,7 @@ impl Page {
             Page::Output => "Output",
             Page::Stage => "Stage",
             Page::Library => "Fixture library",
+            Page::Heads => "Moving heads",
             Page::Effects => "Effects library",
             Page::Auto => "Auto mode",
             Page::Looks => "Looks",
@@ -124,6 +128,7 @@ impl Page {
             Page::Output => "Controllers, universes and where each fixture sits",
             Page::Stage => "Groups, looks for each part of a song, stage profiles",
             Page::Library => "Fixture types: search thousands, or make your own",
+            Page::Heads => "Where they point, their limits, and which way they hang",
             Page::Effects => "New effects: get them, no app update needed",
             Page::Looks => "Everything Auto may play, each with its picture",
             Page::Auto => "Style of music, mood, groups and colours for Auto",
@@ -201,6 +206,8 @@ pub struct LumenApp {
     pub parts: Option<parts_ui::State>,
     pub stage: stage::State,
     pub looks: looks::State,
+    /// The Moving heads page, and the moves on Looks.
+    pub heads: heads_ui::State,
     pub backdrop: backdrop::State,
     pub control: Arc<Mutex<control::Io>>,
     /// Where the last set recording was saved (or why it wasn't).
@@ -301,6 +308,7 @@ impl LumenApp {
             parts: None,
             stage: Default::default(),
             looks: Default::default(),
+            heads: Default::default(),
             backdrop: Default::default(),
             control: control_io,
             last_set: None,
@@ -761,6 +769,7 @@ impl View<'_> {
             Page::Auto => auto::page(self, ui),
             Page::Looks => looks::page(self, ui),
             Page::Library => fixture_editor::ui(self, ui),
+            Page::Heads => heads_ui::page(self, ui),
             Page::Effects => fx_library_ui::ui(self, ui),
             Page::Music => audio_panel::ui(self, ui),
             Page::Dmx => dmx_monitor::ui(self, ui),
@@ -1041,6 +1050,7 @@ impl LumenApp {
         backdrop::sync(&mut v, ctx);
         v.route_windows();
         fx_library_ui::watch_page(&mut v);
+        heads_ui::watch_page(&mut v);
         files_dropped(&mut v, ctx);
         maker_ui::keep_up(&mut v);
         // Poll for nodes while output is on or the patch is open.
@@ -1342,7 +1352,7 @@ fn main() -> eframe::Result {
 }
 
 /// Handy for testing: --open=advanced,fixtures,dmx,audio,diagnostics  --audio=demo  --audio=file:song.mp3@60  --decks=<what Mixxx's add-on said beside that>  --dmx-out
-/// --target=IP  --select=N  --link  --export-report-after=SECS  --test-crash  --test-mishap=TIMES
+/// --target=IP  --select=N  --link  --export-report-after=SECS  --test-crash  --test-mishap=TIMES  --example-heads
 fn apply_args(app: &mut LumenApp, args: &[String]) {
     let engine = app.engine.clone();
     let mut guard = engine.lock().expect("engine");
@@ -1486,6 +1496,8 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
             v.s.backdrop.editing = true;
         } else if arg == "--blackout" {
             v.e.blackout = true;
+        } else if arg == "--example-heads" {
+            heads::put_examples(&mut v.e.output);
         } else if arg == "--test-crash" {
             panic!("test crash requested with --test-crash");
         } else if let Some(n) = arg.strip_prefix("--test-mishap=") {

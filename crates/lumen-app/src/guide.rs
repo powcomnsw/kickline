@@ -401,6 +401,7 @@ fn lights(v: &mut View, ui: &mut egui::Ui) {
                     universe_offset,
                     path_order: 0,
                     path_reverse: false,
+                    head: Default::default(),
                     white: Default::default(),
                     groups: Vec::new(),
                 });

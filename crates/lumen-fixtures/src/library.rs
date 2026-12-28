@@ -510,6 +510,49 @@ mod search_tests {
         assert!(smoke.len() < lib.search("smoke", 5000).len());
     }
 
+    /// Every moving head in the library with pan and tilt: nearly every mode
+    /// has a channel for each. (The rest have only one of them, or none.)
+    #[test]
+    fn the_librarys_moving_heads_can_be_pointed() {
+        let lib = Library::load(&[]);
+        let (mut heads, mut both) = (0, 0);
+        for (i, _) in lib.entries.iter().enumerate().filter(|(_, e)| e.meta.as_ref().is_some_and(|m| m.kind == "Moving Head")) {
+            let f = crate::qxf::parse(&lib.read(i).unwrap()).unwrap();
+            for mode in 0..f.modes.len() {
+                let Ok(t) = f.to_type(mode, "") else { continue };
+                heads += 1;
+                let n = |a: crate::Axis| t.slots.iter().flatten().filter(|s| s.turns() == Some(a) && !s.fine).count();
+                both += (n(crate::Axis::Pan) >= 1 && n(crate::Axis::Tilt) >= 1) as u32;
+            }
+        }
+        assert!(heads > 800 && both * 100 > heads * 94, "{both} of {heads}");
+    }
+
+    /// 86 modes had no channel that dims them, only a shutter Kickline held
+    /// open: "dark" was as bright as ever. Shut now, or they say they can't.
+    #[test]
+    fn a_head_goes_dark_or_says_it_cannot() {
+        use crate::{AdvancedOutput, Frame};
+        use lumen_core::Rgba;
+        let lib = Library::load(&[]);
+        let [white, black] = [1.0, 0.0].map(|v| Frame::new(8, 8, Rgba::rgb(v, v, v)));
+        let (mut dark, mut never) = (0, Vec::new());
+        for (i, _) in lib.entries.iter().enumerate().filter(|(_, e)| e.meta.as_ref().is_some_and(|m| m.kind == "Moving Head")) {
+            let f = crate::qxf::parse(&lib.read(i).unwrap()).unwrap();
+            for mode in 0..f.modes.len() {
+                let Ok(t) = f.to_type(mode, "") else { continue };
+                let mut o = AdvancedOutput::demo();
+                o.fixtures.truncate(1);
+                (o.types, o.fixtures[0].type_id) = (vec![t.clone()], 0);
+                let sent = |frame: &Frame| o.render_dmx(frame);
+                assert_eq!(sent(&white) != sent(&black), t.goes_dark(), "{}", t.name);
+                if t.goes_dark() { dark += 1 } else { never.push(t.name) }
+            }
+        }
+        println!("{} can't: {never:#?}", never.len());
+        assert!(dark > 1200 && never.len() < 40, "{dark}, and {} can't", never.len());
+    }
+
     #[test]
     fn pinout_knows_moving_head_channels() {
         let lib = Library::load(&[]);
@@ -520,7 +563,7 @@ mod search_tests {
             .count();
         assert!(with_pan_tilt * 10 > heads.len() * 8, "{with_pan_tilt} of {} heads have pan+tilt", heads.len());
         // "Tilt speed" is a speed channel, not tilt.
-        let ch = crate::qxf::QxfChannel { name: "Tilt speed".into(), func: crate::ChannelFn::Fixed(0), fine: false, kind: "Speed".into() };
+        let ch = crate::qxf::QxfChannel { name: "Tilt speed".into(), func: crate::ChannelFn::Fixed(0), fine: false, kind: "Speed".into(), closed: None };
         assert_eq!(pin_of(&ch), Pin::Speed);
     }
 }

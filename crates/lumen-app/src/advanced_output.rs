@@ -538,6 +538,7 @@ fn lumiverse_panel(
                 universe_offset: o.next_free_slot(st.lumiverse).0,
                 path_order: 0,
                 path_reverse: false,
+                head: Default::default(),
                 white: Default::default(),
                 groups: Vec::new(),
             };

@@ -78,6 +78,7 @@ Pick a page from the list on the left:
 | **Output** | Controllers, universes and where each light sits. [Setting up your lights](09-Setting-up-your-lights.md) |
 | **Auto mode** | Style of music, mood and pace, groups and palettes for Auto. [Auto mode](07-Auto-mode.md#more-auto-settings) |
 | **Fixture library** | 1,781 light types, or make your own |
+| **Moving heads** | Aim them, set positions and limits. [Moving heads](09-Setting-up-your-lights.md#moving-heads) |
 | **Music** | Audio input and drum detection. [Connect your music](03-Connect-music.md) |
 | **Controllers** | MIDI controllers and OSC. [Performing live](08-Performing-live.md#midi-and-osc-controllers) |
 | **DMX values** | Every channel being sent, live |

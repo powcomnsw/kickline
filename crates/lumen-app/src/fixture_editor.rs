@@ -129,6 +129,9 @@ fn slot_table(ui: &mut egui::Ui, slots: &mut [Slot]) {
             ui.label(s.pixel.map(|p| (p + 1).to_string()).unwrap_or_else(|| "all".into()));
             ui.horizontal(|ui| {
                 func_combo(ui, ("slot", i), &mut s.func);
+                if let Some(axis) = s.turns() {
+                    ui.weak(format!("turns it: {}", axis.name().to_lowercase()));
+                }
                 if !matches!(s.func, ChannelFn::Fixed(_)) {
                     ui.checkbox(&mut s.fine, "fine");
                 }
@@ -334,7 +337,7 @@ fn browser(st: &mut State, ui: &mut egui::Ui) -> Option<(FixtureType, bool)> {
         )
         .on_hover_text("Try \"16 channel moving head\", \"par 7ch\", \"pixel bar\" or \"chauvet slimpar\".");
         ui.checkbox(&mut st.drivable_only, "Only lights Kickline can drive")
-            .on_hover_text("Hide fixtures with no colour or dimmer channels (smoke machines, lasers, pan/tilt-only…). Moving-head control is planned.");
+            .on_hover_text("Hide fixtures with no colour or dimmer channels (smoke machines, lasers, pan/tilt-only…).");
         if ui.button("Rescan folders").clicked() {
             st.library = None;
             st.entry = None;
@@ -399,7 +402,7 @@ fn browser(st: &mut State, ui: &mut egui::Ui) -> Option<(FixtureType, bool)> {
                         if driven == 0 {
                             ui.colored_label(
                                 crate::theme::current().warn,
-                                "No colour or dimmer channels in this mode: Kickline can't light it yet (moving-head control is planned).",
+                                "No colour or dimmer channels in this mode: Kickline can't light it.",
                             );
                         }
                         egui::ScrollArea::vertical().id_salt("modech").max_height(330.0).show(ui, |ui| {
@@ -407,7 +410,10 @@ fn browser(st: &mut State, ui: &mut egui::Ui) -> Option<(FixtureType, bool)> {
                                 for (i, s) in t.slots.as_ref().unwrap().iter().enumerate() {
                                     ui.monospace(format!("{:>3}", i + 1));
                                     ui.label(&s.name);
-                                    let (what, lit) = describe(s.func, s.fine);
+                                    let (what, lit) = match s.turns() {
+                                        Some(axis) => (format!("turns it: {}", if axis == lumen_fixtures::Axis::Pan { "pan" } else { "tilt" }), true),
+                                        None => describe(s.func, s.fine),
+                                    };
                                     let what = match s.pixel {
                                         Some(p) if t.pixel_count() > 1 => format!("{what} · pixel {}", p + 1),
                                         _ => what,
@@ -528,6 +534,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
                         universe_offset: 0,
                         path_order: 0,
                         path_reverse: false,
+                        head: Default::default(),
                         white: Default::default(),
                         groups: Vec::new(),
                     });

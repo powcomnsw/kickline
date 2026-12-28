@@ -21,7 +21,8 @@ Built, not in a release yet.
 - [x] An error on one of the pages no longer stops the lights: the window goes back to Live and says so. If Live itself is what fails, a plain page with Blackout takes its place until it works again
 - [x] Lights sent at the full 44 frames a second (it came out as 41 to 43)
 - [x] The next track from rekordbox, or Mixxx without the add-on, measured on 101 recorded mixes: known 7.5 seconds in as a rule with rekordbox, and up to half a minute in long Mixxx fades, where it is too faint to tell for sure any sooner. It is listened for every second now; any quicker and wrong names came up
-- [x] Crash reports say the build, the page that was open and the line of code (not yet seen on Windows)
+- [x] Crash reports say the build, the page that was open and the line of code (the line of code checked on a Windows machine; no real crash seen yet)
+- [x] Moving heads: aim them, positions, limits (kept out of people's eyes), ten moves on the beat that Auto picks by the part of the song, and their beams on the stage preview. **Not tried on a real light yet**
 
 ## Next
 
@@ -60,7 +61,8 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 - [ ] Shader effects: a test first, then a decision
 
 **Lights**
-- [ ] Moving heads: pan and tilt, colour wheels, gobos and strobe (held at safe values today), and aiming them from the canvas
+- [ ] Moving heads on a real light: which way they turn, whether the motors keep up, how the moves look
+- [ ] Moving heads: colour wheels, gobos and strobe (held at safe values today)
 - [ ] Gamma, white point and colour calibration for each fixture
 - [ ] Smoother sampling for lights that cover many canvas pixels
 - [ ] Strip effects in Output's "Show pixel colours"
@@ -82,7 +84,7 @@ is for lights, not video screens.
 
 ## Known limitations
 
-- Imported moving heads light up but don't move: pan and tilt are held centred.
+- Moving heads have not been tried on a real light. One with a colour wheel instead of mixed colours stays white, and gobos and strobe are held at safe values.
 - A track is recognised only if it's the same recording as in your rekordbox or Mixxx library, whichever program plays it. Another edit or master is followed by ear.
 - By ear, about one build-up in three is told from a breakdown.
 - On macOS, rekordbox and Mixxx are captured directly from 14.2. On an older Mac they need BlackHole or Loopback. On Windows, loopback is built in.
