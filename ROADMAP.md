@@ -15,6 +15,7 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 ## Coming next
 
+- [x] Listen to a track while you put its parts right, with the lights it gets beside it. Built, not in a release yet
 - [x] Moving heads: aim them, positions, limits (kept out of people's eyes), and ten moves on the beat that Auto picks. Built, not in a release: **not tried on a real light yet**
 
 ## Next
