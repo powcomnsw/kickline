@@ -2,7 +2,7 @@
 
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
-**Now:** v0.15.2, for Mac and Windows (27 December 2026).
+**Now:** v0.15.3, for Mac and Windows (28 December 2026).
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
 - [Coming next](#coming-next)
@@ -15,21 +15,14 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 ## Coming next
 
-Built, not in a release yet.
-
-- [x] Put a track's parts right: mark a stretch of its waveform and say it's a groove, melodic, a build-up or a drop. Kept for the track, whichever program plays it
-- [x] An error on one of the pages no longer stops the lights: the window goes back to Live and says so. If Live itself is what fails, a plain page with Blackout takes its place until it works again
-- [x] Lights sent at the full 44 frames a second (it came out as 41 to 43)
-- [x] The next track from rekordbox, or Mixxx without the add-on, measured on 101 recorded mixes: known 7.5 seconds in as a rule with rekordbox, and up to half a minute in long Mixxx fades, where it is too faint to tell for sure any sooner. It is listened for every second now; any quicker and wrong names came up
-- [x] Crash reports say the build, the page that was open and the line of code (the line of code checked on a Windows machine; no real crash seen yet)
-- [x] Moving heads: aim them, positions, limits (kept out of people's eyes), ten moves on the beat that Auto picks by the part of the song, and their beams on the stage preview. **Not tried on a real light yet**
+- [x] Moving heads: aim them, positions, limits (kept out of people's eyes), and ten moves on the beat that Auto picks. Built, not in a release: **not tried on a real light yet**
 
 ## Next
 
 Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 
 **1. Prove it on the rig**
-- [ ] v0.15.2 on the Mac, with rekordbox and the lights
+- [ ] v0.15.3 on the Mac, with rekordbox and the lights
 - [ ] The moment before the drop, drops that develop, track themes and modifiers, on the lights
 - [ ] The bass knob in a real set: a few cuts with rekordbox, to see how quickly it's noticed
 - [ ] A recorded set of an hour or more on the Mac with the lights, without touching the app
@@ -91,6 +84,16 @@ is for lights, not video screens.
 - The Windows build has had less use than the Mac one, and we haven't tested it on real lights yet.
 
 ## Done
+
+### v0.15.3: put a track's parts right, and steadier lights
+
+Played on Windows with Mixxx for 47 minutes, 15 tracks. Not played with on the Mac or on real lights yet.
+
+- [x] Put a track's parts right: mark a stretch of its waveform and say it's a groove, melodic, a build-up or a drop. Kept for the track, whichever program plays it
+- [x] An error on one of the pages no longer stops the lights: the window goes back to Live and says so. If Live itself is what fails, a plain page with Blackout takes its place until it works again
+- [x] Lights sent at the full 44 frames a second (it came out as 41 to 43)
+- [x] The next track from rekordbox, or Mixxx without the add-on, measured on 101 recorded mixes: known 7.5 seconds in as a rule with rekordbox, and up to half a minute in long Mixxx fades, where it is too faint to tell for sure any sooner. It is listened for every second now; any quicker and wrong names came up
+- [x] Crash reports say the build, the page that was open and the line of code (checked on a Windows machine; no real crash seen yet)
 
 ### v0.15.2: modifiers, and a track lit as one piece
 
