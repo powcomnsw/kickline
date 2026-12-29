@@ -121,6 +121,10 @@ Go to **Setup › Controllers**.
 3. Tick **Send fader positions to** and enter your tablet's address so its
    faders move when Kickline's do.
 
+A knob can also move **one setting of an effect**, a clip's speed or a layer's
+opacity: click the wave button beside the setting and choose **Knob**
+([how](05-Clips-and-layers.md#let-a-setting-move-by-itself)).
+
 Your controller settings are saved with the show.
 
 ## For safe live shows

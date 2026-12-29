@@ -7,6 +7,7 @@ use crate::fx_library_ui::{trouble_with, Trouble};
 use crate::util::{drop_menu, triangle, Point};
 use crate::{theme, View};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
+use lumen_core::drive::{Moment, LEVEL};
 use lumen_core::grid::{Slot, MOST_COLUMNS};
 use lumen_core::palette::Rgb;
 use lumen_core::scenes::shown;
@@ -45,6 +46,8 @@ struct Now<'a> {
     beat: f64,
     audio: &'a AudioBands,
     colours: &'a [Rgb; 4],
+    /// For the settings that move by themselves.
+    at: &'a Moment,
 }
 
 /// How a slot is drawn.
@@ -75,7 +78,7 @@ fn paint_clip(p: &egui::Painter, rect: Rect, c: &Clip, how: Shown, now: Now) {
     let foot = 24.0;
     let pic = Rect::from_min_max(rect.min + Vec2::splat(5.0), egui::pos2(rect.right() - 5.0, rect.bottom() - foot));
     p.rect_filled(pic, 3.0, Color32::BLACK);
-    paint_thumb(p, pic, &thumb(&c.generator, now.beat, now.audio, now.colours));
+    paint_thumb(p, pic, &thumb(&c.now(now.at), now.beat, now.audio, now.colours));
     let y = rect.bottom() - foot / 2.0;
     let mut x = rect.left() + 6.0;
     if how.playing {
@@ -247,6 +250,7 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
     let beat = app.e.comp.beat;
     let audio = app.e.comp.audio;
     let palette = app.e.comp.palettes.current(beat);
+    let moment = app.e.comp.moment();
     let (into, soloed) = (app.e.comp.into_the_wait(), app.e.comp.soloed());
     let selected = app.s.play.inspect;
     let groups = app.e.output.group_names();
@@ -300,14 +304,14 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
     let mut places = Vec::new();
     for li in 0..app.e.comp.layers.len() {
         let layer = &mut app.e.comp.layers[li];
-        let local = (beat - layer.trigger_beat).max(0.0);
+        let local = layer.local_beat(beat);
         let seen = !layer.bypass && (layer.solo || !soloed);
         let row = ui.horizontal(|ui| {
             ui.allocate_ui_with_layout(Vec2::new(NAME_W, slot_h), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_min_size(Vec2::new(NAME_W, slot_h));
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.add_space((slot_h - 56.0).max(0.0) / 2.0);
-                layer_head(ui, layer, li, &groups, selected == Some(Inspect::Layer(li)), seen, asked);
+                layer_head(ui, layer, (li, seen, selected == Some(Inspect::Layer(li))), &groups, &moment, asked);
             });
             for ci in 0..layer.clips.len() {
                 let here = (li, ci);
@@ -316,7 +320,7 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
                 let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
                 if ui.is_rect_visible(rect) {
                     match &layer.clips[ci] {
-                        Some(c) => paint_clip(&p, rect, c, Shown { playing: active && seen, hovered: r.hovered(), waits: layer.waiting.filter(|w| w.next.clip == Some(ci)).map(|_| into) }, Now { beat: if active { local } else { beat }, audio: &audio, colours: &palette }),
+                        Some(c) => paint_clip(&p, rect, c, Shown { playing: active && seen, hovered: r.hovered(), waits: layer.waiting.filter(|w| w.next.clip == Some(ci)).map(|_| into) }, Now { beat: if active { local } else { beat }, audio: &audio, colours: &palette, at: &moment }),
                         None => paint_empty(&p, rect, r.hovered()),
                     }
                 }
@@ -367,7 +371,7 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
                 let rect = Rect::from_min_size(at + Vec2::new(10.0, 8.0), Vec2::new(cell.x, slot_h.min(84.0)));
                 let p = ui.ctx().layer_painter(over);
                 p.add(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(190) }.as_shape(rect, t.radius + 1));
-                paint_clip(&p, rect, c, Shown { hovered: true, ..Default::default() }, Now { beat, audio: &audio, colours: &palette });
+                paint_clip(&p, rect, c, Shown { hovered: true, ..Default::default() }, Now { beat, audio: &audio, colours: &palette, at: &moment });
             }
         }
         Held::Layer(from) => {
@@ -458,7 +462,7 @@ fn grip(ui: &mut egui::Ui) -> egui::Response {
 /// A layer's own part of its row: its name (click it for its settings, drag it
 /// to move the layer), the lights it plays on, its level, its solo and its mute.
 /// `seen`: what it plays shows on the lights.
-fn layer_head(ui: &mut egui::Ui, layer: &mut Layer, li: usize, groups: &[String], selected: bool, seen: bool, asked: &mut Asked) {
+fn layer_head(ui: &mut egui::Ui, layer: &mut Layer, (li, seen, selected): (usize, bool, bool), groups: &[String], now: &Moment, asked: &mut Asked) {
     let t = theme::current();
     ui.horizontal(|ui| {
         ui.set_min_height(26.0);
@@ -487,8 +491,13 @@ fn layer_head(ui: &mut egui::Ui, layer: &mut Layer, li: usize, groups: &[String]
     ui.push_id(("layer_head", li), |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().slider_width = NAME_W - 110.0;
-            ui.add(egui::Slider::new(&mut layer.opacity, 0.0..=1.0).show_value(false)).on_hover_text("This layer's level");
-            ui.add_sized([36.0, 20.0], egui::Label::new(RichText::new(format!("{:.0}%", layer.opacity * 100.0)).font(theme::bold(t.text_size - 4.0))));
+            let mut level = layer.level(now);
+            let moves = layer.drives.contains_key(LEVEL);
+            let r = ui.add_enabled(!moves, egui::Slider::new(&mut level, 0.0..=1.0).show_value(false));
+            if r.on_hover_text("This layer's level").on_disabled_hover_text("This layer's level moves by itself: click its name to change that").changed() {
+                layer.opacity = level;
+            }
+            ui.add_sized([36.0, 20.0], egui::Label::new(RichText::new(format!("{:.0}%", level * 100.0)).font(theme::bold(t.text_size - 4.0))));
             let button = |word: &str, lit: Option<Color32>| {
                 let ink = if lit.is_some() { t.on_accent } else { t.weak };
                 egui::Button::new(RichText::new(word).font(theme::bold(t.text_size - 4.0)).color(ink)).fill(lit.unwrap_or(t.raised)).min_size(Vec2::new(22.0, 20.0))

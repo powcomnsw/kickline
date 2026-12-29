@@ -13,6 +13,7 @@ mod control;
 mod cues_ui;
 mod decks;
 mod diagnostics;
+mod drive_ui;
 mod dmx_monitor;
 mod engine;
 mod example_stages;
@@ -1042,6 +1043,8 @@ impl LumenApp {
         // working when this window isn't being drawn).
         backdrop::sync(&mut v, ctx);
         v.route_windows();
+        // (Asked for again by the panel that waits for it, if that is still open.)
+        v.e.comp.controls.catch = false;
         fx_library_ui::watch_page(&mut v);
         heads_ui::watch_page(&mut v);
         files_dropped(&mut v, ctx);

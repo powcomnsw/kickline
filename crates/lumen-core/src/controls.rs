@@ -147,7 +147,7 @@ impl Message {
         }
     }
 
-    fn source(&self) -> Source {
+    pub fn source(&self) -> Source {
         match self {
             Message::Cc { channel, number, .. } => Source::Cc { channel: *channel, number: *number },
             Message::NoteOn { channel, number, .. } | Message::NoteOff { channel, number } => Source::Note { channel: *channel, number: *number },
@@ -156,7 +156,7 @@ impl Message {
     }
 
     /// 0..1: how far a knob is turned, how hard a pad is hit, or off.
-    fn level(&self) -> f32 {
+    pub fn level(&self) -> f32 {
         match self {
             Message::Cc { value, .. } => *value as f32 / 127.0,
             Message::NoteOn { velocity, .. } => *velocity as f32 / 127.0,
@@ -199,6 +199,11 @@ pub struct ControlMap {
     /// The next control that arrives gets bound to this.
     #[serde(skip)]
     pub learn: Option<Target>,
+    /// Say which control moves next, for a setting that it is to move (see `drive`).
+    #[serde(skip)]
+    pub catch: bool,
+    #[serde(skip)]
+    pub caught: Option<Source>,
 }
 
 impl ControlMap {
@@ -230,6 +235,13 @@ impl ControlMap {
         }
         let src = m.source();
         let level = m.level();
+        if self.catch {
+            if !matches!(m, Message::NoteOff { .. }) {
+                self.caught = Some(src);
+                self.catch = false;
+            }
+            return Vec::new();
+        }
         let mut out = Vec::new();
         let mut act = |t: Target| {
             if t.is_continuous() {
@@ -296,6 +308,18 @@ mod tests {
         assert_eq!(m.learn, None);
         assert_eq!(m.handle(&Message::NoteOn { channel: 0, number: 40, velocity: 100 }), vec![Event::Press(Target::Drop)]);
         assert_eq!(m.handle(&Message::NoteOff { channel: 0, number: 40 }), vec![Event::Release(Target::Drop)]);
+    }
+
+    /// A knob chosen for a slider does nothing else while it is being chosen.
+    #[test]
+    fn the_next_control_can_be_caught_for_a_setting() {
+        let mut m = ControlMap::default();
+        m.bind(Source::Cc { channel: 0, number: 7 }, Target::Master);
+        m.catch = true;
+        assert!(m.handle(&Message::NoteOff { channel: 0, number: 40 }).is_empty() && m.catch);
+        assert!(m.handle(&cc(7, 64)).is_empty());
+        assert_eq!((m.catch, m.caught.take()), (false, Some(Source::Cc { channel: 0, number: 7 })));
+        assert_eq!(m.handle(&cc(7, 127)), vec![Event::Set(Target::Master, 1.0)]);
     }
 
     #[test]

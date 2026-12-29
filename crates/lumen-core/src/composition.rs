@@ -31,6 +31,9 @@ pub struct Clip {
     /// Clip beats to fade out: at the end of a one-shot, and when the clip is stopped.
     #[serde(default)]
     pub fade_out: f32,
+    /// The settings that move by themselves, by name (see `drive`).
+    #[serde(default, skip_serializing_if = "crate::drive::Drives::is_empty")]
+    pub drives: crate::drive::Drives,
 }
 
 fn clip_speed() -> f32 {
@@ -68,7 +71,7 @@ pub enum Transport {
 
 impl Clip {
     pub fn new(name: impl Into<String>, generator: Generator) -> Self {
-        Clip { id: crate::grid::fresh_id(), name: name.into(), generator, speed: 1.0, transport: Transport::Loop, length_beats: 8.0, fade_in: 0.0, fade_out: 0.0 }
+        Clip { id: crate::grid::fresh_id(), name: name.into(), generator, speed: 1.0, transport: Transport::Loop, length_beats: 8.0, fade_in: 0.0, fade_out: 0.0, drives: Default::default() }
     }
 }
 
@@ -118,6 +121,12 @@ pub struct Layer {
     /// Drawn mirrored, left for right (Auto turns a look round in a long drop).
     #[serde(skip)]
     pub mirrored: bool,
+    /// Its settings that move by themselves: its level, and the numbers of its effects (see `drive`).
+    #[serde(default, skip_serializing_if = "crate::drive::Drives::is_empty")]
+    pub drives: crate::drive::Drives,
+    /// How far its clip has run, while the clip's speed moves by itself.
+    #[serde(skip)]
+    pub ran: Option<crate::drive::Ran>,
     /// On top of whatever it plays: mirrored, repeated, larger, trails, chopped.
     #[serde(default, skip_serializing_if = "Modifiers::is_none")]
     pub modifiers: Modifiers,
@@ -205,6 +214,9 @@ impl Layer {
 
     /// The active clip's own beat at clock `beat`: time since the trigger, scaled by its speed.
     pub fn local_beat(&self, beat: f64) -> f64 {
+        if let Some(r) = self.ran {
+            return r.local;
+        }
         let speed = self.clip().map_or(1.0, |c| c.speed.clamp(0.0625, 16.0)) as f64;
         (beat - self.trigger_beat).max(0.0) * speed
     }
@@ -258,6 +270,8 @@ impl Layer {
             seen_hits: None,
             released_at: None,
             waiting: None,
+            drives: Default::default(),
+            ran: None,
             mirrored: false,
             modifiers: Modifiers::default(),
             flash_safe: false,
@@ -305,6 +319,11 @@ pub struct Composition {
     pub cue_now: Option<u64>,
     #[serde(skip)]
     pub cue_waits: Option<crate::cues::CueWaits>,
+    /// What the settings that move by themselves go by, besides the beat and the sound (see `drive`).
+    #[serde(skip)]
+    pub knobs: crate::drive::Knobs,
+    #[serde(skip)]
+    pub last_hits: crate::drive::LastHits,
     /// Left, centre and right faders for the stage roles.
     #[serde(default)]
     pub gains: crate::roles::RoleGains,
@@ -425,6 +444,8 @@ impl Composition {
             cues: Vec::new(),
             cue_now: None,
             cue_waits: None,
+            knobs: Default::default(),
+            last_hits: Default::default(),
             gains: Default::default(),
             controls: Default::default(),
             bpm: 120.0,
@@ -492,6 +513,7 @@ impl Composition {
         (new.track_id, new.other_track, new.taken_over, new.mixed_at_s, new.drop_size) = (self.track_id, self.other_track, self.taken_over, self.mixed_at_s, self.drop_size);
         new.look_level = self.look_level;
         (new.cue_now, new.cue_waits, new.line) = (self.cue_now, None, self.line);
+        (new.knobs, new.last_hits) = (std::mem::take(&mut self.knobs), self.last_hits);
         *self = new;
     }
 
@@ -625,6 +647,9 @@ impl Composition {
         self.palettes.update(&audio, self.beat);
         self.sections.set_profile(self.director.genre.profile());
         let bpb = self.sections.profile.beats_per_bar;
+        self.last_hits.update(&self.heard, self.beat, bpb.clamp(2, 12) as f64);
+        let now = self.moment();
+        self.layers.iter_mut().for_each(|l| l.run_on(&now));
         self.phrase.update(self.analysis_beat, self.bar_pos, bpb);
         self.memory.tempo(self.time_s, self.bpm, self.steady);
         let mut changed = self.sections.update(&audio, self.analysis_beat);
@@ -948,6 +973,7 @@ impl Composition {
     /// Everything needed to lay strip clips over the mapped canvas this frame.
     pub fn strip_stage(&self) -> StripStage {
         let palette = self.palettes.current(self.beat);
+        let now = self.moment();
         let mut passes = Vec::new();
         if let Some(t) = &self.trial {
             let p = t.player(self.beat, &self.audio, &palette);
@@ -966,7 +992,7 @@ impl Composition {
             }
             let colors = layer.own.map_or(palette, |o| o.colors);
             let Some((local, fade)) = layer.playing(layer.own.map_or(self.beat, |o| o.beat)) else { continue };
-            let source = match &clip.generator {
+            let source = match &*clip.now(&now) {
                 Generator::Strip(sc) => StripSource::Built(*sc),
                 Generator::Library(c) => match c.player(local, &self.audio, &colors) {
                     Some(p) => StripSource::Library(Box::new(p)),
@@ -974,7 +1000,7 @@ impl Composition {
                 },
                 _ => continue,
             };
-            let mut opacity = layer.opacity * fade * layer.deck_gain(self.crossfade) * self.chopped(layer);
+            let mut opacity = layer.level(&now) * fade * layer.deck_gain(self.crossfade) * self.chopped(layer);
             if let Some(link) = layer.audio_opacity {
                 opacity *= link.factor(&self.audio);
             }
@@ -986,7 +1012,7 @@ impl Composition {
                 beat: local,
                 opacity,
                 blend: layer.blend,
-                effects: layer.effects.clone(),
+                effects: layer.effects_now(&now).into_owned(),
                 target: layer.target.clone(),
                 colors,
                 // (Each strip about its own middle: which way it runs on the stage isn't said.)
@@ -1016,6 +1042,7 @@ impl Composition {
         let mut out = Frame::black(self.width, self.height);
         let mut scratch = Frame::transparent(self.width, self.height);
         let palette = self.palettes.current(self.beat);
+        let now = self.moment();
         if let Some(t) = &self.trial {
             let p = t.player(self.beat, &self.audio, &palette);
             if !p.effect.is_strip() {
@@ -1049,16 +1076,16 @@ impl Composition {
             } else {
                 scratch.pixels.fill(Default::default());
                 let started = std::time::Instant::now();
-                clip.generator.render(&mut scratch, local_beat, &self.audio, &palette);
+                clip.now(&now).render(&mut scratch, local_beat, &self.audio, &palette);
                 if let Generator::Library(c) = &clip.generator {
                     drawn.took(&c.id, started.elapsed().as_secs_f32() * 1000.0);
                     drawn.pictures.push((at, scratch.area, scratch.pixels.clone()));
                 }
             }
-            for e in &layer.effects {
+            for e in layer.effects_now(&now).iter() {
                 e.apply(&mut scratch, local_beat, &self.audio);
             }
-            let mut opacity = layer.opacity * fade * layer.deck_gain(self.crossfade) * self.chopped(layer);
+            let mut opacity = layer.level(&now) * fade * layer.deck_gain(self.crossfade) * self.chopped(layer);
             if let Some(link) = layer.audio_opacity {
                 opacity *= link.factor(&self.audio);
             }

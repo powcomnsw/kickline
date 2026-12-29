@@ -22,6 +22,7 @@ Finished, and waiting for the next version. Tried on a Linux computer only so fa
 - [x] Clips that start on the next beat or bar: clicked ones, columns, scenes and pads on a controller
 - [x] Solo a layer: only that one is seen, Auto included
 - [x] Cues: the clips with their levels, the colours, the master and Auto, saved under a name, gone back to with a click or in order with G or a pad
+- [x] Settings that move by themselves: with the beat, the drums, the sound or a knob, for every number of an effect, a clip's speed, a layer's level and its effects
 
 **The app**
 - [x] A sound card that is missing or pulled out is found again by itself, and Live says which one it is
@@ -45,7 +46,6 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 ## Later
 
 **Playing by hand**
-- [ ] Parameters driven by LFOs, envelopes, audio and MIDI
 - [ ] Skip and Never use from a MIDI pad
 
 **Auto**

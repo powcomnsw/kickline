@@ -1257,6 +1257,7 @@ impl Engine {
     fn apply_controls(&mut self, msgs: Vec<lumen_core::controls::Message>) {
         let mut tap = false;
         for m in msgs {
+            self.comp.knobs.heard(&m);
             for ev in self.comp.controls.handle(&m) {
                 tap |= crate::control::apply(self, ev);
             }
@@ -1916,7 +1917,7 @@ impl Engine {
                 let Some(was) = cue.layers.iter().find(|x| x.layer == l.id && x.clip.is_some()) else { continue };
                 let mut l = l.clone();
                 l.active = l.clips.iter().position(|c| c.as_ref().map(|c| c.id) == was.clip);
-                (l.opacity, l.bypass, l.solo, l.trigger_beat, l.released_at) = (was.level, was.muted, false, 0.0, None);
+                (l.opacity, l.bypass, l.solo, l.trigger_beat, l.released_at, l.ran) = (was.level, was.muted, false, 0.0, None, None);
                 layers.push(l);
             }
         }
@@ -1930,6 +1931,7 @@ impl Engine {
         show.stage_mid = stage_mid(&self.output);
         show.palettes = palettes;
         show.master = master;
+        (show.knobs, show.last_hits) = (self.comp.knobs.clone(), self.comp.last_hits);
         show.audio = self.comp.audio;
         (show.beat, show.bpm) = (self.comp.beat, self.comp.bpm);
         // (A picture has no moment before it to leave trails: those are drawn first.)

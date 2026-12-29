@@ -1,10 +1,13 @@
+use crate::drive_ui::{self, Moves};
 use crate::util::band_combo;
 use crate::fx_library_ui::{self, trouble_with, Trouble};
 use crate::{theme, View};
 use eframe::egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::{fx, AudioBands, Frame};
 use eframe::egui;
+use lumen_core::drive::{effect_id, Drives, LEVEL, SPEED, SPEEDS};
 use lumen_core::palette::Rgb;
+use lumen_core::params::Param;
 use lumen_core::scenes::shown;
 use lumen_core::{AudioBand, AudioLink, BlendMode, Clip, Effect, Generator, LayerLook, Paint, Palette, Section, Transport, StripClip, StripEffect, StripPixel};
 
@@ -53,25 +56,28 @@ pub fn paint_edit(ui: &mut egui::Ui, paint: &mut Paint, palette: &[Rgb; 4]) {
     });
 }
 
-fn effect_row(ui: &mut egui::Ui, id: (usize, usize), e: &mut Effect) {
-    ui.label(e.name());
-    match e {
-        Effect::Brightness(k) => {
-            ui.add(egui::Slider::new(k, 0.0..=2.0));
+/// One of a layer's effects: its name, and its numbers. The one that matters
+/// most can move by itself. Whether it is to be taken off.
+fn effect_row(ui: &mut egui::Ui, m: &mut Moves, (li, ei): (usize, usize), e: &mut Effect, drives: &mut Drives) -> bool {
+    let mut off = false;
+    ui.horizontal(|ui| {
+        ui.label(e.name());
+        if let Effect::AudioBrightness { band, .. } | Effect::AudioHue { band, .. } = e {
+            band_combo(ui, ("fxband", li, ei), band, false);
         }
-        Effect::HueShift(h) => {
-            ui.add(egui::Slider::new(h, 0.0..=1.0));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| off = ui.small_button("×").on_hover_text("Take this effect off").clicked());
+    });
+    if let Some(p) = e.param() {
+        m.of = e.name();
+        if let Some(v) = drive_ui::slider(ui, m, drives, &Param { id: effect_id(ei), ..p }) {
+            e.set_param(v);
         }
-        Effect::Invert => {}
-        Effect::Pulse { depth, per_beat } => {
-            ui.add(egui::Slider::new(depth, 0.0..=1.0).text("depth"));
-            ui.add(egui::Slider::new(per_beat, 0.25..=8.0).text("per beat"));
-        }
-        Effect::AudioBrightness { band, amount } | Effect::AudioHue { band, amount } => {
-            band_combo(ui, ("fxband", id), band, false);
-            ui.add(egui::Slider::new(amount, 0.0..=1.0).text("amount"));
-        }
+        m.of = "";
     }
+    if let Effect::Pulse { per_beat, .. } = e {
+        ui.add(egui::Slider::new(per_beat, 0.25..=8.0).text("per beat"));
+    }
+    off
 }
 
 /// One clip slot: a live mini-preview of the clip with its name on top.
@@ -210,26 +216,19 @@ fn hit_band(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, band:
     });
 }
 
-/// Settings for a strip clip.
+/// What a strip clip has besides numbers.
 fn strip_edit(ui: &mut egui::Ui, id: (usize, usize), sc: &mut StripClip) {
     match &mut sc.effect {
-        StripEffect::Meteor { beats, tail, bounce, .. } => {
-            ui.add(egui::Slider::new(beats, 0.25..=16.0).logarithmic(true).text("beats per run"));
-            ui.add(egui::Slider::new(tail, 0.05..=1.0).text("tail length"));
+        StripEffect::Meteor { bounce, .. } => {
             ui.checkbox(bounce, "Bounce back");
-        }
-        StripEffect::Fill { beats, .. } => {
-            ui.add(egui::Slider::new(beats, 0.25..=32.0).logarithmic(true).text("beats to fill"));
         }
         StripEffect::Burst { band, .. } => {
             hit_band(ui, ("sb", id), band, "Burst on");
         }
-        StripEffect::Segments { count, band, .. } => {
-            ui.add(egui::Slider::new(count, 2..=16).text("segments"));
+        StripEffect::Segments { band, .. } => {
             hit_band(ui, ("ss", id), band, "New segment on");
         }
-        StripEffect::Sparkle { density, band, .. } => {
-            ui.add(egui::Slider::new(density, 0.05..=1.0).text("density"));
+        StripEffect::Sparkle { band, .. } => {
             crate::util::band_combo(ui, ("sp", id), band, false);
         }
         StripEffect::Meter { band, .. } => {
@@ -238,21 +237,16 @@ fn strip_edit(ui: &mut egui::Ui, id: (usize, usize), sc: &mut StripClip) {
                 crate::util::band_combo(ui, ("sm", id), band, false);
             });
         }
-        StripEffect::Dashes { beats, count, .. } => {
-            ui.add(egui::Slider::new(count, 1..=32).text("dashes"));
-            ui.add(egui::Slider::new(beats, 0.25..=16.0).logarithmic(true).text("beats per step"));
-        }
         StripEffect::Alternate { band, .. } => {
             hit_band(ui, ("sa", id), band, "Swap on");
         }
+        StripEffect::Fill { .. } | StripEffect::Dashes { .. } => {}
     }
     ui.separator();
     ui.horizontal(|ui| {
         ui.checkbox(&mut sc.reverse, "Reverse").on_hover_text("Run from the other end");
         ui.checkbox(&mut sc.mirror, "From the middle").on_hover_text("Mirror: run from the middle out to both ends");
     });
-    ui.add(egui::Slider::new(&mut sc.stagger, 0.0..=4.0).text("ripple across strips (beats)"))
-        .on_hover_text("Start each strip a little later than the one before, so the effect ripples across the rig. 0 = all together.");
 }
 
 /// What the settings panel on the right is showing.
@@ -418,14 +412,27 @@ fn layer_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, groups: &[Strin
     let mut remove = false;
     let mut stop = false;
     let cols = app.e.comp.columns;
-    let layer = &mut app.e.comp.layers[li];
     let side = ui.max_rect().left();
+    let now = app.e.comp.moment();
+    let comp = &mut app.e.comp;
+    let layer = &mut comp.layers[li];
+    let mut moves = Moves { now: &now, controls: &mut comp.controls, left_of: side, of: "" };
     egui::Grid::new(("layer_grid", li)).num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
         ui.label(RichText::new("Name").color(t.weak));
         ui.text_edit_singleline(&mut layer.name);
         ui.end_row();
         ui.label(RichText::new("Opacity").color(t.weak));
-        ui.add(egui::Slider::new(&mut layer.opacity, 0.0..=1.0).show_value(false));
+        ui.horizontal(|ui| {
+            ui.set_min_height(drive_ui::high(ui));
+            let p = Param { id: LEVEL.into(), name: "Opacity".into(), min: 0.0, max: 1.0, value: layer.opacity, log: false, whole: false, rate: false };
+            match layer.drives.get(LEVEL) {
+                Some(d) => drive_ui::moving(ui, d, &Param { name: String::new(), ..p.clone() }, &now),
+                None => {
+                    ui.add(egui::Slider::new(&mut layer.opacity, 0.0..=1.0).show_value(false));
+                }
+            }
+            drive_ui::button(ui, &mut moves, &mut layer.drives, &p);
+        });
         ui.end_row();
         ui.label(RichText::new("Mix").color(t.weak));
         egui::ComboBox::from_id_salt(("blend", li)).selected_text(layer.blend.name()).show_ui(ui, |ui| {
@@ -521,16 +528,12 @@ fn layer_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, groups: &[Strin
     section_label(ui, &format!("Effects ({})", layer.effects.len()));
     let mut rm = None;
     for (ei, e) in layer.effects.iter_mut().enumerate() {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().slider_width = 90.0;
-            effect_row(ui, (li, ei), e);
-            if ui.small_button("×").clicked() {
-                rm = Some(ei);
-            }
-        });
+        if effect_row(ui, &mut moves, (li, ei), e, &mut layer.drives) {
+            rm = Some(ei);
+        }
     }
     if let Some(i) = rm {
-        layer.effects.remove(i);
+        layer.remove_effect(i);
     }
     ui.menu_button("+ Add effect", |ui| {
         let list = [
@@ -608,8 +611,11 @@ fn clip_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, ci: usize) {
     }
     let mut clear = false;
     let mut play = false;
-    let slot = &mut app.e.comp.layers[li].clips[ci];
+    let now = app.e.comp.moment();
+    let comp = &mut app.e.comp;
+    let slot = &mut comp.layers[li].clips[ci];
     let Some(clip) = slot else { return };
+    let mut moves = Moves { now: &now, controls: &mut comp.controls, left_of: ui.max_rect().left(), of: "" };
     ui.horizontal(|ui| {
         ui.label(RichText::new("Name").color(t.weak));
         ui.text_edit_singleline(&mut clip.name);
@@ -625,9 +631,9 @@ fn clip_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, ci: usize) {
         paint_edit(ui, paint, &palette);
     }
     section_label(ui, "Settings");
-    gen_edit(ui, (li, ci), &mut clip.generator);
+    gen_edit(ui, &mut moves, (li, ci), clip);
     section_label(ui, "Playback");
-    transport_edit(ui, clip);
+    transport_edit(ui, &mut moves, clip);
     ui.add_space(12.0);
     ui.horizontal(|ui| {
         if ui.button("Play").clicked() {
@@ -697,18 +703,23 @@ fn missing_note(name: &str, listed: bool) -> String {
 }
 
 /// Speed, loop or one-shot, and fades for one clip.
-fn transport_edit(ui: &mut egui::Ui, clip: &mut Clip) {
+fn transport_edit(ui: &mut egui::Ui, m: &mut Moves, clip: &mut Clip) {
+    let by_hand = !clip.drives.contains_key(SPEED);
     ui.horizontal(|ui| {
         ui.label("Speed");
         for (label, v) in [("¼×", 0.25), ("½×", 0.5), ("1×", 1.0), ("2×", 2.0), ("4×", 4.0)] {
-            if ui.selectable_label((clip.speed - v).abs() < 1e-3, label).clicked() {
+            if ui.selectable_label(by_hand && (clip.speed - v).abs() < 1e-3, label).clicked() {
                 clip.speed = v;
+                clip.drives.remove(SPEED);
             }
         }
     })
     .response
     .on_hover_text("How fast this clip runs against the tempo.");
-    ui.add(egui::Slider::new(&mut clip.speed, 0.0625..=16.0).logarithmic(true).text("speed ×"));
+    let speed = Param { id: SPEED.into(), name: "speed ×".into(), min: SPEEDS.0, max: SPEEDS.1, value: clip.speed, log: true, whole: false, rate: false };
+    if let Some(v) = drive_ui::slider(ui, m, &mut clip.drives, &speed) {
+        clip.speed = v;
+    }
     ui.horizontal(|ui| {
         ui.selectable_value(&mut clip.transport, Transport::Loop, "Loop");
         ui.selectable_value(&mut clip.transport, Transport::OneShot, "One-shot")
@@ -722,89 +733,49 @@ fn transport_edit(ui: &mut egui::Ui, clip: &mut Clip) {
         .on_hover_text("At the end of a one-shot, and when the clip is stopped.");
 }
 
-/// Settings for an effect, without its colour (that's set separately).
-fn gen_edit(ui: &mut egui::Ui, id: (usize, usize), g: &mut Generator) {
-    let beats = |ui: &mut egui::Ui, v: &mut f32, label: &str| {
-        ui.add(egui::Slider::new(v, 0.25..=32.0).logarithmic(true).text(label));
-    };
-    match g {
-        Generator::Strip(sc) => strip_edit(ui, id, sc),
+/// Settings for an effect, without its colour (that's set separately): its
+/// numbers, and what else it has.
+fn gen_edit(ui: &mut egui::Ui, m: &mut Moves, id: (usize, usize), clip: &mut Clip) {
+    match &clip.generator {
         Generator::Solid { .. } => {
             ui.weak("One colour everywhere.");
         }
-        Generator::PaletteWash { beats_per_cycle } => {
+        Generator::PaletteWash { .. } => {
             ui.weak("The four palette colours, blending into each other.");
-            beats(ui, beats_per_cycle, "beats to drift");
         }
-        Generator::Rainbow { scale, beats_per_cycle } => {
-            ui.add(egui::Slider::new(scale, 0.1..=4.0).text("size"));
-            beats(ui, beats_per_cycle, "beats per cycle");
+        Generator::Bands => {
+            ui.weak("Sub, bass, low mid, high mid and highs as coloured bars.");
         }
-        Generator::Plasma { scale, speed } => {
-            ui.add(egui::Slider::new(scale, 0.1..=4.0).text("size"));
-            ui.add(egui::Slider::new(speed, 0.0..=4.0).text("speed"));
+        Generator::Throb { .. } | Generator::Grow { .. } => {
+            ui.label("Follows the bass.");
         }
-        Generator::Chase { width, beats_per_cycle, .. } => {
-            ui.add(egui::Slider::new(width, 0.02..=1.0).text("width"));
-            beats(ui, beats_per_cycle, "beats per run");
+        Generator::Library(c) => {
+            if let Some(e) = fx::registry::ready(&c.id) {
+                ui.weak(&e.about);
+            }
         }
-        Generator::Strobe { per_beat, duty, .. } => {
-            ui.add(egui::Slider::new(per_beat, 0.25..=8.0).text("flashes per beat"));
-            ui.add(egui::Slider::new(duty, 0.05..=0.95).text("on time"));
+        _ => {}
+    }
+    for p in clip.generator.params() {
+        if let Some(v) = drive_ui::slider(ui, m, &mut clip.drives, &p) {
+            clip.generator.set_param(&p.id, v);
         }
+    }
+    match &mut clip.generator {
+        Generator::Strip(sc) => strip_edit(ui, id, sc),
         Generator::AudioFlash { band, .. } => {
             ui.horizontal(|ui| {
                 ui.label("Follows");
                 band_combo(ui, ("flashband", id), band, false);
             });
         }
-        Generator::Bands => {
-            ui.weak("Sub, bass, low mid, high mid and highs as coloured bars.");
-        }
-        Generator::Radar { beats_per_turn, tail, .. } => {
-            beats(ui, beats_per_turn, "beats per turn");
-            ui.add(egui::Slider::new(tail, 0.02..=1.0).text("tail"));
-        }
-        Generator::LeftRight { beats: b, width, .. } | Generator::Scanner { beats: b, width, .. } => {
-            beats(ui, b, "beats there and back");
-            ui.add(egui::Slider::new(width, 0.02..=1.0).text("width"));
-        }
-        Generator::Sweep { beats: b, width, inward, .. } => {
-            beats(ui, b, "beats per sweep");
-            ui.add(egui::Slider::new(width, 0.02..=1.0).text("width"));
+        Generator::Sweep { inward, .. } => {
             ui.horizontal(|ui| {
                 ui.selectable_value(inward, true, "Inwards");
                 ui.selectable_value(inward, false, "Outwards");
             });
         }
-        Generator::Wipe { beats: b, .. } => beats(ui, b, "beats to fill and clear"),
-        Generator::BeatPulse { per_beat, fade, .. } => {
-            ui.add(egui::Slider::new(per_beat, 0.25..=4.0).text("pulses per beat"));
-            ui.add(egui::Slider::new(fade, 0.05..=1.0).text("fade"));
-        }
-        Generator::Twinkle { density, per_beat, .. } => {
-            ui.add(egui::Slider::new(density, 0.05..=1.0).text("how many"));
-            ui.add(egui::Slider::new(per_beat, 0.25..=8.0).text("changes per beat"));
-        }
-        Generator::Breathe { beats: b, .. } => beats(ui, b, "beats per breath"),
-        Generator::Checker { beats: b, .. } => beats(ui, b, "beats between swaps"),
-        Generator::Burst { per_beat, .. } => {
-            ui.add(egui::Slider::new(per_beat, 0.25..=4.0).text("rings per beat"));
-        }
-        Generator::Throb { .. } | Generator::Grow { .. } => {
-            ui.label("Follows the bass.");
-        }
-        Generator::Library(c) => {
-            let Some(e) = fx::registry::ready(&c.id) else { return };
-            ui.weak(&e.about);
-            for s in &e.settings {
-                // Only written when it's moved: looking at a clip isn't changing the show.
-                let mut v = c.settings.get(&s.id).copied().unwrap_or(s.default);
-                if ui.add(egui::Slider::new(&mut v, s.min..=s.max).text(&s.name)).changed() {
-                    c.settings.insert(s.id.clone(), v);
-                }
-            }
-        }
+        _ => {}
     }
 }
 

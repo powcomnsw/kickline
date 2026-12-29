@@ -145,6 +145,27 @@ Effects from the library and ones written by hand can't be opened in the maker.
 - **Playback** – **Speed** (¼× to 4×), **Loop** or **One-shot** (plays once, then goes dark until triggered again), **fade in** and **fade out** in beats.
 - **Clear slot** – empties it.
 
+### Let a setting move by itself
+
+The small **wave** button at the right of a setting lets it move by itself,
+between two values that you choose. It lights up while it does.
+
+| | What moves it |
+|---|---|
+| **By hand** | Nothing: it stays where you set it |
+| **Wave** | The beat: up and down in one of six shapes, from four times a beat to once every eight bars |
+| **Hits** | Every kick, snare, hi-hat, beat or bar lifts it, and it falls back in the time you set |
+| **Sound** | How loud the bass, the highs, another part of the sound or all of it is |
+| **Knob** | A knob, a fader or a pad on your controller. Choose **Knob** and turn it: that is all it takes |
+
+**Between … and …** are its two ends. Put the higher one first and it goes the
+other way: a tail that gets shorter on every kick, say. The picture shows where
+it has been, and the slider behind it moves along.
+
+The clip's **speed** can move too, and so can a layer's **Opacity** and the main
+number of each of its **Effects**. Until a knob has been turned once, the setting
+stays where you set it by hand.
+
 ## Layer settings
 
 Click the layer's **name**:
@@ -153,7 +174,7 @@ Click the layer's **name**:
 
 | Setting | What it does |
 |---|---|
-| **Opacity** | How strong the layer is |
+| **Opacity** | How strong the layer is. The wave button beside it [lets it move by itself](#let-a-setting-move-by-itself) |
 | **Mix** | How it blends with the layers under it (Add, and others) |
 | **Lights** | Which group it lights. *All fixtures*, or a group like "Centre matrix". Make groups on the **Design** page |
 | **Deck** | **A**, **B** or **Both**: which side of the A / B crossfader it's on (under **Stage mix**) |
@@ -172,6 +193,7 @@ This is where Kickline shines. Some ideas:
 - **The next chase on every snare**: on a layer of chases, set **Next clip on → Snare**.
 - **A layer that only shows when the hats are busy**: set **Reacts to** to the high mids.
 - **Colour that breathes with the bass**: add the **Audio brightness** effect to a wash layer.
+- **A meteor whose tail grows over four bars**: let **tail** move by itself, **Wave**, the rising shape, 16 beats.
 
 The demo show has one of each to copy.
 
