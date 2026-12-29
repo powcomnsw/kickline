@@ -59,8 +59,9 @@ Cues go by the same **At once / On beat / On bar** as your clips
 together. A clip that plays already plays on. You can move clips and layers about
 afterwards: a cue still finds them. The stage mix isn't part of a cue.
 
-**Now** marks the cue that plays. Start another clip or pick other colours and it says
-**Last** instead: that is where **Go** counts from. Moving a fader doesn't change it.
+**Now** marks the cue that plays. Start another clip, mute or solo a layer, or pick other
+colours, and it says **Last** instead: that is where **Go** counts from. Moving a fader doesn't
+change it, nor does muting a layer that shows nothing.
 
 ## Stage mix
 

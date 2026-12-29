@@ -66,21 +66,24 @@ impl Composition {
         Cue { id, name, plays, layers: layers.collect(), palette: self.palettes.list.get(self.palettes.active).map_or(String::new(), |p| p.name.clone()), master: self.master }
     }
 
-    /// Whether a cue is what plays: its clips, and its colours where Auto
-    /// doesn't pick them. (Faders moved since don't make it another, nor do
-    /// clips and colours that step on by themselves.)
+    /// Whether a cue is what plays: its clips, as far as they are seen, and its
+    /// colours where Auto doesn't pick them. (Faders moved since don't make it
+    /// another, nor do clips and colours that step on by themselves.)
     pub fn cue_is_on(&self, cue: &Cue) -> bool {
         let now = self.as_a_cue(0, String::new());
         let colours = now.plays != Plays::Mine || self.palettes.advance_on.is_some() || now.palette == cue.palette;
         let clips = || {
             now.layers.iter().zip(&self.layers).all(|(l, layer)| {
-                // (One that was deleted since stays dark.)
+                // (One that was deleted since stays dark, as one that is muted does.)
                 let there = |id: &u64| layer.clips.iter().flatten().any(|c| c.id == *id);
-                let was = cue.layers.iter().find(|c| c.layer == l.layer).and_then(|c| c.clip).filter(there);
-                if layer.advance_on.is_some() { l.clip.is_some() == was.is_some() } else { l.clip == was }
+                let was = cue.layers.iter().find(|c| c.layer == l.layer && !c.muted).and_then(|c| c.clip).filter(there);
+                let is = l.clip.filter(|_| self.shows(layer));
+                if layer.advance_on.is_some() { is.is_some() == was.is_some() } else { is == was }
             })
         };
-        now.plays == cue.plays && colours && (now.plays == Plays::Auto || clips())
+        // (A solo hides Auto too, where it plays with your layers.)
+        let auto = now.plays != Plays::Both || !self.soloed();
+        now.plays == cue.plays && colours && (now.plays == Plays::Auto || auto && clips())
     }
 
     /// Save what plays now, after the others.
@@ -224,8 +227,8 @@ mod tests {
         c.palettes.select(0, c.beat);
         assert!(!on(&c), "other colours");
         c.go_to_cue(0);
-        c.stop(1);
-        assert!(!on(&c), "one of its clips stopped");
+        c.stop(0);
+        assert!(!on(&c), "its clip stopped");
         c.go_to_cue(0);
         c.director.on = true;
         assert!(!on(&c), "Auto as well");
@@ -261,6 +264,45 @@ mod tests {
         c.update_cue(0);
         c.layers[1].clips[1] = None;
         c.go_to_cue(0);
+        assert!(on(&c));
+    }
+
+    /// Every layer muted, and the cue said "Now" with nothing of it to see.
+    /// What is muted is as good as stopped, and a solo mutes the others.
+    #[test]
+    fn a_cue_is_not_on_when_a_mute_or_a_solo_hides_it() {
+        let mut c = show();
+        // (The first layer plays, the second plays muted, the third plays nothing.)
+        c.layers.push(Layer::new("c", 3));
+        c.save_cue();
+        let on = |c: &Composition| c.cue_is_on(&c.cues[0]);
+        c.layers[0].bypass = true;
+        assert!(!on(&c), "muted");
+        c.go_to_cue(0);
+        assert!(on(&c));
+        c.solo(1, false);
+        assert!(!on(&c), "the muted one soloed: dark");
+        c.solo(1, false);
+        c.solo(0, false);
+        assert!(on(&c), "its only light soloed: nothing changes");
+        c.solo(0, false);
+        c.layers[1].bypass = false;
+        assert!(!on(&c), "one more to see");
+        c.go_to_cue(0);
+        c.trigger(1, 0);
+        assert!(on(&c), "another clip that nobody sees");
+        c.layers[2].bypass = true;
+        assert!(on(&c), "an empty layer muted");
+        // With Auto beside your layers a solo hides Auto too. With Auto alone they aren't seen.
+        c.director.on = true;
+        c.director.mix = AutoMix::Layered;
+        c.update_cue(0);
+        assert!(on(&c));
+        c.solo(0, false);
+        assert!(!on(&c), "Auto is gone");
+        c.director.mix = AutoMix::Alone;
+        c.update_cue(0);
+        c.layers.iter_mut().for_each(|l| l.bypass = !l.bypass);
         assert!(on(&c));
     }
 
