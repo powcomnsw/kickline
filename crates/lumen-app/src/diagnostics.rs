@@ -1609,15 +1609,43 @@ pub fn export(app: &mut View) -> Result<PathBuf, String> {
 
 // ---------------------------------------------------------------- UI
 
+/// The columns of the checks, and of the event log.
+const VERDICT_W: f32 = 66.0;
+const NAME_W: f32 = 246.0;
+const LOG_TIME_W: f32 = 76.0;
+const LOG_SOURCE_W: f32 = 110.0;
+
+/// A row of two columns this wide and one that has the rest, each wrapping
+/// within itself. (A long line used to go on at the left edge of the page,
+/// under the word it stood behind.)
+fn in_columns(ui: &mut egui::Ui, wide: [f32; 2], mut add: impl FnMut(&mut egui::Ui, usize)) {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for column in 0..3 {
+            let w = wide.get(column).copied().unwrap_or(ui.available_width());
+            ui.allocate_ui_with_layout(egui::vec2(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_width(w);
+                ui.spacing_mut().item_spacing.y = 3.0;
+                // (Some room before the next.)
+                ui.set_max_width(if column < 2 { w - 10.0 } else { w });
+                add(ui, column);
+            });
+        }
+    });
+}
+
 fn ready_ui(app: &mut View, ui: &mut egui::Ui) {
     let t = crate::theme::current();
     let v = verdict(&app.diag.checks, app.e.output_enabled, !matches!(app.e.audio, crate::engine::AudioSource::Off), app.e.comp.director.on);
     ui.add_space(4.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_top(|ui| {
         let (colour, word) = if v.ready { (t.ok, "Ready to play") } else { (t.err, "Not ready") };
         ui.label(RichText::new(word).color(colour).font(crate::theme::bold(t.text_size + 2.0)));
         if let Some(f) = &v.fix {
-            ui.label(RichText::new(f).color(t.weak));
+            ui.vertical(|ui| {
+                ui.add_space(2.0);
+                ui.label(RichText::new(f).color(t.weak));
+            });
         }
     });
     ui.add_space(4.0);
@@ -1669,12 +1697,12 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
     ready_ui(app, ui);
     record_ui(app, ui);
     if let Some(p) = app.diag.last_export.clone() {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(format!("Saved {}", p.display()))
                     .color(crate::theme::current().ok),
             );
-            if ui.small_button("Show in Finder").clicked() {
+            if ui.small_button("Show the file").clicked() {
                 paths::reveal(&p);
             }
         });
@@ -1714,24 +1742,17 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
                     ui.add_space(4.0);
                     ui.strong(cat);
                 }
-                let (icon, col) = c.status.icon();
-                ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(col, icon);
-                    ui.label(RichText::new(&c.name).strong());
-                    ui.label(&c.detail);
-                });
-                if let Some(h) = &c.hint {
-                    if !h.is_empty() {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.add_space(18.0);
-                            ui.label(
-                                RichText::new(format!("› {h}"))
-                                    .italics()
-                                    .color(Color32::from_gray(170)),
-                            );
-                        });
+                let (word, colour) = c.status.icon();
+                in_columns(ui, [VERDICT_W, NAME_W], |ui, column| match column {
+                    0 => { ui.colored_label(colour, word); }
+                    1 => { ui.label(RichText::new(&c.name).strong()); }
+                    _ => {
+                        ui.label(&c.detail);
+                        if let Some(h) = c.hint.as_ref().filter(|h| !h.is_empty()) {
+                            ui.label(RichText::new(h).italics().color(Color32::from_gray(170)));
+                        }
                     }
-                }
+                });
             }
             ui.add_space(8.0);
             ui.collapsing("Event log", |ui| {
@@ -1746,10 +1767,13 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
                     } else {
                         String::new()
                     };
-                    ui.colored_label(
-                        col,
-                        format!("{:>7.1}s  {:<12} {}{rep}", e.t, e.source, e.message),
-                    );
+                    in_columns(ui, [LOG_TIME_W, LOG_SOURCE_W], |ui, column| {
+                        ui.colored_label(col, match column {
+                            0 => format!("{:.1} s", e.t),
+                            1 => e.source.to_string(),
+                            _ => format!("{}{rep}", e.message),
+                        });
+                    });
                 }
             });
         });
