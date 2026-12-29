@@ -8,7 +8,6 @@
 use crate::{paths, theme, util, View};
 use eframe::egui::{self, RichText};
 use std::collections::BTreeMap;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -21,14 +20,15 @@ pub fn keep(file: &Path, what: &str) {
     if std::fs::read(file).is_ok_and(|there| there == what.as_bytes()) {
         return went(file, Ok(()));
     }
-    went(
-        file,
-        paths::write_whole(file, what.as_bytes()).or_else(|e| {
-            // (On Windows one that another program is just reading, a virus scanner say, can't be
-            // put in another's place. Writing into it still works.)
-            if cfg!(windows) && e.kind() == ErrorKind::PermissionDenied { std::fs::write(file, what) } else { Err(e) }
-        }),
-    );
+    let part = paths::part_of(file);
+    let done = std::fs::write(&part, what).and_then(|()| {
+        // (On Windows none can take the place of one that another program has open, a virus
+        // scanner say. Writing into it still works, and there is room: the new one was just
+        // written beside it.)
+        std::fs::rename(&part, file).or_else(|e| if cfg!(windows) { std::fs::write(file, what) } else { Err(e) })
+    });
+    let _ = std::fs::remove_file(&part);
+    went(file, done);
 }
 
 /// How it went with one that is written in a way of its own.
@@ -139,6 +139,22 @@ mod tests {
         assert!(n.shows(true, at(1)) && n.shows(true, at(12)));
         assert!(!n.shows(true, at(14)) && !n.shows(true, at(4000)), "not all night");
         assert!(!n.shows(false, at(4001)) && n.shows(true, at(4002)));
+    }
+
+    /// A virus scanner is reading it at that moment.
+    #[cfg(windows)]
+    #[test]
+    fn one_that_another_program_has_open_is_kept_all_the_same() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = folder("open");
+        std::fs::create_dir_all(&d.0).unwrap();
+        let f = d.0.join("theme.txt");
+        keep(&f, "Stage");
+        // (Others may read it and write to it meanwhile, but not take it away.)
+        let _reading = std::fs::OpenOptions::new().read(true).share_mode(1 | 2).open(&f).unwrap();
+        keep(&f, "Gel");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "Gel");
+        assert!(trouble_with(&f).is_none() && !crate::paths::part_of(&f).exists());
     }
 
     /// With a full disk the old file was emptied before the new text didn't fit.
