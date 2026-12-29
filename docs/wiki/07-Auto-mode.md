@@ -263,6 +263,10 @@ groove, **Slow sweep** and **Hold still** for melodic parts. Click one to change
 **speed**, **size** and **how often** it plays. Its switch turns it on or off. The colours come
 from the look that's playing.
 
+- **Beam**: **Open**, or **Gobos** for another gobo each time the move comes on.
+- **Strobe**: **One bar** is the first bar of the move, or the last before the drop for one that
+  builds up. **All of it** is as long as the move plays. With **Flash-safe** on nothing strobes.
+
 On **Live**, **Heads** in Auto's column says which move is on. Pick another there: it stays
 until the next look, then Auto chooses again.
 

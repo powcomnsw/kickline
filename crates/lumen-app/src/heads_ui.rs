@@ -6,9 +6,10 @@ use crate::heads::{put_examples, Aiming};
 use crate::looks::{choice, paint_often};
 use crate::{stage, theme, util, Mode, Page, View};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
-use lumen_core::heads::{across, say, set_say, usual_aim, Aim, Eyes, Move, MoveSay, Playing, OUT_MOST, POSITIONS, SIDE_MOST, SPEEDS};
+use lumen_core::heads::{across, say, set_say, usual_aim, Aim, Eyes, Move, MoveSay, Playing, Strobes, OUT_MOST, POSITIONS, SIDE_MOST, SPEEDS};
 use lumen_core::playbook::Often;
 use lumen_core::Section;
+use lumen_fixtures::FixtureType;
 
 pub struct State {
     /// The head picked, by its place in the row.
@@ -29,11 +30,13 @@ pub struct State {
     pub moves_open: bool,
     part: Option<Section>,
     picked: Move,
+    /// Kinds of head whose wheels were looked for in the library.
+    looked_up: Vec<String>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { head: 0, mirror: true, aims: Vec::new(), at: Some(0), aiming: false, only: false, test: None, area_open: false, renaming: None, moves_open: false, part: None, picked: Move::FanOut }
+        State { head: 0, mirror: true, aims: Vec::new(), at: Some(0), aiming: false, only: false, test: None, area_open: false, renaming: None, moves_open: false, part: None, picked: Move::FanOut, looked_up: Vec::new() }
     }
 }
 
@@ -92,6 +95,13 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         return;
     }
     let mut s = std::mem::take(&mut v.s.heads);
+    // (Those added before wheels were read. Once each: opening the library takes a moment.)
+    for t in v.e.output.types.iter_mut().filter(|t| t.moves() && t.source.is_some() && t.slots.iter().flatten().all(|s| s.places.is_none())) {
+        if !s.looked_up.contains(&t.name) {
+            s.looked_up.push(t.name.clone());
+            v.s.fe.library().fill_in(t);
+        }
+    }
     let n = heads.len();
     s.head = s.head.min(n - 1);
     if s.aims.len() != n {
@@ -229,10 +239,61 @@ fn the_heads(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &[usize]) {
             }
         });
     });
+    if let Some(ty) = v.e.output.types.get_mut(v.e.output.fixtures[me].type_id) {
+        what_it_can_do(ui, ty);
+    }
     ui.label(RichText::new("Add more in Output, like any other light.").size(t.text_size - 1.5).color(t.weak));
     if crate::heads::has_examples(&v.e.output) && ui.button("Remove the examples").clicked() {
         crate::heads::remove_examples(&mut v.e.output);
     }
+}
+
+/// The colours on its wheel, its gobos (with those Auto may use lit) and its strobe, as its fixture file has them.
+fn what_it_can_do(ui: &mut egui::Ui, ty: &mut FixtureType) {
+    let t = theme::current();
+    let (wheel, gobos) = (ty.wheel(), ty.gobos().into_iter().map(str::to_string).collect::<Vec<_>>());
+    if wheel.is_empty() && gobos.is_empty() && !ty.strobes() {
+        return;
+    }
+    let small = |w: &str| RichText::new(w).size(t.text_size - 1.5).color(t.weak);
+    card(ui, |ui| {
+        ui.label(bold("What it can do", t.text_size));
+        if !wheel.is_empty() {
+            ui.label(small("Colours on its wheel"));
+            let r = ui.horizontal_wrapped(|ui| {
+                (ui.spacing_mut().item_spacing, ui.spacing_mut().interact_size.y) = (Vec2::splat(4.0), 16.0);
+                for c in &wheel {
+                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 8.0, Color32::from_rgb(c[0], c[1], c[2]));
+                }
+            });
+            r.response.on_hover_text("It can't mix colours: it shows the one of these that is nearest to the look's");
+        }
+        if !gobos.is_empty() {
+            ui.label(small("Gobos Auto may use"));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::splat(4.0);
+                ui.spacing_mut().button_padding = Vec2::ZERO;
+                for (i, name) in gobos.iter().enumerate() {
+                    let on = !ty.gobos_off.contains(&(i as u8));
+                    let word = RichText::new(format!("{}", i + 1)).font(theme::bold(t.text_size - 2.0)).color(if on { t.on_accent } else { t.weak });
+                    let b = egui::Button::new(word).fill(if on { t.accent } else { t.raised }).min_size(Vec2::splat(26.0));
+                    let says = format!("{name}. Click to {}. It goes for every head of this kind.", if on { "leave it out" } else { "use it" });
+                    if ui.add(b).on_hover_text(says).clicked() {
+                        ty.gobos_off.retain(|g| *g != i as u8);
+                        if on {
+                            ty.gobos_off.push(i as u8);
+                        }
+                    }
+                }
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.label(small("Strobe"));
+            let (word, tip) = if ty.strobes() { ("Its own", "Kickline uses its shutter") } else { ("With its light", "Its file says nothing of a strobe: Kickline switches its light on and off") };
+            ui.label(RichText::new(word).font(theme::bold(t.text_size - 1.5))).on_hover_text(tip);
+        });
+    });
 }
 
 /// Aim head `i`, and the other of its pair with it.
@@ -263,7 +324,7 @@ fn stage_and_pad(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &[usize]
     };
     ui.painter().text(Pos2::new(rect.right() - 12.0, head.y), Align2::RIGHT_CENTER, place, FontId::proportional(t.text_size), t.weak);
     let pic = Rect::from_min_max(rect.min + Vec2::new(1.0, 36.0), rect.max - Vec2::splat(1.0));
-    stage_with(v, ui, pic, heads, &s.aims, &|i| if i == s.head { 1.0 } else if s.mirror && i == other(s.head, n) { 0.95 } else { 0.5 }, Some(s.head));
+    stage_with(v, ui, pic, heads, &s.aims, &|i| if i == s.head { 1.0 } else if s.mirror && i == other(s.head, n) { 0.95 } else { 0.5 }, Some(s.head), false);
 
     ui.add_space(12.0);
     let low = Vec2::new(room.x, (room.y - top_h - 12.0).max(200.0));
@@ -333,7 +394,8 @@ fn arrows(ui: &mut egui::Ui, value: &str) -> Option<bool> {
 }
 
 /// The stage, dim, with the beams these aims make. `share`: how strong each is.
-fn stage_with(v: &View, ui: &mut egui::Ui, pic: Rect, heads: &[usize], aims: &[Aim], share: &dyn Fn(usize) -> f32, picked: Option<usize>) {
+#[allow(clippy::too_many_arguments)]
+fn stage_with(v: &View, ui: &mut egui::Ui, pic: Rect, heads: &[usize], aims: &[Aim], share: &dyn Fn(usize) -> f32, picked: Option<usize>, gobos: bool) {
     let t = theme::current();
     let dim: Vec<Vec<[u8; 3]>> = v.e.output.fixtures.iter().map(|f| vec![[58, 44, 78]; v.e.output.types.get(f.type_id).map_or(0, |t| if t.moves() { 0 } else { t.pixel_count() })]).collect();
     let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(pic).layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)));
@@ -344,7 +406,7 @@ fn stage_with(v: &View, ui: &mut egui::Ui, pic: Rect, heads: &[usize], aims: &[A
     for (i, (&fi, a)) in heads.iter().zip(aims).enumerate() {
         let fx = &v.e.output.fixtures[fi];
         let at = util::to_screen(whole, fx.x, fx.y);
-        stage::beam(&p, at, a.direction(), fx.head.floor, whole.height() * 0.95, colour(&pal, i, heads.len()), 0.8 * share(i));
+        stage::beam(&p, at, a.direction(), fx.head.floor, whole.height() * 0.95, colour(&pal, i, heads.len()), 0.8 * share(i), gobos);
         stage::lamp_body(&p, at, whole.height() / 380.0, picked == Some(i));
         if picked.is_some() {
             let up = if fx.head.floor { 15.0 } else { -13.0 };
@@ -697,7 +759,7 @@ fn move_card(v: &mut View, ui: &mut egui::Ui, m: Move, s: MoveSay, w: f32) {
         let positions: Vec<Aim> = (0..POSITIONS.len()).map(|k| usual_aim(k, x)).collect();
         let a = m.aim(rounds, x, s.size, &positions);
         let at = Pos2::new(pic.left() + pic.width() * (0.2 + 0.2 * i as f32), pic.top() + if m == Move::Snap { pic_h * 0.5 } else { 6.0 });
-        stage::beam(&p, at, a.direction(), false, pic_h * 1.0, colour(&pal, i, 4), if s.on { 0.9 } else { 0.4 });
+        stage::beam(&p, at, a.direction(), false, pic_h * 1.0, colour(&pal, i, 4), if s.on { 0.9 } else { 0.4 }, s.gobos);
         stage::lamp_body(&p, at, 0.5, false);
     }
     let left = rect.left() + 10.0;
@@ -741,7 +803,7 @@ fn move_detail(v: &mut View, ui: &mut egui::Ui) {
             let a = m.aim(rounds, x, s.size, &positions);
             if rig.keep_out { rig.eyes.clear(a) } else { a }
         }).collect();
-        stage_with(v, ui, pic, &heads, &aims, &|_| 1.0, None);
+        stage_with(v, ui, pic, &heads, &aims, &|_| 1.0, None, s.gobos);
         ui.label(bold(m.name(), t.text_size + 3.0));
         ui.label(weak(m.about()));
         let label = |ui: &mut egui::Ui, w: &str| {
@@ -778,6 +840,26 @@ fn move_detail(v: &mut View, ui: &mut egui::Ui) {
                 }
             });
         });
+        let kinds: Vec<&FixtureType> = heads.iter().filter_map(|&fi| v.e.output.types.get(v.e.output.fixtures[fi].type_id)).collect();
+        let some = kinds.iter().any(|k| !k.gobos().is_empty());
+        ui.horizontal(|ui| {
+            label(ui, "Beam");
+            let all = [(false, "Open", "The beam as it is"), (true, "Gobos", if some { "Another gobo each time the move comes on. Setup › Moving heads has them, to choose from." } else { "None of these heads has gobos that Kickline knows of" })];
+            if let Some(g) = ui.push_id("beam", |ui| choice(ui, s.gobos, &all, t.text_size - 1.0)).inner {
+                s.gobos = g;
+            }
+        });
+        ui.horizontal(|ui| {
+            label(ui, "Strobe");
+            let bar = if m.builds() { "The last bar before the drop" } else { "The first bar of it" };
+            let all = [(Strobes::Off, "Off", "Steady"), (Strobes::Bar, "One bar", bar), (Strobes::All, "All of it", "As long as it plays")];
+            if let Some(x) = ui.push_id("strobe", |ui| choice(ui, s.strobe, &all, t.text_size - 1.0)).inner {
+                s.strobe = x;
+            }
+        });
+        if s.strobe != Strobes::Off && v.e.comp.director.flash_safe {
+            ui.label(RichText::new("Flash-safe is on, so it won't strobe.").size(t.text_size - 1.5).color(t.warn));
+        }
         ui.label(weak("How often"));
         let all = [(Often::Less, "Less", "Half as often as the other moves for its part"), (Often::Normal, "Normal", "As often as the others"), (Often::More, "More", "Twice as often as the others")];
         if let Some(o) = choice(ui, s.often, &all, t.text_size - 1.0) {

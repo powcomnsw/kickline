@@ -126,7 +126,14 @@ move that crosses them goes dark until it's past. **Change the area** to fit you
 check it with your own eyes: Kickline can't see where people stand. **Fastest** is how fast
 the motors may turn.
 
-Colour wheels, gobos and strobe aren't used yet: a head with a colour wheel stays white.
+**What it can do** shows the colours on a head's wheel, its gobos and its strobe, as the
+fixture library has them.
+
+- A head that can't mix colours shows the one on its **wheel** that is nearest to the look's.
+- Click a **gobo's** number to leave it out. It goes for every head of that kind.
+- Which moves use gobos or strobe is set [with the moves](07-Auto-mode.md#moves-for-moving-heads).
+- Nothing here for your head? Its fixture file doesn't say what its wheels hold. They stay open then.
+
 A few heads can't be made dark over DMX at all. Those take no part in the moves and stay at
 the first position. The page says so when you pick one.
 

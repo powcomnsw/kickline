@@ -3288,7 +3288,7 @@ fn onto_the_lights(output: &AdvancedOutput, comp: &Composition, main: &Frame, st
             *px = c.to_u8();
         }
         c
-    }, &|fi| heads.turns(fi));
+    }, &|fi| heads.told(fi));
     (dmx, lights.into_inner())
 }
 

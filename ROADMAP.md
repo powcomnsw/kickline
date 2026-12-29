@@ -30,6 +30,9 @@ Finished, and waiting for the next version. Tried on a Linux computer only so fa
 - [x] Rules for each group: what Auto may play on it, in which parts of a song, in which colours and how bright
 - [x] The lights stay on when a group is added or taken away while Auto plays: they went dark until the next look
 
+**Lights**
+- [x] Moving heads: colour wheels (the colour nearest to the look's), gobos and strobe, move by move. Not tried on a real light yet
+
 **The app**
 - [x] A sound card that is missing or pulled out is found again by itself, and Live says which one it is
 
@@ -62,7 +65,6 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 
 **Lights**
 - [ ] Moving heads on a real light: which way they turn, whether the motors keep up, how the moves look
-- [ ] Moving heads: colour wheels, gobos and strobe (held at safe values today)
 - [ ] Gamma, white point and colour calibration for each fixture
 - [ ] Smoother sampling for lights that cover many canvas pixels
 - [ ] Strip effects in Output's "Show pixel colours"
@@ -84,7 +86,7 @@ is for lights, not video screens.
 
 ## Known limitations
 
-- Moving heads have not been tried on a real light. One with a colour wheel instead of mixed colours stays white, and gobos and strobe are held at safe values.
+- Moving heads have not been tried on a real light. For about one in eight of those with a colour wheel the fixture file doesn't say its colours: they stay white.
 - A track is recognised only if it's the same recording as in your rekordbox or Mixxx library, whichever program plays it. Another edit or master is followed by ear.
 - By ear, about one build-up in three is told from a breakdown.
 - On macOS, rekordbox and Mixxx are captured directly from 14.2. On an older Mac they need BlackHole or Loopback. On Windows, loopback is built in.

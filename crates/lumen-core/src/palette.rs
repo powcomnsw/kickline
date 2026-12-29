@@ -119,7 +119,8 @@ impl Default for Palettes {
 }
 
 impl Palettes {
-    fn target(&self) -> [Rgb; 4] {
+    /// The colours of the palette chosen, before it has faded in.
+    pub fn target(&self) -> [Rgb; 4] {
         self.list.get(self.active).map(|p| p.colors).unwrap_or([[1.0; 3]; 4])
     }
 

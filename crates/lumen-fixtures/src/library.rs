@@ -5,6 +5,7 @@
 //! Download fixtures that aren't included from open-fixture-library.org
 //! ("Download as QLC+ fixture") and drop them on the Kickline window.
 
+use crate::{FixtureType, Slot};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -389,6 +390,22 @@ impl Library {
             None => String::new(),
         }
     }
+
+    /// A head that was added before its wheels were read (0.15.4 and older)
+    /// gets them from the file it came from. True when there was something to add.
+    pub fn fill_in(&self, t: &mut FixtureType) -> bool {
+        let Some(i) = (0..self.entries.len()).find(|&i| t.source.as_deref() == Some(&self.source_label(i))) else { return false };
+        let Ok(f) = self.open(i) else { return false };
+        let named = |slots: &[Slot]| slots.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+        let Some(slots) = &mut t.slots else { return false };
+        let new = (0..f.modes.len()).filter_map(|m| f.to_type(m, "").ok()?.slots).find(|s| named(s) == named(slots));
+        let mut some = false;
+        for (s, n) in slots.iter_mut().zip(new.unwrap_or_default()) {
+            some |= s.places.is_none() && n.places.is_some();
+            s.places = s.places.take().or(n.places);
+        }
+        some
+    }
 }
 
 type Index = Vec<(String, usize, usize)>;
@@ -553,6 +570,64 @@ mod search_tests {
         assert!(dark > 1200 && never.len() < 40, "{dark}, and {} can't", never.len());
     }
 
+    /// One in a show from 0.15.4: its wheels are read when the page for heads is opened.
+    #[test]
+    fn a_head_added_before_gets_its_wheels_from_the_library() {
+        let lib = Library::load(&[]);
+        let i = lib.search("robe pointe", 1)[0];
+        let new = lib.open(i).unwrap().to_type(0, &lib.source_label(i)).unwrap();
+        let mut old = new.clone();
+        old.name = "Renamed".into();
+        old.slots.as_mut().unwrap().iter_mut().for_each(|s| s.places = None);
+        assert!(old.wheel().is_empty() && lib.fill_in(&mut old));
+        assert_eq!((old.wheel(), old.gobos().len(), old.strobes()), (new.wheel(), 19, true));
+        assert!(!lib.fill_in(&mut old), "once");
+        old.source = Some("file: gone".into());
+        assert!(!lib.fill_in(&mut old));
+    }
+
+    fn every_head(mut f: impl FnMut(crate::FixtureType)) {
+        let lib = Library::load(&[]);
+        for (i, _) in lib.entries.iter().enumerate().filter(|(_, e)| e.meta.as_ref().is_some_and(|m| m.kind == "Moving Head")) {
+            let q = crate::qxf::parse(&lib.read(i).unwrap()).unwrap();
+            (0..q.modes.len()).filter_map(|m| q.to_type(m, "").ok()).for_each(&mut f);
+        }
+    }
+
+    /// Nearly half of all heads can't mix a colour: they have a wheel, and stayed white.
+    #[test]
+    fn the_wheels_gobos_and_strobes_of_most_heads_are_known() {
+        use crate::{ChannelFn, Places};
+        let (mut modes, mut cannot_mix, mut wheel, mut gobos, mut strobe, mut without) = (0, 0, 0, 0, 0, Vec::new());
+        every_head(|t| {
+            let slots = t.slots.as_ref().unwrap();
+            let mixes = slots.iter().any(|s| matches!(s.func, ChannelFn::Red | ChannelFn::Cyan));
+            modes += 1;
+            strobe += t.strobes() as u32;
+            gobos += (t.gobos().len() >= 2) as u32;
+            assert!(!mixes || t.wheel().is_empty(), "{} mixes its own", t.name);
+            if !mixes {
+                cannot_mix += 1;
+                wheel += (t.wheel().len() >= 2) as u32;
+                if t.wheel().is_empty() && slots.iter().any(|s| s.name.to_lowercase().contains("colo")) {
+                    without.push(t.name.clone());
+                }
+            }
+            for g in t.gobos() {
+                let l = g.to_lowercase();
+                assert!(!["shak", "rotation", "scroll", "open"].iter().any(|w| l.contains(w)), "{}: {g}", t.name);
+            }
+            // A strobe isn't where the shutter is open or shut.
+            for s in slots {
+                if let (Some(Places::Strobe(v)), ChannelFn::Fixed(open)) = (&s.places, s.func) {
+                    assert!(*v != open && s.closed != Some(*v), "{}: {} at {v}", t.name, s.name);
+                }
+            }
+        });
+        println!("{modes} modes; {cannot_mix} can't mix, {wheel} of them have a wheel; gobos {gobos}; strobe {strobe}\nnone read: {without:#?}");
+        assert!(wheel * 100 > cannot_mix * 75 && gobos > 430 && strobe * 100 > modes * 85);
+    }
+
     #[test]
     fn pinout_knows_moving_head_channels() {
         let lib = Library::load(&[]);
@@ -563,7 +638,7 @@ mod search_tests {
             .count();
         assert!(with_pan_tilt * 10 > heads.len() * 8, "{with_pan_tilt} of {} heads have pan+tilt", heads.len());
         // "Tilt speed" is a speed channel, not tilt.
-        let ch = crate::qxf::QxfChannel { name: "Tilt speed".into(), func: crate::ChannelFn::Fixed(0), fine: false, kind: "Speed".into(), closed: None };
+        let ch = crate::qxf::QxfChannel { name: "Tilt speed".into(), func: crate::ChannelFn::Fixed(0), fine: false, kind: "Speed".into(), closed: None, places: None };
         assert_eq!(pin_of(&ch), Pin::Speed);
     }
 }

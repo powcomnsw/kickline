@@ -374,7 +374,7 @@ a wash fills the panels. Click **Design**.
 <tr>
 <td valign="top">
 <h3>Moving heads <sub>(not tried on a real light yet)</sub></h3>
-<p>Aim them by dragging, as mirrored pairs, and keep the beams out of people's eyes. Auto picks from <b>ten moves</b> on the beat to suit the part of the song, and the stage preview shows the beams. Try it with example heads. <a href="docs/wiki/09-Setting-up-your-lights.md#moving-heads">More</a></p>
+<p>Aim them by dragging, as mirrored pairs, and keep the beams out of people's eyes. Auto picks from <b>ten moves</b> on the beat to suit the part of the song, and the stage preview shows the beams. Colour wheels, gobos and strobe come from the fixture library. Try it with example heads. <a href="docs/wiki/09-Setting-up-your-lights.md#moving-heads">More</a></p>
 </td>
 <td valign="top">
 <h3>Listen while you put a track right</h3>

@@ -11,11 +11,13 @@
 
 pub mod library;
 pub mod qxf;
+pub mod wheels;
 
 use lumen_core::heads::{HeadRig, HeadsRig, Turns};
 use lumen_core::{Frame, Rgba, StripPixel};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+pub use wheels::Places;
 
 pub const UNIVERSE_SIZE: usize = 512;
 
@@ -117,6 +119,22 @@ pub struct Slot {
     /// instead of `func` while it is to be dark.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<u8>,
+    /// A colour wheel, gobos or a strobe. (Held at `func` for a light that isn't told what to do with them.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub places: Option<Places>,
+}
+
+/// What a moving head is told in one frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HeadTold {
+    /// 0 to 1 of the whole turn.
+    pub pan: f32,
+    pub tilt: f32,
+    /// The colour in its light, by its place in `FixtureType::wheel`.
+    pub colour: Option<usize>,
+    /// The gobo, by its place in `FixtureType::gobos`. None: open.
+    pub gobo: Option<usize>,
+    pub strobe: bool,
 }
 
 /// Under this a light that can only be open or shut is shut.
@@ -162,6 +180,11 @@ impl Slot {
         }
         self.axis.or_else(|| Axis::named(&self.name))
     }
+
+    /// Its colours, gobos or strobe, if it still is that. (Set to something else in the editor, it isn't.)
+    pub fn places(&self) -> Option<&Places> {
+        self.places.as_ref().filter(|_| matches!(self.func, ChannelFn::Fixed(_)))
+    }
 }
 
 /// A fixture definition, as made in the Fixture Editor or imported.
@@ -185,6 +208,9 @@ pub struct FixtureType {
     /// A moving head: how far it turns (none said: as far as most do).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turns: Option<Turns>,
+    /// Gobos that Auto is to leave alone, by their place in `gobos`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gobos_off: Vec<u8>,
 }
 
 /// A pixel's colour broken down for every kind of emitter.
@@ -252,7 +278,46 @@ fn to_byte(v: f32, fine: bool) -> u8 {
 
 impl FixtureType {
     pub fn new(name: &str, columns: usize, rows: usize, order: &str) -> Self {
-        FixtureType { name: name.into(), columns, rows, pixel: color_order(order), header: Vec::new(), slots: None, source: None, turns: None }
+        FixtureType { name: name.into(), columns, rows, pixel: color_order(order), header: Vec::new(), slots: None, source: None, turns: None, gobos_off: Vec::new() }
+    }
+
+    /// Its wheels, each once: a light with two heads has the same one twice.
+    fn wheels<'a, T: PartialEq>(&'a self, of: impl Fn(&'a Places) -> Option<&'a Vec<T>>) -> Vec<&'a Vec<T>> {
+        let mut out: Vec<&Vec<T>> = Vec::new();
+        for w in self.slots.iter().flatten().filter_map(|s| of(s.places()?)) {
+            if !out.contains(&w) {
+                out.push(w);
+            }
+        }
+        out
+    }
+
+    fn colour_wheels(&self) -> Vec<&Vec<(u8, [u8; 3])>> {
+        self.wheels(|p| if let Places::Colours(c) = p { Some(c) } else { None })
+    }
+
+    fn gobo_wheels(&self) -> Vec<&Vec<(u8, String)>> {
+        self.wheels(|p| if let Places::Gobos { gobos, .. } = p { Some(gobos) } else { None })
+    }
+
+    /// The colours it can have, when it has a wheel and doesn't mix its own.
+    pub fn wheel(&self) -> Vec<[u8; 3]> {
+        self.colour_wheels().into_iter().flatten().map(|c| c.1).collect()
+    }
+
+    /// The names of its gobos.
+    pub fn gobos(&self) -> Vec<&str> {
+        self.gobo_wheels().into_iter().flatten().map(|g| g.1.as_str()).collect()
+    }
+
+    /// Those that Auto may use.
+    pub fn gobos_on(&self) -> Vec<usize> {
+        (0..self.gobos().len()).filter(|i| !self.gobos_off.contains(&(*i as u8))).collect()
+    }
+
+    /// It has a strobe of its own.
+    pub fn strobes(&self) -> bool {
+        self.slots.iter().flatten().any(|s| matches!(s.places(), Some(Places::Strobe(_))))
     }
 
     /// It can be pointed: it has pan or tilt.
@@ -307,7 +372,7 @@ impl FixtureType {
     }
 
     /// Encode an imported fixture: `colors[i]` is pixel i's sampled colour.
-    fn encode_slots(&self, slots: &[Slot], colors: &[Rgba], white: WhiteMode, pointed: Option<(f32, f32)>, out: &mut Vec<u8>) {
+    fn encode_slots(&self, slots: &[Slot], colors: &[Rgba], white: WhiteMode, told: Option<HeadTold>, out: &mut Vec<u8>) {
         let n = colors.len().max(1);
         let funcs: Vec<Vec<ChannelFn>> = (0..n)
             .map(|p| slots.iter().filter(|s| s.pixel == Some(p)).map(|s| s.func).collect())
@@ -328,13 +393,14 @@ impl FixtureType {
         let dark = colors.iter().all(|c| c.r.max(c.g).max(c.b) < DARK);
         let pixels_have_colour = funcs.iter().any(|f| f.iter().any(|x| !matches!(x, ChannelFn::Fixed(_) | ChannelFn::Dimmer)));
         for s in slots {
-            if let (Some((pan, tilt)), Some(axis)) = (pointed, s.turns()) {
-                out.push(to_byte(if axis == Axis::Pan { pan } else { tilt }, s.fine));
+            if let (Some(t), Some(axis)) = (told, s.turns()) {
+                out.push(to_byte(if axis == Axis::Pan { t.pan } else { t.tilt }, s.fine));
                 continue;
             }
             let v = match (s.func, s.pixel) {
                 (ChannelFn::Fixed(v), _) => {
-                    out.push(s.closed.filter(|_| dark).unwrap_or(v));
+                    let shut = s.closed.filter(|_| dark);
+                    out.push(shut.or_else(|| self.place(s.places()?, &told?, dark)).unwrap_or(v));
                     continue;
                 }
                 (f, Some(p)) => pcs.get(p).map(|pc| pc.value(f)).unwrap_or(0.0),
@@ -343,6 +409,20 @@ impl FixtureType {
                 (f, None) => avg.value(f),
             };
             out.push(to_byte(v, s.fine));
+        }
+    }
+
+    /// The value for a wheel or a strobe. (None: as it is held.)
+    fn place(&self, p: &Places, t: &HeadTold, dark: bool) -> Option<u8> {
+        // Which of all the places it is, and on which of the wheels: the others stand open.
+        fn on<T: PartialEq>(wheels: &[&Vec<(u8, T)>], this: &Vec<(u8, T)>, n: usize) -> Option<u8> {
+            let before: usize = wheels.iter().take_while(|w| **w != this).map(|w| w.len()).sum();
+            this.get(n.checked_sub(before)?).map(|x| x.0)
+        }
+        match p {
+            Places::Colours(c) => on(&self.colour_wheels(), c, t.colour?).or_else(|| c.iter().find(|c| c.1 == [255; 3]).map(|c| c.0)),
+            Places::Gobos { open, gobos } => t.gobo.and_then(|n| on(&self.gobo_wheels(), gobos, n)).or(Some(*open)),
+            Places::Strobe(v) => (t.strobe && !dark).then_some(*v),
         }
     }
 }
@@ -770,13 +850,13 @@ impl AdvancedOutput {
         self.render_dmx_pointed(frame_for, f, &|_| None)
     }
 
-    /// The same, with the moving heads pointed: `pointed(fixture index)` is its
-    /// pan and tilt, 0 to 1 of the whole turn (none: held in the middle).
+    /// The same, with the moving heads told what to do: `told(fixture index)`
+    /// (none: held in the middle, open and steady).
     pub fn render_dmx_pointed<'a>(
         &self,
         frame_for: &dyn Fn(usize) -> &'a Frame,
         f: &dyn Fn(StripPixel, Rgba) -> Rgba,
-        pointed: &dyn Fn(usize) -> Option<(f32, f32)>,
+        told: &dyn Fn(usize) -> Option<HeadTold>,
     ) -> BTreeMap<(usize, u16), [u8; UNIVERSE_SIZE]> {
         let fixtures = self.fixtures.len();
         let at = |fi: usize, i: usize, n: usize, lx: f32, ly: f32| StripPixel {
@@ -803,7 +883,7 @@ impl AdvancedOutput {
                     .map(|(i, (lx, ly))| f(at(fi, i, n, lx, ly), fx.sample_cell(self.aspect, t, frame, lx, ly)))
                     .collect();
                 bytes.clear();
-                t.encode_slots(slots, &colors, fx.white, pointed(fi), &mut bytes);
+                t.encode_slots(slots, &colors, fx.white, told(fi), &mut bytes);
                 write(&mut out, fx.lumiverse, lv.universe + seg.universe_offset, seg.start, &bytes);
                 continue;
             }

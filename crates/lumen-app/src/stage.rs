@@ -112,9 +112,9 @@ fn whole_stage(picture: Rect, part: [f32; 4]) -> Rect {
 fn beams_now(ui: &egui::Ui, v: &View, whole: Rect) {
     for (fi, fx) in v.e.output.fixtures.iter().enumerate() {
         let Some(h) = v.e.heads.now.get(fi) else { continue };
-        let c = v.e.lights.get(fi).and_then(|l| l.first()).copied().unwrap_or([0, 0, 0]);
+        let c = v.e.lights.get(fi).and_then(|l| l.first()).copied().filter(|_| h.seen()).unwrap_or([0, 0, 0]);
         let at = util::to_screen(whole, fx.x, fx.y);
-        beam(ui.painter(), at, h.told.direction, fx.head.floor, whole.height() * 0.95, c, 0.75);
+        beam(ui.painter(), at, h.told.direction, fx.head.floor, whole.height() * 0.95, c, 0.75, h.gobo.is_some());
         lamp_body(ui.painter(), at, whole.height() / 420.0, false);
     }
 }
@@ -129,7 +129,9 @@ pub fn lamp_body(p: &egui::Painter, at: egui::Pos2, k: f32, picked: bool) {
 /// A beam from `at`, as seen from the front: `long` when it goes straight up,
 /// down or to a side, and shorter and wider the more it comes towards you.
 /// `share`: how strong it is. (It is light: it adds to what is under it.)
-pub fn beam(p: &egui::Painter, at: egui::Pos2, d: [f32; 3], floor: bool, long: f32, c: [u8; 3], share: f32) {
+/// `gobo`: broken up into rays, as by a gobo.
+#[allow(clippy::too_many_arguments)]
+pub fn beam(p: &egui::Painter, at: egui::Pos2, d: [f32; 3], floor: bool, long: f32, c: [u8; 3], share: f32, gobo: bool) {
     if c == [0, 0, 0] {
         return;
     }
@@ -146,30 +148,42 @@ pub fn beam(p: &egui::Painter, at: egui::Pos2, d: [f32; 3], floor: bool, long: f
     let mut m = egui::Mesh::default();
     // Along it five times: bright at the lamp, gone at the end; and soft at both edges.
     const STEPS: u32 = 5;
+    const WHOLE: [(f32, f32); 4] = [(-1.0, 0.0), (-0.55, 0.8), (0.55, 0.8), (1.0, 0.0)];
+    const RAYS: [(f32, f32); 11] = [(-1.1, 0.0), (-0.92, 0.9), (-0.7, 0.05), (-0.5, 0.05), (-0.36, 0.95), (0.0, 0.08), (0.36, 0.95), (0.5, 0.05), (0.7, 0.05), (0.92, 0.9), (1.1, 0.0)];
+    let over: &[(f32, f32)] = if gobo { &RAYS } else { &WHOLE };
+    let n = over.len() as u32;
     for k in 0..=STEPS {
         let f = k as f32 / STEPS as f32;
         let (mid, half) = (at + (end - at) * f, long * 0.008 + (wide - long * 0.008) * f);
         let light = (1.0 - f).powf(1.2) * 0.9 + 0.05 * (1.0 - f);
-        m.colored_vertex(mid - across * half, ink(0.0));
-        m.colored_vertex(mid - across * half * 0.55, ink(light * 0.8));
-        m.colored_vertex(mid + across * half * 0.55, ink(light * 0.8));
-        m.colored_vertex(mid + across * half, ink(0.0));
+        for (x, l) in over {
+            m.colored_vertex(mid + across * half * *x, ink(light * l));
+        }
         if k > 0 {
-            let (a, b) = ((k - 1) * 4, k * 4);
-            for j in 0..3 {
+            let (a, b) = ((k - 1) * n, k * n);
+            for j in 0..n - 1 {
                 m.add_triangle(a + j, a + j + 1, b + j);
                 m.add_triangle(a + j + 1, b + j + 1, b + j);
             }
         }
     }
-    // The pool of light where it lands.
-    let (first, r) = (m.vertices.len() as u32, wide * 1.35);
-    m.colored_vertex(end, ink(0.35 + 0.35 * near));
-    for k in 0..=20 {
-        m.colored_vertex(end + Vec2::angled(k as f32 / 20.0 * std::f32::consts::TAU) * r, ink(0.0));
-        if k > 0 {
-            m.add_triangle(first, first + k, first + k + 1);
+    // The pool of light where it lands: one, or a ring of spots.
+    let mut pool = |to: egui::Pos2, r: f32, light: f32| {
+        let first = m.vertices.len() as u32;
+        m.colored_vertex(to, ink(light));
+        for k in 0..=20 {
+            m.colored_vertex(to + Vec2::angled(k as f32 / 20.0 * std::f32::consts::TAU) * r, ink(0.0));
+            if k > 0 {
+                m.add_triangle(first, first + k, first + k + 1);
+            }
         }
+    };
+    if gobo {
+        for k in 0..6 {
+            pool(end + Vec2::angled(k as f32 / 6.0 * std::f32::consts::TAU) * wide * 0.8, wide * 0.42, 0.5 + 0.4 * near);
+        }
+    } else {
+        pool(end, wide * 1.35, 0.35 + 0.35 * near);
     }
     p.add(m);
 }

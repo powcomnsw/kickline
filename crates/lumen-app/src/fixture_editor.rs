@@ -5,7 +5,7 @@ use crate::{log, paths, View};
 use eframe::egui::{self, Color32, Rect, RichText, Sense, Stroke, Vec2};
 use lumen_fixtures::library::{Library, Pin};
 use lumen_fixtures::qxf::QxfFixture;
-use lumen_fixtures::{color_order, ChannelFn, Fixture, FixtureType, Slot, COLOR_ORDERS};
+use lumen_fixtures::{color_order, ChannelFn, Fixture, FixtureType, Places, Slot, COLOR_ORDERS};
 
 #[derive(Default)]
 pub struct State {
@@ -115,8 +115,22 @@ fn describe(func: ChannelFn, fine: bool) -> (String, bool) {
     }
 }
 
+/// What it does with one of an imported light's. `head`: the light moves, and
+/// so Kickline works its wheels and its strobe too.
+fn describe_slot(s: &Slot, head: bool) -> (String, bool) {
+    let does = match (s.turns(), s.places().filter(|_| head)) {
+        (Some(axis), _) => format!("turns it: {}", axis.name().to_lowercase()),
+        (_, Some(Places::Colours(c))) => format!("{} colours", c.len()),
+        (_, Some(Places::Gobos { gobos, .. })) => format!("{} gobos", gobos.len()),
+        (_, Some(Places::Strobe(_))) => "strobe".to_string(),
+        _ => return describe(s.func, s.fine),
+    };
+    (does, true)
+}
+
 /// Imported fixture: its exact channel list, editable per channel.
 fn slot_table(ui: &mut egui::Ui, slots: &mut [Slot]) {
+    let head = slots.iter().any(|s| s.turns().is_some());
     egui::Grid::new("slots").num_columns(4).striped(true).spacing([10.0, 3.0]).show(ui, |ui| {
         ui.weak("ch");
         ui.weak("name");
@@ -129,8 +143,10 @@ fn slot_table(ui: &mut egui::Ui, slots: &mut [Slot]) {
             ui.label(s.pixel.map(|p| (p + 1).to_string()).unwrap_or_else(|| "all".into()));
             ui.horizontal(|ui| {
                 func_combo(ui, ("slot", i), &mut s.func);
-                if let Some(axis) = s.turns() {
-                    ui.weak(format!("turns it: {}", axis.name().to_lowercase()));
+                if matches!(s.func, ChannelFn::Fixed(_)) {
+                    if let (what, true) = describe_slot(s, head) {
+                        ui.weak(what);
+                    }
                 }
                 if !matches!(s.func, ChannelFn::Fixed(_)) {
                     ui.checkbox(&mut s.fine, "fine");
@@ -399,7 +415,7 @@ fn browser(st: &mut State, ui: &mut egui::Ui) -> Option<(FixtureType, bool)> {
                         }
                         let driven = f.driven_channels(st.mode);
                         ui.label(format!("{} pixel(s), {} of {} channels follow the image", t.pixel_count(), driven, t.footprint()));
-                        if driven == 0 {
+                        if driven == 0 && !t.goes_dark() {
                             ui.colored_label(
                                 crate::theme::current().warn,
                                 "No colour or dimmer channels in this mode: Kickline can't light it.",
@@ -410,10 +426,7 @@ fn browser(st: &mut State, ui: &mut egui::Ui) -> Option<(FixtureType, bool)> {
                                 for (i, s) in t.slots.as_ref().unwrap().iter().enumerate() {
                                     ui.monospace(format!("{:>3}", i + 1));
                                     ui.label(&s.name);
-                                    let (what, lit) = match s.turns() {
-                                        Some(axis) => (format!("turns it: {}", if axis == lumen_fixtures::Axis::Pan { "pan" } else { "tilt" }), true),
-                                        None => describe(s.func, s.fine),
-                                    };
+                                    let (what, lit) = describe_slot(s, t.moves());
                                     let what = match s.pixel {
                                         Some(p) if t.pixel_count() > 1 => format!("{what} · pixel {}", p + 1),
                                         _ => what,

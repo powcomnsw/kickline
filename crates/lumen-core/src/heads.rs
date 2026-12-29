@@ -265,8 +265,8 @@ impl Move {
             Move::Sweep => (Section::Melodic, 0),
             Move::Still => (Section::Melodic, 2),
         };
-        // (Snap is the hardest on the motors: it waits to be switched on.)
-        MoveSay { on: self != Move::Snap, parts: vec![part], speed, size: 1.0, often: Often::Normal }
+        // (Snap is the hardest on the motors: it waits to be switched on. Gobos want time to be seen.)
+        MoveSay { on: self != Move::Snap, parts: vec![part], speed, size: 1.0, often: Often::Normal, gobos: self == Move::Sweep, strobe: Strobes::Off }
     }
 
     /// It goes one way and stays there, timed to end with the drop.
@@ -308,6 +308,23 @@ impl Move {
     }
 }
 
+/// When a move strobes. (With Flash-safe on: never.)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Strobes {
+    #[default]
+    Off,
+    /// Its first bar; the last before the drop for one that builds up.
+    Bar,
+    All,
+}
+
+impl Strobes {
+    fn is_off(&self) -> bool {
+        *self == Strobes::Off
+    }
+}
+
 /// What the DJ has said about one move.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MoveSay {
@@ -319,6 +336,11 @@ pub struct MoveSay {
     /// How far it goes: 0.2 to 1.
     pub size: f32,
     pub often: Often,
+    /// With gobos in the beam, another each time it comes on. (Otherwise open.)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gobos: bool,
+    #[serde(default, skip_serializing_if = "Strobes::is_off")]
+    pub strobe: Strobes,
 }
 
 /// Those that were changed, by `Move::id`.
@@ -353,6 +375,21 @@ impl Playing {
         }
         // (Not from when it was picked: from the bars, so that every jump is on the "1".)
         if self.what == Move::Snap { ((beat - self.since) / long + 1e-6).max(0.0).floor() } else { beat / long }
+    }
+
+    /// Whether it strobes at this beat.
+    pub fn strobes(&self, when: Strobes, beat: f64, beats_per_bar: f64, speed: usize, drop_ahead: Option<f32>) -> bool {
+        match (when, drop_ahead) {
+            (Strobes::Off, _) => false,
+            (Strobes::All, _) => true,
+            (Strobes::Bar, Some(d)) if self.what.builds() => d as f64 <= beats_per_bar,
+            // (By ear: the last bar it is made to take, and not on and on after it.)
+            (Strobes::Bar, None) if self.what.builds() => {
+                let left = self.since + SPEEDS[speed.min(SPEEDS.len() - 1)] * beats_per_bar - beat;
+                left > 0.0 && left <= beats_per_bar
+            }
+            (Strobes::Bar, _) => (0.0..beats_per_bar).contains(&(beat - self.since)),
+        }
     }
 }
 
@@ -806,5 +843,25 @@ mod tests {
         assert!(moves.is_empty());
         let r: HeadRig = serde_json::from_str("{}").unwrap();
         assert!(r.is_usual() && serde_json::to_string(&r).unwrap() == "{}");
+    }
+
+    #[test]
+    fn one_bar_of_strobe_is_the_first_of_a_move_and_the_last_before_a_drop() {
+        let p = |what| Playing { what, since: 100.0 };
+        let on = |what, beat: f64, drop: Option<f32>| p(what).strobes(Strobes::Bar, beat, 4.0, 1, drop);
+        assert_eq!([100.0, 103.9, 104.0, 130.0].map(|b| on(Move::FanOut, b, None)), [true, true, false, false]);
+        // Rise takes four bars here: the drop is where the track says, and by ear at its end.
+        assert_eq!([(100.0, 32.0), (128.5, 3.5), (131.9, 0.1)].map(|(b, d)| on(Move::Rise, b, Some(d))), [false, true, true]);
+        assert_eq!([100.0, 111.0, 112.0, 115.9, 116.5, 140.0].map(|b| on(Move::Rise, b, None)), [false, false, true, true, false, false]);
+        assert!(p(Move::Wave).strobes(Strobes::All, 300.0, 4.0, 1, None) && !p(Move::Wave).strobes(Strobes::Off, 100.0, 4.0, 1, None));
+    }
+
+    /// What was said of a move before there were gobos and strobe opens, and says no more than it did.
+    #[test]
+    fn a_move_said_before_there_were_gobos_opens() {
+        let was = r#"{"on":true,"parts":["Drop"],"speed":2,"size":0.8,"often":"Normal"}"#;
+        let s: MoveSay = serde_json::from_str(was).unwrap();
+        assert!(!s.gobos && s.strobe == Strobes::Off);
+        assert_eq!(serde_json::to_string(&s).unwrap(), was);
     }
 }

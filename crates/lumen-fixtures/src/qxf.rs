@@ -10,6 +10,7 @@
 //!   safe value: the channel's default, "shutter open", "no function", or
 //!   centre for pan/tilt.
 
+use crate::wheels::{self, Places};
 use crate::{Axis, ChannelFn, FixtureType, Slot};
 use lumen_core::heads::Turns;
 
@@ -22,6 +23,8 @@ pub struct QxfChannel {
     pub kind: String,
     /// A shutter: the value that closes it.
     pub closed: Option<u8>,
+    /// A colour wheel, gobos or a strobe: its places.
+    pub places: Option<Places>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -160,7 +163,7 @@ fn parse_channel(ch: roxmltree::Node) -> QxfChannel {
     let name = ch.attribute("Name").unwrap_or("").to_string();
     let preset = ch.attribute("Preset");
     if let Some((func, fine)) = preset.and_then(preset_fn) {
-        return QxfChannel { name, func, fine, kind: preset.unwrap_or("").to_string(), closed: None };
+        return QxfChannel { name, func, fine, kind: preset.unwrap_or("").to_string(), closed: None, places: None };
     }
     let group = child(ch, "Group");
     let gname = text(group);
@@ -168,12 +171,13 @@ fn parse_channel(ch: roxmltree::Node) -> QxfChannel {
         || preset.is_some_and(|p| p.ends_with("Fine"));
     if gname == "Intensity" && preset.is_none() {
         let func = colour_fn(&text(child(ch, "Colour"))).unwrap_or(ChannelFn::Dimmer);
-        return QxfChannel { name, func, fine, kind: "Intensity".into(), closed: None };
+        return QxfChannel { name, func, fine, kind: "Intensity".into(), closed: None, places: None };
     }
-    let kind = preset.map(str::to_string).unwrap_or(gname);
     let v = if fine { 0 } else { hold_value(ch, preset) };
     let closed = if fine { None } else { closed_value(ch).filter(|c| *c != v) };
-    QxfChannel { name, func: ChannelFn::Fixed(v), fine, kind, closed }
+    let places = if fine { None } else { wheels::places(ch, &gname, preset, is_shutter(ch), v) };
+    let kind = preset.map(str::to_string).unwrap_or(gname);
+    QxfChannel { name, func: ChannelFn::Fixed(v), fine, kind, closed, places }
 }
 
 pub fn parse(xml: &str) -> Result<QxfFixture, String> {
@@ -234,6 +238,9 @@ impl QxfFixture {
         let single = m.heads.len() <= 1;
         // Nothing to dim it with: then its shutter is what makes it dark.
         let no_dimmer = self.driven_channels(mode) == 0;
+        // (One that mixes its colours leaves its wheel, or its ready-made ones, alone.)
+        let mixes = m.channels.iter().filter_map(|n| self.channel(n)).any(|c| !matches!(c.func, ChannelFn::Fixed(_) | ChannelFn::Dimmer | ChannelFn::White | ChannelFn::Uv | ChannelFn::Amber));
+        let places = |c: &QxfChannel| c.places.clone().filter(|p| !(mixes && matches!(p, Places::Colours(_))));
         let slots: Vec<Slot> = m
             .channels
             .iter()
@@ -244,7 +251,7 @@ impl QxfFixture {
                 let drives_light = !matches!(func, ChannelFn::Fixed(_));
                 // Single-head fixtures: every colour/dimmer channel belongs to pixel 0.
                 let pixel = if single { drives_light.then_some(0) } else { head_of(i) };
-                Slot { name: name.clone(), func, pixel, fine: ch.is_some_and(|c| c.fine), axis: ch.and_then(|c| c.axis()), closed: ch.and_then(|c| c.closed).filter(|_| no_dimmer) }
+                Slot { name: name.clone(), func, pixel, fine: ch.is_some_and(|c| c.fine), axis: ch.and_then(|c| c.axis()), closed: ch.and_then(|c| c.closed).filter(|_| no_dimmer), places: ch.and_then(places) }
             })
             .collect();
         if slots.is_empty() {
@@ -264,6 +271,7 @@ impl QxfFixture {
             slots: Some(slots),
             source: Some(source.to_string()),
             turns: self.turns,
+            gobos_off: Vec::new(),
         })
     }
 
@@ -281,7 +289,7 @@ impl QxfFixture {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AdvancedOutput, Fixture, Lumiverse};
+    use crate::{AdvancedOutput, Fixture, HeadTold, Lumiverse};
     use lumen_core::{Frame, Rgba};
 
     const SLIMPAR: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -428,7 +436,7 @@ mod tests {
         o.fixtures = vec![fx];
         assert_eq!(o.moving_heads(), [0]);
         let red = Frame::new(1, 1, Rgba::rgb(1.0, 0.0, 0.0));
-        let sent = |at: Option<(f32, f32)>| o.render_dmx_pointed(&|_| &red, &|_, c| c, &|_| at)[&(0, 0)][..9].to_vec();
+        let sent = |at: Option<(f32, f32)>| o.render_dmx_pointed(&|_| &red, &|_, c| c, &|_| at.map(|(pan, tilt)| HeadTold { pan, tilt, ..Default::default() }))[&(0, 0)][..9].to_vec();
         assert_eq!(sent(Some((1.0, 0.0))), [255, 255, 0, 0, 0, 255, 255, 0, 0]);
         assert_eq!(sent(Some((0.25, 0.5))), [64, 0, 128, 0, 0, 255, 255, 0, 0]);
         assert_eq!(sent(None), [128, 0, 0, 0, 0, 255, 255, 0, 0], "as before when nothing points it");
@@ -454,5 +462,71 @@ mod tests {
     fn rejects_garbage() {
         assert!(parse("hello").is_err());
         assert!(parse("<Workspace/>").is_err());
+    }
+
+    /// A spot with a colour wheel, two gobo wheels and a shutter that is its only way to go dark.
+    const SPOT: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
+ <Manufacturer>Made up</Manufacturer><Model>Spot</Model><Type>Moving Head</Type>
+ <Channel Name="Pan" Preset="PositionPan"/><Channel Name="Tilt" Preset="PositionTilt"/>
+ <Channel Name="Colour wheel"><Group Byte="0">Colour</Group>
+  <Capability Min="0" Max="9" Preset="ColorMacro" Res1="#ffffff">Open</Capability>
+  <Capability Min="10" Max="19" Preset="ColorMacro" Res1="#ff0000">Red</Capability>
+  <Capability Min="20" Max="29" Preset="ColorDoubleMacro" Res1="#ff0000" Res2="#0000ff">Red / blue</Capability>
+  <Capability Min="30" Max="39">Blue</Capability>
+  <Capability Min="128" Max="255" Preset="RotationClockwiseSlowToFast">Rainbow</Capability></Channel>
+ <Channel Name="Static gobos"><Group Byte="0">Gobo</Group>
+  <Capability Min="0" Max="7" Preset="GoboMacro" Res1="Others/open.svg">Open</Capability>
+  <Capability Min="8" Max="15" Preset="GoboMacro" Res1="X/1.svg">Dots</Capability>
+  <Capability Min="16" Max="23" Preset="GoboMacro" Res1="X/2.svg">Cone</Capability>
+  <Capability Min="24" Max="31" Preset="GoboShakeMacro" Res1="X/2.svg">Cone shake</Capability></Channel>
+ <Channel Name="Rotating gobos"><Group Byte="0">Gobo</Group>
+  <Capability Min="0" Max="9">Open</Capability><Capability Min="10" Max="19">Rot. gobo 1</Capability>
+  <Capability Min="20" Max="29">Rot. gobo 2</Capability><Capability Min="30" Max="99">Gobo 1 shake slow to fast</Capability></Channel>
+ <Channel Name="Shutter"><Group Byte="0">Shutter</Group>
+  <Capability Min="0" Max="15" Preset="ShutterClose">Closed</Capability>
+  <Capability Min="16" Max="115" Preset="StrobeFreqRange" Res1="0" Res2="20">Strobe</Capability>
+  <Capability Min="240" Max="255" Preset="ShutterOpen">Open</Capability></Channel>
+ <Mode Name="7 ch"><Channel Number="0">Pan</Channel><Channel Number="1">Tilt</Channel><Channel Number="2">Colour wheel</Channel>
+  <Channel Number="3">Static gobos</Channel><Channel Number="4">Rotating gobos</Channel><Channel Number="5">Shutter</Channel></Mode>
+</FixtureDefinition>"##;
+
+    #[test]
+    fn a_heads_wheels_and_strobe_do_as_they_are_told() {
+        let t = parse(SPOT).unwrap().to_type(0, "").unwrap();
+        assert_eq!(t.wheel(), [[255, 255, 255], [255, 0, 0], [0, 0, 255]]);
+        assert_eq!(t.gobos(), ["Dots", "Cone", "Gobo 1", "Gobo 2"]);
+        assert!(t.strobes());
+        let mut o = AdvancedOutput::demo();
+        o.fixtures.truncate(1);
+        (o.types, o.fixtures[0].type_id) = (vec![t], 0);
+        let [white, black] = [1.0, 0.0].map(|v| Frame::new(8, 8, Rgba::rgb(v, v, v)));
+        let sent = |frame: &Frame, told: Option<HeadTold>| {
+            let all = o.render_dmx_pointed(&|_| frame, &|_, c| c, &|_| told);
+            let start = o.fixtures[0].address as usize - 1;
+            all.values().next().unwrap()[start + 2..start + 6].to_vec()
+        };
+        // Not told anything: at rest, as ever.
+        assert_eq!(sent(&white, None), [0, 0, 0, 240]);
+        assert_eq!(sent(&white, Some(HeadTold::default())), [0, 3, 4, 240], "open, and steady");
+        let told = |colour, gobo, strobe| Some(HeadTold { colour, gobo, strobe, ..Default::default() });
+        assert_eq!(sent(&white, told(Some(1), Some(1), true)), [14, 19, 4, 66], "red, a cone, ten times a second");
+        // A gobo of the second wheel: the first stands open.
+        assert_eq!(sent(&white, told(Some(2), Some(3), false)), [34, 3, 24, 240]);
+        assert_eq!(sent(&black, told(Some(2), Some(3), true)), [34, 3, 24, 0], "dark is shut, strobe or not");
+        // One set to something else in the editor is that.
+        let mut o2 = o.clone();
+        o2.types[0].slots.as_mut().unwrap()[2].func = ChannelFn::Dimmer;
+        assert!(o2.types[0].wheel().is_empty());
+    }
+
+    /// A show saved before heads had these opens, and one without them saves what it did.
+    #[test]
+    fn a_light_without_wheels_is_saved_as_it_was() {
+        let t = parse(SPOT).unwrap().to_type(0, "").unwrap();
+        let back: FixtureType = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+        assert_eq!(back, t);
+        let old = serde_json::to_string(&parse(SLIMPAR).unwrap().to_type(0, "").unwrap()).unwrap();
+        assert!(!old.contains("gobos_off") && !old.contains("Colours"), "{old}");
     }
 }
