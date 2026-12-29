@@ -476,6 +476,12 @@ mod tests {
             got
         }
 
+        /// Frames at 40 a second in this time (a busy computer takes longer than
+        /// it was asked to), with the one before it and the one after.
+        fn most_in(time: Duration) -> usize {
+            (time.as_secs_f32() * 40.0) as usize + 2
+        }
+
         fn wait_for(what: &str, ok: impl Fn() -> bool) {
             let start = Instant::now();
             while !ok() {
@@ -493,14 +499,16 @@ mod tests {
             out.show(&[5; SLOTS], 40);
             wait_for("open", || out.state() == State::Sending(Speaks::Pro));
             assert_eq!(read_for(&mut far, Duration::from_millis(300)), pro_message(&[5; SLOTS]));
+            let start = Instant::now();
             for i in 0..100u8 {
                 out.show(&[i; SLOTS], 40);
                 std::thread::sleep(Duration::from_millis(5));
             }
+            let most = most_in(start.elapsed());
             let got = read_for(&mut far, Duration::from_millis(200));
             assert_eq!(got.len() % 518, 0);
             let frames = got.len() / 518;
-            assert!((12..=24).contains(&frames), "{frames} in half a second, of the 100 that were made");
+            assert!((12..=most).contains(&frames), "{frames} of the 100 that were made, and {most} at most");
             assert_eq!(&got[got.len() - 518..], pro_message(&[99; SLOTS]), "and the last one always gets there");
         }
 
@@ -512,9 +520,10 @@ mod tests {
             let out = Out::start(move || Some(port.clone()), Speaks::Open);
             out.show(&[5; SLOTS], 40);
             wait_for("open", || out.state() == State::Sending(Speaks::Open));
+            let start = Instant::now();
             let got = read_for(&mut far, Duration::from_millis(500));
-            let frames = got.len() / 513;
-            assert!((8..=20).contains(&frames), "{frames} in half a second");
+            let (frames, most) = (got.len() / 513, most_in(start.elapsed()));
+            assert!((8..=most).contains(&frames), "{frames} in half a second, and {most} at most");
             assert!(got.chunks_exact(513).all(|f| f[0] == 0 && f[1..].iter().all(|&v| v == 5)));
         }
 
