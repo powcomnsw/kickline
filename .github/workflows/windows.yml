@@ -80,6 +80,32 @@ jobs:
           & $iscc packaging\windows\kickline.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist
+      # Kickline puts a new version in with this installer as it closes: on a
+      # real Windows, with something called Kickline.exe standing in for one
+      # that was opened again. (Only when the tests are asked for.)
+      - name: The installer, started by Kickline itself
+        if: inputs.tests
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem dist\Kickline-*-Setup.exe)[0].FullName
+          $exe = "$env:LOCALAPPDATA\Programs\Kickline\Kickline.exe"
+          function Update { (Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/ITSELF=1' -Wait -PassThru).ExitCode }
+          function Must($ok, $what) { if ($ok) { Write-Output "ok: $what" } else { Write-Output "::error::$what"; exit 1 } }
+          Must ((Update) -eq 0) "it goes in with nobody there"
+          Must (Test-Path $exe) "into the folder of the person running it"
+          Must (Test-Path "$env:LOCALAPPDATA\Programs\Kickline\unins000.exe") "with the uninstaller Kickline knows it by"
+          Remove-Item $exe
+          Copy-Item "$env:SystemRoot\System32\cmd.exe" "$env:RUNNER_TEMP\Kickline.exe"
+          $open = Start-Process "$env:RUNNER_TEMP\Kickline.exe" -ArgumentList '/c','ping -n 180 127.0.0.1 > nul' -PassThru -WindowStyle Hidden
+          $from = Get-Date
+          Must ((Update) -ne 0) "with Kickline open again it gives up"
+          Must (-not $open.HasExited) "and leaves it open"
+          Must (-not (Test-Path $exe)) "and has changed nothing"
+          Write-Output "(after $([int]((Get-Date) - $from).TotalSeconds) s)"
+          # Still closing: it waits for that.
+          Start-Process pwsh -ArgumentList '-c',"Start-Sleep 5; Stop-Process -Id $($open.Id)" -WindowStyle Hidden
+          Must ((Update) -eq 0) "it waits for one that is still closing"
+          Must (Test-Path $exe) "and then goes in"
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
@@ -96,6 +122,14 @@ jobs:
           prerelease: true
           files: dist/Kickline-*-Setup.exe
           overwrite_files: true
+      - name: What is new
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          # (Its section of docs/whats-new.md: what the app shows after the update, and what an older one says of it.)
+          mkdir -p dist
+          awk -v v="## ${{ steps.ver.outputs.version }}:" 'index($0, "## ") == 1 { on = index($0, v) == 1 } on' docs/whats-new.md > dist/whats-new.md
+          test -s dist/whats-new.md
       - name: Publish release
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
@@ -104,7 +138,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: Kickline ${{ steps.ver.outputs.version }}
           files: dist/Kickline-*-Setup.exe
-          generate_release_notes: true
+          body_path: dist/whats-new.md
           overwrite_files: true
 
   tests:

@@ -265,7 +265,7 @@ reaches every page.
 
 | # | Part | What it's for |
 |:-:|---|---|
-| 1 | **Setup pages** | Your lights (output, fixture library, moving heads, DMX values), the music, Auto, controllers and diagnostics. **Theme** is at the bottom |
+| 1 | **Setup pages** | Your lights (output, fixture library, moving heads, DMX values), the music, Auto, controllers, diagnostics and updates. **Theme** is at the bottom |
 | 2 | **Controllers and fixtures** | **Find nodes** searches the network. Below it, every light and the universes it uses |
 | 3 | **Canvas** | Where each light sits. Drag to move, corner to resize, round handle to rotate |
 | 4 | **Settings** | For the controller or light you've selected: Art-Net, sACN, DDP or a USB adapter, universe, IP address |

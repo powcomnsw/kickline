@@ -39,6 +39,14 @@ Finished, and waiting for the next version. Tried on a Linux computer only so fa
 
 **The app**
 - [x] A sound card that is missing or pulled out is found again by itself, and Live says which one it is
+- [x] Kickline says when there is a new version, on Live while no music plays. On Windows it can put it in by itself when you close it
+- [x] What's new, once after an update, with a way to each thing
+- [x] What you put right in a track's parts belongs to that recording, not to every file of its name
+- [x] Blackout ends a light test and a sweep too: they stayed on
+- [x] Flash-safe holds while two tracks are mixed: their looks could flash up to twice as often together
+- [x] In an order of your own, a long drop goes to the next look: it turned and recoloured each one first
+- [x] A cue says "Last" when a mute or a solo hides it
+- [x] Diagnostics: long lines stay in their own column
 
 ## Next
 
@@ -77,7 +85,7 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 - [ ] Pro DJ Link (CDJs, rekordbox Export mode)
 
 **The app**
-- [ ] Signing and notarising for Mac (needs an Apple Developer account), and signing for Windows
+- [ ] Signing and notarising for Mac (needs an Apple Developer account), and signing for Windows. New versions can go in by themselves on the Mac from then on
 - [ ] Linux installer
 - [ ] Graphics-card compositor for large canvases
 - [ ] Plugins for effects

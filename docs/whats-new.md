@@ -1,0 +1,44 @@
+# What's new
+
+What each version of Kickline brought. The newest section is shown once in the app after an
+update, all of them are under **Setup › Updates**, and each is the text of its release.
+(Written as `- **What**: how`. Behind it, hidden, the page **Show me** goes to, and its picture.)
+
+## 0.15.5: Cues, clips on the beat, and USB DMX
+
+- **Cues**: save what plays now, and go back to it with a click, a pad or G. <!-- live cues -->
+- **Settings that move by themselves**: with the beat, the drums, the sound or a knob. The wave button beside a setting. <!-- live moves -->
+- **Looks in an order of your own**: pick a part of the song on Looks, press In my order, and drag the cards. <!-- looks order -->
+- **USB DMX adapters**: plug one in and choose it under Protocol. WLED and Falcon go over DDP. <!-- output usb -->
+- **Clips that start on the beat or the bar**: the menu beside + Layer. Drag clips and layers where you want them, and solo a layer. <!-- live -->
+- **Rules for each group**: what Auto may play on it, in which parts of a song, in which colours and how bright. <!-- design -->
+- **A lighting desk on the same lights**: a priority for each sACN output, and the desk's levels merged in. <!-- output -->
+- **Colour wheels, gobos and strobe on moving heads**: move by move. Not tried on a real light yet. <!-- heads -->
+- **Skip and Never use on a pad**: learn them like any other control. <!-- controllers -->
+- **Updates**: Kickline says when there is a new version, and on Windows it can put it in by itself. <!-- updates -->
+- **Your corrections stay with their track**: another recording of the same name no longer gets them.
+- **Blackout ends light tests too**: a light being tested stayed on.
+- **Flash-safe holds while two tracks are mixed**: together their looks could flash more than three times a second.
+
+## 0.15.4: Moving heads, and a player for a track's parts (29 December 2026)
+
+- **Moving heads**: aim them, set their limits, and Auto moves them on the beat. Not tried on a real light yet. <!-- heads -->
+- **Listen to a track while you put its parts right**: round and round if you like, with the lights it gets beside it. <!-- live -->
+
+## 0.15.3: Put a track's parts right, and steadier lights (28 December 2026)
+
+- **Put a track's parts right**: right-click the waveform, and say what a stretch of it is. <!-- live -->
+- **Lights at the full 44 frames a second**, and they go on when a page has an error.
+
+## 0.15.2: Modifiers, and a track lit as one piece (27 December 2026)
+
+- **Modifiers on any look**: mirror, rotate, reverse, repeat, zoom, pump, trails and chops. <!-- looks -->
+- **Just before a drop the lights go**, or only the eyes stay. <!-- auto -->
+- **A theme for each track**: one kind of movement and its colours come back in every part. <!-- auto -->
+- **The lights follow your bass knob**: low while the bass is out, and a hit when it's back. <!-- auto -->
+
+## 0.15.1: Mixxx, better mixes, a softer look (26 December 2026)
+
+- **Mixxx with an add-on**: the two tracks' looks blend with your crossfader. <!-- music -->
+- **The next track known after about three seconds**, with its own look and colours over the mix.
+- **Looks for your own stage**: say what every group does, and Auto plays them in between. <!-- looks -->

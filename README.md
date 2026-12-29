@@ -274,7 +274,7 @@ reaches every page.
 
 | # | Part | What it's for |
 |:-:|---|---|
-| 1 | **Setup pages** | Your lights (output, fixture library, moving heads, DMX values), the music, Auto, controllers and diagnostics. **Theme** is at the bottom |
+| 1 | **Setup pages** | Your lights (output, fixture library, moving heads, DMX values), the music, Auto, controllers, diagnostics and updates. **Theme** is at the bottom |
 | 2 | **Controllers and fixtures** | **Find nodes** searches the network. Below it, every light and the universes it uses |
 | 3 | **Canvas** | Where each light sits. Drag to move, corner to resize, round handle to rotate |
 | 4 | **Settings** | For the controller or light you've selected: Art-Net, sACN, DDP or a USB adapter, universe, IP address |
@@ -570,6 +570,7 @@ crash reports and (if you choose) your project. Nothing is uploaded.
 | Mixxx | An add-on that says what each deck plays, tracks recognised from its library and history, looks that blend with the crossfader |
 | Timing | Engine on its own thread at a fixed DMX rate (44 Hz default); hits sent about 1 ms after detection |
 | Recording a set | What Kickline heard and did, never the music itself, for tuning the lights afterwards |
+| Updates | Says when there is a new version, never during a set; on Windows it can put it in by itself when you close Kickline. What's new, once after each update |
 | Diagnostics | System, audio, network, Art-Net node discovery, project and performance checks; crash capture; exportable report |
 
 </details>

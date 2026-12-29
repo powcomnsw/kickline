@@ -63,6 +63,8 @@ mod detect_study;
 mod topbar;
 mod trace;
 mod under;
+mod updates;
+mod updates_ui;
 mod util;
 mod wave;
 
@@ -98,6 +100,7 @@ pub enum Page {
     Dmx,
     Controllers,
     Diagnostics,
+    Updates,
 }
 
 impl Page {
@@ -106,7 +109,7 @@ impl Page {
     const LISTED: [(&'static str, &'static [Page]); 3] = [
         ("Your lights", &[Page::Output, Page::Library, Page::Heads, Page::Dmx]),
         ("The music", &[Page::Music, Page::Auto]),
-        ("Controls and help", &[Page::Controllers, Page::Diagnostics]),
+        ("Controls and help", &[Page::Controllers, Page::Diagnostics, Page::Updates]),
     ];
 
     fn listed(self) -> bool {
@@ -126,6 +129,7 @@ impl Page {
             Page::Dmx => "DMX values",
             Page::Controllers => "Controllers",
             Page::Diagnostics => "Diagnostics",
+            Page::Updates => "Updates",
         }
     }
 
@@ -142,6 +146,7 @@ impl Page {
             Page::Dmx => "Every channel being sent, live",
             Page::Controllers => "MIDI controllers and OSC: faders, pads, learn",
             Page::Diagnostics => "Network checks, log and reports",
+            Page::Updates => "New versions of Kickline, and what each one brought",
         }
     }
 }
@@ -225,6 +230,9 @@ pub struct LumenApp {
     pub wave: wave::History,
     /// Faults in the pages, and what is shown after one.
     pub mishaps: mishap::Mishaps,
+    /// New versions of Kickline.
+    pub updates: updates::Handle,
+    pub updates_page: updates_ui::State,
 }
 
 /// What every UI function gets: the locked engine (`app.e`) plus UI state
@@ -252,6 +260,7 @@ impl LumenApp {
         let (path, show, first_run) = project::startup();
         // The show's effect files first, so its clips are lit from the first tick.
         let fx = fx_library::start(show.composition.director.show_mode);
+        let updates = updates::start(first_run, show.composition.director.show_mode);
         let engine = Arc::new(Mutex::new(Engine::new(show.composition, show.output)));
         let engine_thread = Some(engine::spawn(engine.clone()));
         let rekordbox_status = rekordbox::start();
@@ -323,6 +332,8 @@ impl LumenApp {
             control: control_io,
             last_set: None,
             wave: Default::default(),
+            updates,
+            updates_page: Default::default(),
         }
     }
 }
@@ -524,8 +535,12 @@ impl View<'_> {
                     .fill(if sel { t.accent } else { Color32::TRANSPARENT })
                     .stroke(egui::Stroke::NONE)
                     .min_size(Vec2::new(if i == 0 { 77.0 } else { 58.0 }, 36.0));
-                // (New effects: a dot by the word, and how many when it is pointed at.)
-                let new = (i == 3 && new_effects > 0).then(|| format!("{new_effects} new in the library: get them, no app update needed"));
+                // (New effects, or a new version: a dot by the word, and how many when it is pointed at.)
+                let new = match i {
+                    3 if new_effects > 0 => Some(format!("{new_effects} new in the library: get them, no app update needed")),
+                    4 if updates_ui::waits(self.s) => Some("There is a new version of Kickline, under Updates".into()),
+                    _ => None,
+                };
                 let r = ui.add(b);
                 if new.is_some() {
                     ui.painter().circle_filled(r.rect.right_top() + Vec2::new(-5.0, 10.0), 3.0, if sel { t.on_accent } else { t.accent });
@@ -769,6 +784,10 @@ impl View<'_> {
                     ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())), 1.0, t.accent);
                 }
                 ui.painter().text(rect.left_center() + Vec2::new(12.0, 0.0), egui::Align2::LEFT_CENTER, name, theme::bold(t.text_size), if sel { t.text } else { theme::mix(t.weak, t.text, 0.45) });
+                if p == Page::Updates && updates_ui::waits(self.s) {
+                    let wide = ui.painter().layout_no_wrap(p.name().into(), theme::bold(t.text_size), t.text).size().x;
+                    ui.painter().circle_filled(rect.left_center() + Vec2::new(12.0 + wide + 7.0, -6.0), 3.0, t.accent);
+                }
                 if r.on_hover_text(p.note()).clicked() {
                     self.s.page = p;
                 }
@@ -789,6 +808,7 @@ impl View<'_> {
             Page::Dmx => dmx_monitor::ui(self, ui),
             Page::Controllers => control::page(self, ui),
             Page::Diagnostics => diagnostics::ui(self, ui),
+            Page::Updates => updates_ui::page(self, ui),
         }
     }
 
@@ -1165,7 +1185,9 @@ impl LumenApp {
             guide::ui(&mut v, ctx);
             opened_note(&mut v, ctx);
             mishap::note(&mut v, ctx);
+            updates_ui::whats_new(&mut v, ctx);
         }
+        updates_ui::watch(&mut v, ctx);
         v.route_windows();
         deferred
     }
@@ -1240,6 +1262,7 @@ impl eframe::App for LumenApp {
         if let Some(h) = self.engine_thread.take() {
             let _ = h.join();
         }
+        updates_ui::leave(self);
     }
 }
 
@@ -1430,6 +1453,7 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
                 "music" => Page::Music,
                 "dmx" => Page::Dmx,
                 "diagnostics" => Page::Diagnostics,
+                "updates" => Page::Updates,
                 _ => Page::Output,
             };
         } else if let Some(x) = arg.strip_prefix("--inspect=") {
@@ -1487,6 +1511,8 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
             v.e.output.backdrop = Some(lumen_fixtures::Backdrop::new(p));
         } else if arg == "--straighten" {
             v.s.backdrop.editing = true;
+        } else if arg == "--whats-new" {
+            v.s.updates_page.show_news();
         } else if arg == "--blackout" {
             v.e.blackout = true;
         } else if arg == "--example-heads" {

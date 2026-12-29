@@ -1,0 +1,597 @@
+//! New versions of Kickline, on the screen: the notice on Live, Setup ›
+//! Updates, and what is new, once after an update.
+
+use crate::theme;
+use crate::updates::{self, Ask, Can, Doing, How, Item, News, Shown};
+use crate::{log, Mode, Page, View};
+use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+/// Without music for this long, nothing of an update is in the way of a set.
+const QUIET: Duration = Duration::from_secs(60);
+/// And for this long before one is put in when Kickline is closed: closed and
+/// opened again in the middle of a night, it has to open.
+const SET_OVER: Duration = Duration::from_secs(600);
+/// What is new opens in the first moments, or the next time.
+const AT_THE_START: Duration = Duration::from_secs(45);
+
+#[derive(Default)]
+pub struct State {
+    /// Kickline was opened, and music was heard last (or a set recorded).
+    opened: Option<Instant>,
+    music_at: Option<Instant>,
+    /// "Update now" was pressed: Kickline closes as soon as it is here.
+    going: bool,
+    /// To put in once Kickline has closed, and open again after.
+    after_closing: Option<PathBuf>,
+    /// What is new is open: which of `news`, whether all of it is shown, and
+    /// whether it opened by itself.
+    open: Option<(usize, bool, bool)>,
+    /// The page shows all that the new version brings.
+    all: bool,
+    news: Vec<News>,
+    pictures: BTreeMap<String, egui::TextureHandle>,
+}
+
+impl State {
+    /// How long there has been no music.
+    fn quiet_for(&self, now: Instant) -> Duration {
+        self.music_at.map_or(Duration::MAX, |t| now.saturating_duration_since(t))
+    }
+
+    /// Open what the newest version brought (for the guide's pictures).
+    pub fn show_news(&mut self) {
+        self.open = Some((0, false, true));
+    }
+}
+
+/// The page a word in `docs/whats-new.md` stands for.
+fn page_of(word: &str) -> Option<(Mode, Page)> {
+    let setup = |p| Some((Mode::Setup, p));
+    match word {
+        "live" => Some((Mode::Play, Page::Output)),
+        "design" => setup(Page::Stage),
+        "looks" => setup(Page::Looks),
+        "effects" => setup(Page::Effects),
+        "output" => setup(Page::Output),
+        "heads" => setup(Page::Heads),
+        "music" => setup(Page::Music),
+        "auto" => setup(Page::Auto),
+        "controllers" => setup(Page::Controllers),
+        "updates" => setup(Page::Updates),
+        _ => None,
+    }
+}
+
+fn picture(name: &str) -> Option<&'static [u8]> {
+    match name {
+        "cues" => Some(include_bytes!("../assets/new/cues.png")),
+        "moves" => Some(include_bytes!("../assets/new/moves.png")),
+        "order" => Some(include_bytes!("../assets/new/order.png")),
+        "usb" => Some(include_bytes!("../assets/new/usb.png")),
+        _ => None,
+    }
+}
+
+/// Every frame: whether a set is going on, and what waits for it to be over.
+pub fn watch(v: &mut View, ctx: &egui::Context) {
+    let now = Instant::now();
+    let playing = v.e.comp.sections.listening() && !v.e.comp.idle || v.e.set_rec.is_some();
+    let show_mode = v.e.comp.director.show_mode;
+    let shown = v.s.updates.shown();
+    let s = &mut v.s.updates_page;
+    let opened = *s.opened.get_or_insert(now);
+    if playing {
+        s.music_at = Some(now);
+    }
+    let quiet = s.quiet_for(now) >= QUIET;
+    v.s.updates.may.quiet.store(quiet, Ordering::Relaxed);
+    v.s.updates.may.show_mode.store(show_mode, Ordering::Relaxed);
+    let s = &mut v.s.updates_page;
+    if s.going {
+        match &shown.doing {
+            Doing::Here(f) => {
+                (s.going, s.after_closing) = (false, Some(f.clone()));
+                if updates::can() == Can::ByHand {
+                    crate::paths::open(f.as_os_str());
+                    s.after_closing = None;
+                } else {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            Doing::Nothing if shown.trouble.is_some() => s.going = false,
+            _ => ctx.request_repaint_after(Duration::from_millis(100)),
+        }
+    }
+    // (With music on, the next time Kickline is opened. The setup guide comes first.)
+    if shown.news_for.is_some() && v.s.updates_page.open.is_none() && v.s.updates_page.quiet_for(now) == Duration::MAX && now.duration_since(opened) < AT_THE_START && !v.s.guide.is_open {
+        v.s.updates_page.open = Some((0, false, true));
+        v.s.updates.ask(Ask::NewsShown);
+    }
+}
+
+/// Whether a version that is here goes in now that Kickline is being closed.
+fn goes_in(how: How, here: bool, can: Can, quiet_for: Duration, switching_off: bool) -> bool {
+    how == How::Itself && here && can == Can::ByItself && quiet_for >= SET_OVER && !switching_off
+}
+
+/// Kickline is closed, and everything is saved.
+pub fn leave(s: &mut crate::LumenApp) {
+    let shown = s.updates.shown();
+    let print = shown.newer.and_then(|r| r.file).map(|f| f.2).unwrap_or_default();
+    let quiet_for = s.updates_page.quiet_for(Instant::now());
+    let (file, open_after) = match (s.updates_page.after_closing.take(), shown.doing) {
+        (Some(f), _) => (f, true),
+        (None, Doing::Here(f)) if goes_in(shown.how, true, updates::can(), quiet_for, updates::switching_off()) => (f, false),
+        _ => return,
+    };
+    if let Err(e) = updates::put_in(&file, &print, open_after) {
+        log::error("updates", format!("couldn't put it in: {e}"));
+    }
+}
+
+/// "Looked 3 hours ago".
+fn looked(at: u64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let ago = |n: u64, what: &str| format!("Looked {n} {what}{} ago", if n == 1 { "" } else { "s" });
+    match now.saturating_sub(at) {
+        _ if at == 0 => "Not looked yet".into(),
+        0..=119 => "Looked just now".into(),
+        s @ 120..=7199 => ago(s / 60, "minute"),
+        s @ 7200..=172_799 => ago(s / 3600, "hour"),
+        s => ago(s / 86_400, "day"),
+    }
+}
+
+/// Why "Update now" can't be pressed.
+fn not_now(v: &View) -> Option<&'static str> {
+    if v.s.updates_page.quiet_for(Instant::now()) < QUIET {
+        Some("Not during a set: Kickline has to close for it. Wait until no music has played for a minute.")
+    } else if v.e.comp.director.show_mode {
+        Some(updates::SHOW_MODE)
+    } else {
+        None
+    }
+}
+
+fn update_words(can: Can) -> (&'static str, &'static str) {
+    match can {
+        Can::ByItself => ("Update now", "Kickline closes, puts the new one in and opens it again."),
+        Can::Asking => ("Update now", "Kickline closes, and Windows asks whether it may: it was put in for everyone on this computer. Then it opens again."),
+        Can::ByHand => ("Get it", "Fetches it and opens it. Then close Kickline and drag the new one into Applications, as the first time."),
+        Can::Page => ("Open its page", "Opens the page to get it from."),
+    }
+}
+
+/// "Update now", or what goes in its place. True: he pressed it.
+fn update_button(v: &mut View, ui: &mut egui::Ui, shown: &Shown, word: &str, size: Vec2) {
+    let t = theme::current();
+    let can = updates::can();
+    let (_, tip) = update_words(can);
+    let not = not_now(v).filter(|_| can != Can::Page);
+    let b = egui::Button::new(RichText::new(word).font(theme::bold(t.text_size - 0.5)).color(t.on_accent)).fill(t.accent).min_size(size);
+    if ui.add_enabled(not.is_none(), b).on_hover_text(tip).on_disabled_hover_text(not.unwrap_or_default()).clicked() {
+        if can == Can::Page || shown.newer.as_ref().is_none_or(|r| r.file.is_none()) {
+            crate::paths::open(updates::PAGE.as_ref());
+        } else {
+            v.s.updates_page.going = true;
+            if !matches!(shown.doing, Doing::Here(_)) {
+                v.s.updates.ask(Ask::Get);
+            }
+        }
+    }
+}
+
+/// How far it is: "12 of 23 MB", and a line that fills up.
+fn progress(ui: &egui::Ui, p: &egui::Painter, line: Rect, got: u64, of: u64) {
+    let t = theme::current();
+    let k = (got as f32 / of.max(1) as f32).clamp(0.0, 1.0);
+    p.rect_filled(line, 2.0, t.raised);
+    p.rect_filled(Rect::from_min_size(line.min, Vec2::new(line.width() * k, line.height())), 2.0, t.accent);
+    ui.ctx().request_repaint_after(Duration::from_millis(100));
+}
+
+fn megabytes(b: u64) -> u64 {
+    b / 1_000_000
+}
+
+/// On Live, at the far right of the strip where the music goes: only while
+/// there has been none for a while, so that it is never in the way of a set.
+pub fn notice(v: &mut View, ui: &mut egui::Ui, p: &egui::Painter, strip: Rect, from_x: f32) {
+    let shown = v.s.updates.shown();
+    let Some(r) = shown.newer.clone().filter(|_| shown.how == How::Tell && !shown.passed || v.s.updates_page.going) else { return };
+    if v.s.updates_page.quiet_for(Instant::now()) < QUIET || v.e.missing.is_some() || v.e.comp.director.show_mode {
+        return;
+    }
+    let t = theme::current();
+    let mid = strip.center().y;
+    let fetching = if let Doing::Fetching(n) = shown.doing { Some(n) } else { None };
+    let title = match (fetching, &shown.trouble) {
+        (Some(_), _) => format!("Fetching Kickline {}", r.version),
+        (None, Some(_)) => format!("Couldn't fetch Kickline {}", r.version),
+        _ => format!("Kickline {} is ready", r.version),
+    };
+    let title = p.layout_no_wrap(title, theme::bold(t.text_size), t.text);
+    let (word, _) = update_words(updates::can());
+    let word = if word == "Update now" { "Update" } else { word };
+    let wide = p.layout_no_wrap(word.into(), theme::bold(t.text_size - 0.5), t.text).size().x + 36.0;
+    let room = 18.0 + 18.0 + title.size().x.max(120.0) + 24.0 + wide + 8.0 + 34.0 + 24.0;
+    let left = strip.right() - room;
+    // (Beside the strip's own words where both fit; in their place where they don't.)
+    let clear = Rect::from_min_max(Pos2::new(if left > from_x + 360.0 { left } else { from_x + 2.0 }, strip.top() + 1.0), strip.max - Vec2::splat(1.0));
+    p.rect_filled(clear, t.radius + 2, t.panel);
+    if left > from_x + 360.0 {
+        p.vline(left, strip.top() + 12.0..=strip.bottom() - 12.0, theme::edge());
+    }
+    let x = left + 18.0;
+    p.circle_filled(Pos2::new(x + 4.0, mid - 11.0), 4.5, if shown.trouble.is_some() { t.warn } else { t.accent });
+    p.galley(Pos2::new(x + 18.0, mid - 11.0 - title.size().y / 2.0), title.clone(), t.text);
+    let under = Pos2::new(x + 18.0, mid + 12.0);
+    let small = egui::FontId::proportional(t.text_size - 1.0);
+    if let (Some(n), Some(f)) = (fetching, &r.file) {
+        progress(ui, p, Rect::from_min_size(under + Vec2::new(0.0, -2.0), Vec2::new(strip.right() - 24.0 - under.x, 4.0)), n, f.1);
+        p.text(Pos2::new(strip.right() - 24.0, mid - 11.0), egui::Align2::RIGHT_CENTER, format!("{} of {} MB", megabytes(n), megabytes(f.1)), small, t.weak);
+        return;
+    }
+    if shown.trouble.is_some() {
+        p.text(under, egui::Align2::LEFT_CENTER, "No connection?", small, t.weak);
+    } else {
+        let link = p.layout_no_wrap("What's new \u{203A}".into(), theme::bold(t.text_size - 1.0), t.accent);
+        let place = Rect::from_min_size(under - Vec2::new(0.0, link.size().y / 2.0), link.size());
+        p.galley(place.min, link, t.accent);
+        if ui.interact(place.expand(4.0), ui.scope_id().with("update_news"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            (v.s.mode, v.s.page) = (Mode::Setup, Page::Updates);
+        }
+    }
+    let buttons = Rect::from_min_size(Pos2::new(strip.right() - 24.0 - 34.0 - 8.0 - wide, mid - 17.0), Vec2::new(wide + 42.0, 34.0));
+    let mut place = ui.new_child(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    place.spacing_mut().item_spacing.x = 8.0;
+    update_button(v, &mut place, &shown, if shown.trouble.is_some() { "Again" } else { word }, Vec2::new(wide, 34.0));
+    let away = place.add(egui::Button::new("").fill(t.raised).min_size(Vec2::splat(34.0)));
+    let (c, s) = (away.rect.center(), Stroke::new(1.8, t.text));
+    place.painter().line_segment([c - Vec2::splat(4.5), c + Vec2::splat(4.5)], s);
+    place.painter().line_segment([c + Vec2::new(-4.5, 4.5), c + Vec2::new(4.5, -4.5)], s);
+    if away.on_hover_text("Not now. It stays under Setup \u{203A} Updates.").clicked() {
+        v.s.updates.ask(Ask::Pass);
+    }
+}
+
+/// A dot on Setup, and on its page, while there is a newer version.
+pub fn waits(s: &crate::LumenApp) -> bool {
+    let shown = s.updates.shown();
+    shown.newer.is_some() && shown.how != How::Never
+}
+
+fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let t = theme::current();
+    egui::Frame::new().fill(t.panel).stroke(theme::edge()).corner_radius(t.radius + 2).inner_margin(egui::Margin::symmetric(18, 14)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui)
+    }).inner
+}
+
+fn bold(words: impl Into<String>, size: f32) -> RichText {
+    RichText::new(words).font(theme::bold(size))
+}
+
+fn link(ui: &mut egui::Ui, word: &str) -> bool {
+    let t = theme::current();
+    ui.add(egui::Label::new(bold(word, t.text_size - 0.5).color(t.accent)).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// "• Cues: save what plays now, …"
+fn line(ui: &mut egui::Ui, i: &Item) {
+    let t = theme::current();
+    ui.horizontal_top(|ui| {
+        let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 18.0), Sense::hover());
+        ui.painter().circle_filled(r.center() - Vec2::new(2.0, 0.0), 2.5, t.accent);
+        let mut job = egui::text::LayoutJob::default();
+        let words = |font, color| egui::TextFormat { font_id: font, color, ..Default::default() };
+        job.append(&i.what, 0.0, words(theme::bold(t.text_size), t.text));
+        if !i.how.is_empty() {
+            job.append(&format!(": {}", i.how), 0.0, words(egui::FontId::proportional(t.text_size), t.weak));
+        }
+        ui.vertical(|ui| ui.label(job));
+    });
+}
+
+/// Setup › Updates.
+pub fn page(v: &mut View, ui: &mut egui::Ui) {
+    let t = theme::current();
+    let shown = v.s.updates.shown();
+    if v.s.updates_page.news.is_empty() {
+        v.s.updates_page.news = updates::news();
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(bold("Updates", t.text_size + 6.0));
+        ui.label(RichText::new(format!("You have {}", updates::VERSION)).color(t.weak)).on_hover_text(crate::version_and_build());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let looking = shown.doing == Doing::Looking;
+            if ui.add_enabled(!looking && !v.e.comp.director.show_mode, egui::Button::new(bold("Look now", t.text_size - 1.0)).min_size(Vec2::new(100.0, 32.0))).on_disabled_hover_text(if looking { "Looking" } else { updates::SHOW_MODE }).clicked() {
+                v.s.updates.ask(Ask::Look);
+            }
+            ui.add_space(8.0);
+            let words = if looking { "Looking…".into() } else { looked(shown.looked) };
+            ui.label(RichText::new(words).color(t.weak).size(t.text_size - 1.0));
+        });
+    });
+    ui.add_space(8.0);
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        card(ui, |ui| new_one(v, ui, &shown));
+        ui.add_space(8.0);
+        card(ui, |ui| choices(v, ui, &shown));
+        ui.add_space(8.0);
+        card(ui, |ui| before(v, ui, &shown));
+    });
+}
+
+/// The new version and what it brings; or that this is the newest.
+fn new_one(v: &mut View, ui: &mut egui::Ui, shown: &Shown) {
+    let t = theme::current();
+    let can = updates::can();
+    let Some(r) = shown.newer.clone() else {
+        let known = shown.looked > 0;
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+            if known {
+                crate::util::tick(ui.painter(), r.center(), 13.0, t.ok);
+            }
+            ui.label(bold(if known { "You have the newest version" } else { "Kickline hasn't looked for a new version yet" }, t.text_size + 2.0));
+        });
+        if let Some(e) = &shown.trouble {
+            ui.label(RichText::new(e).color(t.warn));
+        }
+        return;
+    };
+    let here = matches!(shown.doing, Doing::Here(_));
+    let by_itself = shown.how == How::Itself && can == Can::ByItself;
+    let says = match (&shown.doing, by_itself) {
+        (Doing::Fetching(n), _) => format!("Fetching it: {} of {} MB", megabytes(*n), r.megabytes()),
+        (Doing::Here(_), true) => "It goes in when you close Kickline. The next time you open it, it's the new one.".into(),
+        (_, true) => "Kickline fetches it when no music plays, and puts it in when you close it.".into(),
+        _ => update_words(can).1.into(),
+    };
+    ui.horizontal(|ui| {
+        let (d, _) = ui.allocate_exact_size(Vec2::new(10.0, 18.0), Sense::hover());
+        ui.painter().circle_filled(d.center(), 4.5, t.accent);
+        ui.label(bold(format!("Kickline {} is {}", r.version, if here { "here" } else { "ready" }), t.text_size + 2.0));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if !matches!(shown.doing, Doing::Fetching(_)) {
+                update_button(v, ui, shown, update_words(can).0, Vec2::new(114.0, 36.0));
+            }
+        });
+    });
+    ui.label(RichText::new(says).color(t.weak));
+    if let (Doing::Fetching(n), Some(f)) = (&shown.doing, &r.file) {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::hover());
+        progress(ui, ui.painter(), rect, *n, f.1);
+    }
+    if let Some(e) = &shown.trouble {
+        ui.label(RichText::new(e).color(t.warn));
+    }
+    ui.separator();
+    // (What a release says of itself; or this Kickline's own words, if it is a test build of that very version.)
+    let news = r.news().or_else(|| v.s.updates_page.news.iter().find(|n| n.version == r.version).cloned());
+    let Some(n) = news else {
+        if link(ui, "What's new \u{203A}") {
+            crate::paths::open(updates::PAGE.as_ref());
+        }
+        return;
+    };
+    let all = v.s.updates_page.all;
+    for i in n.items.iter().take(if all { usize::MAX } else { 5 }) {
+        line(ui, i);
+    }
+    ui.horizontal(|ui| {
+        if n.items.len() > 5 && !all && link(ui, "All of it \u{203A}") {
+            v.s.updates_page.all = true;
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new("Your shows and settings stay as they are.").color(t.weak).size(t.text_size - 1.0)));
+    });
+}
+
+/// What to do about new versions.
+fn choices(v: &mut View, ui: &mut egui::Ui, shown: &Shown) {
+    let t = theme::current();
+    let can = updates::can();
+    ui.label(bold("New versions", t.text_size + 1.0));
+    let all = [
+        (How::Itself, "By itself", "Fetched in the background, and put in when you close Kickline"),
+        (How::Tell, "Tell me", "It says so on Live, and you choose when"),
+        (How::Never, "Never look", "Only when you press Look now"),
+    ];
+    let all = if can == Can::ByItself { &all[..] } else { &all[1..] };
+    let now = if can != Can::ByItself && shown.how == How::Itself { How::Tell } else { shown.how };
+    let picked = ui.allocate_ui(Vec2::new(146.0 * all.len() as f32, 34.0), |ui| crate::looks::choice(ui, now, all, t.text_size - 1.0)).inner;
+    if let Some(h) = picked {
+        v.s.updates.ask(Ask::How(h));
+    }
+    ui.label(RichText::new(match now {
+        How::Itself => "Fetched in the background, checked, and put in when you close Kickline. Never while music plays, a set is recorded or Show mode is on.",
+        How::Tell => "Kickline looks once a day while no music plays, and says so on Live. You choose when it goes in.",
+        How::Never => "Kickline doesn't look by itself. Look now still does.",
+    }).color(t.weak));
+    match can {
+        Can::ByHand => { ui.label(RichText::new("Going in by itself comes to the Mac once Kickline is signed with Apple. Until then macOS would ask for the sound and the network again after each one.").color(t.weak)); }
+        Can::Asking => { ui.label(RichText::new("It can't go in by itself here: Kickline was put in for everyone on this computer, so Windows asks each time.").color(t.weak)); }
+        _ => {}
+    }
+}
+
+/// The versions up to this one; click one for what it brought.
+fn before(v: &mut View, ui: &mut egui::Ui, shown: &Shown) {
+    let t = theme::current();
+    ui.label(bold("What was new before", t.text_size + 1.0));
+    let rows: Vec<(usize, News)> = v.s.updates_page.news.iter().cloned().enumerate().filter(|(_, n)| shown.newer.as_ref().is_none_or(|r| r.version != n.version)).collect();
+    for (k, n) in rows {
+        let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 27.0), Sense::click());
+        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if r.hovered() {
+            ui.painter().rect_filled(rect.expand2(Vec2::new(8.0, 0.0)), t.radius, t.raised);
+        }
+        let (p, y) = (ui.painter(), rect.center().y);
+        p.text(Pos2::new(rect.left(), y), egui::Align2::LEFT_CENTER, &n.version, theme::bold(t.text_size), t.text);
+        p.text(Pos2::new(rect.left() + 66.0, y), egui::Align2::LEFT_CENTER, &n.title, egui::FontId::proportional(t.text_size), t.text);
+        let day = if n.day.is_empty() { "in this build" } else { n.day.as_str() };
+        p.text(Pos2::new(rect.right(), y), egui::Align2::RIGHT_CENTER, day, egui::FontId::proportional(t.text_size - 1.0), t.weak);
+        if r.clicked() {
+            v.s.updates_page.open = Some((k, true, false));
+        }
+    }
+}
+
+/// What a version brought, over the page.
+pub fn whats_new(v: &mut View, ctx: &egui::Context) {
+    let Some((k, all, by_itself)) = v.s.updates_page.open else { return };
+    if v.s.updates_page.news.is_empty() {
+        v.s.updates_page.news = updates::news();
+    }
+    let Some(n) = v.s.updates_page.news.get(k).cloned() else {
+        v.s.updates_page.open = None;
+        return;
+    };
+    let t = theme::current();
+    let window = ctx.content_rect();
+    let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let shade = egui::Area::new(egui::Id::unique("whats_new_shade")).order(egui::Order::Middle).fixed_pos(window.min).show(ctx, |ui| {
+        ui.painter().rect_filled(window, 0.0, Color32::from_black_alpha(190));
+        ui.allocate_rect(window, Sense::click()).clicked()
+    });
+    close |= shade.inner;
+    let mut go: Option<(Mode, Page, bool)> = None;
+    let mut more = false;
+    egui::Area::new(egui::Id::unique("whats_new")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        egui::Frame::new().fill(t.panel).stroke(theme::edge()).corner_radius(12).inner_margin(egui::Margin::symmetric(26, 22)).show(ui, |ui| {
+            ui.set_width(648.0);
+            let title = if n.day.is_empty() && n.version != updates::VERSION { "New in this test build".into() } else { format!("What's new in {}", n.version) };
+            ui.label(bold(title, t.text_size + 7.0));
+            ui.label(RichText::new(if by_itself { "Your shows and settings are as they were." } else { n.title.as_str() }).color(t.weak));
+            ui.add_space(8.0);
+            let some = !all && n.items.iter().any(|i| i.picture.is_some());
+            egui::ScrollArea::vertical().max_height((window.height() - 250.0).max(200.0)).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 14.0;
+                for i in n.items.iter().filter(|i| !some || i.picture.is_some()) {
+                    if let Some(to) = row(&mut v.s.updates_page.pictures, ui, i) {
+                        go = Some((to.0, to.1, i.picture.as_deref() == Some("cues")));
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.set_min_height(36.0);
+                more = some && link(ui, "All of it \u{203A}");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let b = egui::Button::new(bold("Got it", t.text_size - 0.5).color(t.on_accent)).fill(t.accent).min_size(Vec2::new(120.0, 36.0));
+                    close |= ui.add(b).clicked();
+                });
+            });
+        });
+    });
+    if more {
+        v.s.updates_page.open = Some((k, true, by_itself));
+    }
+    if let Some((mode, page, cues)) = go {
+        v.s.mode = mode;
+        if mode == Mode::Setup {
+            v.s.page = page;
+        }
+        v.s.play.cues |= cues;
+    }
+    if close || go.is_some() {
+        v.s.updates_page.open = None;
+    }
+}
+
+/// One thing that is new. The page to go to: "Show me" was pressed.
+fn row(pictures: &mut BTreeMap<String, egui::TextureHandle>, ui: &mut egui::Ui, i: &Item) -> Option<(Mode, Page)> {
+    const PICTURE: Vec2 = Vec2::new(150.0, 84.0);
+    let t = theme::current();
+    let mut to = None;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let (button, wide) = (104.0, ui.available_width());
+        let mut left = 0.0;
+        if let Some((name, bytes)) = i.picture.as_deref().and_then(|n| Some((n, picture(n)?))) {
+            let (rect, _) = ui.allocate_exact_size(PICTURE, Sense::hover());
+            let tex = pictures.entry(name.into()).or_insert_with(|| {
+                let im = image::load_from_memory(bytes).map(|i| i.to_rgba8()).unwrap_or_default();
+                let size = [im.width() as usize, im.height() as usize];
+                ui.ctx().load_texture(format!("new_{name}"), egui::ColorImage::from_rgba_unmultiplied(size, im.as_raw()), egui::TextureOptions::LINEAR)
+            });
+            egui::Image::new((tex.id(), PICTURE)).corner_radius(7).paint_at(ui, rect);
+            ui.painter().rect_stroke(rect, 7.0, theme::edge(), egui::StrokeKind::Inside);
+            left = PICTURE.x + 18.0;
+            ui.add_space(18.0);
+        }
+        let words = wide - left - button - 24.0;
+        let r = ui.allocate_ui_with_layout(Vec2::new(words, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_width(words);
+            ui.spacing_mut().item_spacing.y = 3.0;
+            if left > 0.0 {
+                ui.add_space(8.0);
+            }
+            ui.label(bold(i.what.as_str(), t.text_size + 1.0));
+            if !i.how.is_empty() {
+                let mut how = i.how.clone();
+                if let Some(c) = how.get(..1).map(str::to_uppercase) {
+                    how.replace_range(..1, &c);
+                }
+                ui.label(RichText::new(how).color(t.weak));
+            }
+        }).response.rect;
+        if let Some(page) = i.page.as_deref().and_then(page_of) {
+            let mid = if left > 0.0 { r.top() + PICTURE.y / 2.0 } else { r.center().y };
+            let place = Rect::from_min_size(Pos2::new(r.left() + words + 24.0, mid - 17.0), Vec2::new(button, 34.0));
+            if ui.put(place, egui::Button::new(bold("Show me", t.text_size - 1.0))).clicked() {
+                to = Some(page);
+            }
+        }
+    });
+    to
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// He closes Kickline and opens it again in the middle of a night: it has
+    /// to open, not be busy putting a new version in.
+    #[test]
+    fn a_new_version_goes_in_by_itself_only_when_the_set_is_over() {
+        let hour = Duration::from_secs(3600);
+        assert!(goes_in(How::Itself, true, Can::ByItself, hour, false));
+        assert!(goes_in(How::Itself, true, Can::ByItself, Duration::MAX, false), "no music at all today");
+        assert!(!goes_in(How::Itself, true, Can::ByItself, Duration::from_secs(300), false), "five minutes after the last track");
+        assert!(!goes_in(How::Itself, true, Can::ByItself, hour, true), "the computer is being switched off");
+        assert!(!goes_in(How::Itself, false, Can::ByItself, hour, false));
+        assert!(!goes_in(How::Tell, true, Can::ByItself, hour, false));
+        for can in [Can::Asking, Can::ByHand, Can::Page] {
+            assert!(!goes_in(How::Itself, true, can, hour, false), "{can:?}");
+        }
+    }
+
+    /// "Show me" has to go somewhere, and a picture has to be there.
+    #[test]
+    fn every_page_and_picture_of_the_news_is_there() {
+        for i in updates::news().iter().flat_map(|n| &n.items) {
+            assert!(i.page.as_deref().is_none_or(|p| page_of(p).is_some()), "{i:?}");
+            assert!(i.picture.as_deref().is_none_or(|p| picture(p).is_some_and(|b| image::load_from_memory(b).is_ok())), "{i:?}");
+        }
+        assert_eq!(updates::news()[0].items.iter().filter(|i| i.picture.is_some()).count(), 4);
+    }
+
+    #[test]
+    fn it_says_when_it_looked() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        for (ago, words) in [(5, "Looked just now"), (130, "Looked 2 minutes ago"), (3 * 3600 + 5, "Looked 3 hours ago"), (3 * 86_400, "Looked 3 days ago")] {
+            assert_eq!(looked(now - ago), words);
+        }
+        assert_eq!((looked(0), looked(now + 500)), ("Not looked yet".into(), "Looked just now".into()));
+    }
+}

@@ -83,6 +83,7 @@ Pick a page from the list on the left:
 | **Controllers** | MIDI controllers and OSC. [Performing live](08-Performing-live.md#midi-and-osc-controllers) |
 | **DMX values** | Every channel being sent, live |
 | **Diagnostics** | Network checks, the log and problem reports. [Troubleshooting](12-Troubleshooting.md) |
+| **Updates** | New versions, and what each one brought. [New versions](01-Install.md#new-versions) |
 
 **Theme** (bottom left) switches between four dark themes made for dark venues:
 Tungsten, Gel, Stage, and High contrast (pure black and yellow, with the biggest text).

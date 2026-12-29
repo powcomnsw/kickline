@@ -182,6 +182,7 @@ fn draw(v: &mut View, ui: &mut egui::Ui, kind: Kind) {
     // Now.
     p.rect_filled(Rect::from_min_max(Pos2::new(at.now_x - 1.0, rect.top()), Pos2::new(at.now_x + 2.0, rect.bottom() - 3.0)), 0.0, Color32::WHITE);
     if kind == Kind::Live {
+        crate::updates_ui::notice(v, ui, &p, at.rect, at.now_x);
         readouts(v, ui, &p, &at);
         resp.context_menu(|ui| crate::parts_ui::menu(v, ui));
     }

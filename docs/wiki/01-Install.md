@@ -8,6 +8,7 @@ capture rekordbox directly on a Mac, with no extra software, you need
 
 - [On a Mac](#on-a-mac)
 - [On Windows](#on-windows)
+- [New versions](#new-versions)
 
 ## On a Mac
 
@@ -55,8 +56,30 @@ Kickline asks for three things. Say **Allow** to each:
 If Windows Firewall asks, let Kickline use your network: that's how it reaches
 your lights.
 
-> **Updating?** Do the same with the new file, on either system. Your shows and
-> settings stay. The window's title shows the version and build you're running.
+## New versions
+
+Once a day, while no music plays, Kickline looks whether there is a new version. If there is,
+it says so on **Live**, beside the waveform, and puts a dot on **Setup**.
+
+![Setup › Updates](images/updates.png)
+
+Under **Setup › Updates** you see what the new version brings, and choose what happens:
+
+| Choose | And then |
+|---|---|
+| **Tell me** | It says so, and you press **Update now** when it suits you. This is how it starts |
+| **By itself** (Windows) | It's fetched in the background and goes in when you close Kickline. The next time you open it, it's the new one |
+| **Never look** | Nothing, until you press **Look now** |
+
+- **Never during a set.** Nothing is fetched while music plays, a set is being recorded or **Show mode**
+  is on, and nothing goes in by itself within ten minutes of the last music.
+- **Update now** closes Kickline, puts the new one in and opens it again. Your shows and settings stay.
+- **On a Mac**, **Get it** fetches the new version and opens it. Close Kickline and drag the new one into
+  **Applications**, as the first time. macOS then asks for its permissions once more.
+- **What's new** opens once after an update. **Show me** takes you to the page it's on.
+
+Each file is checked against the fingerprint GitHub has of it, and thrown away if it isn't the same.
+You can also get a new version by hand, as above.
 
 ## What you'll see
 

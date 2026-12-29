@@ -170,6 +170,18 @@ pub fn reveal(path: &std::path::Path) {
         .spawn();
 }
 
+/// Open a page in the browser, or a file with the program for it.
+pub fn open(what: &std::ffi::OsStr) {
+    let with = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "windows") {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(with).arg(what).spawn();
+}
+
 /// UTC timestamp "2026-11-17T04:51:00Z" and a filename-safe "20261117-045100".
 pub fn timestamp() -> (String, String) {
     let secs = std::time::SystemTime::now()

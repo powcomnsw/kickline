@@ -40,6 +40,8 @@ Name: "{autodesktop}\Kickline"; Filename: "{app}\Kickline.exe"; IconFilename: "{
 
 [Run]
 Filename: "{app}\Kickline.exe"; Description: "{cm:LaunchProgram,Kickline}"; Flags: nowait postinstall skipifsilent
+; ("Update now" in Kickline itself: it opens again when the new one is in.)
+Filename: "{app}\Kickline.exe"; Flags: nowait runasoriginaluser; Check: OpensAfter
 
 [Code]
 // A running Kickline is closed by the installer, not by the DJ. It is asked
@@ -65,9 +67,35 @@ begin
   Result := not KicklineIsOpen;
 end;
 
+// Started by Kickline as it closes, to put a new version in (updates.rs).
+function ByItself: Boolean;
+begin
+  Result := ExpandConstant('{param:itself|0}') = '1';
+end;
+
+function OpensAfter: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:openafter|0}') = '1');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  I: Integer;
 begin
   Result := '';
+  // It waits for Kickline to be gone, and never closes it: one that is still
+  // there after a while was opened again, and the lights come first. The new
+  // version goes in another time.
+  if ByItself then begin
+    for I := 1 to 40 do
+      if KicklineIsOpen then
+        Sleep(500)
+      else
+        break;
+    if KicklineIsOpen then
+      Result := 'Kickline was opened again.';
+    exit;
+  end;
   if KicklineIsOpen then begin
     Log('Kickline is open: asking it to close');
     if KicklineCloses('', 15) then
