@@ -100,7 +100,10 @@ rm -rf "$STAGE" "$DMG"; mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 cp "$ROOT/packaging/macos/INSTALL.txt" "$STAGE/Read me first.txt"
-hdiutil create -volname "Kickline $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
+image() { hdiutil create -volname "Kickline $VERSION" -srcfolder "$STAGE" "$@" -ov -format UDZO "$DMG" >/dev/null; }
+# ("No space left on device" can also be the image itself, when the size it
+# works out is too small: once more, then, with room to spare.)
+image || { df -h "$OUT"; image -size "$(( $(du -sm "$STAGE" | cut -f1) + 60 ))m"; }
 rm -rf "$STAGE"
 if [[ -n "${DEVELOPER_ID:-}" ]]; then
   codesign --force --timestamp --sign "$DEVELOPER_ID" "$DMG"

@@ -47,6 +47,13 @@ jobs:
         env:
           SOAK_MINUTES: "20"
         run: cargo test --release -p lumen-app --locked soak_long -- --ignored --nocapture
+      # (With the tests' own programs still there, GitHub's Mac was full when
+      # the disk image was due. The libraries stay: they are kept for next time.)
+      - name: Make room
+        run: |
+          df -h . | tail -1
+          rm -rf target/debug/deps/*lumen* target/debug/incremental target/release/deps/*lumen*
+          df -h . | tail -1
       - name: Read version
         id: ver
         run: |
