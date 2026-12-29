@@ -96,7 +96,7 @@ this set, with the drops marked. Hover over it to see each look and its colours.
 
 | | |
 |---|---|
-| **Blackout** | **B**, or the Blackout button. Press again to bring the lights back |
+| **Blackout** | **B**, or the Blackout button. Press again to bring the lights back. It ends a light test and a sweep too |
 | **Master** | The Master slider in the top bar dims everything |
 | **Hold the look** | **H** keeps Auto on what it's showing |
 | **Next look** | **Skip** in Auto's column, or a pad |

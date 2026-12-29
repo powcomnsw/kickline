@@ -478,6 +478,7 @@ fn test(v: &mut View, ui: &mut egui::Ui) {
     heading(ui, Step::Test, "Check each light");
     ui.label("Press Test on each light and look at the real thing. Everything else goes dark while you test.");
     ui.add_space(6.0);
+    let dark = advanced_output::in_the_dark(&mut v.e.blackout, ui);
     let names: Vec<String> = v.e.output.fixtures.iter().map(|f| f.name.clone()).collect();
     egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
         for (i, name) in names.iter().enumerate() {
@@ -485,7 +486,7 @@ fn test(v: &mut View, ui: &mut egui::Ui) {
                 ui.label(RichText::new(name).font(theme::bold(t.text_size)));
                 ui.weak(v.e.output.range_label(&v.e.output.fixtures[i]));
             });
-            advanced_output::test_row(&mut v.e.test, &mut v.e.output_enabled, i, ui);
+            advanced_output::test_row(&mut v.e.test, &mut v.e.output_enabled, dark, i, ui);
             ui.add_space(4.0);
         }
     });

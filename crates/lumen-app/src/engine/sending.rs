@@ -227,6 +227,38 @@ mod tests {
         assert_eq!(what_is_sent(&[(ArtNet, 300)]), "Art-Net U300 (net 1 sub 2) · 1 universe");
     }
 
+    /// Blackout with a light being tested, or a sweep running: both were laid
+    /// over it, and lights stayed on. It ends them, whichever came first, and
+    /// they don't come back with the lights.
+    #[test]
+    fn blackout_ends_a_light_test_and_a_sweep() {
+        type Start = fn(&mut Engine);
+        let test: Start = |e| e.test = Some(FixtureTest::new(0));
+        let sweep: Start = |e| e.sweep = Some(Sweep::new(0, 2));
+        let all: Start = |e| e.sweep = Some(Sweep { all: true, ..Sweep::new(0, 2) });
+        let step = |e: &mut Engine| e.step(1.0 / 44.0, false, Instant::now());
+        let lit = |e: &Engine| e.dmx.values().flatten().any(|v| *v > 0) || e.lights.iter().flatten().flatten().any(|v| *v > 0);
+        for start in [test, sweep, all] {
+            let mut e = first_strip_red(Protocol::ArtNet);
+            e.test = None;
+            // (Nothing plays: any light there is comes from the test.)
+            step(&mut e);
+            assert!(!lit(&e));
+            start(&mut e);
+            step(&mut e);
+            assert!(lit(&e));
+            e.blackout = true;
+            step(&mut e);
+            assert!(!lit(&e), "blacked out while it ran");
+            start(&mut e);
+            step(&mut e);
+            assert!(!lit(&e), "started in the blackout");
+            e.blackout = false;
+            step(&mut e);
+            assert!(!lit(&e) && e.test.is_none() && e.sweep.is_none(), "it doesn't come back with the lights");
+        }
+    }
+
     /// WLED and other pixel controllers: every LED in one run, on the port they
     /// listen to, and none of the universes that Art-Net needs.
     #[test]
@@ -335,6 +367,10 @@ mod tests {
         assert_eq!(e.dmx[&(0, 40)][400], 200, "the DMX values page shows what is sent");
         assert_eq!(heard_on(&e.ears, &e.output, 0), OtherDesks { desks: vec![("grandMA3".into(), 110)], ..Default::default() });
         assert_eq!(from_us(&mut e, 90, n.wrapping_add(1)), (110, [255, 90, 200]), "lower than ours: still in it");
-        assert_eq!(from_us(&mut e, 150, n.wrapping_add(2)), (110, [0, 90, 200]), "higher: it has taken over");
+        assert_eq!(from_us(&mut e, 90, n.wrapping_add(2)), (110, [255, 90, 200]));
+        e.blackout = true;
+        assert_eq!(from_us(&mut e, 90, n.wrapping_add(3)), (110, [0, 90, 200]), "Blackout is for Kickline's own light, a test's too");
+        e.blackout = false;
+        assert_eq!(from_us(&mut e, 150, n.wrapping_add(4)), (110, [0, 90, 200]), "higher: it has taken over");
     }
 }

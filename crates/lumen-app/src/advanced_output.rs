@@ -227,9 +227,23 @@ pub fn artnet_address(u: u16) -> String {
     format!("{}:{}:{}", u >> 8, (u >> 4) & 15, u & 15)
 }
 
+/// Blackout ends every test, and none starts while it is on: said where they
+/// are started, with the way out beside it. True while it is on.
+pub fn in_the_dark(blackout: &mut bool, ui: &mut egui::Ui) -> bool {
+    if *blackout {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(crate::theme::current().warn, "Blackout is on, so nothing can be tested.");
+            if ui.small_button("Lights back on").clicked() {
+                *blackout = false;
+            }
+        });
+    }
+    *blackout
+}
+
 /// "Sweep universes": light each universe in turn, no fixtures needed. (Of a
 /// DDP controller 170 LEDs at a time, and of a USB adapter all it has.)
-fn sweep_panel(o: &AdvancedOutput, lv: usize, sweep: &mut Option<crate::engine::Sweep>, out_on: &mut bool, count: &mut u16, ui: &mut egui::Ui) {
+fn sweep_panel(o: &AdvancedOutput, lv: usize, sweep: &mut Option<crate::engine::Sweep>, out_on: &mut bool, blackout: &mut bool, count: &mut u16, ui: &mut egui::Ui) {
     let t = crate::theme::current();
     let Some(l) = o.lumiverses.get(lv) else { return };
     if *count == 0 {
@@ -243,9 +257,10 @@ fn sweep_panel(o: &AdvancedOutput, lv: usize, sweep: &mut Option<crate::engine::
     let mine = sweep.as_ref().is_some_and(|s| s.lumiverse == lv);
     ui.add_space(4.0);
     if !mine {
+        let dark = in_the_dark(blackout, ui);
         ui.horizontal(|ui| {
             if ui
-                .button(name)
+                .add_enabled(!dark, egui::Button::new(name))
                 .on_hover_text("Check the cable, controller and lights before adding fixtures: a short chase runs across one universe at a time, moving on every 1.5 s. Whatever flickers is listening to that universe. Everything else on this lumiverse is dark while it runs.")
                 .clicked()
             {
@@ -325,6 +340,7 @@ fn lumiverse_panel(
     watcher: &lumen_output::NodeWatcher,
     sweep: &mut Option<crate::engine::Sweep>,
     out_on: &mut bool,
+    blackout: &mut bool,
     ui: &mut egui::Ui,
     list: bool,
     settings: bool,
@@ -408,7 +424,7 @@ fn lumiverse_panel(
             on: *out_on,
         };
         crate::lumiverse_ui::settings(o, lv, &around, ui);
-        sweep_panel(o, lv, sweep, out_on, &mut st.sweep_count, ui);
+        sweep_panel(o, lv, sweep, out_on, blackout, &mut st.sweep_count, ui);
     }
     if !list {
         return;
@@ -654,12 +670,12 @@ fn live_channels(o: &AdvancedOutput, dmx: &std::collections::BTreeMap<(usize, u1
 }
 
 /// "Test this light": solo one fixture and walk through colours and wiring.
-pub fn test_row(test: &mut Option<crate::engine::FixtureTest>, output_on: &mut bool, fixture: usize, ui: &mut egui::Ui) {
+pub fn test_row(test: &mut Option<crate::engine::FixtureTest>, output_on: &mut bool, dark: bool, fixture: usize, ui: &mut egui::Ui) {
     let t = crate::theme::current();
     let mine = test.is_some_and(|x| x.fixture == fixture);
     if !mine {
         if ui
-            .button("Test this light")
+            .add_enabled(!dark, egui::Button::new("Test this light"))
             .on_hover_text("Lights only this fixture: red, green, blue, white, then a dot running from its first pixel. Everything else goes dark until you stop.")
             .clicked()
         {
@@ -687,6 +703,7 @@ fn fixture_inspector(
     idx: usize,
     test: &mut Option<crate::engine::FixtureTest>,
     out_on: &mut bool,
+    blackout: &mut bool,
     dmx: &std::collections::BTreeMap<(usize, u16), [u8; lumen_fixtures::UNIVERSE_SIZE]>,
     ui: &mut egui::Ui,
 ) -> bool {
@@ -699,8 +716,9 @@ fn fixture_inspector(
     ui.add(egui::TextEdit::singleline(&mut o.fixtures[idx].name).font(crate::theme::bold(t.text_size + 4.0)).frame(egui::Frame::NONE));
     ui.weak(format!("{type_name} · {lv_name} · {range}"));
     ui.add_space(6.0);
+    let dark = in_the_dark(blackout, ui);
     ui.horizontal(|ui| {
-        test_row(test, out_on, idx, ui);
+        test_row(test, out_on, dark, idx, ui);
         if test.is_none_or(|x| x.fixture != idx) && ui.button("Edit type").on_hover_text("Open this fixture's type in the Fixture library").clicked() {
             edit = true;
         }
@@ -963,7 +981,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
     let (output, frame, lights, st, routes, dmx) = (&mut e.output, &e.frame, &e.lights, &mut s.ao, &e.routes, &e.dmx);
     let ears = &e.ears;
     let (windows, fe, layout) = (&mut s.windows, &mut s.fe, &mut s.layout);
-    let (test, out_on, sweep) = (&mut e.test, &mut e.output_enabled, &mut e.sweep);
+    let (test, out_on, sweep, blackout) = (&mut e.test, &mut e.output_enabled, &mut e.sweep, &mut e.blackout);
     let watcher = s.nodes.clone();
     let nodes = watcher.nodes();
     let mut edit_type = None;
@@ -972,7 +990,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
         .default_size(layout.width("ao_left", 290.0))
         .resizable(true)
         .show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| lumiverse_panel(output, st, routes, ears, &nodes, &watcher, sweep, out_on, ui, true, false));
+            egui::ScrollArea::vertical().show(ui, |ui| lumiverse_panel(output, st, routes, ears, &nodes, &watcher, sweep, out_on, blackout, ui, true, false));
         });
     layout.seen("ao_left", r.response.rect.width());
 
@@ -984,7 +1002,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
             egui::ScrollArea::vertical().id_salt("ao_insp").show(ui, |ui| match st.selected.filter(|&i| i < output.fixtures.len()) {
                 _ if st.controller.is_some() => controller_form(output, st, ui),
                 Some(i) => {
-                    if fixture_inspector(output, i, test, out_on, dmx, ui) {
+                    if fixture_inspector(output, i, test, out_on, blackout, dmx, ui) {
                         edit_type = Some(output.fixtures[i].type_id);
                     }
                     ui.add_space(8.0);
@@ -1000,7 +1018,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
                         ui.weak(crate::lumiverse_ui::under_its_name(l));
                         ui.add_space(6.0);
                     }
-                    lumiverse_panel(output, st, routes, ears, &nodes, &watcher, sweep, out_on, ui, false, true);
+                    lumiverse_panel(output, st, routes, ears, &nodes, &watcher, sweep, out_on, blackout, ui, false, true);
                     ui.add_space(8.0);
                     ui.weak("Click a fixture on the canvas or in the list to edit it.");
                 }

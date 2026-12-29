@@ -1966,17 +1966,20 @@ impl Engine {
         self.output.aspect = self.comp.width as f32 / self.comp.height as f32;
         let t = Instant::now();
         // Strip clips are laid over the mapped canvas per pixel; the fixture
-        // test overrides everything.
+        // test overrides all but Blackout.
         let stage = self.comp.strip_stage();
         let count = |group: Option<&str>| {
             self.output.fixtures.iter().filter(|f| group.is_none_or(|g| f.groups.iter().any(|x| x == g))).map(|f| self.output.types.get(f.type_id).map_or(0, |t| t.pixel_count())).sum()
         };
         stage.time(&count, drawn);
-        let test = self.test.filter(|t| t.fixture < self.output.fixtures.len()).map(|t| (t.fixture, t.step(), t.phase()));
+        // Blackout is for all the light there is of Kickline's: it ends a light
+        // test and a sweep as well, and they don't come back with the lights.
         let blackout = self.blackout;
         if blackout {
+            (self.test, self.sweep) = (None, None);
             self.glow.clear();
         }
+        let test = self.test.filter(|t| t.fixture < self.output.fixtures.len()).map(|t| (t.fixture, t.step(), t.phase()));
         let instead = |p: &StripPixel| match test {
             None => blackout.then_some(Rgba::BLACK),
             Some((fixture, step, k)) => {
