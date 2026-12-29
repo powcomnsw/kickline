@@ -44,6 +44,8 @@ impl Dice {
 }
 
 const HZ: f64 = 44.0;
+/// How many kinds of things `do_something` does.
+const KINDS: usize = 41;
 /// Channels of an example head that make light: its dimmer and its colours. (The strobe is the last.)
 const HEAD_LIGHT: std::ops::Range<usize> = 4..8;
 const HEAD_STROBE: usize = 9;
@@ -60,8 +62,13 @@ struct Mixed {
     hits: [u64; 5],
     player: Arc<crate::listen::Shown>,
     player_plays: bool,
-    /// Something is done about once in so many seconds.
+    /// Something is done about once in so many seconds,
     every_s: f32,
+    /// but nothing until then,
+    not_before: f64,
+    /// and half of what there is never, in this one: with everything on, little
+    /// is seen of the rest.
+    left_out: Vec<usize>,
     /// The show as it was a while ago, to go back to.
     saved: Option<String>,
     done: Vec<String>,
@@ -104,10 +111,11 @@ impl Mixed {
         let mut e = Engine::new(c, o);
         let player = Arc::new(crate::listen::Shown::default());
         e.player = Some(Arc::downgrade(&player));
-        let every_s = d.of(&[0.3, 1.0, 3.0, 6.0]);
-        let mut m = Mixed { e, d, t0: Instant::now(), s: 0.0, music: false, bass: true, hits: [0; 5], player, player_plays: false, every_s, saved: None, done: vec![], down: 0, lit_since: None };
+        let every_s = d.of(&[0.3, 1.0, 3.0]);
+        let left_out = (0..KINDS).filter(|_| d.one_in(2)).collect();
+        let mut m = Mixed { e, d, t0: Instant::now(), s: 0.0, music: false, bass: true, hits: [0; 5], player, player_plays: false, every_s, not_before: 0.0, left_out, saved: None, done: vec![], down: 0, lit_since: None };
         m.music(true);
-        for _ in 0..m.d.below(12) {
+        for _ in 0..m.d.below(24) {
             m.do_something();
         }
         m
@@ -129,7 +137,11 @@ impl Mixed {
 
     fn do_something(&mut self) {
         let fixtures = self.e.output.fixtures.len();
-        match self.d.below(41) {
+        let kind = self.d.below(KINDS);
+        if self.left_out.contains(&kind) {
+            return;
+        }
+        match kind {
             0..=2 => {
                 let t = self.d.of(&[Target::Auto, Target::Drop, Target::Column(0), Target::Column(3), Target::Hold, Target::Style(0), Target::Style(3), Target::NextCue, Target::Cue(0), Target::Skip, Target::NeverUse]);
                 control::apply(&mut self.e, Event::Press(t));
@@ -186,7 +198,13 @@ impl Mixed {
                 self.e.comp.bpm = self.d.of(&[90.0, 128.0, 150.0, 175.0]);
                 self.say(format!("{} BPM", self.e.comp.bpm));
             }
-            17 | 33 => self.music(!self.music),
+            17 | 33 => {
+                self.music(!self.music);
+                // (Between tracks begins only after a while, and is over soon if somebody keeps pressing things.)
+                if !self.music && self.d.one_in(2) {
+                    self.not_before = self.s + 16.0;
+                }
+            }
             34 | 37 => {
                 self.bass = !self.bass;
                 self.say(if self.bass { "the bass comes in" } else { "the bass goes out" });
@@ -394,11 +412,13 @@ impl Mixed {
     fn play(&mut self, seconds: f64) -> Result<(), String> {
         let end = self.s + seconds;
         while self.s < end {
-            if self.d.share() < 1.0 / (HZ as f32 * self.every_s) {
+            if self.s >= self.not_before && self.d.share() < 1.0 / (HZ as f32 * self.every_s) {
                 self.do_something();
             }
             self.step()?;
         }
+        self.wait(self.not_before - self.s)?;
+        self.back_to_the_show()?;
         // Saved and opened again it is the same show.
         let p = crate::project::Project { composition: self.e.comp.clone(), output: self.e.output.clone() };
         let text = serde_json::to_value(&p).unwrap();
@@ -407,6 +427,68 @@ impl Mixed {
             return Err("another show when it is opened again".into());
         }
         Ok(())
+    }
+}
+
+impl Mixed {
+    fn wait(&mut self, seconds: f64) -> Result<(), String> {
+        let end = self.s + seconds;
+        while self.s < end {
+            self.step()?;
+        }
+        Ok(())
+    }
+
+    /// Whatever was done: put right by hand, as anyone would, the show goes on.
+    fn back_to_the_show(&mut self) -> Result<(), String> {
+        self.say("--- and back to the show");
+        let moment = 3.5 / HZ;
+        self.e.blackout = true;
+        self.wait(moment)?;
+        self.e.blackout = false;
+        (self.e.test, self.e.sweep, self.e.heads.aiming) = (None, None, None);
+        self.player.follow.store(false, Ordering::Relaxed);
+        self.e.decks_play = false;
+        self.e.comp.master = 0.0;
+        self.wait(moment)?;
+        let g = &mut self.e.comp.gains;
+        (self.e.comp.master, g.left, g.centre, g.right) = (1.0, 1.0, 1.0, 1.0);
+        self.e.comp.director.mix = AutoMix::Alone;
+        self.e.comp.director_rt.hold = false;
+        self.e.set_auto(true);
+        self.bass = true;
+        if !self.music {
+            self.music(true);
+        }
+        self.wait(5.0)?;
+        // And something that must not put it out.
+        match self.d.below(4) {
+            0 => {
+                self.e.output.fixtures.iter_mut().for_each(|f| f.groups = vec!["Another name".into()]);
+                self.say("the groups have another name");
+                self.wait(4.0)
+            }
+            1 => {
+                self.e.comp = serde_json::from_str(&serde_json::to_string(&self.e.comp).unwrap()).unwrap();
+                self.say("the show is opened");
+                self.wait(4.0)
+            }
+            2 => {
+                self.music(false);
+                self.wait(IDLE_AFTER_S + 7.0)
+            }
+            _ => {
+                // A cue is what plays, until something else hides it.
+                let (l, k) = (self.d.below(3), self.d.below(3));
+                self.e.comp.director.mix = AutoMix::Layered;
+                self.e.comp.save_cue();
+                if self.d.one_in(2) { self.e.comp.solo(l, false) } else { self.e.comp.layers[l].bypass = true };
+                self.say(format!("a cue saved with Auto under the layers, then layer {l} solo {} or muted {}", self.e.comp.layers[l].solo, self.e.comp.layers[l].bypass));
+                self.wait(0.5)?;
+                self.e.comp.trigger(k, l);
+                self.wait(0.5)
+            }
+        }
     }
 }
 
@@ -436,11 +518,11 @@ fn seen(c: &Composition) -> (bool, Vec<(usize, usize)>) {
 #[test]
 fn whatever_is_on_the_lights_do_as_promised() {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
-    let (one, many) = (number("MIX"), number("MIXES").unwrap_or(60));
+    let (one, many) = (number("MIX"), number("MIXES").unwrap_or(40));
     let mut wrong: std::collections::BTreeMap<String, (usize, u64, String)> = Default::default();
     for n in one.map_or(0..many, |n| n..n + 1) {
         let mut m = Mixed::new(n);
-        if let Err(e) = m.play(20.0) {
+        if let Err(e) = m.play(12.0) {
             // (The same fault again and again is counted, not said again.)
             let kind: String = e.chars().filter(|c| c.is_alphabetic() || *c == ' ').take(60).collect();
             let last = m.done.len().saturating_sub(if one.is_some() { 400 } else { 14 });
