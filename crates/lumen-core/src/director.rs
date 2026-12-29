@@ -27,6 +27,12 @@ use crate::sections::{GenreProfile, Section};
 use crate::stage_look::{self, StageLook};
 use serde::{Deserialize, Serialize};
 
+mod order;
+mod rules;
+pub use order::OwnOrder;
+use order::Turn;
+pub use rules::{ByGroup, GroupRules, There};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Genre {
     House,
@@ -213,10 +219,17 @@ pub struct DirectorSettings {
     pub head_moves: crate::heads::Moves,
     /// The looks that belong to this stage.
     pub stage_looks: Vec<StageLook>,
+    /// Looks in an order of the DJ's own, for the parts of the song that have one.
+    #[serde(skip_serializing_if = "OwnOrder::none")]
+    pub own_order: [OwnOrder; 5],
     /// Palettes Auto must not use.
     pub off_palettes: Vec<String>,
-    /// Groups Auto leaves alone.
+    /// Groups Auto's movement stays off: how it was said before there were
+    /// rules. (`rules` and `set_rules` have both.)
     pub off_groups: Vec<String>,
+    /// What Auto may do on a group of lights, by its name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub group_rules: BTreeMap<String, GroupRules>,
     /// Show mode: on launch and all night, keep output and Auto on and keep looking for the music.
     pub show_mode: bool,
 }
@@ -253,8 +266,10 @@ impl Default for DirectorSettings {
             look_modifiers: BTreeMap::new(),
             head_moves: BTreeMap::new(),
             stage_looks: Vec::new(),
+            own_order: Default::default(),
             off_palettes: Vec::new(),
             off_groups: Vec::new(),
+            group_rules: BTreeMap::new(),
             show_mode: false,
         }
     }
@@ -287,12 +302,13 @@ impl DirectorSettings {
 
     /// Which drops a built-in drop look plays in: as chosen, else the
     /// strongest are kept for a track's biggest and the others go before it.
+    /// (In an order of the DJ's own only what he chose counts.)
     pub fn drops(&self, l: &Look) -> Drops {
-        self.drop_looks.get(l.id).copied().unwrap_or(own_drops(l))
+        self.drop_looks.get(l.id).copied().unwrap_or(if self.own_order[Section::Drop.index()].on { Drops::Any } else { own_drops(l) })
     }
 
     pub fn set_drops(&mut self, l: &Look, drops: Drops) {
-        if drops == own_drops(l) {
+        if drops == own_drops(l) && !self.own_order[Section::Drop.index()].on {
             self.drop_looks.remove(l.id);
         } else {
             self.drop_looks.insert(l.id.to_string(), drops);
@@ -378,11 +394,13 @@ struct Slot {
     speed: f32,
     /// Half a cycle behind the other half of its pair.
     answers: bool,
+    /// Which of the two layers has a piece of one of the stage's own looks on it.
+    piece: [bool; 2],
 }
 
 impl Slot {
     fn new(role: Role, group: Option<String>) -> Self {
-        Slot { role, group, cur: 0, fade: 1.0, fade_beats: 1.0, last_pick: -1e9, name: String::new(), base: None, ramp: Ramp::NONE, move_level: 1.0, speed: 1.0, answers: false }
+        Slot { role, group, cur: 0, fade: 1.0, fade_beats: 1.0, last_pick: -1e9, name: String::new(), base: None, ramp: Ramp::NONE, move_level: 1.0, speed: 1.0, answers: false, piece: [false; 2] }
     }
 }
 
@@ -534,6 +552,10 @@ pub struct Director {
     of_stage: Option<StageLook>,
     /// Looks each part has had, and those of the stage's own among them.
     stage_turns: [(u32, usize); 5],
+    /// The last each part had, for the DJ's own order.
+    had: [Option<String>; 5],
+    /// How far each group with rules is on in this part of the song.
+    group_on: BTreeMap<String, f32>,
     /// The slots of the right halves of pairs.
     rights: Vec<usize>,
     /// The stage's own look that is on, as it was put on.
@@ -598,6 +620,8 @@ impl Default for Director {
             alone_next: [0; 5],
             of_stage: None,
             stage_turns: Default::default(),
+            had: Default::default(),
+            group_on: BTreeMap::new(),
             rights: Vec::new(),
             showing: None,
             draft: None,
@@ -885,17 +909,21 @@ impl Director {
         s.library_effects.contains(&e.id) && !(s.flash_safe && e.tags.strobe)
     }
 
+    /// Is there anything on this stage it can be made out on?
+    fn reads(&self, e: &EffectFile, inp: &Input) -> bool {
+        let shape = |sl: &Slot| sl.group.as_ref().and_then(|g| inp.shapes.iter().find(|(n, _)| n == g)).map_or(crate::shape::Shape::Mixed, |x| x.1);
+        self.slots.iter().any(|sl| sl.role == e.tags.role && e.fits(shape(sl)))
+    }
+
     /// The effect file to play by itself in this part, when no built-in look
     /// may: the ticked ones that suit the part and read on the stage take
     /// turns. (Wherever the files are ticked, "Auto plays what is on" has to hold.)
     fn file_alone(&mut self, s: &DirectorSettings, inp: &Input) -> Option<Arc<EffectFile>> {
-        let shape = |sl: &Slot| sl.group.as_ref().and_then(|g| inp.shapes.iter().find(|(n, _)| n == g)).map_or(crate::shape::Shape::Mixed, |x| x.1);
         let fits: Vec<Arc<EffectFile>> = s
             .library_effects
             .iter()
             .filter_map(|id| registry::ready(id))
-            .filter(|e| Self::file_ok(s, e) && e.tags.suits(inp.section))
-            .filter(|e| self.slots.iter().any(|sl| sl.role == e.tags.role && e.fits(shape(sl))))
+            .filter(|e| Self::file_ok(s, e) && e.tags.suits(inp.section) && self.reads(e, inp))
             .collect();
         if fits.is_empty() {
             return None;
@@ -927,7 +955,8 @@ impl Director {
             }
             return out;
         }
-        if s.library_effects.is_empty() || inp.idle || self.as_written {
+        // (In an order of the DJ's own they have turns of their own.)
+        if s.library_effects.is_empty() || inp.idle || self.as_written || s.own_order[inp.section.index()].on {
             return out;
         }
         let ready: Vec<Arc<EffectFile>> = s.library_effects.iter().filter_map(|id| registry::ready(id)).filter(|e| Self::file_ok(s, e)).collect();
@@ -1014,6 +1043,7 @@ impl Director {
             };
             // One of the stage's own: this group's piece of it, just as it was made.
             let piece = of_stage.as_ref().filter(|_| role == Role::Motion).and_then(|l| l.piece(self.slots[si].group.as_deref()?));
+            self.slots[si].piece[new] = piece.is_some();
             let gen = match piece.and_then(|p| Some((p, p.as_move(inp.section)?))) {
                 Some((p, m)) => p.generator(inp.section).map(|g| {
                     let name = scenes::name(&g);
@@ -1062,7 +1092,7 @@ impl Director {
     /// How strongly a slot plays given the stage's roles: motion leads on the
     /// role its effect was written for and supports softly elsewhere; accents
     /// gather on the eyes. Without roles every slot plays fully.
-    fn support_gain(&self, sl: &Slot, inp: &Input) -> f32 {
+    fn support_gain(&self, s: &DirectorSettings, sl: &Slot, inp: &Input) -> f32 {
         use crate::roles::StageRole;
         let roles = inp.roles;
         match sl.role {
@@ -1076,6 +1106,7 @@ impl Director {
                 if lead == StageRole::Left {
                     set.extend(roles.groups_for(StageRole::Right, inp.groups));
                 }
+                set.retain(|g| s.group_rules.get(g).is_none_or(|r| r.motion && r.parts[inp.section.index()]));
                 if set.is_empty() || set.contains(g) {
                     1.0
                 } else {
@@ -1335,8 +1366,9 @@ impl Director {
         }
     }
 
-    /// The layers this stage needs, a pair for each slot; kept as they are while the groups stay the same.
-    fn set_up(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut Vec<Layer>) {
+    /// The layers this stage needs, a pair for each slot; kept as they are
+    /// while the groups stay the same. True when they were made anew, empty.
+    fn set_up(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut Vec<Layer>) -> bool {
         // Which layers Auto needs: a wash and accents over everything, and
         // motion per group (or over everything when there are no groups).
         let mut wanted: Vec<(Role, Option<String>)> = vec![(Role::Wash, None), (Role::Accent, None)];
@@ -1380,6 +1412,22 @@ impl Director {
                 auto.push(l);
             }
         }
+        !same
+    }
+
+    /// The groups have changed and the layers are new: what was showing goes on them, and stays its time.
+    fn put_back(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut [Layer], beat: f64) {
+        let (tried, bars, picked) = (self.tried, self.bars_in_look, self.picked);
+        if let Some(e) = self.look_name.strip_prefix("fx:").and_then(registry::ready) {
+            self.apply_file(s, e, inp, auto, true, beat);
+        } else if let Some(l) = self.showing.clone().filter(|l| l.engine_id() == self.look_name) {
+            self.apply_stage(s, l, inp, auto, true, beat);
+        } else if let Some(l) = self.look {
+            self.as_written = true;
+            self.apply_look(s, l, inp, auto, true, false, beat);
+            self.as_written = false;
+        }
+        (self.tried, self.bars_in_look, self.picked) = (tried, bars, picked);
     }
 
     /// The layers Auto would play this with, for a picture of it on the stage:
@@ -1437,10 +1485,11 @@ impl Director {
     /// Everything just put on as it is once faded in, at full energy.
     fn settled(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut [Layer]) {
         self.modify(s, auto);
+        self.by_the_rules(s, inp, 1.0, auto);
         let progress = way_up(inp, 1.0);
         for (si, sl) in self.slots.iter().enumerate() {
             let l = &mut auto[si * 2 + sl.cur];
-            l.opacity = role_gain(sl.role) * sl.move_level * sl.ramp.level_at(progress) * self.support_gain(sl, inp);
+            l.opacity = role_gain(sl.role) * sl.move_level * sl.ramp.level_at(progress) * self.support_gain(s, sl, inp);
             if let (Some(base), Some(c), false) = (&sl.base, l.clips[0].as_mut(), sl.ramp.is_none()) {
                 c.generator = playbook::scale_speed(base, Self::at_most(s, base, sl.ramp.speed_at(progress)));
             }
@@ -1459,7 +1508,9 @@ impl Director {
             self.last_section = None;
             return;
         }
-        self.set_up(s, inp, auto);
+        if self.set_up(s, inp, auto) && self.look.is_some() {
+            self.put_back(s, inp, auto, beat);
+        }
 
         let dbeat = if beat >= self.last_beat { (beat - self.last_beat).min(1.0) } else { 0.0 };
         let bar = s.genre.profile().bar_beats() as f64;
@@ -1543,7 +1594,10 @@ impl Director {
             self.tried = false; // so the calm looks take over again
         }
         if let Some(id) = self.preview.take() {
-            stale &= !self.try_now(s, &id, inp, auto, beat);
+            if self.try_now(s, &id, inp, auto, beat) {
+                stale = false;
+                self.had_its_turn(s, inp.section);
+            }
         }
         // The music has stopped for good: idle calmly rather than go dark.
         let idle_changed = inp.idle != self.idle;
@@ -1621,36 +1675,29 @@ impl Director {
                 // (Not one that was only being tried: that isn't the part's own look.)
                 self.left = (!self.tried).then(|| (part, old, self.by_itself().map(str::to_string), beat));
             }
-            if let Some(e) = back_file {
-                self.apply_file(s, e, inp, auto, false, beat);
-                self.shown = Some(inp.section);
-                look_changed = part_due || opens;
-            } else if let Some(l) = back_own.or_else(|| back.is_none().then(|| self.stage_due(s, inp, false)).flatten()) {
-                self.apply_stage(s, l, inp, auto, matches!(inp.section, Section::Pause | Section::Drop), beat);
-                self.shown = Some(inp.section);
-                look_changed = part_due || opens;
-            } else if let Some(look) = back.or_else(|| self.pick_look(s, inp.section, inp.steady, inp.drop, !its_time && !skip)) {
-                self.apply_look(s, look, inp, auto, matches!(inp.section, Section::Pause | Section::Drop), back.is_some(), beat);
-                self.shown = Some(inp.section);
-                look_changed = part_due || opens;
-            } else if let Some(l) = self.stage_due(s, inp, true) {
-                // Nothing of Kickline's own is allowed for this part, but one of the stage's is.
-                self.apply_stage(s, l, inp, auto, matches!(inp.section, Section::Pause | Section::Drop), beat);
-                self.shown = Some(inp.section);
-                look_changed = part_due || opens;
-            } else if let Some(e) = self.file_alone(s, inp) {
-                // No built-in look is allowed for this part: an effect file that is, by itself.
-                self.apply_file(s, e, inp, auto, matches!(inp.section, Section::Pause | Section::Drop), beat);
-                self.shown = Some(inp.section);
-                look_changed = part_due || opens;
-            } else if self.look.is_none_or(|l| l.id != playbook::IDLE.id) {
+            // The look it had, if it is back; else the next in the DJ's own order, if the part
+            // has one; else one of the stage's own when it is their turn, and one of Kickline's.
+            // With none of those allowed: one of the stage's own all the same, or an effect file.
+            let quick = back_file.is_none() && matches!(inp.section, Section::Pause | Section::Drop);
+            let was_there = back.is_some();
+            let turn = back_file.map(Turn::File).or(back_own.map(Turn::Own)).or(back.map(Turn::Look));
+            let turn = turn
+                .or_else(|| self.next_in_order(s, inp))
+                .or_else(|| self.stage_due(s, inp, false).map(Turn::Own))
+                .or_else(|| self.pick_look(s, inp.section, inp.steady, inp.drop, !its_time && !skip).map(Turn::Look))
+                .or_else(|| self.stage_due(s, inp, true).map(Turn::Own))
+                .or_else(|| self.file_alone(s, inp).map(Turn::File));
+            look_changed = turn.is_some() && (part_due || opens);
+            match turn {
+                Some(Turn::Look(l)) => self.apply_look(s, l, inp, auto, quick, was_there, beat),
+                Some(Turn::Own(l)) => self.apply_stage(s, l, inp, auto, quick, beat),
+                Some(Turn::File(e)) => self.apply_file(s, e, inp, auto, quick, beat),
                 // Nothing at all is allowed for it: idle calmly, as when the music stops.
-                self.apply_look(s, &playbook::IDLE, inp, auto, false, false, beat);
-                self.shown = Some(inp.section);
-            } else {
-                self.shown = Some(inp.section);
-                self.bars_in_look = 0;
+                None if self.look.is_none_or(|l| l.id != playbook::IDLE.id) => self.apply_look(s, &playbook::IDLE, inp, auto, false, false, beat),
+                None => self.bars_in_look = 0,
             }
+            self.shown = Some(inp.section);
+            self.had_its_turn(s, inp.section);
         }
         if let Some(beats) = mix {
             look_changed = true;
@@ -1705,7 +1752,7 @@ impl Director {
         // Levels and the crossfade.
         for si in 0..self.slots.len() {
             let sl0 = &self.slots[si];
-            let support = self.support_gain(sl0, inp);
+            let support = self.support_gain(s, sl0, inp);
             let mut level = self.energy.powf(0.8) * role_gain(sl0.role) * self.duck * sl0.move_level * sl0.ramp.level_at(progress) * support;
             level = drop_level(level, sl0.role, inp.drop);
             if beat < self.impact_until {
@@ -1734,16 +1781,20 @@ impl Director {
             l.opacity = eyes;
             l.active = (eyes > 0.0).then_some(0);
         }
+        self.by_the_rules(s, inp, dbeat as f32, auto);
 
         self.now = self
             .slots
             .iter()
-            .map(|sl| {
+            .enumerate()
+            .map(|(si, sl)| {
                 let what = match &sl.group {
                     Some(g) => format!("{} · {}", sl.role.name(), g),
                     None => sl.role.name().to_string(),
                 };
-                (what, sl.name.clone())
+                // (Kept off this group: it does nothing there.)
+                let off = sl.group.as_deref().is_some_and(|g| auto[si * 2 + sl.cur].on_groups(&|x| x == g).0 <= 0.0);
+                (what, if off { "—".into() } else { sl.name.clone() })
             })
             .collect();
     }
@@ -1755,60 +1806,65 @@ mod tests {
     use crate::generator::Generator;
     use crate::palette::Paint;
 
-    struct Rig {
-        d: Director,
-        s: DirectorSettings,
-        auto: Vec<Layer>,
-        pal: Palettes,
+    pub(super) struct Rig {
+        pub(super) d: Director,
+        pub(super) s: DirectorSettings,
+        pub(super) auto: Vec<Layer>,
+        pub(super) pal: Palettes,
         audio: AudioBands,
         beat: f64,
-        groups: Vec<String>,
+        pub(super) groups: Vec<String>,
         user: bool,
         phrase: crate::set::Phrase,
         steady: bool,
         drops: u32,
-        roles: crate::roles::RoleMap,
-        idle: bool,
+        pub(super) roles: crate::roles::RoleMap,
+        pub(super) idle: bool,
         part_ahead: Option<f32>,
         drop_ahead: Option<f32>,
-        drop: Option<f32>,
+        pub(super) drop: Option<f32>,
         shapes: Vec<(String, crate::shape::Shape)>,
     }
 
     impl Rig {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let mut d = Director::default();
             d.seed(7);
             Rig { d, s: DirectorSettings { on: true, track_theme: false, drops_develop: false, ..Default::default() }, auto: Vec::new(), pal: Palettes::default(), audio: AudioBands::default(), beat: 0.0, groups: Vec::new(), user: false, phrase: Default::default(), steady: true, drops: 0, roles: Default::default(), idle: false, part_ahead: None, drop_ahead: None, drop: None, shapes: Vec::new() }
         }
 
         /// Play `beats` beats of a section (20 steps a beat). Returns the effect names seen.
-        fn play(&mut self, section: Section, beats: u32) -> Vec<String> {
+        pub(super) fn play(&mut self, section: Section, beats: u32) -> Vec<String> {
             self.play_from(section, 0, beats)
         }
 
         /// The same, when `from` beats of it have already gone.
-        fn play_from(&mut self, section: Section, from: u32, beats: u32) -> Vec<String> {
+        pub(super) fn play_from(&mut self, section: Section, from: u32, beats: u32) -> Vec<String> {
             let mut seen: Vec<String> = Vec::new();
             for b in 0..beats * 20 {
-                self.audio.set(AudioBand::Level, 0.7);
-                self.phrase.update(self.beat, None, 4);
-                let inp = Input { audio: &self.audio, beat: self.beat, section, beats_in: from + b / 20, groups: &self.groups, user_playing: self.user, phrase: self.phrase, steady: self.steady, drops: self.drops, roles: &self.roles, idle: self.idle, part_ahead: self.part_ahead, drop_ahead: self.drop_ahead, drop: self.drop, shapes: &self.shapes };
-                self.d.step(&self.s, &inp, &mut self.auto, &mut self.pal);
+                self.step(section, from + b / 20);
                 for (_, n) in &self.d.now {
                     if !n.is_empty() && !seen.contains(n) {
                         seen.push(n.clone());
                     }
                 }
-                self.beat += 0.05;
-                if let Some(b) = &mut self.part_ahead {
-                    *b -= 0.05 / 4.0;
-                }
-                if let Some(b) = &mut self.drop_ahead {
-                    *b -= 0.05;
-                }
             }
             seen
+        }
+
+        /// A twentieth of a beat.
+        pub(super) fn step(&mut self, section: Section, beats_in: u32) {
+            self.audio.set(AudioBand::Level, 0.7);
+            self.phrase.update(self.beat, None, 4);
+            let inp = Input { audio: &self.audio, beat: self.beat, section, beats_in, groups: &self.groups, user_playing: self.user, phrase: self.phrase, steady: self.steady, drops: self.drops, roles: &self.roles, idle: self.idle, part_ahead: self.part_ahead, drop_ahead: self.drop_ahead, drop: self.drop, shapes: &self.shapes };
+            self.d.step(&self.s, &inp, &mut self.auto, &mut self.pal);
+            self.beat += 0.05;
+            if let Some(b) = &mut self.part_ahead {
+                *b -= 0.05 / 4.0;
+            }
+            if let Some(b) = &mut self.drop_ahead {
+                *b -= 0.05;
+            }
         }
     }
 
@@ -1836,7 +1892,7 @@ mod tests {
     }
 
     /// The looks a part gets, one after another: `n` times this part, a pause between.
-    fn looks_of(r: &mut Rig, section: Section, n: usize) -> Vec<String> {
+    pub(super) fn looks_of(r: &mut Rig, section: Section, n: usize) -> Vec<String> {
         (0..n)
             .map(|_| {
                 r.play(Section::Pause, 8);
@@ -2287,6 +2343,21 @@ mod tests {
         assert!(!names.iter().any(|n| n == "Chase" || n == "Radar" || n == "Meteor"), "{names:?}");
         assert!(!r.auto.iter().any(|l| l.target.as_deref() == Some("Right")));
         assert!(r.auto.iter().any(|l| l.target.as_deref() == Some("Left")));
+    }
+
+    /// A group made, or taken away, while Auto plays: its layers are made
+    /// anew, and stayed empty until the next look came, bars later.
+    #[test]
+    fn the_look_stays_on_when_the_groups_change() {
+        let mut r = Rig::new();
+        r.groups = vec!["Left".into()];
+        r.play(Section::Groove, 8);
+        let look = r.d.look_name.clone();
+        r.groups.push("Right".into());
+        r.play_from(Section::Groove, 8, 1);
+        assert!(r.auto.iter().any(|l| l.active.is_some() && l.opacity > 0.0), "the lights are dark");
+        assert_eq!(r.d.look_name, look);
+        assert!(r.auto.iter().any(|l| l.active.is_some() && l.target.as_deref() == Some("Right")));
     }
 
     #[test]
@@ -2869,7 +2940,7 @@ mod tests {
     }
 
     /// Effect files for Auto to use: `(id, role, parts, shapes, strobe)`.
-    fn files(list: &[(&str, &str, &str, &str, bool)]) -> std::sync::MutexGuard<'static, ()> {
+    pub(super) fn files(list: &[(&str, &str, &str, &str, bool)]) -> std::sync::MutexGuard<'static, ()> {
         use crate::fx::file::RIPPLES;
         let t = registry::test_turn();
         registry::replace_all(vec![]); // forget what another test switched off
@@ -2889,8 +2960,8 @@ mod tests {
         );
         t
     }
-    const ANY: &str = "[\"groove\", \"melodic\", \"build-up\", \"drop\"]";
-    const PANEL: &str = "[\"panel\"]";
+    pub(super) const ANY: &str = "[\"groove\", \"melodic\", \"build-up\", \"drop\"]";
+    pub(super) const PANEL: &str = "[\"panel\"]";
 
     fn set(ticked: &[&str], looks: usize) -> (Rig, Vec<(String, String)>) {
         let mut r = Rig::new();

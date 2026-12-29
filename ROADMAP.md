@@ -25,6 +25,11 @@ Finished, and waiting for the next version. Tried on a Linux computer only so fa
 - [x] Settings that move by themselves: with the beat, the drums, the sound or a knob, for every number of an effect, a clip's speed, a layer's level and its effects
 - [x] Skip and Never use on a pad
 
+**Auto**
+- [x] Looks in an order of your own, part by part: drag the cards on the Looks page
+- [x] Rules for each group: what Auto may play on it, in which parts of a song, in which colours and how bright
+- [x] The lights stay on when a group is added or taken away while Auto plays: they went dark until the next look
+
 **The app**
 - [x] A sound card that is missing or pulled out is found again by itself, and Live says which one it is
 
@@ -47,7 +52,6 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 ## Later
 
 **Auto**
-- [ ] Looks in an order of your own, and rules for each group
 - [ ] By ear: more of the parts right (63% of the time now)
 - [ ] Kicks heard in loud tracks Kickline doesn't know (in the drops of tracks it knows, the beat stands in for them)
 

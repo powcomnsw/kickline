@@ -242,10 +242,10 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 ui.label(RichText::new("No groups yet, so Auto's motion covers all your lights. Make groups under Design and each one gets its own motion.").color(t.weak).size(t.text_size - 2.0));
             }
             for g in &groups {
-                let mut on = !v.e.comp.director.off_groups.contains(g);
+                let mut rules = v.e.comp.director.rules(g);
                 ui.horizontal(|ui| {
-                    if ui.checkbox(&mut on, g).on_hover_text("Untick to keep Auto's motion off this group").changed() {
-                        allow(&mut v.e.comp.director.off_groups, g, on);
+                    if ui.checkbox(&mut rules.motion, g).on_hover_text("Untick to keep Auto's motion off this group").changed() {
+                        v.e.comp.director.set_rules(g, rules);
                     }
                     if let Some((_, sh)) = shapes.iter().find(|(n, _)| n == g) {
                         ui.label(RichText::new(sh.name()).color(t.weak).size(t.text_size - 2.0));

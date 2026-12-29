@@ -234,6 +234,23 @@ strobes waits until Flash-safe is off.
 
 If nothing is on for a part, the lights idle there, and the page warns you.
 
+### In an order of your own
+
+Auto deals the looks of a part like cards: each has its turn, in another order each
+time. If you'd rather say which comes when:
+
+1. Choose a **part of the song**, and press **In my order** beside **Order**.
+2. **Drag the cards.** The numbers say what plays first, second and so on.
+
+![Drops in an order of your own](images/looks-in-my-order.png)
+
+- After the last one it starts again. **Skip** goes to the next, and so does a long part when a look's bars are up.
+- A **–** in place of a number: it won't play, because it's off or because it strobes and Flash-safe is on. It keeps its place.
+- A look you start yourself, from Scenes or **Try it on the lights now**, is where Auto goes on from.
+- Looks of your stage and library effects have a place in it like the others.
+- **How often** has no say in it, and of **In which drops** only what you picked yourself counts.
+- Each part has its own order. **Mixed up** goes back, and keeps your order for another time.
+
 ## Moves for moving heads
 
 With moving heads on the stage, the **Looks** page has a second half: **Moves for heads**.
@@ -261,7 +278,7 @@ Aiming and limits are in [Moving heads](09-Setting-up-your-lights.md#moving-head
 - **Mood and pace** – energy, how often looks change, what happens while your own layers play, Flash-safe, and whether Auto may change the palette.
 - **Through a track** – what happens just before a drop, how a long drop develops, a theme for each track, and your bass knob.
 - **Show mode** – keeps output and Auto on all night, and keeps looking for the music.
-- **Groups** – untick a group to keep Auto's motion off it.
+- **Groups** – untick a group to keep Auto's motion off it. **Rules** on the Design page say more: [what Auto may do on a group](10-Groups-and-sections.md#rules).
 - **Palettes Auto may use**.
 
 > **Auto knows your rig's shapes.** It reads the shape each group makes (a line,

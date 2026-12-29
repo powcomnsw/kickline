@@ -123,6 +123,11 @@ impl Palettes {
         self.list.get(self.active).map(|p| p.colors).unwrap_or([[1.0; 3]; 4])
     }
 
+    /// The colours of a palette, by its name.
+    pub fn colours_of(&self, name: &str) -> Option<[Rgb; 4]> {
+        self.list.iter().find(|p| p.name == name).map(|p| p.colors)
+    }
+
     /// The colours to draw with right now (mid-fade if a change just happened).
     pub fn current(&self, beat: f64) -> [Rgb; 4] {
         let to = self.target();

@@ -520,7 +520,13 @@ struct Clicked {
     try_it: Option<String>,
     /// Change one of the stage's own.
     edit: Option<String>,
+    /// Move a card to just before another one in the part's order, or to the end.
+    moved: Option<(String, Option<String>)>,
 }
+
+/// A card that is being dragged, by its id.
+#[derive(Clone)]
+struct Held(String);
 
 /// The moment the pictures are drawn for.
 struct Moment {
@@ -530,6 +536,39 @@ struct Moment {
     flash_safe: bool,
     live: Option<String>,
     selected: Option<String>,
+    /// The part shown goes by an order of the DJ's own: all its cards in that
+    /// order, and its number for those that will play.
+    order: Option<Vec<(String, Option<usize>)>>,
+}
+
+/// The part of the song a look is for, when Auto goes by an order of the DJ's own there.
+fn ordered(d: &DirectorSettings, item: &Item) -> bool {
+    !item.calm && !item.yours && Section::ALL.iter().any(|s| item.suits[s.index()] && d.own_order[s.index()].on)
+}
+
+/// "In drops".
+fn in_the(part: Section) -> &'static str {
+    match part {
+        Section::Groove => "In the groove",
+        Section::Melodic => "In melodic parts",
+        Section::BuildUp => "In build-ups",
+        Section::Pause => "In pauses",
+        Section::Drop => "In drops",
+    }
+}
+
+/// A part's cards in the DJ's order, with a number for each that will play.
+fn numbered(items: &[Item], order: &[String], part: Section, flash_safe: bool) -> Vec<(String, Option<usize>)> {
+    let mut n = 0;
+    order
+        .iter()
+        .filter_map(|id| items.iter().find(|i| engine_id(&i.id) == id && i.suits[part.index()]))
+        .map(|i| {
+            let plays = usable(i, flash_safe);
+            n += plays as usize;
+            (i.id.clone(), plays.then_some(n))
+        })
+        .collect()
 }
 
 /// Why something can't be tried on the lights just now, if it can't.
@@ -564,7 +603,15 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| crate::util::search_box(ui, &mut v.s.looks.search, "Search looks: name, effect or part"));
     });
-    ui.label(RichText::new("Auto only plays what is on. Click one to see it large; use its switch to turn it on or off.").color(t.weak));
+    // One part is picked, and Auto goes by the DJ's own order in it.
+    let part = v.s.looks.part.filter(|_| !v.s.looks.between).map(|p| Section::ALL[p]);
+    let order = part.filter(|p| v.e.comp.director.own_order[p.index()].on).map(|p| (p, numbered(&items, &v.e.comp.director.in_order(p), p, flash_safe)));
+    let last = order.as_ref().and_then(|(_, o)| o.iter().rev().find_map(|x| x.1)).filter(|n| *n > 1);
+    let words = match (&order, last) {
+        (Some((p, _)), Some(n)) => format!("{} Auto plays these from 1 to {n}, then round again. Drag a card to move it.", in_the(*p)),
+        _ => "Auto only plays what is on. Click one to see it large; use its switch to turn it on or off.".to_string(),
+    };
+    ui.label(RichText::new(words).color(t.weak));
     ui.add_space(6.0);
     live_bar(v, ui);
     ui.add_space(4.0);
@@ -629,19 +676,38 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         if ui.button("Turn shown off").on_hover_text("Switch off every one the filters show, also those further down").clicked() {
             bulk = Some(false);
         }
+        if let Some(p) = part {
+            ui.separator();
+            ui.label(RichText::new("Order").color(t.weak));
+            let mine = &mut v.e.comp.director.own_order[p.index()].on;
+            let was = *mine;
+            ui.selectable_value(mine, false, "Mixed up").on_hover_text("Auto deals them like cards: each has its turn, in another order each time");
+            ui.selectable_value(mine, true, "In my order").on_hover_text("Auto plays them one after another, in the order of the cards. Skip goes to the next one.");
+            if *mine != was {
+                let what = if *mine { "own order" } else { "mixed up" };
+                v.e.pressed(what, p.name());
+            }
+        }
     });
     ui.add_space(6.0);
 
-    let shown: Vec<&Item> = items.iter().filter(|i| matches(&v.s.looks, i)).collect();
+    let mut shown: Vec<&Item> = items.iter().filter(|i| matches(&v.s.looks, i)).collect();
+    if let Some((_, order)) = &order {
+        shown.sort_by_key(|i| order.iter().position(|x| x.0 == i.id));
+    }
     if let Some(on) = bulk {
         for i in shown.iter().filter(|i| i.on != on) {
             allow(&mut v.e.comp.director, &i.id, on);
         }
     }
     let picked = v.s.looks.selected.clone();
-    let clicked = cards_and_detail(v, ui, &items, &shown, picked);
+    let part = order.as_ref().map(|o| o.0);
+    let clicked = cards_and_detail(v, ui, &items, &shown, picked, order.map(|o| o.1));
     if let Some(id) = clicked.select {
         v.s.looks.selected = Some(id);
+    }
+    if let Some((part, (what, before))) = part.zip(clicked.moved) {
+        v.e.comp.director.move_before(part, engine_id(&what), before.as_deref().map(engine_id));
     }
     if let Some((id, on)) = clicked.flip {
         if v.e.switched_off.as_ref().is_some_and(|r| r.0 == id) {
@@ -675,14 +741,14 @@ pub fn try_on_the_lights(v: &mut View, id: &str) {
 }
 
 /// The cards of `shown` in a grid, and the one picked (or live, or the first) large beside them.
-fn cards_and_detail(v: &mut View, ui: &mut egui::Ui, all: &[Item], shown: &[&Item], picked: Option<String>) -> Clicked {
+fn cards_and_detail(v: &mut View, ui: &mut egui::Ui, all: &[Item], shown: &[&Item], picked: Option<String>, order: Option<Vec<(String, Option<usize>)>>) -> Clicked {
     let t = theme::current();
     let mut clicked = Clicked::default();
     let live = live(&v.e.comp).map(|l| l.0);
     let there = |id: &String| all.iter().any(|i| &i.id == id);
     let selected = picked.filter(there).or_else(|| live.clone().filter(there)).or_else(|| shown.first().map(|i| i.id.clone()));
     let beat = v.e.comp.beat;
-    let now = Moment { beat, audio: v.e.bands, pal: v.e.comp.palettes.current(beat), flash_safe: v.e.comp.director.flash_safe, live, selected };
+    let now = Moment { beat, audio: v.e.bands, pal: v.e.comp.palettes.current(beat), flash_safe: v.e.comp.director.flash_safe, live, selected, order };
     let height = ui.available_height();
     let places = (stage::mini_places(&v.e.output), stage::lights_shape(v));
     // As many cards across as fit beside it (with room for the scroll bar), so no strip is left empty.
@@ -696,12 +762,17 @@ fn cards_and_detail(v: &mut View, ui: &mut egui::Ui, all: &[Item], shown: &[&Ite
                 ui.label(RichText::new(if none { "This stage has no looks of its own yet. Press \"New look for this stage\" to make one." } else { "Nothing matches. Clear the search or the filters." }).color(t.weak));
             }
             egui::ScrollArea::vertical().id_salt("looks_grid").auto_shrink([false, false]).show(ui, |ui| {
+                let held = now.order.as_ref().and_then(|_| egui::DragAndDrop::payload::<Held>(ui.ctx()));
+                let mut cards = Vec::new();
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::splat(GAP);
                     for item in shown {
-                        card(v, ui, item, &now, &places, &mut clicked);
+                        cards.push(card(v, ui, item, &now, &places, held.as_ref().is_some_and(|h| h.0 == item.id), &mut clicked));
                     }
                 });
+                if let (Some(held), Some(order)) = (held, &now.order) {
+                    clicked.moved = carry(v, ui, shown, &cards, order, &held.0, &now, &places);
+                }
                 if v.s.looks.show == Show::Stage && !shown.is_empty() {
                     ui.label(RichText::new("Auto plays these only on this stage, about every third look in their part. They are saved in the stage profile: load another stage and they go with this one.").color(t.weak).size(t.text_size - 2.0));
                 }
@@ -728,56 +799,20 @@ fn small_picture<'a>(v: &'a mut View, id: &str, section: Section, time: f64) -> 
     rig
 }
 
-fn card(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, places: &(Vec<Vec<(f32, f32)>>, f32), clicked: &mut Clicked) {
+/// A card: its picture, its name and what it is for. `held`: it is being dragged, and this is where it was.
+fn card(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, places: &(Vec<Vec<(f32, f32)>>, f32), held: bool, clicked: &mut Clicked) -> Rect {
     let t = theme::current();
-    let (rect, r) = ui.allocate_exact_size(CARD, Sense::click());
+    let (rect, r) = ui.allocate_exact_size(CARD, if now.order.is_some() { Sense::click_and_drag() } else { Sense::click() });
     if !ui.is_rect_visible(rect) {
-        return;
+        return rect;
     }
-    let is = |x: &Option<String>| x.as_deref() == Some(item.id.as_str());
-    let (is_live, is_sel) = (is(&now.live), is(&now.selected));
+    if now.order.is_some() {
+        r.dnd_set_drag_payload(Held(item.id.clone()));
+    }
     let blocked = now.flash_safe && item.strobes;
-    let p = ui.painter_at(rect);
-    p.rect_filled(rect, t.radius, t.panel);
-    let pic = Rect::from_min_size(rect.min + Vec2::splat(6.0), Vec2::new(CARD.x - 12.0, 66.0));
-    p.rect_filled(pic, 3.0, Color32::BLACK);
-    if item.own {
-        let section = shown_in(item, None, Section::Drop);
-        let time = ui.input(|i| i.time);
-        stage::paint_mini(&p, pic, places.1, &places.0, &small_picture(v, &item.id, section, time).lights);
-    } else if let Some(f) = frame_of(&item.id, now.beat, &now.audio, &now.pal) {
-        clips::paint_thumb(&p, pic, &f);
-    }
-    if !item.on || blocked {
-        p.rect_filled(pic, 3.0, Color32::from_black_alpha(120));
-    }
-    if is_live {
-        let tag = Rect::from_min_size(pic.right_top() + Vec2::new(-40.0, 4.0), Vec2::new(36.0, 17.0));
-        p.rect_filled(tag, 3.0, t.accent);
-        p.text(tag.center(), Align2::CENTER_CENTER, "LIVE", theme::bold(t.text_size - 4.0), t.on_accent);
-    }
-    if item.strobes {
-        let b = Rect::from_min_size(pic.left_top() + Vec2::new(4.0, 4.0), Vec2::new(50.0, 17.0));
-        p.rect_filled(b, 3.0, Color32::from_black_alpha(200));
-        p.text(b.center(), Align2::CENTER_CENTER, "strobe", FontId::proportional(t.text_size - 4.0), t.warn);
-    }
+    let time = ui.input(|i| i.time);
+    face(v, &ui.painter_at(rect), rect, item, now, places, time);
     let left = rect.left() + 8.0;
-    let title = p.layout_no_wrap(item.title.clone(), theme::bold(t.text_size - 1.0), if item.on { t.text } else { t.weak });
-    p.with_clip_rect(rect.shrink(6.0)).galley(egui::pos2(left, pic.bottom() + 4.0), title, t.text);
-    let found = found_by(item, &v.s.looks.search);
-    let under = match (item.yours, item.calm) {
-        _ if found.is_some() => format!("{} · {}", item.parts(), found.unwrap_or_default()),
-        (true, _) => format!("Library · {}", item.parts()),
-        (false, true) => item.inside.clone(),
-        (false, false) if !item.suits[4] => item.parts(),
-        (false, false) => match item.drops {
-            Drops::NotBiggest => format!("{} · not the biggest", item.parts()),
-            Drops::OnlyBiggest => format!("{} · only the biggest", item.parts()),
-            Drops::Any => item.parts(),
-        },
-    };
-    let under = p.layout_no_wrap(under, FontId::proportional(t.text_size - 4.0), t.weak);
-    p.with_clip_rect(Rect::from_min_max(rect.min, egui::pos2(rect.right() - 6.0, rect.bottom()))).galley(egui::pos2(left, pic.bottom() + 22.0), under, t.weak);
     // The switch and the bars have their own clicks; the rest of the card selects.
     let sw = Rect::from_min_size(egui::pos2(left, rect.bottom() - 24.0), Vec2::new(34.0, 18.0));
     if switch(ui, sw, ui.scope_id().with(("switch", &item.id)), item, blocked) {
@@ -791,7 +826,7 @@ fn card(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, places: &(Ve
     };
     let word = p.layout_no_wrap(word.to_string(), FontId::proportional(t.text_size - 3.5), colour);
     p.with_clip_rect(Rect::from_min_max(rect.min, egui::pos2(rect.right() - 26.0, rect.bottom()))).galley(egui::pos2(sw.right() + 6.0, sw.center().y - 7.0), word, colour);
-    if item.has_say() {
+    if item.has_say() && !ordered(&v.e.comp.director, item) {
         let st = Rect::from_center_size(egui::pos2(rect.right() - 16.0, sw.center().y), Vec2::splat(20.0));
         let sr = ui.interact(st, ui.scope_id().with(("often", &item.id)), Sense::click());
         paint_often(ui.painter(), st.center(), item.often);
@@ -804,11 +839,114 @@ fn card(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, places: &(Ve
             clicked.often = Some((item.id.clone(), next));
         }
     }
+    if held {
+        ui.painter().rect_filled(rect, t.radius, t.bg.gamma_multiply(0.7));
+    }
+    let is = |x: &Option<String>| x.as_deref() == Some(item.id.as_str());
+    let (is_live, is_sel) = (is(&now.live), is(&now.selected));
     let edge = if is_sel { Stroke::new(2.0, t.accent) } else if is_live { Stroke::new(2.0, t.accent.gamma_multiply(0.6)) } else if r.hovered() { Stroke::new(1.0, t.line) } else { Stroke::NONE };
     ui.painter().rect_stroke(rect, t.radius, edge, StrokeKind::Inside);
     if r.clicked() {
         clicked.select = Some(item.id.clone());
     }
+    rect
+}
+
+/// What can be seen on a card but for its switch.
+fn face(v: &mut View, p: &egui::Painter, rect: Rect, item: &Item, now: &Moment, places: &(Vec<Vec<(f32, f32)>>, f32), time: f64) {
+    let t = theme::current();
+    let blocked = now.flash_safe && item.strobes;
+    p.rect_filled(rect, t.radius, t.panel);
+    let pic = Rect::from_min_size(rect.min + Vec2::splat(6.0), Vec2::new(CARD.x - 12.0, 66.0));
+    p.rect_filled(pic, 3.0, Color32::BLACK);
+    if item.own {
+        let section = shown_in(item, None, Section::Drop);
+        stage::paint_mini(p, pic, places.1, &places.0, &small_picture(v, &item.id, section, time).lights);
+    } else if let Some(f) = frame_of(&item.id, now.beat, &now.audio, &now.pal) {
+        clips::paint_thumb(p, pic, &f);
+    }
+    if !item.on || blocked {
+        p.rect_filled(pic, 3.0, Color32::from_black_alpha(120));
+    }
+    if now.live.as_deref() == Some(item.id.as_str()) {
+        let tag = Rect::from_min_size(pic.right_top() + Vec2::new(-40.0, 4.0), Vec2::new(36.0, 17.0));
+        p.rect_filled(tag, 3.0, t.accent);
+        p.text(tag.center(), Align2::CENTER_CENTER, "LIVE", theme::bold(t.text_size - 4.0), t.on_accent);
+    }
+    if item.strobes {
+        let b = Rect::from_min_size(pic.left_top() + Vec2::new(4.0, 4.0), Vec2::new(50.0, 17.0));
+        p.rect_filled(b, 3.0, Color32::from_black_alpha(200));
+        p.text(b.center(), Align2::CENTER_CENTER, "strobe", FontId::proportional(t.text_size - 4.0), t.warn);
+    }
+    let mut left = rect.left() + 8.0;
+    // (In an order of the DJ's own: its number, or a dash for one that won't play.)
+    if let Some((_, n)) = now.order.as_ref().and_then(|o| o.iter().find(|x| x.0 == item.id)) {
+        let (word, ink) = n.map_or(("–".to_string(), t.weak), |n| (n.to_string(), t.accent));
+        left = p.text(egui::pos2(left, pic.bottom() + 4.0), Align2::LEFT_TOP, word, theme::bold(t.text_size - 1.0), ink).right() + 7.0;
+    }
+    let title = p.layout_no_wrap(item.title.clone(), theme::bold(t.text_size - 1.0), if item.on { t.text } else { t.weak });
+    p.with_clip_rect(p.clip_rect().intersect(rect.shrink(6.0))).galley(egui::pos2(left, pic.bottom() + 4.0), title, t.text);
+    let found = found_by(item, &v.s.looks.search);
+    let under = match (item.yours, item.calm) {
+        _ if found.is_some() => format!("{} · {}", item.parts(), found.unwrap_or_default()),
+        (true, _) => format!("Library · {}", item.parts()),
+        (false, true) => item.inside.clone(),
+        (false, false) if !item.suits[4] => item.parts(),
+        (false, false) => match item.drops {
+            Drops::NotBiggest => format!("{} · not the biggest", item.parts()),
+            Drops::OnlyBiggest => format!("{} · only the biggest", item.parts()),
+            Drops::Any => item.parts(),
+        },
+    };
+    let under = p.layout_no_wrap(under, FontId::proportional(t.text_size - 4.0), t.weak);
+    p.with_clip_rect(p.clip_rect().intersect(Rect::from_min_max(rect.min, egui::pos2(rect.right() - 6.0, rect.bottom())))).galley(egui::pos2(rect.left() + 8.0, pic.bottom() + 22.0), under, t.weak);
+}
+
+/// The card the mouse is over, and whether it is over its right half: what is
+/// held goes before it or after it. Beside or under the last one is after it.
+fn beside(cards: &[Rect], at: egui::Pos2) -> Option<(usize, bool)> {
+    if let Some(i) = cards.iter().position(|r| r.expand(GAP / 2.0).contains(at)) {
+        return Some((i, at.x > cards[i].center().x));
+    }
+    let last = cards.last()?;
+    (at.y > last.bottom() || at.y > last.top() && at.x > last.right()).then_some((cards.len() - 1, true))
+}
+
+/// A card is being dragged: it is seen under the mouse, and a line where it
+/// would go. Let go, it is that move: what, and before which card.
+#[allow(clippy::too_many_arguments)]
+fn carry(v: &mut View, ui: &mut egui::Ui, shown: &[&Item], cards: &[Rect], order: &[(String, Option<usize>)], held: &str, now: &Moment, places: &(Vec<Vec<(f32, f32)>>, f32)) -> Option<(String, Option<String>)> {
+    let t = theme::current();
+    let at = ui.input(|i| i.pointer.interact_pos())?;
+    let room = ui.clip_rect();
+    let to = beside(cards, at).filter(|_| room.contains(at));
+    let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("held_over_the_looks")));
+    if let Some((i, after)) = to {
+        let x = if after { cards[i].right() + GAP / 2.0 } else { cards[i].left() - GAP / 2.0 };
+        over.with_clip_rect(room.expand(GAP)).vline(x, cards[i].y_range(), Stroke::new(3.0, t.accent));
+    }
+    if let Some(item) = shown.iter().find(|i| i.id == held) {
+        let rect = Rect::from_min_size(at + Vec2::new(8.0, 8.0), Vec2::new(CARD.x, 112.0));
+        over.add(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(190) }.as_shape(rect, t.radius));
+        face(v, &over, rect, item, now, places, ui.input(|i| i.time));
+        over.rect_stroke(rect, t.radius, Stroke::new(1.0, t.line), StrokeKind::Inside);
+    }
+    // Near the edge the cards move on under it.
+    let near = 36.0;
+    if room.x_range().contains(at.x) && at.y > room.bottom() - near {
+        ui.scroll_with_delta(Vec2::new(0.0, -10.0));
+    } else if room.x_range().contains(at.x) && at.y < room.top() + near {
+        ui.scroll_with_delta(Vec2::new(0.0, 10.0));
+    }
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    if !ui.input(|i| i.pointer.any_released()) {
+        return None;
+    }
+    // (After a card is before the one that follows it in the whole order, shown or not.)
+    let (i, after) = to?;
+    let place = order.iter().position(|x| x.0 == shown[i].id)?;
+    let before = order.get(place + after as usize).map(|x| x.0.clone());
+    Some((held.to_string(), before))
 }
 
 /// The part of a song the large picture shows it in: the part picked above,
@@ -835,7 +973,9 @@ fn detail(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, height: f3
         // As tall as leaves the words and buttons under it on the page.
         let inside = ui.painter().layout(item.inside.clone(), FontId::proportional(t.text_size - 2.0), t.weak, w).size().y;
         let drops = item.has_say() && item.suits[4];
-        let rows = [item.has_say(), drops].iter().filter(|r| **r).count() as f32;
+        // (In an order of the DJ's own each has one turn a round.)
+        let often = item.has_say() && !ordered(&v.e.comp.director, item);
+        let rows = [often, drops].iter().filter(|r| **r).count() as f32;
         let size = Vec2::new(w, (height - 230.0 - inside - rows * 62.0).clamp(96.0, w));
         stage::paint_close_up(ui, v, &v.s.looks.rig.lights, size);
         ui.add_space(4.0);
@@ -867,7 +1007,7 @@ fn detail(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, height: f3
                 clicked.modifiers = Some((item.id.clone(), m));
             }
         });
-        if item.has_say() {
+        if often {
             ui.add_space(2.0);
             ui.label(RichText::new("How often").color(t.weak).size(t.text_size - 2.0));
             let all = [(Often::Less, "Less", "Half as often as the other looks for its part"), (Often::Normal, "Normal", "As often as the others"), (Often::More, "More", "Twice as often as the others, and first among the scenes when it is this stage's")];
@@ -946,7 +1086,7 @@ fn between_tracks(v: &mut View, ui: &mut egui::Ui) {
     ui.add_space(6.0);
     let shown: Vec<&Item> = items.iter().collect();
     let picked = v.s.looks.calm_selected.clone();
-    let clicked = cards_and_detail(v, ui, &items, &shown, picked);
+    let clicked = cards_and_detail(v, ui, &items, &shown, picked, None);
     if let Some(id) = clicked.select {
         v.s.looks.calm_selected = Some(id);
     }
@@ -973,6 +1113,29 @@ mod tests {
         let items = [item("a", 0, true, false), item("b", 1, false, false), item("c", 4, true, true)];
         assert_eq!(empty_parts(&items, false), vec![1, 2, 3]);
         assert_eq!(empty_parts(&items, true), vec![1, 2, 3, 4]);
+    }
+
+    /// The cards in the DJ's order: a number for each that will play, a dash for the others.
+    #[test]
+    fn only_what_will_play_has_a_number() {
+        let items = [item("look:a", 4, true, false), item("look:b", 4, false, false), item("look:c", 4, true, true), item("look:d", 4, true, false), item("look:e", 0, true, false), item("fx:f", 4, true, false)];
+        let order: Vec<String> = ["d", "c", "b", "e", "fx:f", "a", "gone"].map(String::from).to_vec();
+        let of = |flash_safe| numbered(&items, &order, Section::Drop, flash_safe).into_iter().map(|(id, n)| format!("{} {}", id, n.unwrap_or(0))).collect::<Vec<_>>();
+        assert_eq!(of(true), ["look:d 1", "look:c 0", "look:b 0", "fx:f 2", "look:a 3"]);
+        assert_eq!(of(false), ["look:d 1", "look:c 2", "look:b 0", "fx:f 3", "look:a 4"]);
+    }
+
+    #[test]
+    fn a_card_goes_beside_the_one_the_mouse_is_over() {
+        // Two lines: three cards, and two.
+        let at = |i: usize| Rect::from_min_size(egui::pos2((i % 3) as f32 * (CARD.x + GAP), (i / 3) as f32 * (CARD.y + GAP)), CARD);
+        let cards: Vec<Rect> = (0..5).map(at).collect();
+        let to = |i: usize, dx: f32, dy: f32| beside(&cards, at(i).min + Vec2::new(dx, dy));
+        assert_eq!((to(1, 10.0, 50.0), to(1, 120.0, 50.0)), (Some((1, false)), Some((1, true))));
+        assert_eq!(to(3, -2.0, 20.0), Some((3, false)), "between two lines it is the card beside it");
+        // In the empty place after the last one, and under it.
+        assert_eq!((to(5, 80.0, 60.0), to(4, 20.0, CARD.y + 40.0)), (Some((4, true)), Some((4, true))));
+        assert_eq!((beside(&cards, egui::pos2(-60.0, 10.0)), beside(&[], egui::pos2(0.0, 0.0))), (None, None));
     }
 
     #[test]

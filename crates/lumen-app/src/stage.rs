@@ -2,12 +2,13 @@
 //! of a song, and stage profiles (layout + groups + looks, saved to a file
 //! and reused in other shows). Also the live song-section card.
 
-use crate::{project, theme, util, View};
+use crate::{project, rules_ui, theme, util, View};
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Sense, Stroke, Vec2};
 use lumen_core::stage_look::StageLook;
-use lumen_core::{Clip, Composition, Generator, LayerLook, Looks, Paint, Palettes, Section, StripClip};
+use lumen_core::{Clip, Composition, Generator, GroupRules, LayerLook, Looks, Paint, Palettes, Section, StripClip};
 use lumen_fixtures::{AdvancedOutput, Fixture, FixtureType, Lumiverse, WhiteMode};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct State {
@@ -29,6 +30,9 @@ pub struct StageProfile {
     /// The looks that belong to this stage (a profile from before December 2026 has none).
     #[serde(default)]
     pub stage_looks: Vec<StageLook>,
+    /// What Auto may do on its groups.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub group_rules: BTreeMap<String, GroupRules>,
 }
 
 const PROFILE_KIND: &str = "kickline-stage-profile";
@@ -366,7 +370,7 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
         v.s.stage.group = groups.first().cloned();
     }
     let w = v.s.layout.width("stage_groups", 250.0);
-    let r = egui::Panel::left("stage_groups").default_size(w).min_size(180.0).max_size(500.0).resizable(true).show(ui, |ui| groups_list(v, ui, &groups));
+    let r = egui::Panel::left("stage_groups").default_size(w).min_size(240.0).max_size(500.0).resizable(true).show(ui, |ui| groups_list(v, ui, &groups));
     v.s.layout.seen("stage_groups", r.response.rect.width());
     let w = v.s.layout.width("stage_looks", 360.0);
     let r = egui::Panel::right("stage_looks").default_size(w).min_size(260.0).max_size(800.0).resizable(true).show(ui, |ui| {
@@ -434,6 +438,8 @@ fn groups_list(v: &mut View, ui: &mut egui::Ui, groups: &[String]) {
     ui.add_space(6.0);
     let mut remove = None;
     let mut rename_done = None;
+    let palettes: Vec<String> = v.e.comp.palettes.list.iter().map(|p| p.name.clone()).collect();
+    let right = ui.max_rect().right();
     for (i, g) in groups.iter().enumerate() {
         let n = v.e.output.group_members(g).len();
         let selected = v.s.stage.group.as_ref() == Some(g);
@@ -465,13 +471,15 @@ fn groups_list(v: &mut View, ui: &mut egui::Ui, groups: &[String]) {
             ui.add_space(22.0);
             ui.label(RichText::new("Role").color(t.weak).size(t.text_size - 2.0));
             role_picker(&mut v.e.output, ui, g);
+            let stage = rules_ui::Stage { groups, roles: &v.e.output.roles, palettes: &palettes };
+            rules_ui::button(ui, &mut v.e.comp.director, &stage, g, right);
         });
     }
     if let Some((from, to)) = rename_done {
         let to = to.trim().to_string();
         if !to.is_empty() && to != from {
             v.e.output.rename_group(&from, &to);
-            lumen_core::stage_look::rename_group(&mut v.e.comp.director.stage_looks, &from, &to);
+            v.e.comp.director.rename_group(&from, &to);
             for l in &mut v.e.comp.layers {
                 if l.target.as_deref() == Some(from.as_str()) {
                     l.target = Some(to.clone());
@@ -692,7 +700,7 @@ fn profiles_dir() -> std::path::PathBuf {
 }
 
 fn save_profile(v: &mut View) -> Option<String> {
-    let p = StageProfile { kind: PROFILE_KIND.into(), output: v.e.output.clone(), palettes: v.e.comp.palettes.clone(), looks: v.e.comp.looks.clone(), stage_looks: v.e.comp.director.stage_looks.clone() };
+    let p = StageProfile { kind: PROFILE_KIND.into(), output: v.e.output.clone(), palettes: v.e.comp.palettes.clone(), looks: v.e.comp.looks.clone(), stage_looks: v.e.comp.director.stage_looks.clone(), group_rules: v.e.comp.director.group_rules.clone() };
     let name = format!("{} stage.json", v.s.session.name());
     let path = rfd::FileDialog::new().set_directory(profiles_dir()).set_title("Save stage profile").set_file_name(name).save_file()?;
     let json = serde_json::to_string_pretty(&p).ok()?;
@@ -712,6 +720,8 @@ fn load_profile(v: &mut View) -> Option<String> {
             v.e.comp.looks = p.looks;
             // (The stage before takes its own with it.)
             v.e.comp.director.stage_looks = p.stage_looks;
+            v.e.comp.director.group_rules = p.group_rules;
+            v.e.comp.director.off_groups.clear();
             Some(format!("Loaded {}", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()))
         }
         _ => Some("That file isn't a Kickline stage profile.".into()),
@@ -907,16 +917,18 @@ mod tests {
     #[test]
     fn profile_roundtrip() {
         let p = crate::example_stages::dragon_show();
-        let prof = StageProfile { kind: PROFILE_KIND.into(), output: p.output.clone(), palettes: p.composition.palettes.clone(), looks: p.composition.looks.clone(), stage_looks: p.composition.director.stage_looks.clone() };
+        let prof = StageProfile { kind: PROFILE_KIND.into(), output: p.output.clone(), palettes: p.composition.palettes.clone(), looks: p.composition.looks.clone(), stage_looks: p.composition.director.stage_looks.clone(), group_rules: [("Eyes".to_string(), GroupRules { wash: false, ..Default::default() })].into() };
         let s = serde_json::to_string(&prof).unwrap();
         let back: StageProfile = serde_json::from_str(&s).unwrap();
         assert_eq!(back.output.fixtures.len(), p.output.fixtures.len());
         assert_eq!(back.looks, p.composition.looks);
         assert_eq!(back.stage_looks.len(), 5);
         assert_eq!(back.stage_looks, p.composition.director.stage_looks);
+        assert!(!back.group_rules["Eyes"].wash);
         // One saved before there were any still loads.
         let mut old: serde_json::Value = serde_json::from_str(&s).unwrap();
         old.as_object_mut().unwrap().remove("stage_looks").unwrap();
+        old.as_object_mut().unwrap().remove("group_rules").unwrap();
         assert!(serde_json::from_value::<StageProfile>(old).unwrap().stage_looks.is_empty());
     }
 }

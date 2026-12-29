@@ -136,6 +136,9 @@ pub struct Layer {
     /// A beat and colours of its own, while it belongs to another track than the one the show goes by.
     #[serde(skip)]
     pub own: Option<Own>,
+    /// What it is on groups of lights that have rules of their own (Auto's layers).
+    #[serde(skip)]
+    pub by_group: crate::director::ByGroup,
 }
 
 /// The beat and the colours of the other track in a mix.
@@ -276,6 +279,7 @@ impl Layer {
             modifiers: Modifiers::default(),
             flash_safe: false,
             own: None,
+            by_group: Default::default(),
         }
     }
 
@@ -954,16 +958,16 @@ impl Composition {
         (all, of)
     }
 
-    /// Groups that active layers are aimed at (each once).
+    /// Groups that active layers are aimed at, or are something else on (each once).
     pub fn targeted_groups(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for l in self.stack() {
             if l.bypass || l.active.is_none() {
                 continue;
             }
-            if let Some(t) = &l.target {
-                if !out.contains(t) {
-                    out.push(t.clone());
+            for g in l.target.iter().chain(l.by_group.iter().map(|t| &t.group)) {
+                if !out.contains(g) {
+                    out.push(g.clone());
                 }
             }
         }
@@ -978,7 +982,7 @@ impl Composition {
         if let Some(t) = &self.trial {
             let p = t.player(self.beat, &self.audio, &palette);
             if p.effect.is_strip() {
-                passes.push(StripPass { source: StripSource::Library(Box::new(p)), beat: self.beat, opacity: 1.0, blend: crate::BlendMode::Normal, effects: Vec::new(), target: None, colors: palette, warp: Warp::default() });
+                passes.push(StripPass { source: StripSource::Library(Box::new(p)), beat: self.beat, opacity: 1.0, blend: crate::BlendMode::Normal, effects: Vec::new(), target: None, colors: palette, warp: Warp::default(), by_group: Vec::new() });
             }
             return StripStage { passes, palette, audio: self.audio, master: self.master };
         }
@@ -992,14 +996,15 @@ impl Composition {
             }
             let colors = layer.own.map_or(palette, |o| o.colors);
             let Some((local, fade)) = layer.playing(layer.own.map_or(self.beat, |o| o.beat)) else { continue };
-            let source = match &*clip.now(&now) {
-                Generator::Strip(sc) => StripSource::Built(*sc),
-                Generator::Library(c) => match c.player(local, &self.audio, &colors) {
-                    Some(p) => StripSource::Library(Box::new(p)),
-                    None => continue,
-                },
-                _ => continue,
+            let clip = clip.now(&now);
+            let source = |colors: &[crate::palette::Rgb; 4]| match &*clip {
+                Generator::Strip(sc) => Some(StripSource::Built(*sc)),
+                Generator::Library(c) => c.player(local, &self.audio, colors).map(|p| StripSource::Library(Box::new(p))),
+                _ => None,
             };
+            let own_colours = |t: &crate::director::There| t.palette.as_deref().and_then(|name| self.palettes.colours_of(name)).and_then(|c| Some((source(&c)?, c)));
+            let by_group = layer.by_group.iter().map(|t| (t.group.clone(), t.level, own_colours(t))).collect();
+            let Some(source) = source(&colors) else { continue };
             let mut opacity = layer.level(&now) * fade * layer.deck_gain(self.crossfade) * self.chopped(layer);
             if let Some(link) = layer.audio_opacity {
                 opacity *= link.factor(&self.audio);
@@ -1017,6 +1022,7 @@ impl Composition {
                 colors,
                 // (Each strip about its own middle: which way it runs on the stage isn't said.)
                 warp: layer.warp(&self.audio, (0.5, 0.5)).along_a_strip(),
+                by_group,
             });
         }
         StripStage { passes, palette, audio: self.audio, master: self.master * self.look_level }
@@ -1068,10 +1074,14 @@ impl Composition {
             };
             let [x0, y0, x1, y1] = scratch.area;
             scratch.warp = layer.warp(&self.audio, ((self.stage_mid.0 - x0) / (x1 - x0).max(1e-4), (self.stage_mid.1 - y0) / (y1 - y0).max(1e-4)));
-            let palette = layer.own.map_or(palette, |o| o.colors);
+            let (here, of) = layer.on_groups(&|g| member(g).is_some());
+            if here <= 0.0 {
+                continue;
+            }
+            let palette = of.and_then(|name| self.palettes.colours_of(name)).unwrap_or_else(|| layer.own.map_or(palette, |o| o.colors));
             let Some((local_beat, fade)) = layer.playing(layer.own.map_or(self.beat, |o| o.beat)) else { continue };
-            let before = drawn.pictures.iter().find(|d| d.0 == at && d.1 == scratch.area);
-            if let Some((_, _, pixels)) = before {
+            let before = drawn.pictures.iter().find(|d| d.0 == at && d.1 == scratch.area && d.2 == palette);
+            if let Some((.., pixels)) = before {
                 scratch.pixels.copy_from_slice(pixels);
             } else {
                 scratch.pixels.fill(Default::default());
@@ -1079,13 +1089,13 @@ impl Composition {
                 clip.now(&now).render(&mut scratch, local_beat, &self.audio, &palette);
                 if let Generator::Library(c) = &clip.generator {
                     drawn.took(&c.id, started.elapsed().as_secs_f32() * 1000.0);
-                    drawn.pictures.push((at, scratch.area, scratch.pixels.clone()));
+                    drawn.pictures.push((at, scratch.area, palette, scratch.pixels.clone()));
                 }
             }
             for e in layer.effects_now(&now).iter() {
                 e.apply(&mut scratch, local_beat, &self.audio);
             }
-            let mut opacity = layer.level(&now) * fade * layer.deck_gain(self.crossfade) * self.chopped(layer);
+            let mut opacity = layer.level(&now) * here * fade * layer.deck_gain(self.crossfade) * self.chopped(layer);
             if let Some(link) = layer.audio_opacity {
                 opacity *= link.factor(&self.audio);
             }
@@ -1105,8 +1115,8 @@ impl Composition {
 /// altogether: on every layer, for every group, and along the strips.
 #[derive(Default)]
 pub struct Drawn {
-    /// (layer, area, picture)
-    pictures: Vec<(usize, [f32; 4], Vec<Rgba>)>,
+    /// (layer, area, colours, picture)
+    pictures: Vec<(usize, [f32; 4], [crate::palette::Rgb; 4], Vec<Rgba>)>,
     /// (effect, ms)
     times: Vec<(String, f32)>,
 }
@@ -1154,7 +1164,13 @@ pub struct StripPass {
     pub colors: [crate::palette::Rgb; 4],
     /// Where along the effect each light of a strip looks.
     pub warp: Warp,
+    /// Groups it is something else on: how much of it, and what it is in colours of the group's own.
+    pub by_group: Vec<(String, f32, Option<(StripSource, [crate::palette::Rgb; 4])>)>,
 }
+
+/// What one strip layer is on one fixture: how much of it there is, and the
+/// group (in `StripPass::by_group`) whose colours it has there.
+pub type OnFixture = (f32, Option<usize>);
 
 /// The strip layers of one frame, ready to shade pixels.
 #[derive(Clone, Debug, Default)]
@@ -1183,19 +1199,40 @@ impl StripStage {
     /// Lay the strip layers over a pixel's mapped colour (fixtures outside
     /// every group).
     pub fn shade(&self, base: Rgba, p: crate::strip::StripPixel) -> Rgba {
-        self.shade_in(base, p, &|_| None)
+        self.shade_in(base, p, &[], &|_| None)
+    }
+
+    /// What each layer is on a fixture in these groups, to give to `shade_in`.
+    /// Empty when no group has rules. (Worked out once for all its lights.)
+    pub fn on_fixture(&self, groups: &[String]) -> Vec<OnFixture> {
+        if self.passes.iter().all(|p| p.by_group.is_empty()) {
+            return Vec::new();
+        }
+        let on = |pass: &StripPass| {
+            let mut out: OnFixture = (1.0, None);
+            for (i, (_, level, colours)) in pass.by_group.iter().enumerate().filter(|(_, g)| groups.contains(&g.0)) {
+                out = (out.0 * level, out.1.or(colours.as_ref().map(|_| i)));
+            }
+            out
+        };
+        self.passes.iter().map(on).collect()
     }
 
     /// Like `shade`, for a fixture in some groups: `member(group)` gives
     /// (this fixture's place in the group, the group's size). A layer aimed
-    /// at a group ripples across that group's fixtures only.
-    pub fn shade_in(&self, base: Rgba, p: crate::strip::StripPixel, member: &dyn Fn(&str) -> Option<(usize, usize)>) -> Rgba {
+    /// at a group ripples across that group's fixtures only. `on`: what each
+    /// layer is on it (`on_fixture`).
+    pub fn shade_in(&self, base: Rgba, p: crate::strip::StripPixel, on: &[OnFixture], member: &dyn Fn(&str) -> Option<(usize, usize)>) -> Rgba {
         if self.passes.is_empty() {
             return base;
         }
         let mut px = Frame::new(1, 1, base);
         let mut src = Frame::transparent(1, 1);
-        for pass in &self.passes {
+        for (i, pass) in self.passes.iter().enumerate() {
+            let (here, own) = on.get(i).copied().unwrap_or((1.0, None));
+            if here <= 0.0 {
+                continue;
+            }
             let p = match &pass.target {
                 None => p,
                 Some(g) => match member(g) {
@@ -1204,8 +1241,9 @@ impl StripStage {
                 },
             };
             let p = if pass.warp.is_none() { p } else { crate::strip::StripPixel { x: pass.warp.at(p.x, p.y).0.clamp(0.0, 1.0), ..p } };
-            let mut c = match &pass.source {
-                StripSource::Built(clip) => clip.shade(p, pass.beat, &self.audio, &pass.colors),
+            let (source, colors) = own.and_then(|i| pass.by_group[i].2.as_ref()).map_or((&pass.source, &pass.colors), |(s, c)| (s, c));
+            let mut c = match source {
+                StripSource::Built(clip) => clip.shade(p, pass.beat, &self.audio, colors),
                 StripSource::Library(player) => player.shade(p),
             };
             c.r *= self.master;
@@ -1215,7 +1253,7 @@ impl StripStage {
             for e in &pass.effects {
                 e.apply(&mut src, pass.beat, &self.audio);
             }
-            composite(&mut px, &src, pass.blend, pass.opacity);
+            composite(&mut px, &src, pass.blend, pass.opacity * here);
         }
         px.pixels[0]
     }
@@ -1277,6 +1315,48 @@ mod tests {
         assert_eq!(c.targeted_groups(), vec!["Left".to_string()]);
     }
 
+    /// Auto's rules for a group: a layer over the whole stage can be left out
+    /// there, dimmer, or in the group's own colours. On the canvas and along the strips.
+    #[test]
+    fn a_layer_can_be_something_else_on_one_group() {
+        use crate::director::There;
+        let strip = Generator::Strip(crate::strip::StripClip::new(crate::strip::StripEffect::Fill { color: Paint::Slot(0), beats: 4.0 }));
+        for g in [Generator::Solid { color: Paint::Slot(0) }, strip] {
+            let mut c = Composition::new(8, 8, 1);
+            c.palettes.list[0].colors[0] = [1.0, 0.0, 0.0];
+            c.palettes.list[1].colors[0] = [0.0, 0.0, 1.0];
+            c.palettes.active = 0;
+            c.palettes.settle();
+            let blue = c.palettes.list[1].name.clone();
+            let mut l = Layer::new("Wash", 1);
+            l.clips[0] = Some(Clip::new("Wash", g));
+            l.active = Some(0);
+            l.trigger_beat = -2.0;
+            let there = |group: &str, level, palette| There { group: group.into(), level, palette };
+            l.by_group = std::sync::Arc::new(vec![there("Dark", 0.0, None), there("Low", 0.5, None), there("Blue", 1.0, Some(blue))]);
+            c.layers = vec![l];
+            assert_eq!(c.targeted_groups(), ["Dark", "Low", "Blue"], "each of them gets a picture of its own");
+            let stage = c.strip_stage();
+            // The brightest of its lights: along a strip not all of them are lit.
+            let light = |groups: &[&str]| {
+                let of: Vec<String> = groups.iter().map(|g| g.to_string()).collect();
+                let on = stage.on_fixture(&of);
+                let frame = c.render_with(&|g| of.iter().any(|x| x == g).then_some([0.0, 0.0, 1.0, 1.0]));
+                (0..10).map(|i| {
+                    let p = crate::strip::StripPixel { fixture: 0, fixtures: 1, index: i, count: 10, x: i as f32 / 9.0, y: 0.0 };
+                    let px = stage.shade_in(frame.pixels[27], p, &on, &|_| None);
+                    [px.r, px.g, px.b]
+                })
+                .fold([0.0f32; 3], |m, x| [m[0].max(x[0]), m[1].max(x[1]), m[2].max(x[2])])
+            };
+            assert_eq!(light(&[]), [1.0, 0.0, 0.0]);
+            assert_eq!(light(&["Dark"]), [0.0; 3]);
+            assert_eq!(light(&["Low"]), [0.5, 0.0, 0.0]);
+            assert_eq!(light(&["Blue"]), [0.0, 0.0, 1.0]);
+            assert_eq!(light(&["Low", "Blue"]), [0.0, 0.0, 0.5], "a light in two of them goes by both");
+        }
+    }
+
     #[test]
     fn strip_layer_ripples_across_its_group() {
         use crate::strip::{StripClip, StripEffect, StripPixel};
@@ -1296,8 +1376,8 @@ mod tests {
         // Not in the group: untouched.
         assert_eq!(st.shade(base, p).r, 1.0);
         // First in the group: already filling; last in the group: waits for the ripple.
-        assert!(st.shade_in(base, p, &|_| Some((0, 2))).g > 0.5, "{:?}", st.shade_in(base, p, &|_| Some((0, 2))));
-        assert!(st.shade_in(base, p, &|_| Some((1, 2))).g < 0.1);
+        assert!(st.shade_in(base, p, &[], &|_| Some((0, 2))).g > 0.5, "{:?}", st.shade_in(base, p, &[], &|_| Some((0, 2))));
+        assert!(st.shade_in(base, p, &[], &|_| Some((1, 2))).g < 0.1);
     }
 
     #[test]

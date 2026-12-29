@@ -50,6 +50,7 @@ mod project;
 mod mishap;
 mod mixxx;
 mod rekordbox;
+mod rules_ui;
 mod stage;
 mod stage_look_ui;
 mod theme;

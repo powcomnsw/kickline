@@ -3247,6 +3247,8 @@ fn onto_the_lights(output: &AdvancedOutput, comp: &Composition, main: &Frame, st
         was.resize(fixtures.len(), Vec::new());
         Some((std::cell::RefCell::new(was), left))
     });
+    // What the strip clips are on each fixture, where its group has rules.
+    let on: Vec<_> = fixtures.iter().map(|f| stage.on_fixture(&f.groups)).collect();
     let dmx = output.render_dmx_pointed(&|fi| frames.get(frame_of[fi]).unwrap_or(main), &|p, sampled| {
         let c = instead(&p).unwrap_or_else(|| {
             let c = if stage.is_empty() {
@@ -3255,7 +3257,7 @@ fn onto_the_lights(output: &AdvancedOutput, comp: &Composition, main: &Frame, st
                 let groups = &fixtures[p.fixture].groups;
                 // A fixture that runs backwards along its path sees the effect flipped.
                 let p = if fixtures[p.fixture].path_reverse { StripPixel { x: 1.0 - p.x, ..p } } else { p };
-                stage.shade_in(sampled, p, &|g| {
+                stage.shade_in(sampled, p, &on[p.fixture], &|g| {
                     if !groups.iter().any(|x| x == g) {
                         return None;
                     }

@@ -304,6 +304,13 @@ impl Scene {
         }
     }
 
+    fn section(&self) -> Section {
+        match self {
+            Scene::Own(l) => l.section,
+            Scene::Look(l) => l.section,
+        }
+    }
+
     fn line(&self) -> String {
         match self {
             Scene::Own(_) => "Made for this stage".into(),
@@ -313,6 +320,7 @@ impl Scene {
 
     fn more(&self, d: &lumen_core::DirectorSettings) -> bool {
         match self {
+            _ if d.own_order[self.section().index()].on => false,
             Scene::Own(l) => l.fav,
             Scene::Look(l) => d.fav_looks.iter().any(|f| f == l.id),
         }
@@ -327,10 +335,16 @@ impl Scene {
 }
 
 /// The scenes of a part: the stage's own first (on or off, as with the
-/// others: a click is asking for it), then Kickline's.
-fn scenes_for(own: &[StageLook], groups: &[String], sec: Section) -> Vec<Scene> {
-    let own = own.iter().filter(|l| l.section == sec && l.fits(groups)).cloned().map(Scene::Own);
-    own.chain(playbook::looks_for(sec).map(Scene::Look)).collect()
+/// others: a click is asking for it), then Kickline's. In an order of the DJ's
+/// own, when he gave the part one.
+fn scenes_for(d: &lumen_core::DirectorSettings, groups: &[String], sec: Section) -> Vec<Scene> {
+    let own = d.stage_looks.iter().filter(|l| l.section == sec && l.fits(groups)).cloned().map(Scene::Own);
+    let mut all: Vec<Scene> = own.chain(playbook::looks_for(sec).map(Scene::Look)).collect();
+    if d.own_order[sec.index()].on {
+        let order = d.in_order(sec);
+        all.sort_by_key(|s| order.iter().position(|x| *x == s.id()));
+    }
+    all
 }
 
 fn clip_name(g: &Generator) -> String {
@@ -406,7 +420,7 @@ pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
     egui::ScrollArea::vertical().id_salt("scene_tiles").auto_shrink([false, false]).show(ui, |ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(TILE_GAP);
         let (across, w) = tiles_across(ui.available_width());
-        let all = scenes_for(&v.e.comp.director.stage_looks, &v.e.output.group_names(), sec);
+        let all = scenes_for(&v.e.comp.director, &v.e.output.group_names(), sec);
         for line in all.chunks(across) {
             ui.horizontal(|ui| {
                 for l in line {
@@ -727,11 +741,17 @@ mod tests {
     #[test]
     fn a_stages_own_look_is_a_scene_and_plays_from_a_layer_for_each_group() {
         let own = crate::example_stages::dragon_looks();
+        let mut d = lumen_core::DirectorSettings { stage_looks: own.clone(), ..Default::default() };
         let groups = crate::example_stages::dragon_show().output.group_names();
-        let drops = scenes_for(&own, &groups, Section::Drop);
+        let drops = scenes_for(&d, &groups, Section::Drop);
         assert_eq!((drops[0].id().as_str(), drops[0].title().as_str()), ("stage:fire-breath", "Fire breath"));
         assert_eq!(drops.len(), 1 + playbook::looks_for(Section::Drop).count());
-        assert_eq!(scenes_for(&own, &["Bar".into()], Section::Drop).len(), drops.len() - 1, "not on a stage without its groups");
+        assert_eq!(scenes_for(&d, &["Bar".into()], Section::Drop).len(), drops.len() - 1, "not on a stage without its groups");
+        // In the DJ's own order for the part, when it has one.
+        d.move_before(Section::Drop, "stage:fire-breath", Some(&drops[3].id()));
+        assert_eq!(scenes_for(&d, &groups, Section::Drop)[0].id(), "stage:fire-breath");
+        d.own_order[Section::Drop.index()].on = true;
+        assert_eq!(scenes_for(&d, &groups, Section::Drop)[2].id(), "stage:fire-breath");
 
         let mut c = Composition::new(16, 9, 3);
         let mut mine = Layer::new("Mine", 3);

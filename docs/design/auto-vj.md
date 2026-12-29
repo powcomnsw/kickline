@@ -32,8 +32,8 @@ His music is hard techno and hardstyle, 145 to 206 BPM.
 |---|---|---|
 | **0. Evidence** | Done. Session and set recorders, replay tools, and tests that gate the Mac build | |
 | **1. The clock** | Done, and gone further than planned: tracks are recognised by their sound | Tempo just after a mix (next step 2). The first plan's numbers (beat within 30 ms) were never measured as such |
-| **2. The playbook** | Done. 53 looks, shuffled so none repeats back to back; stars, previews, Hold, Skip, Never use | Looks can't be put in an order of your own |
-| **3. Stage roles** | Done. Outline, Eyes, Path, Left, Right, Centre, Fill; path order; suggestions; face and dragon examples | |
+| **2. The playbook** | Done. 53 looks, shuffled so none repeats back to back; stars, previews, Hold, Skip, Never use, and an order of your own for each part | |
+| **3. Stage roles** | Done. Outline, Eyes, Path, Left, Right, Centre, Fill; path order; suggestions; face and dragon examples; rules for each group | |
 | **4. Effects** | Done. 31 built-in effects, and 32 more in the effects library. Modifiers on top of any look, group or layer (0.15.2) | |
 | **5. Solid** | Built. 20 minutes of music run in every Mac build, idle look, recovery from an engine error, Show mode, a ready-or-not check | One full set on the rig without touching the app |
 

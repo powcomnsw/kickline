@@ -38,6 +38,25 @@ you choose **Use these** or **Not now**.
 
 With no roles, every group plays everything.
 
+### Rules
+
+**Rules** beside a group's role says what Auto may do on those lights:
+
+![Rules for a group](images/group-rules.png)
+
+| | |
+|---|---|
+| **Plays** | **Washes** (colour over the whole stage), **Movement** (what runs, turns and chases) and **Hits on the drums** (flashes and sparkle). Untick what these lights should keep out of |
+| **In** | The parts of a song they play in. In the others they are dark |
+| **Colours** | A palette these lights always have, whatever the look's colours are |
+| **Brightest** | As bright as they get |
+
+- **Copy to…** gives another group the same rules. **Do as the others** takes them off.
+- The number on the button says how many rules a group has.
+- A [look you made for this stage](07-Auto-mode.md#looks-for-your-own-stage) plays as you made it: you said there what each group does. Only the colours and the brightness go for it too.
+- They are about Auto. Your own layers do what you tell them.
+- They are saved with the show, and in the stage profile.
+
 ### A photo of your rig
 
 Click **Add photo of the rig…** to put a photo behind the fixtures, then straighten

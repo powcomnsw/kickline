@@ -53,4 +53,4 @@ pub use sections::{Ahead, GenreProfile, LayerLook, Looks, Section, SectionDetect
 pub use roles::{RoleGains, RoleMap, StageRole};
 pub use set::{Phrase, SetMemory};
 pub use clock::{AudioClock, Clock, ClockOut, ClockSource, LinkClock, TrackClock};
-pub use director::{AutoMix, Director, DirectorSettings, Genre};
+pub use director::{AutoMix, Director, DirectorSettings, Genre, GroupRules};
