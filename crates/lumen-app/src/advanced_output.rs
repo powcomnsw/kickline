@@ -980,9 +980,15 @@ fn controller_form(o: &mut AdvancedOutput, st: &mut State, ui: &mut egui::Ui) {
 }
 
 
+/// What a light shows, as it was sent. (None: a fixture put here just now has not been sent anything yet.)
+/// The canvas alone hasn't the strip effects, nor the layers aimed at a group.
+fn pixel_shown(lights: &[Vec<[u8; 3]>], fixture: usize, pixel: usize) -> Option<Color32> {
+    lights.get(fixture)?.get(pixel).map(|c| Color32::from_rgb(c[0], c[1], c[2]))
+}
+
 pub fn ui(app: &mut View, ui: &mut egui::Ui) {
     let View { e, s } = app;
-    let (output, frame, st, routes, dmx) = (&mut e.output, &e.frame, &mut s.ao, &e.routes, &e.dmx);
+    let (output, frame, lights, st, routes, dmx) = (&mut e.output, &e.frame, &e.lights, &mut s.ao, &e.routes, &e.dmx);
     let (windows, fe, layout) = (&mut s.windows, &mut s.fe, &mut s.layout);
     let (test, out_on, sweep) = (&mut e.test, &mut e.output_enabled, &mut e.sweep);
     let watcher = s.nodes.clone();
@@ -1036,7 +1042,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
         // drawn as wide as them, and its right side went under the panel there.)
         let room = ui.available_width();
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut st.show_pixels, "Show pixel colours");
+            ui.checkbox(&mut st.show_pixels, "Show pixel colours").on_hover_text("What each light gets right now: strip effects, groups, the light test and blackout included");
             ui.separator();
             if ui.button("−").on_hover_text(format!("Zoom out (pinch, or {} and scroll)", crate::util::CMD)).clicked() {
                 zoom_by = Some(1.0 / 1.4);
@@ -1188,8 +1194,8 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
             for (k, (lx, ly)) in fx.pixel_local(t).into_iter().enumerate() {
                 let p = to_screen(rect, positions[k].0, positions[k].1);
                 if st.show_pixels {
-                    let c = fx.sample_cell(aspect, t, frame, lx, ly);
-                    painter.circle_filled(p, r, to_color(c));
+                    let c = pixel_shown(lights, i, k).unwrap_or_else(|| to_color(fx.sample_cell(aspect, t, frame, lx, ly)));
+                    painter.circle_filled(p, r, c);
                 } else {
                     painter.circle_stroke(p, r, Stroke::new(1.0, col.gamma_multiply(0.8)));
                 }
@@ -1253,6 +1259,31 @@ mod tests {
 
     use lumen_output::ArtNode;
     use std::time::{Duration, Instant};
+
+    /// A strip effect isn't on the canvas, and with one playing alone every
+    /// pixel on this page was black while the real ones ran.
+    #[test]
+    fn a_strip_effect_shows_in_the_pixel_colours() {
+        use lumen_core::{Clip, Composition, Generator, Layer, Paint, StripClip};
+        let mut e = crate::engine::Engine::new(Composition::new(64, 36, 1), lumen_fixtures::AdvancedOutput::demo());
+        let mut l = Layer::new("Strips", 1);
+        l.clips[0] = Some(Clip::new("Fill", Generator::Strip(StripClip::new(lumen_core::strip::StripEffect::Fill { color: Paint::WHITE, beats: 4.0 }))));
+        l.active = Some(0);
+        e.comp.layers = vec![l];
+        let mut lit = 0;
+        for _ in 0..88 {
+            e.step(1.0 / 44.0, false, Instant::now());
+            let o = &e.output;
+            for (i, fx) in o.fixtures.iter().enumerate() {
+                let n = o.types[fx.type_id].pixel_count();
+                assert!(pixel_shown(&e.lights, i, n - 1).is_some() && pixel_shown(&e.lights, i, n).is_none(), "one for each of its pixels");
+                lit += (0..n).filter(|&k| pixel_shown(&e.lights, i, k) != Some(Color32::BLACK)).count();
+            }
+            assert!(e.frame.pixels.iter().all(|p| p.r + p.g + p.b == 0.0), "nothing on the canvas");
+        }
+        assert!(lit > 100, "{lit}");
+        assert!(pixel_shown(&e.lights, 99, 0).is_none());
+    }
 
     fn seen(ip: [u8; 4], unis: &[u16], ago: u64) -> SeenNode {
         SeenNode {

@@ -32,6 +32,7 @@ Finished, and waiting for the next version. Tried on a Linux computer only so fa
 
 **Lights**
 - [x] Moving heads: colour wheels (the colour nearest to the look's), gobos and strobe, move by move. Not tried on a real light yet
+- [x] "Show pixel colours" on the Output page shows what each light really gets: strip effects, groups, the light test and blackout too
 
 **The app**
 - [x] A sound card that is missing or pulled out is found again by itself, and Live says which one it is
@@ -67,7 +68,6 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 - [ ] Moving heads on a real light: which way they turn, whether the motors keep up, how the moves look
 - [ ] Gamma, white point and colour calibration for each fixture
 - [ ] Smoother sampling for lights that cover many canvas pixels
-- [ ] Strip effects in Output's "Show pixel colours"
 - [ ] sACN priority and merge, DDP, serial DMX and USB adapters
 
 **Music**

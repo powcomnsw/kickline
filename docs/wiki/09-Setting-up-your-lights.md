@@ -66,6 +66,9 @@ On the canvas:
 | Zoom in | Pinch, or **⌘-scroll** |
 | Move around when zoomed | Scroll, or hold **Space** and drag |
 
+**Show pixel colours**, above the canvas, shows what each light gets right now: strip
+effects, layers aimed at a group, the light test and blackout too.
+
 **Add array…** lays out several zig-zag strips at once, each on its own universe,
 and skips universes another controller already uses.
 
