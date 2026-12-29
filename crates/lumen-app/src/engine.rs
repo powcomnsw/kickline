@@ -2996,6 +2996,29 @@ mod tests {
         soak_with(minutes, crate::stage::example_show())
     }
 
+    /// Between tracks the calm look went by the brightness given for a pause in
+    /// a song: a tenth, on the example stages. It came to 5 of 255.
+    #[test]
+    fn the_calm_look_between_tracks_can_be_seen() {
+        for (stage, p) in [("the DJ stage", crate::stage::example_show()), ("the face", crate::example_stages::face_show())] {
+            assert!(p.composition.looks.auto && p.composition.looks.level[lumen_core::Section::Pause.index()] <= 0.1, "as it comes");
+            let mut e = Engine::new(p.composition, p.output);
+            e.comp.director.on = true;
+            let mut brightest = |seconds: usize| {
+                let mut most = 0;
+                for _ in 0..seconds * 44 {
+                    e.step(1.0 / 44.0, false, Instant::now());
+                    most = most.max(e.lights.iter().flatten().flatten().copied().max().unwrap_or(0));
+                }
+                (e.comp.idle, most)
+            };
+            brightest(8);
+            // (Slow breathe goes up and down once in eight bars, or so.)
+            let (idle, most) = brightest(16);
+            assert!(idle && (30..120).contains(&most), "{stage}: {most} of 255");
+        }
+    }
+
     fn soak_with(minutes: usize, p: crate::project::Project) -> (f64, usize) {
         let mut times: Vec<f64> = Vec::new();
         let mut e = Engine::new(p.composition, p.output);

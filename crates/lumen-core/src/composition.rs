@@ -376,6 +376,9 @@ pub struct Composition {
     /// Brightness from the current section's look (1 when looks are off).
     #[serde(skip, default = "one")]
     pub look_level: f32,
+    /// The brightness given for the part of the song that came last.
+    #[serde(skip, default = "one")]
+    part_level: f32,
     /// The beat the lights are drawn at (the analysis beat moved earlier by the
     /// output lookahead).
     #[serde(skip)]
@@ -467,6 +470,7 @@ impl Composition {
             idle: false,
             quiet: false,
             look_level: 1.0,
+            part_level: 1.0,
             beat: 0.0,
             analysis_beat: 0.0,
             bar_pos: None,
@@ -515,7 +519,7 @@ impl Composition {
         new.auto_shapes = std::mem::take(&mut self.auto_shapes);
         new.beside = self.beside.take();
         (new.track_id, new.other_track, new.taken_over, new.mixed_at_s, new.drop_size) = (self.track_id, self.other_track, self.taken_over, self.mixed_at_s, self.drop_size);
-        new.look_level = self.look_level;
+        (new.look_level, new.part_level) = (self.look_level, self.part_level);
         (new.cue_now, new.cue_waits, new.line) = (self.cue_now, None, self.line);
         (new.knobs, new.last_hits) = (std::mem::take(&mut self.knobs), self.last_hits);
         *self = new;
@@ -678,9 +682,9 @@ impl Composition {
             }
         }
         self.run_director();
-        if !self.looks.auto {
-            self.look_level = 1.0;
-        }
+        // (Between tracks is no pause in a song: the calm look is as bright as it is meant to be.)
+        let calm = self.idle && self.director.on && !self.user_playing();
+        self.look_level = if self.looks.auto && !calm { self.part_level } else { 1.0 };
         let mut advance = Vec::new();
         for (i, l) in self.layers.iter_mut().enumerate() {
             let Some(slot) = l.advance_on.and_then(AudioBand::hit_slot) else {
@@ -891,7 +895,8 @@ impl Composition {
                 self.palettes.select(p, self.beat);
             }
         }
-        self.look_level = self.looks.level[i].clamp(0.0, 1.0);
+        self.part_level = self.looks.level[i].clamp(0.0, 1.0);
+        self.look_level = self.part_level;
     }
 
     /// Start (or restart) the clip at (layer, column). Empty slots do nothing.
@@ -1398,8 +1403,12 @@ mod tests {
         assert_eq!(c.palettes.active, 1);
         assert_eq!(c.look_level, 0.5);
         let s = serde_json::to_string(&c).unwrap();
-        let back: Composition = serde_json::from_str(&s).unwrap();
+        let mut back: Composition = serde_json::from_str(&s).unwrap();
         assert_eq!(back.layers[2].looks[drop], LayerLook::Play(1));
+        assert_eq!(back.look_level, 1.0);
+        // A show just opened is as bright as it can be until a part comes.
+        back.looks.auto = true;
+        back.set_audio(AudioBands::default());
         assert_eq!(back.look_level, 1.0);
     }
 
