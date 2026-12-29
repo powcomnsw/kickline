@@ -4,7 +4,7 @@ What each version of Kickline brought. The newest section is shown once in the a
 update, all of them are under **Setup › Updates**, and each is the text of its release.
 (Written as `- **What**: how`. Behind it, hidden, the page **Show me** goes to, and its picture.)
 
-## 0.15.5: Cues, clips on the beat, and USB DMX
+## 0.15.5: Cues, clips on the beat, and USB DMX (30 December 2026)
 
 - **Cues**: save what plays now, and go back to it with a click, a pad or G. <!-- live cues -->
 - **Settings that move by themselves**: with the beat, the drums, the sound or a knob. The wave button beside a setting. <!-- live moves -->
@@ -16,9 +16,12 @@ update, all of them are under **Setup › Updates**, and each is the text of its
 - **Colour wheels, gobos and strobe on moving heads**: move by move. Not tried on a real light yet. <!-- heads -->
 - **Skip and Never use on a pad**: learn them like any other control. <!-- controllers -->
 - **Updates**: Kickline says when there is a new version, and on Windows it can put it in by itself. <!-- updates -->
+- **A sound card that was pulled out is found again by itself**: Live says which one is missing until it is back. <!-- music -->
+- **Show pixel colours shows what each light really gets**: strip effects, groups, light tests and Blackout too. <!-- output -->
 - **Your corrections stay with their track**: another recording of the same name no longer gets them.
 - **Blackout ends light tests too**: a light being tested stayed on.
 - **Flash-safe holds while two tracks are mixed**: together their looks could flash more than three times a second.
+- **The lights stay on when you add a group while Auto plays**: they went dark until the next look.
 
 ## 0.15.4: Moving heads, and a player for a track's parts (29 December 2026)
 

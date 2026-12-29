@@ -2,7 +2,7 @@
 
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
-**Now:** v0.15.4, for Mac and Windows (29 December 2026).
+**Now:** v0.15.5, for Mac and Windows (30 December 2026).
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
 - [Coming next](#coming-next)
@@ -15,45 +15,19 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 ## Coming next
 
-Finished, and waiting for the next version. Tried on a Linux computer only so far.
-
-**Playing by hand**
-- [x] Drag a clip to another slot, or a copy of it; drag a layer up or down; add and remove columns. What plays goes on playing
-- [x] Clips that start on the next beat or bar: clicked ones, columns, scenes and pads on a controller
-- [x] Solo a layer: only that one is seen, Auto included
-- [x] Cues: the clips with their levels, the colours, the master and Auto, saved under a name, gone back to with a click or in order with G or a pad
-- [x] Settings that move by themselves: with the beat, the drums, the sound or a knob, for every number of an effect, a clip's speed, a layer's level and its effects
-- [x] Skip and Never use on a pad
-
-**Auto**
-- [x] Looks in an order of your own, part by part: drag the cards on the Looks page
-- [x] Rules for each group: what Auto may play on it, in which parts of a song, in which colours and how bright
-- [x] The lights stay on when a group is added or taken away while Auto plays: they went dark until the next look
-
-**Lights**
-- [x] Moving heads: colour wheels (the colour nearest to the look's), gobos and strobe, move by move. Not tried on a real light yet
-- [x] "Show pixel colours" on the Output page shows what each light really gets: strip effects, groups, the light test and blackout too
-- [x] USB DMX adapters: ENTTEC's DMX USB Pro and those like it, and plain USB-to-DMX cables. Pulled out and put back, the lights carry on by themselves
-- [x] DDP, for WLED, Falcon and other pixel controllers: all the LEDs in one go, with no universes to set
-- [x] sACN: a priority for each output, another desk on the same lights merged in, and the lights handed over at once when Kickline stops
-
-**The app**
-- [x] A sound card that is missing or pulled out is found again by itself, and Live says which one it is
-- [x] Kickline says when there is a new version, on Live while no music plays. On Windows it can put it in by itself when you close it
-- [x] What's new, once after an update, with a way to each thing
-- [x] What you put right in a track's parts belongs to that recording, not to every file of its name
-- [x] Blackout ends a light test and a sweep too: they stayed on
-- [x] Flash-safe holds while two tracks are mixed: their looks could flash up to twice as often together
-- [x] In an order of your own, a long drop goes to the next look: it turned and recoloured each one first
-- [x] A cue says "Last" when a mute or a solo hides it
-- [x] Diagnostics: long lines stay in their own column
+**Steadier underneath**
+- [ ] A test that mixes features at random, set as the app comes: Blackout is dark, Flash-safe keeps its limit and your own order is kept, whatever else is on
+- [ ] One place that decides what wins on the lights: Blackout, a light test, a sweep, a head being aimed, the player, Auto
+- [ ] The log kept after Kickline is closed, with the reason for every change of look
+- [ ] It says so when a setting can't be saved
 
 ## Next
 
 Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 
 **1. Prove it on the rig**
-- [ ] v0.15.4 on the Mac, with rekordbox and the lights
+- [ ] v0.15.5 on the Mac, with rekordbox and the lights
+- [ ] The first update from inside Kickline: from test build 262 to v0.15.5 on Windows
 - [ ] The moment before the drop, drops that develop, track themes and modifiers, on the lights
 - [ ] The bass knob in a real set: a few cuts with rekordbox, to see how quickly it's noticed
 - [ ] A recorded set of an hour or more on the Mac with the lights, without touching the app
@@ -104,6 +78,41 @@ is for lights, not video screens.
 - The Windows build has had less use than the Mac one, and we haven't tested it on real lights yet.
 
 ## Done
+
+### v0.15.5: cues, clips on the beat, and USB DMX
+
+Every automatic test passed on Windows and the Mac. Not played with yet, nor tried on real lights.
+
+**Playing by hand**
+- [x] Drag a clip to another slot, or a copy of it; drag a layer up or down; add and remove columns. What plays goes on playing
+- [x] Clips that start on the next beat or bar: clicked ones, columns, scenes and pads on a controller
+- [x] Solo a layer: only that one is seen, Auto included
+- [x] Cues: the clips with their levels, the colours, the master and Auto, saved under a name, gone back to with a click or in order with G or a pad
+- [x] Settings that move by themselves: with the beat, the drums, the sound or a knob, for every number of an effect, a clip's speed, a layer's level and its effects
+- [x] Skip and Never use on a pad
+
+**Auto**
+- [x] Looks in an order of your own, part by part: drag the cards on the Looks page
+- [x] Rules for each group: what Auto may play on it, in which parts of a song, in which colours and how bright
+- [x] The lights stay on when a group is added or taken away while Auto plays: they went dark until the next look
+
+**Lights**
+- [x] Moving heads: colour wheels (the colour nearest to the look's), gobos and strobe, move by move. Not tried on a real light yet
+- [x] "Show pixel colours" on the Output page shows what each light really gets: strip effects, groups, the light test and blackout too
+- [x] USB DMX adapters: ENTTEC's DMX USB Pro and those like it, and plain USB-to-DMX cables. Pulled out and put back, the lights carry on by themselves
+- [x] DDP, for WLED, Falcon and other pixel controllers: all the LEDs in one go, with no universes to set
+- [x] sACN: a priority for each output, another desk on the same lights merged in, and the lights handed over at once when Kickline stops
+
+**The app**
+- [x] A sound card that is missing or pulled out is found again by itself, and Live says which one it is
+- [x] Kickline says when there is a new version, on Live while no music plays. On Windows it can put it in by itself when you close it
+- [x] What's new, once after an update, with a way to each thing
+- [x] What you put right in a track's parts belongs to that recording, not to every file of its name
+- [x] Blackout ends a light test and a sweep too: they stayed on
+- [x] Flash-safe holds while two tracks are mixed: their looks could flash up to twice as often together
+- [x] In an order of your own, a long drop goes to the next look: it turned and recoloured each one first
+- [x] A cue says "Last" when a mute or a solo hides it
+- [x] Diagnostics: long lines stay in their own column
 
 ### v0.15.4: moving heads, and a player for a track's parts
 

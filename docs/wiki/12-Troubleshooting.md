@@ -64,6 +64,10 @@ Your controller counts universes from 1. Set the lumiverse's **Universe** one lo
 4. Drums missed? Move that drum's **sensitivity** slider right, also under **Advanced**.
 5. On a Mac, check **System Settings › Privacy & Security › Screen & System Audio Recording** has Kickline switched on.
 
+**"No music: … isn't connected"** on Live: the sound card or device Kickline listens to isn't there.
+Plug it in again and Kickline carries on with it by itself, in another USB socket too. Or press
+**Choose another**.
+
 ## The flashes land late
 
 Open **Setup › Music** and raise **Fire early** under **Beat and timing** (start around

@@ -352,4 +352,4 @@ a wash fills the panels. Click **Design**.
 
 Hover over almost anything in Kickline and it tells you what it does.
 
-<sub>Pictures in this guide are from Kickline 0.15.4, using the built-in example shows.</sub>
+<sub>Pictures in this guide are from Kickline 0.15.5, using the built-in example shows.</sub>
