@@ -38,6 +38,25 @@ lights. With Auto on, open them with **Scenes ›**. Looks you made for this sta
 | **On** | Plays it now. Auto goes back to choosing after a few bars, or with the next part of the song |
 | **Off** | Puts it into your own layers, where you can change it. Nothing of yours is written over |
 
+## Cues
+
+A cue is what plays now, saved to come back to with one press: your clips with
+their levels and mutes, the colours, the master, and whether Auto was on. Click
+**Cues** beside **Scenes**.
+
+| To… | Do this |
+|---|---|
+| Save what plays now | **+ Save this as a cue**, then type its name |
+| Go to a cue | Click it |
+| Go to the next one | **Go**, or press **G**, or a pad on your controller |
+| Change the order | Drag it to another place |
+| Rename it, set it to what plays now, or delete it | Right-click it |
+
+Cues go by the same **At once / On beat / On bar** as your clips
+([where to set it](05-Clips-and-layers.md#start-on-the-beat)), and the whole cue goes over
+together. A clip that plays already plays on. You can move clips and layers about
+afterwards: a cue still finds them. The stage mix isn't part of a cue.
+
 ## Stage mix
 
 ![The Stage mix faders](images/stage-mix.png)
@@ -98,7 +117,7 @@ Go to **Setup › Controllers**.
 
 1. Tick **Listen on port** and set the port your app sends to.
 2. These addresses work with no setup: `/kickline/master`, `/left`, `/centre`,
-   `/right`, `/crossfade`, `/blackout`, `/drop`, `/tap`, `/auto`, `/column/1`…
+   `/right`, `/crossfade`, `/blackout`, `/drop`, `/tap`, `/auto`, `/column/1`…, `/cue/next`, `/cue/1`…
 3. Tick **Send fader positions to** and enter your tablet's address so its
    faders move when Kickline's do.
 

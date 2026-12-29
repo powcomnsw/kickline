@@ -10,6 +10,7 @@ pub mod clock;
 pub mod color;
 pub mod composition;
 pub mod controls;
+pub mod cues;
 pub mod effect;
 pub mod frame;
 pub mod fx;

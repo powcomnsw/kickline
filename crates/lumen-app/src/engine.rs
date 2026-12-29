@@ -539,6 +539,21 @@ impl Engine {
         self.comp.director_rt.hold = false;
     }
 
+    /// Go to a cue.
+    pub fn go_to_cue(&mut self, i: usize) {
+        if let Some(name) = self.comp.cues.get(i).map(|c| c.name.clone()) {
+            self.pressed("cue", &name);
+            self.comp.go_to_cue(i);
+        }
+    }
+
+    /// Go: the cue after the last.
+    pub fn next_cue(&mut self) {
+        if let Some(i) = self.comp.next_cue() {
+            self.go_to_cue(i);
+        }
+    }
+
     /// Play this look (by its id) or effect file ("fx:<id>") now.
     pub fn play_scene(&mut self, id: &str) {
         self.pressed("scene", id);
@@ -1878,10 +1893,43 @@ impl Engine {
             drop_ahead: None,
             shapes: &shapes,
         };
+        self.lights_of_layers(layers(&self.comp.director, &input), self.comp.palettes.clone(), 1.0)
+    }
+
+    /// What every light would show with this cue on. (Auto's part of it can't
+    /// be known: a cue where only Auto plays is shown by its colours.)
+    pub fn lights_of_cue(&self, cue: &lumen_core::cues::Cue) -> Vec<Vec<[u8; 3]>> {
+        use lumen_core::{Clip, Generator, Layer};
+        let mut palettes = self.comp.palettes.clone();
+        if let Some(p) = palettes.list.iter().position(|p| p.name == cue.palette) {
+            palettes.active = p;
+        }
+        palettes.settle();
+        let mut layers = Vec::new();
+        if cue.plays == lumen_core::cues::Plays::Auto {
+            let mut wash = Layer::new("Colours", 1);
+            wash.clips[0] = Some(Clip::new("Colours", Generator::PaletteWash { beats_per_cycle: 16.0 }));
+            (wash.active, wash.opacity) = (Some(0), 0.7);
+            layers.push(wash);
+        } else {
+            for l in &self.comp.layers {
+                let Some(was) = cue.layers.iter().find(|x| x.layer == l.id && x.clip.is_some()) else { continue };
+                let mut l = l.clone();
+                l.active = l.clips.iter().position(|c| c.as_ref().map(|c| c.id) == was.clip);
+                (l.opacity, l.bypass, l.solo, l.trigger_beat, l.released_at) = (was.level, was.muted, false, 0.0, None);
+                layers.push(l);
+            }
+        }
+        // (At one in ten the picture would be black: it says what the cue is, not how bright.)
+        self.lights_of_layers(layers, palettes, cue.master.max(0.35))
+    }
+
+    fn lights_of_layers(&self, layers: Vec<lumen_core::Layer>, palettes: lumen_core::Palettes, master: f32) -> Vec<Vec<[u8; 3]>> {
         let mut show = Composition::new(self.comp.width, self.comp.height, 1);
-        show.auto = layers(&self.comp.director, &input);
+        show.auto = layers;
         show.stage_mid = stage_mid(&self.output);
-        show.palettes = self.comp.palettes.clone();
+        show.palettes = palettes;
+        show.master = master;
         show.audio = self.comp.audio;
         (show.beat, show.bpm) = (self.comp.beat, self.comp.bpm);
         // (A picture has no moment before it to leave trails: those are drawn first.)

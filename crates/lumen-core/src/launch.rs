@@ -94,17 +94,25 @@ impl Composition {
     /// Tell a layer what to do next: when `launch` says, or at once when
     /// nothing is heard, as there is no beat to wait for.
     pub fn play_next(&mut self, layer: usize, next: Next) {
-        let past = self.past_the_line();
-        if self.launch == Launch::AtOnce || self.quiet {
-            self.do_next(layer, next, 0.0);
-        } else if past <= LATE {
-            self.do_next(layer, next, past);
-        } else if let Some(l) = self.layers.get_mut(layer) {
-            l.waiting = Some(Waiting { next, asked: self.beat });
+        match self.starts_now() {
+            Some(late) => self.do_next(layer, next, late),
+            None => {
+                let asked = self.beat;
+                if let Some(l) = self.layers.get_mut(layer) {
+                    l.waiting = Some(Waiting { next, asked });
+                }
+            }
         }
     }
 
-    fn do_next(&mut self, layer: usize, next: Next, late: f64) {
+    /// Whether what is asked for now starts now: how many beats late it is
+    /// for its line. None: it waits for the next.
+    pub(crate) fn starts_now(&self) -> Option<f64> {
+        let past = self.past_the_line();
+        if self.launch == Launch::AtOnce || self.quiet { Some(0.0) } else { Some(past).filter(|p| *p <= LATE) }
+    }
+
+    pub(crate) fn do_next(&mut self, layer: usize, next: Next, late: f64) {
         match next.clip {
             Some(c) => {
                 self.trigger(layer, c);
@@ -129,11 +137,18 @@ impl Composition {
         let on_a_beat = self.beat.floor() != was.beat.floor();
         let now = self.launch == Launch::AtOnce || self.quiet;
         let beat = self.beat;
-        for i in 0..self.layers.len() {
-            let overdue = |w: &mut Waiting| on_a_beat && beat - w.asked >= apart;
-            let Some(w) = self.layers[i].waiting.take_if(|w| crossed || now || overdue(w)) else { continue };
-            let late = if crossed { past } else if now { 0.0 } else { beat.fract() };
-            self.do_next(i, w.next, late.min(LATE));
+        let due = |asked: f64| crossed || now || on_a_beat && beat - asked >= apart;
+        let late = (if crossed { past } else if now { 0.0 } else { beat.fract() }).min(LATE);
+        // (The cue first: a clip clicked while it waited goes on top of it.)
+        let clips: Vec<Option<Waiting>> = self.layers.iter_mut().map(|l| l.waiting.take()).collect();
+        if let Some(w) = self.cue_waits.filter(|w| due(w.asked)) {
+            self.do_cue(w.cue, late);
+        }
+        for (i, w) in clips.into_iter().enumerate() {
+            match w {
+                Some(w) if due(w.asked) => self.do_next(i, w.next, late),
+                w => self.layers[i].waiting = w,
+            }
         }
     }
 }

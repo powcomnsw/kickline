@@ -9,6 +9,7 @@
 | **A** | Auto mode on / off |
 | **H** | Hold: keep Auto's current look, or let it go |
 | **B** | Blackout on / off |
+| **G** | Go to the next cue |
 | **P** | Performance mode: the show in big letters. **P** again to go back |
 | **W** | Watch: just the lights. **W** again to go back |
 | **Esc** | Leave Watch or Performance mode, close the settings panel |

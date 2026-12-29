@@ -277,13 +277,16 @@ pub struct State {
     /// What each part of the rig is doing, over the stage: open or folded away
     /// by hand. (None: open where there is empty room beside the lights.)
     pub rig_open: Option<bool>,
+    /// The cues are shown in the scenes' place; the one being named (its number, the name so far, just begun).
+    pub cues: bool,
+    pub renaming: Option<(u64, String, bool)>,
     /// The small moving pictures on the scene tiles.
     pub tiles: crate::perform::Tiles,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { inspect: None, browsing: false, paint: Paint::Slot(0), category: 0, tray: false, rig_open: None, tiles: Default::default() }
+        State { inspect: None, browsing: false, paint: Paint::Slot(0), category: 0, tray: false, cues: false, renaming: None, rig_open: None, tiles: Default::default() }
     }
 }
 

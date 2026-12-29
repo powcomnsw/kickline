@@ -227,7 +227,7 @@ pub fn state_of(e: &Engine) -> Vec<(String, f32)> {
 /// port it listens on (None: off, turn it on under Set up → Controllers)
 /// and the addresses that work with no setup.
 pub fn describe(osc_in: Option<u16>) -> serde_json::Value {
-    let addresses: Vec<_> = Target::all(8)
+    let addresses: Vec<_> = Target::all(8, 8)
         .into_iter()
         .map(|t| {
             let how = if t == Target::Link { "1 on, 0 off" } else if t.is_continuous() { "a value 0 to 1" } else { "any value (a press)" };
@@ -264,6 +264,8 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
             }
             Target::Drop => e.comp.sections.force(Section::BuildUp, 64),
             Target::Column(c) => e.comp.launch_column(c as usize),
+            Target::NextCue => e.next_cue(),
+            Target::Cue(c) => e.go_to_cue(c as usize),
             Target::Tap => return true,
             Target::Hold => e.set_hold(!e.comp.director_rt.hold && e.comp.director.on),
             Target::Style(0) => e.comp.director.auto_style = true,
@@ -339,7 +341,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 ui.add(egui::TextEdit::singleline(a).desired_width(180.0));
             }
         });
-        ui.label(RichText::new("Addresses that work with no setup: /kickline/master, /left, /centre, /right, /crossfade, /blackout, /drop, /tap, /auto, /column/1…").color(t.weak).size(t.text_size - 1.0));
+        ui.label(RichText::new("Addresses that work with no setup: /kickline/master, /left, /centre, /right, /crossfade, /blackout, /drop, /tap, /auto, /column/1…, /cue/next, /cue/1…").color(t.weak).size(t.text_size - 1.0));
         if let Some(e) = v.s.control.lock().ok().and_then(|c| c.error.clone()) {
             ui.colored_label(t.err, e);
         }
@@ -352,8 +354,9 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         ui.label(RichText::new("Controls").font(theme::bold(t.text_size)));
         let cols = v.e.comp.columns;
         egui::Grid::new("controls_grid").num_columns(3).spacing([14.0, 8.0]).show(ui, |ui| {
-            for tg in Target::all(cols) {
-                ui.label(tg.name());
+            for tg in Target::all(cols, v.e.comp.cues.len()) {
+                let cue = if let Target::Cue(c) = tg { v.e.comp.cues.get(c as usize).map(|c| format!(": {}", c.name)) } else { None };
+                ui.label(tg.name() + cue.as_deref().unwrap_or_default());
                 let learning = v.e.comp.controls.learn == Some(tg);
                 let bound = v.e.comp.controls.source_of(tg).map(|s| s.describe());
                 ui.label(RichText::new(if learning { "Waiting for a control…".to_string() } else { bound.clone().unwrap_or_else(|| "not set".into()) }).color(if learning { t.warn } else { t.weak }));
@@ -434,6 +437,21 @@ mod tests {
         send(&mut e, &mut map, Message::Osc { address: "/kickline/auto".into(), value: 1.0 });
         assert!(e.comp.director.on);
         assert!(apply(&mut e, Event::Press(Target::Tap)), "tap is handed back to the caller");
+    }
+
+    #[test]
+    fn a_pad_goes_through_the_cues() {
+        let mut e = engine();
+        for master in [0.2, 0.5, 0.9] {
+            e.comp.master = master;
+            e.comp.save_cue();
+        }
+        let mut after = |t: Target| {
+            apply(&mut e, Event::Press(t));
+            apply(&mut e, Event::Release(t));
+            e.comp.master
+        };
+        assert_eq!([Target::NextCue, Target::NextCue, Target::Cue(2), Target::Cue(9), Target::NextCue].map(&mut after), [0.2, 0.5, 0.9, 0.9, 0.2]);
     }
 
     #[test]

@@ -297,6 +297,14 @@ pub struct Composition {
     /// How far past its last line the beat was, in the frame before.
     #[serde(skip)]
     pub(crate) line: crate::launch::Line,
+    /// What played, saved to come back to, in order (see `cues`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cues: Vec<crate::cues::Cue>,
+    /// The cue last gone to, by its number, and the one that waits for its beat.
+    #[serde(skip)]
+    pub cue_now: Option<u64>,
+    #[serde(skip)]
+    pub cue_waits: Option<crate::cues::CueWaits>,
     /// Left, centre and right faders for the stage roles.
     #[serde(default)]
     pub gains: crate::roles::RoleGains,
@@ -414,6 +422,9 @@ impl Composition {
             crossfade: 0.5,
             launch: Default::default(),
             line: Default::default(),
+            cues: Vec::new(),
+            cue_now: None,
+            cue_waits: None,
             gains: Default::default(),
             controls: Default::default(),
             bpm: 120.0,
@@ -480,6 +491,7 @@ impl Composition {
         new.beside = self.beside.take();
         (new.track_id, new.other_track, new.taken_over, new.mixed_at_s, new.drop_size) = (self.track_id, self.other_track, self.taken_over, self.mixed_at_s, self.drop_size);
         new.look_level = self.look_level;
+        (new.cue_now, new.cue_waits, new.line) = (self.cue_now, None, self.line);
         *self = new;
     }
 

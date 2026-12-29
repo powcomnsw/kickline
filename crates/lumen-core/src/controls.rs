@@ -24,6 +24,9 @@ pub enum Target {
     Link,
     /// The style of music: 0 is Auto-detect, then `Genre::ALL` from 1.
     Style(u8),
+    /// Go to the next cue, or to this one (0-based).
+    NextCue,
+    Cue(u8),
 }
 
 /// A style's name in an address: "Hard dance" is "hard-dance", "Drum & Bass" "drum-and-bass".
@@ -43,9 +46,11 @@ fn slug(name: &str) -> String {
 
 impl Target {
     /// Everything that can be bound, in the order the list shows it.
-    pub fn all(columns: usize) -> Vec<Target> {
+    pub fn all(columns: usize, cues: usize) -> Vec<Target> {
         let mut v = vec![Target::Master, Target::Left, Target::Centre, Target::Right, Target::Crossfade, Target::Blackout, Target::Drop, Target::Tap, Target::Auto, Target::Hold, Target::Link];
         v.extend((0..columns.min(16)).map(|c| Target::Column(c as u8)));
+        v.push(Target::NextCue);
+        v.extend((0..cues.min(16)).map(|c| Target::Cue(c as u8)));
         v.extend((0..=crate::director::Genre::ALL.len() as u8).map(Target::Style));
         v
     }
@@ -67,6 +72,8 @@ impl Target {
             Target::Tap => "Tap tempo".into(),
             Target::Auto => "Auto on/off".into(),
             Target::Column(c) => format!("Play column {}", c + 1),
+            Target::NextCue => "Go to the next cue".into(),
+            Target::Cue(c) => format!("Go to cue {}", c + 1),
             Target::Hold => "Hold Auto's look".into(),
             Target::Link => "Link on/off".into(),
             Target::Style(0) => "Style: Auto-detect".into(),
@@ -87,6 +94,8 @@ impl Target {
             Target::Tap => "/kickline/tap".into(),
             Target::Auto => "/kickline/auto".into(),
             Target::Column(c) => format!("/kickline/column/{}", c + 1),
+            Target::NextCue => "/kickline/cue/next".into(),
+            Target::Cue(c) => format!("/kickline/cue/{}", c + 1),
             Target::Hold => "/kickline/hold".into(),
             Target::Link => "/kickline/link".into(),
             Target::Style(0) => "/kickline/style/auto".into(),
@@ -239,7 +248,7 @@ impl ControlMap {
         // OSC answers its own addresses with no setup.
         if !hit {
             if let Message::Osc { address, .. } = m {
-                if let Some(t) = Target::all(16).into_iter().find(|t| t.osc_address() == *address) {
+                if let Some(t) = Target::all(16, 16).into_iter().find(|t| t.osc_address() == *address) {
                     act(t);
                 }
             }
@@ -311,6 +320,9 @@ mod tests {
         let e = m.handle(&Message::Osc { address: "/kickline/column/3".into(), value: 1.0 });
         assert_eq!(e, vec![Event::Press(Target::Column(2))]);
         assert!(m.handle(&Message::Osc { address: "/other".into(), value: 1.0 }).is_empty());
+        let osc = |a: &str| Message::Osc { address: a.into(), value: 1.0 };
+        assert_eq!(m.handle(&osc("/kickline/cue/next")), vec![Event::Press(Target::NextCue)]);
+        assert_eq!(m.handle(&osc("/kickline/cue/2")), vec![Event::Press(Target::Cue(1))]);
     }
 
     #[test]
@@ -343,7 +355,7 @@ mod tests {
         assert_eq!(Target::Style(hard).name(), "Style: Hard dance");
         let dnb = crate::director::Genre::ALL.iter().position(|g| *g == crate::director::Genre::DrumAndBass).unwrap() as u8 + 1;
         assert_eq!(Target::Style(dnb).osc_address(), "/kickline/style/drum-and-bass");
-        assert!(Target::all(4).contains(&Target::Style(0)) && Target::all(4).contains(&Target::Link));
+        assert!(Target::all(4, 0).contains(&Target::Style(0)) && Target::all(4, 0).contains(&Target::Link));
         let all: Vec<String> = (1..=crate::director::Genre::ALL.len() as u8).map(|i| Target::Style(i).osc_address()).collect();
         for want in ["house", "techno", "edm", "trance", "drum-and-bass", "hip-hop", "hard-dance"] {
             assert!(all.contains(&format!("/kickline/style/{want}")), "{want} not in {all:?}");

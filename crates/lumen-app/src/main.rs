@@ -10,6 +10,7 @@ mod clip_grid;
 mod clips;
 mod chrome;
 mod control;
+mod cues_ui;
 mod decks;
 mod diagnostics;
 mod dmx_monitor;
@@ -1066,6 +1067,9 @@ impl LumenApp {
             }
             if ctx.input(|i| i.key_pressed(egui::Key::A) && !i.modifiers.command) {
                 auto::toggle_auto(&mut v);
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::G) && !i.modifiers.command) {
+                v.e.next_cue();
             }
             if ctx.input(|i| i.key_pressed(egui::Key::H) && !i.modifiers.command) {
                 v.e.set_hold(!v.e.comp.director_rt.hold);

@@ -135,11 +135,18 @@ pub struct Tiles {
     lights: BTreeMap<String, (f64, Vec<Vec<[u8; 3]>>)>,
 }
 
+impl Tiles {
+    /// A tile's picture as last worked out: each fixture's lights.
+    pub fn picture(&self, id: &str) -> &[Vec<[u8; 3]>] {
+        self.lights.get(id).map_or(&[][..], |x| &x.1)
+    }
+}
+
 /// Seconds one frame may spend on the tiles' pictures. The engine waits while
 /// they are worked out, so a few are done each frame, the oldest first.
 const TILES_BUDGET: f32 = 0.004;
-const TILE_H: f32 = 84.0;
-const TILE_GAP: f32 = 6.0;
+pub const TILE_H: f32 = 84.0;
+pub const TILE_GAP: f32 = 6.0;
 /// The row of parts over the tiles, with the gap under it.
 const PARTS_H: f32 = 30.0 + 8.0;
 /// The narrowest a tile gets before one fewer goes on a line.
@@ -339,18 +346,39 @@ pub fn look_in_layers(comp: &Composition, look: &playbook::Look, soon: bool) -> 
         })
 }
 
+/// Scenes, or cues: which of the two the tiles are.
+pub fn tabs(v: &mut View, ui: &mut egui::Ui) {
+    let t = theme::current();
+    ui.spacing_mut().item_spacing.x = 14.0;
+    for (word, cues, tip) in [("Scenes", false, "Looks made for each part of a song"), ("Cues", true, "What you have saved to come back to")] {
+        let on = v.s.play.cues == cues;
+        let label = egui::Label::new(RichText::new(word).font(theme::bold(t.text_size)).color(if on { t.text } else { t.weak })).sense(egui::Sense::click());
+        let r = ui.add(label).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if on {
+            ui.painter().hline(r.rect.x_range(), r.rect.bottom() + 3.0, egui::Stroke::new(2.0, t.accent));
+        }
+        if r.clicked() {
+            v.s.play.cues = cues;
+            v.s.play.renaming = None;
+        }
+    }
+    ui.add_space(-2.0);
+}
+
 /// The scenes: every look Auto can play for a part of the song, the stage's own first, each with its
 /// picture. Click one to play it now: as something Auto is trying, or with
 /// Auto off from your own layers. `note` says so in a few words, where there is room.
 pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
+    if v.s.play.cues {
+        return crate::cues_ui::tiles(v, ui);
+    }
     let t = theme::current();
     let id = egui::Id::unique("scene_section");
     // (Opens on the part that is playing.)
     let mut sec: Section = ui.data(|d| d.get_temp(id)).unwrap_or(v.e.comp.sections.current());
     ui.horizontal(|ui| {
         ui.set_height(30.0);
-        ui.label(RichText::new("Scenes").font(theme::bold(t.text_size)));
-        ui.add_space(4.0);
+        tabs(v, ui);
         ui.spacing_mut().item_spacing.x = 6.0;
         for s in Section::ALL {
             let on = sec == s;
@@ -390,9 +418,9 @@ pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
                     let playing = if on { live.as_deref().map(|x| x.strip_prefix("look:").unwrap_or(x)) == Some(&id) } else { l.in_layers(&v.e.comp, false) };
                     let waits = (!on && !playing && v.e.comp.layers.iter().any(|l| l.waiting.is_some()) && l.in_layers(&v.e.comp, true)).then(|| v.e.comp.into_the_wait());
                     let more = l.more(&v.e.comp.director);
-                    let lights = v.s.play.tiles.lights.get(&id).map_or(&[][..], |x| &x.1);
                     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-                    tile(&p, rect, l, (shape, &places, lights), playing, more, r.hovered());
+                    let words = Words { title: l.title(), line: l.line(), mark: playing.then_some("Playing"), lit: playing, more };
+                    tile(&p, rect, &words, (shape, &places, v.s.play.tiles.picture(&id)), r.hovered());
                     if let Some(k) = waits {
                         crate::clip_grid::paint_wait(&p, rect, rect.shrink(6.0), k);
                     }
@@ -480,39 +508,56 @@ pub fn own_look_buttons(v: &mut View, ui: &mut egui::Ui, low: bool) {
     }
 }
 
-/// Work the pictures in sight out again, the oldest first, for as long as a frame can spare.
+/// The scenes' pictures: those in sight are worked out again.
 fn refresh_tiles(v: &mut View, time: f64, sec: Section, seen: &[String]) {
+    // (One of the stage's own that was deleted needn't be kept.)
+    v.s.play.tiles.lights.retain(|id, _| !id.starts_with(stage_look::PREFIX) || seen.contains(id));
+    refresh_pictures(v, time, seen, |v, id| Some(v.e.lights_of(id, sec, 0.0)));
+}
+
+/// Work the pictures in sight out again, the oldest first, for as long as a frame can spare.
+pub fn refresh_pictures(v: &mut View, time: f64, seen: &[String], draw: impl Fn(&View, &str) -> Option<Vec<Vec<[u8; 3]>>>) {
     let started = std::time::Instant::now();
     let age = |v: &View, id: &str| v.s.play.tiles.lights.get(id).map_or(-1.0, |x| x.0);
     let mut order = seen.to_vec();
     order.sort_by(|a, b| age(v, a).total_cmp(&age(v, b)));
-    // (One of the stage's own that was deleted needn't be kept.)
-    v.s.play.tiles.lights.retain(|id, _| !id.starts_with(stage_look::PREFIX) || seen.contains(id));
     for id in order {
         // (Fifteen times a second is plenty for a picture this size.)
         if time - age(v, &id) < 0.066 || started.elapsed().as_secs_f32() > TILES_BUDGET {
             break;
         }
-        let lights = v.e.lights_of(&id, sec, 0.0);
+        let lights = draw(v, &id).unwrap_or_default();
         v.s.play.tiles.lights.insert(id, (time, lights));
     }
 }
 
+/// What a tile says, beside its picture.
+pub struct Words<'a> {
+    pub title: String,
+    pub line: String,
+    /// "Playing", "Now", "Next".
+    pub mark: Option<&'a str>,
+    /// It is what the lights show.
+    pub lit: bool,
+    /// Auto plays it more than the others.
+    pub more: bool,
+}
+
 /// One tile: the look on your lights, its name, what it is made of, and
-/// whether it is playing, or played more.
-fn tile(p: &egui::Painter, rect: egui::Rect, l: &Scene, rig: (f32, &[Vec<(f32, f32)>], &[Vec<[u8; 3]>]), playing: bool, more: bool, hovered: bool) {
+/// whether it is playing. Where its name was written.
+pub fn tile(p: &egui::Painter, rect: egui::Rect, w: &Words, rig: (f32, &[Vec<(f32, f32)>], &[Vec<[u8; 3]>]), hovered: bool) -> egui::Rect {
     let t = theme::current();
-    p.rect_filled(rect, t.radius + 1, if playing { theme::mix(t.panel, t.accent, 0.16) } else if hovered { t.hover } else { t.raised });
+    p.rect_filled(rect, t.radius + 1, if w.lit { theme::mix(t.panel, t.accent, 0.16) } else if hovered { t.hover } else { t.raised });
     let h = rect.height() - 12.0;
     // As wide as the rig's shape asks for, with most of the tile left for the words.
     let pic = egui::Rect::from_min_size(rect.min + Vec2::splat(6.0), Vec2::new((h * rig.0).clamp(42.0, rect.width() * 0.36), h));
     stage::paint_mini(p, pic, rig.0, rig.1, rig.2);
     let left = pic.right() + 8.0;
     let wide = rect.right() - left - 6.0;
-    let title = p.layout(l.title(), theme::bold(t.text_size - 2.5), t.text, wide);
-    let mut job = egui::text::LayoutJob::simple(l.line(), egui::FontId::proportional(t.text_size - 4.5), t.weak, wide);
+    let title = p.layout(w.title.clone(), theme::bold(t.text_size - 2.5), t.text, wide);
+    let mut job = egui::text::LayoutJob::simple(w.line.clone(), egui::FontId::proportional(t.text_size - 4.5), t.weak, wide);
     // Marked or not, the words stay inside the tile.
-    let marked = playing || more;
+    let marked = w.mark.is_some() || w.more;
     job.wrap.max_rows = if marked || title.rows.len() > 1 { 2 } else { 3 };
     if marked && title.rows.len() > 1 {
         job.wrap.max_rows = 1;
@@ -520,22 +565,27 @@ fn tile(p: &egui::Painter, rect: egui::Rect, l: &Scene, rig: (f32, &[Vec<(f32, f
     let line = p.layout_job(job);
     let mark_h = if marked { 16.0 } else { 0.0 };
     let mut y = rect.center().y - (title.size().y + line.size().y + 2.0 + mark_h) / 2.0;
+    let name = egui::Rect::from_min_size(egui::pos2(left, y), title.size());
     for g in [title, line] {
         let gh = g.size().y;
         p.galley(egui::pos2(left, y), g, t.text);
         y += gh + 2.0;
     }
     let mut x = left;
-    if playing {
-        util::triangle(p, egui::pos2(x + 4.0, y + 7.0), 9.0, util::Point::Right, t.accent);
-        x = p.text(egui::pos2(x + 13.0, y), egui::Align2::LEFT_TOP, "Playing", theme::bold(t.text_size - 4.0), t.accent).right() + 6.0;
+    if let Some(mark) = w.mark {
+        if w.lit {
+            util::triangle(p, egui::pos2(x + 4.0, y + 7.0), 9.0, util::Point::Right, t.accent);
+            x += 13.0;
+        }
+        x = p.text(egui::pos2(x, y), egui::Align2::LEFT_TOP, mark, theme::bold(t.text_size - 4.0), if w.lit { t.accent } else { t.weak }).right() + 6.0;
     }
-    if more {
+    if w.more {
         looks::paint_often(p, egui::pos2(x + 8.0, y + 6.0), lumen_core::playbook::Often::More);
     }
-    if playing {
+    if w.lit {
         p.rect_stroke(rect, t.radius + 1, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
     }
+    name
 }
 
 /// Left, Centre and Right faders, the crossfader, and hold-to-drop.
