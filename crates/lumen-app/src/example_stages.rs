@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 /// starts on universe 4 x (N - 1)).
 struct Builder {
     o: AdvancedOutput,
+    /// The LEDs on each output so far.
     used: BTreeMap<u16, u16>,
 }
 
@@ -33,15 +34,15 @@ impl Builder {
     }
 
     fn put(&mut self, name: &str, type_id: usize, out: u16, x: f32, y: f32, w: f32, h: f32, rot: f32, groups: &[&str]) -> usize {
-        let px = self.o.types[type_id].pixel_count() as u16;
         let used = self.used.entry(out).or_insert(0);
-        let address = 1 + *used;
-        *used += px * 3;
+        // (170 RGB LEDs fill a universe: the one after them starts the next.)
+        let (universe, led) = (*used / 170, *used % 170);
+        *used += self.o.types[type_id].pixel_count() as u16;
         self.o.fixtures.push(Fixture {
             name: name.into(),
             type_id,
             lumiverse: 0,
-            address,
+            address: 1 + led * 3,
             x,
             y,
             w,
@@ -49,7 +50,7 @@ impl Builder {
             rotation: rot,
             snake: rot == 0.0 && self.o.types[type_id].rows > 1,
             reverse: false,
-            universe_offset: (out - 1) * 4,
+            universe_offset: (out - 1) * 4 + universe,
             path_order: 0,
             path_reverse: false,
             head: Default::default(),
@@ -228,6 +229,18 @@ mod tests {
                     assert!(s.universe_offset < f.universe_offset + 4, "{n}: {} spills into the next output", f.name);
                 }
             }
+        }
+    }
+
+    /// Strips further down a long output than its first 170 LEDs all started on
+    /// the first channel of the next universe, one on top of the other: the
+    /// Output page said "7 overlapping address ranges" of the face.
+    #[test]
+    fn no_example_sends_two_lights_the_same_channels() {
+        for (n, p) in stages().into_iter().chain([("DJ stage", crate::stage::example_show())]) {
+            let o = &p.output;
+            let both: Vec<_> = o.conflicts().into_iter().map(|(a, b)| (&o.fixtures[a].name, &o.fixtures[b].name)).collect();
+            assert!(both.is_empty(), "{n}: {both:?}");
         }
     }
 
