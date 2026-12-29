@@ -92,24 +92,43 @@ pub fn watch(v: &mut View, ctx: &egui::Context) {
     v.s.updates.may.show_mode.store(show_mode, Ordering::Relaxed);
     let s = &mut v.s.updates_page;
     if s.going {
-        match &shown.doing {
-            Doing::Here(f) => {
-                (s.going, s.after_closing) = (false, Some(f.clone()));
+        match next(&shown.doing, shown.trouble.is_some(), !quiet || show_mode) {
+            Next::Wait => ctx.request_repaint_after(Duration::from_millis(100)),
+            Next::GiveUp => s.going = false,
+            Next::Close => {
+                s.going = false;
+                let Doing::Here(f) = &shown.doing else { return };
                 if updates::can() == Can::ByHand {
                     crate::paths::open(f.as_os_str());
-                    s.after_closing = None;
                 } else {
+                    s.after_closing = Some(f.clone());
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
-            Doing::Nothing if shown.trouble.is_some() => s.going = false,
-            _ => ctx.request_repaint_after(Duration::from_millis(100)),
         }
     }
     // (With music on, the next time Kickline is opened. The setup guide comes first.)
     if shown.news_for.is_some() && v.s.updates_page.open.is_none() && v.s.updates_page.quiet_for(now) == Duration::MAX && now.duration_since(opened) < AT_THE_START && !v.s.guide.is_open {
         v.s.updates_page.open = Some((0, false, true));
         v.s.updates.ask(Ask::NewsShown);
+    }
+}
+
+/// What "Update now" does next, until Kickline closes.
+#[derive(Debug, PartialEq)]
+enum Next {
+    Wait,
+    Close,
+    GiveUp,
+}
+
+/// (`set`: one has begun since he pressed it. It comes first: the notice is there again when it is over.)
+fn next(doing: &Doing, trouble: bool, set: bool) -> Next {
+    match doing {
+        _ if set => Next::GiveUp,
+        Doing::Here(_) => Next::Close,
+        Doing::Nothing if trouble => Next::GiveUp,
+        _ => Next::Wait,
     }
 }
 
@@ -574,6 +593,19 @@ mod tests {
         for can in [Can::Asking, Can::ByHand, Can::Page] {
             assert!(!goes_in(How::Itself, true, can, hour, false), "{can:?}");
         }
+    }
+
+    /// "Update now" fetches it first, which can take minutes. If he starts
+    /// playing meanwhile, Kickline mustn't close under him when it is there.
+    #[test]
+    fn it_never_closes_once_a_set_has_begun() {
+        let here = Doing::Here("Kickline-0.15.5-Setup.exe".into());
+        assert_eq!(next(&Doing::Fetching(5), false, false), Next::Wait);
+        assert_eq!(next(&here, false, false), Next::Close);
+        assert_eq!(next(&here, false, true), Next::GiveUp);
+        assert_eq!(next(&Doing::Fetching(5), false, true), Next::GiveUp, "nor when the set is over again by then: he has to press it again");
+        assert_eq!(next(&Doing::Nothing, true, false), Next::GiveUp, "it couldn't be fetched");
+        assert_eq!(next(&Doing::Nothing, false, false), Next::Wait, "asked for a moment ago");
     }
 
     /// "Show me" has to go somewhere, and a picture has to be there.

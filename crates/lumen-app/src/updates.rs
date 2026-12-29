@@ -3,8 +3,8 @@
 //! Once a day, when no music plays, Kickline asks GitHub which release is the
 //! newest. What happens then is the DJ's choice: it says so (`How::Tell`), it
 //! fetches it and puts it in when he closes Kickline (`How::Itself`), or it
-//! never looks. Nothing is fetched in Show mode, and by itself nothing is
-//! while music plays or a set is recorded.
+//! never looks. Nothing is fetched in Show mode, nor while music plays or a
+//! set is recorded.
 //!
 //! The file comes over a secure line from Kickline's own releases, and GitHub
 //! says what its fingerprint is: one that doesn't match is thrown away.
@@ -285,7 +285,7 @@ pub struct Shown {
 pub enum Ask {
     /// "Look now".
     Look,
-    /// Fetch it now, set or not: he asked for it.
+    /// Fetch it now, whatever is chosen: he asked for it.
     Get,
     How(How),
     /// The notice was put away.
@@ -296,7 +296,7 @@ pub enum Ask {
 /// What may be done just now, told by the window.
 #[derive(Default)]
 pub struct May {
-    /// No music, no recording: it may look and fetch by itself.
+    /// No music, no recording: it may look by itself, and fetch.
     pub quiet: AtomicBool,
     pub show_mode: AtomicBool,
 }
@@ -431,7 +431,7 @@ impl Updates {
     fn asked(&mut self, a: Ask, now: u64) {
         match a {
             Ask::Look => self.look(now),
-            Ask::Get => self.get(now, false),
+            Ask::Get => self.get(now),
             Ask::How(h) => {
                 self.memory.how = h;
                 self.not_before = 0;
@@ -460,7 +460,7 @@ impl Updates {
             self.look(now);
         }
         if self.memory.how == How::Itself && self.trouble.is_none() && !matches!(self.doing, Doing::Here(_)) && self.newer().is_some_and(|r| r.file.is_some()) {
-            self.get(now, true);
+            self.get(now);
         }
         self.show();
     }
@@ -490,8 +490,8 @@ impl Updates {
         }
     }
 
-    /// `by_itself`: it stops when a set begins.
-    fn get(&mut self, now: u64, by_itself: bool) {
+    /// (Asked for or not, it stops when a set begins.)
+    fn get(&mut self, now: u64) {
         if self.may.show_mode.load(Ordering::Relaxed) {
             self.trouble = Some(SHOW_MODE.into());
             return;
@@ -506,7 +506,7 @@ impl Updates {
             if let Ok(mut s) = out.lock() {
                 s.doing = Doing::Fetching(n);
             }
-            !may.show_mode.load(Ordering::Relaxed) && (!by_itself || may.quiet.load(Ordering::Relaxed))
+            !may.show_mode.load(Ordering::Relaxed) && may.quiet.load(Ordering::Relaxed)
         });
         self.doing = Doing::Nothing;
         let kept = got.and_then(|b| {
@@ -742,6 +742,14 @@ mod tests {
         u.asked(Ask::How(How::Never), NOW);
         u.by_itself(NOW + 10 * DAY);
         assert_eq!(counts(), (1, 1));
+        // Nor does one that he asked for go on once a set has begun.
+        let (d, mut web) = (folder("asked"), github("0.15.5"));
+        let mut u = kickline(&d, &web);
+        u.asked(Ask::Look, NOW);
+        web.set_begins = Some(u.may.clone());
+        u.fetch = Box::new(web.clone());
+        u.asked(Ask::Get, NOW);
+        assert_eq!((web.fetched.load(Ordering::Relaxed), seen(&u).doing, seen(&u).trouble), (1, Doing::Nothing, None));
         // A set begins half way: it stops, that is no trouble, and it goes on when the set is over.
         let (d, mut web) = (folder("half"), github("0.15.5"));
         let mut u = kickline(&d, &web);
