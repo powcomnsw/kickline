@@ -630,7 +630,7 @@ fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
         );
     }
     for (i, l) in o.lumiverses.iter().enumerate() {
-        if l.protocol == Protocol::ArtNet && l.target.trim().parse::<Ipv4Addr>().is_err() {
+        if l.protocol.has_target() && l.target.trim().parse::<Ipv4Addr>().is_err() {
             v.push(check(
                 "Project",
                 format!("Lumiverse \"{}\"", l.name),
@@ -657,6 +657,7 @@ fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
         for (j, m) in o.lumiverses.iter().enumerate().skip(i + 1) {
             if m.universe == l.universe
                 && m.protocol == l.protocol
+                && l.protocol.has_universes()
                 && m.target.trim() == l.target.trim()
             {
                 v.push(
@@ -674,6 +675,12 @@ fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
                         i + 1,
                         j + 1
                     )),
+                );
+            } else if m.protocol == l.protocol && !l.protocol.has_universes() && o.same_wire(i, j) {
+                let to = if l.protocol == Protocol::Usb { "the same USB adapter" } else { "the same controller" };
+                v.push(
+                    check("Project", "Duplicate output", Status::Warn, format!("\"{}\" and \"{}\" both send to {to}", l.name, m.name))
+                        .hint("They overwrite each other. Put their lights on one output, or choose another for one of them."),
                 );
             }
         }
@@ -876,6 +883,17 @@ fn perf_checks(app: &View) -> Vec<Check> {
                         .hint("Plug the Ethernet adapter and cable back in. Kickline resumes by itself when the port is back."),
                 ),
                 Some(lumen_output::RouteState::Up(n)) => v.push(check("Output", name, Status::Pass, format!("sending through {} ({})", n.name, n.ip))),
+                Some(lumen_output::RouteState::Usb(state)) => {
+                    use lumen_output::usb::State::*;
+                    let adapter = l.adapter.as_ref().map_or("the USB adapter", |a| a.name.as_str());
+                    v.push(match state {
+                        Sending(_) => check("Output", name, Status::Pass, format!("sending to {adapter}")),
+                        Opening => check("Output", name, Status::Info, format!("opening {adapter}")),
+                        NotThere => check("Output", name, Status::Fail, format!("{adapter} isn't plugged in; nothing is reaching the lights")).hint("Plug it back in. Kickline carries on by itself."),
+                        Refused(why) => check("Output", name, Status::Fail, format!("{adapter}: {why}")).hint("Close the other lighting program: an adapter can only be used by one at a time."),
+                    })
+                }
+                _ if l.protocol == Protocol::Usb => v.push(check("Output", name, Status::Fail, "no USB adapter chosen").hint("Choose it in Setup › Output.")),
                 _ => v.push(check("Output", name, Status::Info, "the computer picks the port")),
             }
         }
@@ -1117,7 +1135,10 @@ fn network_checks(
             _ => None,
         })
         .collect();
-    if ifaces.is_empty() {
+    let uses = |p: &dyn Fn(Protocol) -> bool| lumiverses.iter().any(|l| l.enabled && p(l.protocol));
+    if ifaces.is_empty() && !uses(&|p| p != Protocol::Usb) {
+        v.push(check("Network", "Interfaces", Status::Info, "no network, and none needed: the lights are on USB"));
+    } else if ifaces.is_empty() {
         v.push(
             check("Network", "Interfaces", Status::Fail, "no network interface has an IPv4 address")
                 .hint("Plug in the Ethernet cable to your node/switch, or join the network. Art-Net nodes often use 2.x.x.x or 10.x.x.x."),
@@ -1157,8 +1178,8 @@ fn network_checks(
         if !l.enabled || !used.iter().any(|(lv, _)| *lv == i) {
             continue;
         }
-        let name = format!("\"{}\" (U{} {})", l.name, l.universe, l.protocol.name());
-        if let Some(port) = &l.interface {
+        let name = if l.protocol.has_universes() { format!("\"{}\" (U{} {})", l.name, l.universe, l.protocol.name()) } else { format!("\"{}\" ({})", l.name, l.protocol.name()) };
+        if let Some(port) = l.interface.as_ref().filter(|_| l.protocol != Protocol::Usb) {
             match lumen_output::interfaces().into_iter().find(|p| &p.name == port) {
                 Some(p) => v.push(check("Network", format!("{name} port"), Status::Pass, format!("{} is connected", p.label()))),
                 None => v.push(
@@ -1168,7 +1189,18 @@ fn network_checks(
             }
         }
         match l.protocol {
-            Protocol::ArtNet => {
+            Protocol::Usb => {
+                let name = format!("{name} adapter");
+                v.push(match &l.adapter {
+                    None => check("Network", name, Status::Fail, "no USB adapter chosen").hint("Choose it in Setup › Output."),
+                    Some(a) => match lumen_output::usb::adapters().into_iter().find(|x| lumen_output::usb::same(&x.id, &a.id)) {
+                        Some(x) => check("Network", name, Status::Pass, format!("{} is plugged in ({})", x.name, x.port)),
+                        None => check("Network", name, Status::Fail, format!("{} isn't plugged in", a.name))
+                            .hint("Plug it back in: Kickline carries on by itself. If it is plugged in, this computer needs its driver (FTDI's, for most of them)."),
+                    },
+                });
+            }
+            Protocol::ArtNet | Protocol::Ddp => {
                 let Ok(t) = l.target.trim().parse::<Ipv4Addr>() else {
                     continue;
                 };
@@ -1179,7 +1211,10 @@ fn network_checks(
                         Status::Info,
                         "255.255.255.255 (broadcast to everything)",
                     );
-                    if cfg!(target_os = "macos") || ifaces.len() > 1 {
+                    if l.protocol == Protocol::Ddp {
+                        c.status = Status::Warn;
+                        c = c.hint("Every pixel controller on the network shows these LEDs. Type the controller's own IP address: its web page shows it.");
+                    } else if cfg!(target_os = "macos") || ifaces.len() > 1 {
                         c.status = Status::Warn;
                         let suggest: Vec<String> = bcasts.iter().map(|b| b.to_string()).collect();
                         c = c.hint(format!(
@@ -1202,7 +1237,7 @@ fn network_checks(
                     ));
                 }
                 // Send a harmless ArtPoll to the target (never DMX: that could change live lights).
-                if let Ok(s) = &probe_sock {
+                if let Some(s) = probe_sock.as_ref().ok().filter(|_| l.protocol == Protocol::ArtNet) {
                     let pkt = lumen_output::discovery::artpoll_packet();
                     match s.send_to(&pkt, SocketAddr::from((t, lumen_output::ARTNET_PORT))) {
                         Ok(_) => v.push(check(
@@ -1264,9 +1299,11 @@ fn network_checks(
     };
     let nodes = match polled {
         Ok(nodes) => {
-            if nodes.is_empty() {
+            if nodes.is_empty() && !uses(&|p| p == Protocol::ArtNet) {
+                v.push(check("Network", "Art-Net nodes", Status::Info, "none, and no output uses Art-Net"));
+            } else if nodes.is_empty() {
                 v.push(check("Network", "Art-Net nodes", Status::Warn, "no node answered an ArtPoll").hint(
-                    "Normal if you're only using sACN or the node doesn't support ArtPoll. Otherwise check power, cabling and that the node is on this computer's subnet. Close Resolume or other Art-Net apps while probing: they can take the replies.",
+                    "Normal if the node doesn't support ArtPoll. Otherwise check power, cabling and that the node is on this computer's subnet. Close Resolume or other Art-Net apps while probing: they can take the replies.",
                 ));
             } else {
                 let list: Vec<String> = nodes
@@ -1495,11 +1532,16 @@ fn report_settings(app: &View) -> serde_json::Value {
             "blackout": app.e.blackout,
             "ports": app.e.output.lumiverses.iter().enumerate().map(|(i, l)| serde_json::json!({
                 "name": l.name,
+                "protocol": l.protocol.name(),
                 "interface": l.interface,
                 "target": l.target,
+                "adapter": l.adapter.as_ref().map(|a| &a.name),
+                "priority": l.priority,
+                "merged_in": l.merge.then(|| crate::engine::heard_on(&app.e.ears, &app.e.output, i)),
                 "now": match app.e.routes.get(i) {
                     Some(lumen_output::RouteState::Up(n)) => format!("up: {} {}", n.name, n.ip),
                     Some(lumen_output::RouteState::Waiting(n)) => format!("waiting: {n} not connected"),
+                    Some(lumen_output::RouteState::Usb(state)) => format!("{state:?}"),
                     _ => "auto".to_string(),
                 },
             })).collect::<Vec<_>>(),

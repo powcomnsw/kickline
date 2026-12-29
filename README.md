@@ -25,8 +25,8 @@
 open source, and made for DJs who run their own LEDs, on Mac and Windows.
 
 It listens to your set, works out where the drop is, and runs your strips, panels
-and lights in time with it over Art-Net or sACN. Let **Auto** drive the whole
-night, play the clips yourself, or do both at once.
+and lights in time with it over Art-Net, sACN, DDP or a USB DMX adapter. Let **Auto**
+drive the whole night, play the clips yourself, or do both at once.
 
 > **New name.** Kickline used to be called Lumen. From 0.7.0 the app carries the new
 > name and icon, and moves your Lumen projects and settings across by itself. macOS
@@ -388,7 +388,7 @@ a wash fills the panels. Click **Design**.
 </td>
 <td valign="top">
 <h3>Safe for live shows</h3>
-<p>DMX runs on its own high-priority thread at a fixed rate, even when the window is hidden. <b>Find nodes</b> lists every Art-Net controller and sets one up in a click, and its dot turns red if it stops answering mid-set. Pin each controller to a network port: pull the adapter out, plug it back in, and output <b>resumes by itself</b>.</p>
+<p>DMX runs on its own high-priority thread at a fixed rate, even when the window is hidden. <b>Find nodes</b> lists every Art-Net controller and sets one up in a click, and its dot turns red if it stops answering mid-set. Pin each controller to a network port: pull the adapter out, plug it back in, and output <b>resumes by itself</b>. The same goes for a USB DMX adapter.</p>
 </td>
 </tr>
 </table>
@@ -563,7 +563,7 @@ crash reports and (if you choose) your project. Nothing is uploaded.
 | Output health | The DMX button on the top bar: live / failing / dead (red, and blinks), with the universes going out, Art-Net net/sub-net and rate on hover. Universe sweep with no fixtures needed. Live channel values for the selected fixture |
 | Smooth output | ArtSync so every universe changes on the same frame, per-controller refresh cap for pixel controllers that glitch when fed too fast |
 | Art-Net nodes | Find nodes (ArtPoll) with one-click setup; live status per lumiverse, wrong-universe warnings, alert when a node drops out |
-| Output | Art-Net / sACN lumiverses with their own universe, IP and network port; drag / resize / rotate fixtures; snake and reverse wiring; universe spill; overlap warnings; array tool; RGBW white modes |
+| Output | Art-Net, sACN, DDP (WLED, Falcon) and USB DMX adapters, each lumiverse with its own; sACN priority, and another desk merged in; drag / resize / rotate fixtures; snake and reverse wiring; universe spill; overlap warnings; array tool; RGBW white modes |
 | Fixtures | 1,781 built-in (QLC+), search by type and channel count, pinout preview per mode, "Kickline can drive" filter, `.qxf` import, pixel-grid editor, colour order presets |
 | Audio | Live input or loopback, 5 bands + level, kick / snare / hi-hat detection that works at any volume and through loud, sidechained masters, sensitivity per drum with a live meter, per-layer routing |
 | rekordbox | Direct capture on macOS 14.2+, loopback on Windows, Ableton Link tempo and beat sync, tracks recognised by their sound (the next one during a blend too), parts read from the music file |
@@ -574,7 +574,7 @@ crash reports and (if you choose) your project. Nothing is uploaded.
 
 </details>
 
-Coming next: a full set proven on the rig, then moving heads on a real light, and cue lists. See the [roadmap](ROADMAP.md).
+Coming next: a full set proven on the rig, then moving heads on a real light. See the [roadmap](ROADMAP.md).
 
 ## For developers
 
@@ -599,7 +599,7 @@ release named after the version in `Cargo.toml`.
 ```
 crates/lumen-core      frames, generators, effects, palettes, composition (no I/O)
 crates/lumen-fixtures  Output model: lumiverses, fixture types, arrays, canvas → DMX
-crates/lumen-output    Art-Net and sACN packets, network ports, node discovery
+crates/lumen-output    Art-Net, sACN, DDP and USB DMX out, sACN in, network ports, node discovery
 crates/lumen-audio     filter bank, band levels, kick/snare/hat detection, audio input
 crates/lumen-app       the app (egui + wgpu)
 ```

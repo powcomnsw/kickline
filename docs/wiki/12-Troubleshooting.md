@@ -18,7 +18,7 @@ Work down this list:
 1. **Is DMX on?** The button in the top bar should be green and say **DMX live**. Click **DMX off** to switch it on.
 2. **Is Master up and Blackout off?** Slide **Master** right. If **Blackout** is lit, press **B**.
 3. **Can the computer see the controller?** Go to **Setup › Output** and click **Find nodes**. If nothing appears, see *"My controller isn't found"* below.
-4. **Is the address right?** Select the lumiverse and check **Target IP** and **Universe** match the controller.
+4. **Is the address right?** Select the lumiverse and check **Target IP** and **Universe** match the controller (for USB, the **Adapter**).
 5. **Is the wiring right?** Click **Sweep universes** and watch which lights come on. See [universe sweep](09-Setting-up-your-lights.md#check-your-wiring-with-a-universe-sweep).
 6. **Is anything being sent?** **Setup › DMX values** shows every channel going out, live.
 
@@ -33,6 +33,13 @@ Work down this list:
 - On a Mac, check **System Settings › Privacy & Security › Local Network** has Kickline switched on.
 - On Windows, let Kickline through **Windows Firewall**.
 - Some controllers don't answer the search, but still work. Enter the IP by hand.
+- The search is for Art-Net. sACN, DDP and USB adapters are [set up by hand](09-Setting-up-your-lights.md#add-a-controller-by-hand).
+
+## My USB adapter isn't in the list, or the lights stay dark
+
+- Not in the list? The computer may need the adapter's driver. Most have an FTDI chip inside: the driver is on [ftdichip.com](https://ftdichip.com/drivers/vcp-drivers/), and the adapter's maker links to the right one.
+- *"Another program is using it"*? Close the other lighting program. Kickline carries on by itself.
+- In use, but the lights stay dark? Set **Speaks** to **DMX USB Pro** or **Open DMX** yourself, and check the lights are addressed between 1 and 512.
 
 ## The colours are wrong
 

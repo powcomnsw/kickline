@@ -12,6 +12,7 @@ watch your set, or your own script.
 | Alert | What it means | What to do |
 |---|---|---|
 | Lights network port … not connected | The network adapter for the lights is unplugged or not up | Check the adapter and its cable. Kickline starts sending again as soon as it's back |
+| Lights USB adapter … not connected | The USB DMX adapter was pulled out, or another program is using it | Put it back, or close the other program. Kickline starts sending again by itself |
 | Lights output failing | Packets to the lights aren't getting through | Check the cable and the controller's IP. On a Mac, allow Kickline under Local Network |
 | Beat unsure for 10 s | The beat tracker can't hear a clear beat. Kickline keeps the last tempo | Busy or quiet parts do this. With rekordbox, LINK on the decks gives the beat directly |
 | Lights on the typed tempo | Music is playing but the beat hasn't been found yet | Tap tempo, or wait for a clear kick |

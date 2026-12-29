@@ -431,6 +431,10 @@ impl FixtureType {
 pub enum Protocol {
     ArtNet,
     Sacn,
+    /// All the LEDs of a pixel controller (WLED, Falcon) in one run, no universes.
+    Ddp,
+    /// One universe through a USB DMX adapter.
+    Usb,
 }
 
 impl Protocol {
@@ -438,7 +442,54 @@ impl Protocol {
         match self {
             Protocol::ArtNet => "Art-Net",
             Protocol::Sacn => "sACN",
+            Protocol::Ddp => "DDP",
+            Protocol::Usb => "USB",
         }
+    }
+
+    /// Does it go by universes? (If not, there is none to set.)
+    pub fn has_universes(self) -> bool {
+        matches!(self, Protocol::ArtNet | Protocol::Sacn)
+    }
+
+    /// Does it go to one box, by its IP address?
+    pub fn has_target(self) -> bool {
+        matches!(self, Protocol::ArtNet | Protocol::Ddp)
+    }
+}
+
+/// A USB DMX adapter, as a show remembers it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsbAdapter {
+    pub id: String,
+    pub name: String,
+}
+
+/// What a USB adapter understands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Speaks {
+    /// It is asked.
+    #[default]
+    Auto,
+    /// ENTTEC's DMX USB Pro, and all that work like it.
+    Pro,
+    /// A plain USB-to-DMX cable.
+    Open,
+}
+
+impl Speaks {
+    pub const ALL: [Speaks; 3] = [Speaks::Auto, Speaks::Pro, Speaks::Open];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Speaks::Auto => "Automatic",
+            Speaks::Pro => "DMX USB Pro",
+            Speaks::Open => "Open DMX",
+        }
+    }
+
+    fn is_auto(&self) -> bool {
+        *self == Speaks::Auto
     }
 }
 
@@ -461,6 +512,25 @@ pub struct Lumiverse {
     /// Cap the refresh rate for controllers that glitch when fed too fast.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_hz: Option<u16>,
+    /// sACN: 0 to 200. The lights listen to the highest; desks usually send at 100.
+    #[serde(default = "usual_priority", skip_serializing_if = "is_usual_priority")]
+    pub priority: u8,
+    /// sACN: a desk sends these universes too; its levels are taken into ours.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub merge: bool,
+    /// USB: through which adapter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<UsbAdapter>,
+    #[serde(default, skip_serializing_if = "Speaks::is_auto")]
+    pub speaks: Speaks,
+}
+
+fn usual_priority() -> u8 {
+    100
+}
+
+fn is_usual_priority(p: &u8) -> bool {
+    *p == usual_priority()
 }
 
 impl Lumiverse {
@@ -474,7 +544,17 @@ impl Lumiverse {
             interface: None,
             sync: true,
             max_hz: None,
+            priority: usual_priority(),
+            merge: false,
+            adapter: None,
+            speaks: Speaks::Auto,
         }
+    }
+
+    /// The universe its first light is on: what `universe_offset` counts from.
+    /// DDP and USB have none to set.
+    pub fn first(&self) -> u16 {
+        if self.protocol.has_universes() { self.universe } else { 0 }
     }
 }
 
@@ -801,6 +881,10 @@ impl AdvancedOutput {
         let mut segs = Vec::new();
         let mut uni = fx.universe_offset;
         let mut addr = (fx.address.max(1) - 1) as usize;
+        // (DDP counts LEDs: a light can't start in the middle of one.)
+        if t.slots.is_none() && t.header.is_empty() && self.protocol_of(fx) == Some(Protocol::Ddp) {
+            addr -= addr % t.pixel.len().max(1);
+        }
         let mut place = |len: usize, segs: &mut Vec<Segment>| {
             if len == 0 || len > UNIVERSE_SIZE {
                 return;
@@ -884,7 +968,7 @@ impl AdvancedOutput {
                     .collect();
                 bytes.clear();
                 t.encode_slots(slots, &colors, fx.white, told(fi), &mut bytes);
-                write(&mut out, fx.lumiverse, lv.universe + seg.universe_offset, seg.start, &bytes);
+                write(&mut out, fx.lumiverse, lv.first() + seg.universe_offset, seg.start, &bytes);
                 continue;
             }
             let mut seg_iter = segs.iter();
@@ -900,13 +984,13 @@ impl AdvancedOutput {
                         _ => 0,
                     })
                     .collect();
-                write(&mut out, fx.lumiverse, lv.universe + seg.universe_offset, seg.start, &header);
+                write(&mut out, fx.lumiverse, lv.first() + seg.universe_offset, seg.start, &header);
             }
             for (i, (lx, ly)) in cells.into_iter().enumerate() {
                 let Some(seg) = seg_iter.next() else { break };
                 bytes.clear();
                 t.encode_pixel(f(at(fi, i, n, lx, ly), fx.sample_cell(self.aspect, t, frame, lx, ly)), fx.white, &mut bytes);
-                write(&mut out, fx.lumiverse, lv.universe + seg.universe_offset, seg.start, &bytes);
+                write(&mut out, fx.lumiverse, lv.first() + seg.universe_offset, seg.start, &bytes);
             }
         }
         out
@@ -924,7 +1008,7 @@ impl AdvancedOutput {
                 out.push(ChannelInfo {
                     label: sl.name.clone(),
                     func: sl.func,
-                    universe: lv.universe + seg.universe_offset,
+                    universe: lv.first() + seg.universe_offset,
                     address: (seg.start + i + 1) as u16,
                 });
             }
@@ -934,14 +1018,14 @@ impl AdvancedOutput {
         if !t.header.is_empty() {
             if let Some(seg) = it.next() {
                 for (i, f) in t.header.iter().enumerate() {
-                    out.push(ChannelInfo { label: f.name().to_string(), func: *f, universe: lv.universe + seg.universe_offset, address: (seg.start + i + 1) as u16 });
+                    out.push(ChannelInfo { label: f.name().to_string(), func: *f, universe: lv.first() + seg.universe_offset, address: (seg.start + i + 1) as u16 });
                 }
             }
         }
         for (p, seg) in it.enumerate() {
             for (i, f) in t.pixel.iter().enumerate() {
                 let label = if t.pixel_count() > 1 { format!("Pixel {} {}", p + 1, f.name()) } else { f.name().to_string() };
-                out.push(ChannelInfo { label, func: *f, universe: lv.universe + seg.universe_offset, address: (seg.start + i + 1) as u16 });
+                out.push(ChannelInfo { label, func: *f, universe: lv.first() + seg.universe_offset, address: (seg.start + i + 1) as u16 });
             }
         }
         out
@@ -958,12 +1042,12 @@ impl AdvancedOutput {
             let g = group(fx.lumiverse);
             for s in self.layout(fx) {
                 for ch in s.start..s.start + s.len {
-                    if let Some(&j) = used.get(&(g, lv.universe + s.universe_offset, ch)) {
+                    if let Some(&j) = used.get(&(g, lv.first() + s.universe_offset, ch)) {
                         if j != i && !out.contains(&(j, i)) {
                             out.push((j, i));
                         }
                     } else {
-                        used.insert((g, lv.universe + s.universe_offset, ch), i);
+                        used.insert((g, lv.first() + s.universe_offset, ch), i);
                     }
                 }
             }
@@ -971,16 +1055,124 @@ impl AdvancedOutput {
         out
     }
 
-    /// Human-readable patch range, e.g. "U0 1-180" or "U0 1-510, U1 1-30".
+    fn protocol_of(&self, fx: &Fixture) -> Option<Protocol> {
+        self.lumiverses.get(fx.lumiverse).map(|l| l.protocol)
+    }
+
+    /// Human-readable patch range, e.g. "U0 1-180" or "U0 1-510, U1 1-30"; on
+    /// DDP "LED 1-60", on a USB adapter "1-180".
     pub fn range_label(&self, fx: &Fixture) -> String {
         let Some(lv) = self.lumiverses.get(fx.lumiverse) else { return "no lumiverse".into() };
+        if lv.protocol == Protocol::Ddp {
+            let first = self.first_led(fx);
+            let leds = self.types.get(fx.type_id).map_or(1, FixtureType::pixel_count);
+            return format!("LED {first}-{}", first + leds.max(1) - 1);
+        }
         let mut by_uni: BTreeMap<u16, (usize, usize)> = BTreeMap::new();
         for s in self.layout(fx) {
-            let e = by_uni.entry(lv.universe + s.universe_offset).or_insert((s.start, s.start + s.len));
+            let e = by_uni.entry(lv.first() + s.universe_offset).or_insert((s.start, s.start + s.len));
             e.0 = e.0.min(s.start);
             e.1 = e.1.max(s.start + s.len);
         }
+        if lv.protocol == Protocol::Usb {
+            return match (by_uni.get(&0), by_uni.len()) {
+                (Some((a, b)), 1) => format!("{}-{b}", a + 1),
+                (Some((a, b)), _) => format!("{}-{b}, then past 512", a + 1),
+                _ => "past 512".into(),
+            };
+        }
         by_uni.iter().map(|(u, (a, b))| format!("U{u} {}-{}", a + 1, b)).collect::<Vec<_>>().join(", ")
+    }
+
+    /// What one universe of an output is to the controller at the other end:
+    /// "universe 3"; on DDP "LEDs 171–340"; on a USB adapter "channels 1–512".
+    pub fn universe_name(&self, lumiverse: usize, universe: u16) -> String {
+        match self.lumiverses.get(lumiverse).map(|l| l.protocol) {
+            Some(Protocol::Ddp) => {
+                let (size, room) = self.led_room(lumiverse);
+                let (per, u) = (room / size, universe as usize);
+                format!("LEDs {}–{}", u * per + 1, (u + 1) * per)
+            }
+            Some(Protocol::Usb) if universe == 0 => format!("channels 1–{UNIVERSE_SIZE}"),
+            Some(Protocol::Usb) => format!("past channel {UNIVERSE_SIZE}"),
+            _ => format!("universe {universe}"),
+        }
+    }
+
+    /// Where a channel (from 1) is, in a few letters: "U3  12", "LED 14", " 12".
+    pub fn channel_name(&self, lumiverse: usize, universe: u16, channel: u16) -> String {
+        match self.lumiverses.get(lumiverse).map(|l| l.protocol) {
+            Some(Protocol::Ddp) => {
+                let (size, room) = self.led_room(lumiverse);
+                format!("LED {:>3}", (universe as usize * room + channel.saturating_sub(1) as usize) / size + 1)
+            }
+            Some(Protocol::Usb) if universe == 0 => format!("{channel:>3}"),
+            Some(Protocol::Usb) => "none".into(),
+            _ => format!("U{universe} {channel:>3}"),
+        }
+    }
+
+    /// The lights (or parts of them) that a USB adapter's one universe has no
+    /// room for: they get nothing.
+    pub fn past_the_adapter(&self, lumiverse: usize) -> Vec<usize> {
+        if self.lumiverses.get(lumiverse).is_none_or(|l| l.protocol != Protocol::Usb) {
+            return Vec::new();
+        }
+        (0..self.fixtures.len()).filter(|&i| self.fixtures[i].lumiverse == lumiverse && self.layout(&self.fixtures[i]).iter().any(|s| s.universe_offset > 0)).collect()
+    }
+
+    /// How many channels each LED of a DDP output takes: 3 (RGB) or 4 (RGBW).
+    /// None: it has several kinds, or something that isn't a strip or panel;
+    /// DDP can't tell its controller about those.
+    pub fn led_size(&self, lumiverse: usize) -> Option<usize> {
+        let mut size = None;
+        for t in self.fixtures.iter().filter(|f| f.lumiverse == lumiverse).filter_map(|f| self.types.get(f.type_id)) {
+            let n = if t.slots.is_none() && t.header.is_empty() { t.pixel.len() } else { 0 };
+            if !matches!(n, 3 | 4) || size.is_some_and(|s| s != n) {
+                return None;
+            }
+            size = Some(n);
+        }
+        Some(size.unwrap_or(3))
+    }
+
+    /// The channels of a universe that whole LEDs fill (510 of the 512 with RGB).
+    fn led_room(&self, lumiverse: usize) -> (usize, usize) {
+        let size = self.led_size(lumiverse).unwrap_or(3);
+        (size, UNIVERSE_SIZE / size * size)
+    }
+
+    /// The colours of a DDP output as its controller wants them: all its LEDs in
+    /// one run, without the gaps that universes leave. With the bytes each LED
+    /// takes. `whole`: everything in `dmx`, also where there is no light (the sweep).
+    pub fn ddp_leds(&self, lumiverse: usize, dmx: &BTreeMap<(usize, u16), [u8; UNIVERSE_SIZE]>, whole: bool) -> (usize, Vec<u8>) {
+        let (size, room) = self.led_room(lumiverse);
+        let mut leds = Vec::new();
+        for ((_, u), data) in dmx.range((lumiverse, 0)..=(lumiverse, u16::MAX)) {
+            let at = *u as usize * room;
+            leds.resize(at + room, 0);
+            leds[at..].copy_from_slice(&data[..room]);
+        }
+        if !whole {
+            let end = self.fixtures.iter().filter(|f| f.lumiverse == lumiverse).filter_map(|f| self.end_of(f)).map(|(u, ch)| u as usize * room + ch).max();
+            leds.truncate(end.unwrap_or(0));
+        }
+        (size, leds)
+    }
+
+    /// Which LED of a DDP controller a light starts at, counted from 1.
+    pub fn first_led(&self, fx: &Fixture) -> usize {
+        let (size, room) = self.led_room(fx.lumiverse);
+        let start = self.layout(fx).first().map_or(0, |s| s.universe_offset as usize * room + s.start);
+        start / size + 1
+    }
+
+    pub fn set_first_led(&mut self, fixture: usize, led: usize) {
+        let Some(lv) = self.fixtures.get(fixture).map(|f| f.lumiverse) else { return };
+        let (size, room) = self.led_room(lv);
+        let at = led.saturating_sub(1) * size;
+        let fx = &mut self.fixtures[fixture];
+        (fx.universe_offset, fx.address) = ((at / room).min(u16::MAX as usize) as u16, (at % room) as u16 + 1);
     }
 
     /// First free address after the last fixture on a lumiverse.
@@ -1032,10 +1224,10 @@ impl AdvancedOutput {
             .fixtures
             .iter()
             .filter(|f| f.lumiverse == lumiverse)
-            .flat_map(|f| self.layout(f).into_iter().map(|s| l.universe + s.universe_offset))
+            .flat_map(|f| self.layout(f).into_iter().map(|s| l.first() + s.universe_offset))
             .collect();
         if out.is_empty() {
-            out.push(l.universe);
+            out.push(l.first());
         }
         out.sort_unstable();
         out.dedup();
@@ -1043,14 +1235,19 @@ impl AdvancedOutput {
     }
 
     /// Could two lumiverses' packets land on the same device? Same protocol and
-    /// either sACN (universes are network-wide), the same target, or a broadcast.
+    /// either sACN (universes are network-wide), the same target or adapter, or
+    /// a broadcast.
     pub fn same_wire(&self, a: usize, b: usize) -> bool {
         let (Some(x), Some(y)) = (self.lumiverses.get(a), self.lumiverses.get(b)) else { return false };
         if x.protocol != y.protocol {
             return false;
         }
         let bcast = |t: &str| t.trim().ends_with(".255");
-        x.protocol == Protocol::Sacn || x.target.trim() == y.target.trim() || bcast(&x.target) || bcast(&y.target)
+        match x.protocol {
+            Protocol::Sacn => true,
+            Protocol::Usb => x.adapter.is_some() && x.adapter == y.adapter,
+            Protocol::ArtNet | Protocol::Ddp => x.target.trim() == y.target.trim() || bcast(&x.target) || bcast(&y.target),
+        }
     }
 
     /// Absolute universes that other lumiverses on the same wire already use:
@@ -1061,10 +1258,10 @@ impl AdvancedOutput {
             if i == lumiverse || !self.same_wire(i, lumiverse) {
                 continue;
             }
-            out.insert(l.universe);
+            out.insert(l.first());
             for fx in self.fixtures.iter().filter(|f| f.lumiverse == i) {
                 for s in self.layout(fx) {
-                    out.insert(l.universe + s.universe_offset);
+                    out.insert(l.first() + s.universe_offset);
                 }
             }
         }
@@ -1196,7 +1393,7 @@ impl AdvancedOutput {
     /// What adding a controller would do, output by output.
     pub fn controller_plan(&self, s: &ControllerSetup) -> Vec<PlanRow> {
         let ppu = s.pixels_per_universe();
-        let base = self.lumiverses.get(s.lumiverse).map(|l| l.universe).unwrap_or(0);
+        let base = self.lumiverses.get(s.lumiverse).map_or(0, Lumiverse::first);
         s.leds
             .iter()
             .enumerate()
@@ -1269,7 +1466,10 @@ impl AdvancedOutput {
         let n = spec.count.max(1);
         let (x0, y0, x1, y1) = spec.area;
         let taken = self.universes_taken_by_others(spec.lumiverse);
-        let (mut uni, mut addr) = match spec.addressing {
+        // (Without universes, they can only follow on from each other.)
+        let universes = self.lumiverses.get(spec.lumiverse).is_none_or(|l| l.protocol.has_universes());
+        let addressing = if universes { spec.addressing } else { Addressing::Continue };
+        let (mut uni, mut addr) = match addressing {
             Addressing::Continue => self.next_free_slot(spec.lumiverse),
             Addressing::UniversePerFixture => (self.next_free_universe(spec.lumiverse), 1),
         };
@@ -1307,7 +1507,7 @@ impl AdvancedOutput {
                 groups: Vec::new(),
             };
             // Never land on a universe another lumiverse already sends.
-            let base = self.lumiverses.get(spec.lumiverse).map(|l| l.universe).unwrap_or(0);
+            let base = self.lumiverses.get(spec.lumiverse).map_or(0, Lumiverse::first);
             while self.layout(&fx).iter().any(|s| taken.contains(&(base + s.universe_offset))) && fx.universe_offset < 32_000 {
                 fx.universe_offset += 1;
                 fx.address = 1;
@@ -1315,7 +1515,7 @@ impl AdvancedOutput {
             let end = self.end_of(&fx);
             self.fixtures.push(fx);
             if let Some((u, ch)) = end {
-                match spec.addressing {
+                match addressing {
                     Addressing::Continue if ch >= UNIVERSE_SIZE => (uni, addr) = (u + 1, 1),
                     Addressing::Continue => (uni, addr) = (u, ch as u16 + 1),
                     Addressing::UniversePerFixture => (uni, addr) = (u + 1, 1),
@@ -1330,7 +1530,7 @@ impl AdvancedOutput {
         let mut lo = u16::MAX;
         let mut hi = 0;
         for fx in &self.fixtures[range] {
-            let base = self.lumiverses.get(fx.lumiverse).map(|l| l.universe).unwrap_or(0);
+            let base = self.lumiverses.get(fx.lumiverse).map_or(0, Lumiverse::first);
             for s in self.layout(fx) {
                 lo = lo.min(base + s.universe_offset);
                 hi = hi.max(base + s.universe_offset);
@@ -1662,6 +1862,152 @@ mod tests {
             backdrop: None,
             heads: Default::default(),
         }
+    }
+
+    /// A show from before these settings opens as it was, and one that doesn't
+    /// use them is saved as it always was: an older Kickline can still open it.
+    #[test]
+    fn an_older_shows_outputs_open_as_they_were() {
+        let old = r#"{"name":"Nodes","protocol":"Sacn","target":"2.0.0.5","universe":4,"enabled":true,"sync":true}"#;
+        let l: Lumiverse = serde_json::from_str(old).unwrap();
+        assert_eq!((l.priority, l.merge, l.adapter.is_none(), l.speaks), (100, false, true, Speaks::Auto));
+        assert_eq!(serde_json::to_string(&l).unwrap(), old);
+        let mut new = Lumiverse::new("Front pars", 0);
+        (new.protocol, new.priority, new.merge, new.speaks) = (Protocol::Usb, 120, true, Speaks::Open);
+        new.adapter = Some(UsbAdapter { id: "0403:6001:EN1".into(), name: "DMX USB PRO EN1".into() });
+        assert_eq!(serde_json::from_str::<Lumiverse>(&serde_json::to_string(&new).unwrap()).unwrap(), new);
+    }
+
+    /// 600 LEDs fill three and a half universes of 170 each, with two channels
+    /// left over in every one. A DDP controller counts LEDs: they have to come
+    /// out one after the other, with nothing in between.
+    #[test]
+    fn a_ddp_controller_gets_its_leds_in_one_run() {
+        for (order, each, per) in [("RGB", 3, 170), ("RGBW", 4, 128)] {
+            let mut o = strips(400);
+            o.types[0] = FixtureType::new("strip", 400, 1, order);
+            o.types.push(FixtureType::new("short", 200, 1, order));
+            o.lumiverses[0].protocol = Protocol::Ddp;
+            let a = o.add_array(&spec(1, Addressing::Continue, ArrayDirection::Rows, false));
+            let b = o.add_array(&ArraySpec { type_id: 1, ..spec(1, Addressing::Continue, ArrayDirection::Rows, false) });
+            assert_eq!((o.range_label(&o.fixtures[a.start]), o.range_label(&o.fixtures[b.start])), ("LED 1-400".into(), "LED 401-600".into()), "{order}");
+            let n = std::cell::Cell::new(0u32);
+            let dmx = o.render_dmx_by(&Frame::new(4, 4, Rgba::BLACK), &|_, _| {
+                n.set(n.get() + 1);
+                Rgba::rgb((n.get() % 200) as f32 / 255.0, 1.0, 0.0)
+            });
+            assert_eq!(dmx.keys().map(|k| k.1).collect::<Vec<_>>(), (0..600u16.div_ceil(per)).collect::<Vec<_>>(), "it has no universe to start from (the show said 10)");
+            let (size, leds) = o.ddp_leds(0, &dmx, false);
+            assert_eq!((size, leds.len()), (each, 600 * each));
+            for (i, led) in leds.chunks(each).enumerate() {
+                assert_eq!((led[0] as usize, led[1]), ((i + 1) % 200, 255), "{order} LED {}", i + 1);
+            }
+            assert_eq!(o.ddp_leds(0, &dmx, true).1.len() % (per as usize * each), 0, "the sweep lights whole universes");
+        }
+    }
+
+    /// "Each on its own universe" is what the guide starts with. Where there are
+    /// no universes that would leave gaps: there they follow on from each other.
+    #[test]
+    fn without_universes_strips_follow_on() {
+        for (protocol, want) in [(Protocol::ArtNet, ["U10 1-30", "U11 1-30"]), (Protocol::Ddp, ["LED 1-10", "LED 11-20"]), (Protocol::Usb, ["1-30", "31-60"])] {
+            let mut o = strips(10);
+            o.lumiverses[0].protocol = protocol;
+            o.add_array(&spec(2, Addressing::UniversePerFixture, ArrayDirection::Rows, false));
+            assert_eq!(o.fixtures.iter().map(|f| o.range_label(f)).collect::<Vec<_>>(), want);
+        }
+    }
+
+    /// The values page, the sweep and a light's channels say where they are, in
+    /// the way the controller at the other end counts.
+    #[test]
+    fn places_are_named_the_way_the_controller_counts() {
+        let mut o = strips(10);
+        assert_eq!((o.universe_name(0, 11), o.channel_name(0, 11, 5)), ("universe 11".into(), "U11   5".into()));
+        o.lumiverses[0].protocol = Protocol::Ddp;
+        assert_eq!((o.universe_name(0, 1), o.channel_name(0, 1, 5)), ("LEDs 171–340".into(), "LED 172".into()));
+        o.types[0] = FixtureType::new("strip", 10, 1, "RGBW");
+        o.fixtures.push(fx(1));
+        assert_eq!((o.universe_name(0, 1), o.channel_name(0, 1, 5)), ("LEDs 129–256".into(), "LED 130".into()));
+        o.lumiverses[0].protocol = Protocol::Usb;
+        assert_eq!((o.universe_name(0, 0), o.channel_name(0, 0, 5)), ("channels 1–512".into(), "  5".into()));
+        assert_eq!((o.universe_name(0, 1), o.channel_name(0, 1, 5)), ("past channel 512".into(), "none".into()));
+    }
+
+    /// "First LED" is what a DDP controller's own page asks for too.
+    #[test]
+    fn on_ddp_a_light_is_put_at_an_led() {
+        let mut o = strips(10);
+        o.lumiverses[0].protocol = Protocol::Ddp;
+        o.fixtures.push(fx(1));
+        for n in [1, 2, 170, 171, 1000] {
+            o.set_first_led(0, n);
+            assert_eq!((o.first_led(&o.fixtures[0]), o.range_label(&o.fixtures[0])), (n, format!("LED {n}-{}", n + 9)));
+        }
+        // From an output where it was in the middle of one: it moves to its start.
+        (o.fixtures[0].universe_offset, o.fixtures[0].address) = (0, 5);
+        assert_eq!((o.first_led(&o.fixtures[0]), o.layout(&o.fixtures[0])[0].start), (2, 3));
+        o.types[0] = FixtureType::new("strip", 10, 1, "RGBW");
+        o.set_first_led(0, 129);
+        assert_eq!((o.fixtures[0].universe_offset, o.fixtures[0].address, o.first_led(&o.fixtures[0])), (1, 1, 129));
+    }
+
+    /// DDP says once for the whole controller what an LED is. RGB and RGBW
+    /// strips on one output, or a light that isn't a strip, can't come out right.
+    #[test]
+    fn a_ddp_output_is_all_one_kind_of_led() {
+        let mut o = strips(10);
+        o.lumiverses[0].protocol = Protocol::Ddp;
+        assert_eq!(o.led_size(0), Some(3), "nothing on it yet");
+        o.fixtures.push(fx(1));
+        o.types.push(FixtureType::new("rgbw", 10, 1, "RGBW"));
+        assert_eq!(o.led_size(0), Some(3));
+        o.fixtures.push(Fixture { type_id: 1, address: 31, ..fx(1) });
+        assert_eq!(o.led_size(0), None);
+        o.fixtures.remove(0);
+        assert_eq!(o.led_size(0), Some(4));
+        o.types.push(FixtureType { header: vec![ChannelFn::Dimmer], ..FixtureType::new("par", 1, 1, "RGB") });
+        o.fixtures[0].type_id = 2;
+        assert_eq!(o.led_size(0), None);
+    }
+
+    /// Two outputs that say the same thing to the same box fight over it,
+    /// whatever universe either was on when it was still on Art-Net.
+    #[test]
+    fn two_outputs_to_one_box_are_noticed() {
+        let mut o = strips(10);
+        o.lumiverses.push(Lumiverse::new("Other", 50));
+        o.fixtures = vec![fx(1), Fixture { lumiverse: 1, ..fx(1) }];
+        assert!(o.conflicts().is_empty());
+        for l in &mut o.lumiverses {
+            (l.protocol, l.target) = (Protocol::Ddp, "10.0.0.7".into());
+        }
+        assert_eq!(o.conflicts(), [(0, 1)]);
+        o.lumiverses[1].target = "10.0.0.8".into();
+        assert!(o.conflicts().is_empty());
+        for l in &mut o.lumiverses {
+            l.protocol = Protocol::Usb;
+        }
+        assert!(o.conflicts().is_empty(), "no adapter chosen yet");
+        for l in &mut o.lumiverses {
+            l.adapter = Some(UsbAdapter { id: "a".into(), name: "A".into() });
+        }
+        assert_eq!(o.conflicts(), [(0, 1)]);
+        o.lumiverses[1].adapter = Some(UsbAdapter { id: "b".into(), name: "B".into() });
+        assert!(o.conflicts().is_empty());
+    }
+
+    /// One adapter is one universe. A light that ended up past its last channel
+    /// (it was moved here from a bigger output) gets nothing, and says so.
+    #[test]
+    fn an_adapter_ends_at_channel_512() {
+        let mut o = strips(100);
+        o.lumiverses[0].protocol = Protocol::Usb;
+        o.fixtures = vec![fx(1), fx(301), Fixture { universe_offset: 1, ..fx(1) }];
+        assert_eq!(o.fixtures.iter().map(|f| o.range_label(f)).collect::<Vec<_>>(), ["1-300", "301-510, then past 512", "past 512"]);
+        assert_eq!(o.past_the_adapter(0), [1, 2]);
+        o.lumiverses[0].protocol = Protocol::ArtNet;
+        assert!(o.past_the_adapter(0).is_empty());
     }
 
     #[test]

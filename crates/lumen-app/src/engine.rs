@@ -21,6 +21,9 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod sending;
+pub use sending::{heard_on, what_is_sent, OtherDesks};
+
 /// Where the audio analysis comes from.
 /// A track as far as its style goes: its name, tempo and genre tag.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -154,6 +157,8 @@ pub struct Engine {
     pub frame: Frame,
     pub dmx: BTreeMap<(usize, u16), [u8; UNIVERSE_SIZE]>,
     sender: Option<Sender>,
+    /// Other desks on our universes, for the outputs that merge them in.
+    pub ears: lumen_output::hear::Ears,
     pub sender_stats: Option<SendStats>,
     /// Network port state per lumiverse (same order), while sending.
     pub routes: Vec<lumen_output::RouteState>,
@@ -341,6 +346,7 @@ impl Engine {
             frame,
             dmx: BTreeMap::new(),
             sender: None,
+            ears: Default::default(),
             sender_stats: None,
             routes: Vec::new(),
             trace: crate::trace::Trace::default(),
@@ -1387,6 +1393,7 @@ impl Engine {
             .iter()
             .enumerate()
             .map(|(i, l)| match (self.routes.get(i), &l.interface) {
+                _ if l.protocol == lumen_fixtures::Protocol::Usb => sending::adapter_now(l, self.routes.get(i)),
                 (Some(lumen_output::RouteState::Up(n)), _) => n.name.clone(),
                 (Some(lumen_output::RouteState::Waiting(n)), _) => format!("{n} not connected"),
                 (_, Some(n)) if !self.output_enabled => format!("{n} (output off)"),
@@ -2004,7 +2011,7 @@ impl Engine {
         }
         if let Some(sw) = &self.sweep {
             if let Some(l) = self.output.lumiverses.get(sw.lumiverse) {
-                let base = l.universe;
+                let base = l.first();
                 let on = sw.current();
                 // Only the swept lumiverse: one universe lit, the rest dark.
                 self.dmx.retain(|(lv, _), _| *lv != sw.lumiverse);
@@ -2015,124 +2022,7 @@ impl Engine {
             }
         }
         Metrics::smooth(&mut self.metrics.dmx_ms, t.elapsed().as_secs_f32() * 1000.0);
-        if !self.output_enabled {
-            if self.sender.take().is_some() {
-                log::info("dmx", "output off");
-            }
-            self.sender_stats = None;
-            self.routes.clear();
-            self.status = "DMX output off".into();
-            return;
-        }
-        if self.sender.is_none() {
-            match Sender::new() {
-                Ok(s) => {
-                    self.sender = Some(s);
-                    log::info("dmx", "output on");
-                }
-                Err(e) => {
-                    self.status = format!("Socket error: {e}");
-                    log::error("dmx", format!("couldn't open UDP socket: {e}"));
-                    self.output_enabled = false;
-                    return;
-                }
-            }
-        }
-        let sender = self.sender.as_mut().unwrap();
-        let mut sent = 0;
-        let mut errors = Vec::new();
-        let now = Instant::now();
-        // Lumiverses with a refresh cap skip frames until their time comes.
-        let due: Vec<bool> = self
-            .output
-            .lumiverses
-            .iter()
-            .enumerate()
-            .map(|(i, l)| match l.max_hz.filter(|&hz| hz > 0) {
-                Some(hz) => self.last_sent.get(&i).is_none_or(|t| now.duration_since(*t).as_secs_f32() >= 1.0 / hz as f32 - 0.002),
-                None => true,
-            })
-            .collect();
-        let mut sent_lv = std::collections::BTreeSet::new();
-        for ((lv, uni), data) in &self.dmx {
-            let Some(l) = self.output.lumiverses.get(*lv) else {
-                continue;
-            };
-            if !l.enabled || !due.get(*lv).copied().unwrap_or(true) {
-                continue;
-            }
-            let target = match l.target.trim().parse::<Ipv4Addr>() {
-                Ok(ip) => ip,
-                Err(_) if l.protocol == lumen_fixtures::Protocol::Sacn => Ipv4Addr::UNSPECIFIED,
-                Err(_) => {
-                    errors.push(format!("{}: bad IP \"{}\"", l.name, l.target));
-                    continue;
-                }
-            };
-            let proto = match l.protocol {
-                lumen_fixtures::Protocol::ArtNet => lumen_output::Protocol::ArtNet,
-                lumen_fixtures::Protocol::Sacn => lumen_output::Protocol::Sacn,
-            };
-            match sender.send_via(proto, target, *uni, data, l.interface.as_deref()) {
-                Ok(()) => {
-                    sent += 1;
-                    sent_lv.insert(*lv);
-                }
-                Err(e) => errors.push(format!("{}: {e}", l.name)),
-            }
-        }
-        // One ArtSync per network port after the whole frame, so every node
-        // switches to the new frame at once. Not used with broadcast ArtDmx.
-        let mut synced: Vec<(Option<String>, [u8; 3])> = Vec::new();
-        for &lv in &sent_lv {
-            self.last_sent.insert(lv, now);
-            let l = &self.output.lumiverses[lv];
-            if l.protocol != lumen_fixtures::Protocol::ArtNet || !l.sync {
-                continue;
-            }
-            let Ok(ip) = l.target.trim().parse::<Ipv4Addr>() else { continue };
-            if ip.octets()[3] == 255 {
-                continue;
-            }
-            let o = ip.octets();
-            let key = (l.interface.clone(), [o[0], o[1], o[2]]);
-            if synced.contains(&key) {
-                continue;
-            }
-            synced.push(key);
-            if let Err(e) = sender.send_artsync(ip, l.interface.as_deref()) {
-                errors.push(format!("{} (ArtSync): {e}", l.name));
-            }
-        }
-        self.sender_stats = Some(sender.stats.clone());
-        {
-            let h = &mut self.health;
-            if sent > 0 {
-                h.last_ok = Some(now);
-            }
-            h.failing = errors.len();
-            if let Some(e) = errors.first() {
-                h.last_error = Some((now, e.clone()));
-            }
-            h.universes = self
-                .dmx
-                .keys()
-                .filter(|(lv, _)| sent_lv.contains(lv))
-                .map(|(lv, u)| (self.output.lumiverses.get(*lv).map(|l| l.protocol == lumen_fixtures::Protocol::Sacn).unwrap_or(false), *u))
-                .collect();
-        }
-        self.routes = self.output.lumiverses.iter().map(|l| sender.route_state(l.interface.as_deref())).collect();
-        for e in &errors {
-            log::error("dmx", e.clone());
-        }
-        self.status = if errors.is_empty() {
-            format!(
-                "Sending {sent} universe(s) at {:.0} Hz",
-                self.metrics.output_hz()
-            )
-        } else {
-            format!("Sending {sent} universe(s) — {}", errors.join("; "))
-        };
+        self.send_out();
     }
 }
 
@@ -2143,8 +2033,9 @@ pub struct OutputHealth {
     pub last_error: Option<(Instant, String)>,
     /// Sends that failed in the latest frame.
     pub failing: usize,
-    /// (is sACN, universe) sent in the latest frame.
-    pub universes: Vec<(bool, u16)>,
+    /// What was sent in the latest frame: the universes, and of DDP and USB
+    /// (which have none) one for each output.
+    pub universes: Vec<(lumen_fixtures::Protocol, u16)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2361,8 +2252,10 @@ fn run(engine: Arc<Mutex<Engine>>) {
     };
     loop {
         let (wake, timeout, send_on_hit) = {
-            let Some(e) = take(&mut waited) else { return };
+            let Some(mut e) = take(&mut waited) else { return };
             if e.shutdown {
+                // (It says goodbye to the lights on sACN.)
+                e.sender = None;
                 return;
             }
             let due = e.next_send;
@@ -2434,7 +2327,7 @@ mod health_tests {
         assert_eq!(h.state(false), OutputState::Off);
         assert_eq!(h.state(true), OutputState::Idle);
         h.last_ok = Some(Instant::now());
-        h.universes = vec![(false, 0)];
+        h.universes = vec![(lumen_fixtures::Protocol::ArtNet, 0)];
         assert_eq!(h.state(true), OutputState::Live);
         h.last_error = Some((Instant::now(), "x".into()));
         assert_eq!(h.state(true), OutputState::Partial);

@@ -33,6 +33,9 @@ Finished, and waiting for the next version. Tried on a Linux computer only so fa
 **Lights**
 - [x] Moving heads: colour wheels (the colour nearest to the look's), gobos and strobe, move by move. Not tried on a real light yet
 - [x] "Show pixel colours" on the Output page shows what each light really gets: strip effects, groups, the light test and blackout too
+- [x] USB DMX adapters: ENTTEC's DMX USB Pro and those like it, and plain USB-to-DMX cables. Pulled out and put back, the lights carry on by themselves
+- [x] DDP, for WLED, Falcon and other pixel controllers: all the LEDs in one go, with no universes to set
+- [x] sACN: a priority for each output, another desk on the same lights merged in, and the lights handed over at once when Kickline stops
 
 **The app**
 - [x] A sound card that is missing or pulled out is found again by itself, and Live says which one it is
@@ -68,7 +71,7 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 - [ ] Moving heads on a real light: which way they turn, whether the motors keep up, how the moves look
 - [ ] Gamma, white point and colour calibration for each fixture
 - [ ] Smoother sampling for lights that cover many canvas pixels
-- [ ] sACN priority and merge, DDP, serial DMX and USB adapters
+- [ ] A real USB adapter, a WLED or Falcon on DDP and a real desk to merge with: tried with pretend ones only
 
 **Music**
 - [ ] Pro DJ Link (CDJs, rekordbox Export mode)
@@ -255,9 +258,9 @@ Not played with on the Mac or on real lights yet.
  inputs                engine (lumen-core)              mapping              outputs
  ───────               ───────────────────              ───────              ───────
  UI / MIDI / OSC ──►  Composition                       Patch                Art-Net
- Audio / BPM    ──►    layers[] ─ clips[] ─ generator    fixtures[] ─ points  sACN
-                       effects[] ─ blend ─ opacity       profile → channels   (later) DDP,
-                       clock (beats) ─ master            canvas sample → DMX   serial DMX
+ Audio / BPM    ──►    layers[] ─ clips[] ─ generator    fixtures[] ─ points  sACN, DDP
+                       effects[] ─ blend ─ opacity       profile → channels   USB DMX
+                       clock (beats) ─ master            canvas sample → DMX
                           │                                  ▲
                           └────────── Frame (RGBA f32) ──────┘
 ```

@@ -31,6 +31,7 @@ mod library;
 mod listen;
 mod log;
 mod looks;
+mod lumiverse_ui;
 mod my_parts;
 mod only_one;
 mod paths;
@@ -570,7 +571,7 @@ impl View<'_> {
                     if ui.small_button("Stop sweep").clicked() {
                         self.e.sweep = None;
                     }
-                    let base = self.e.output.lumiverses.get(sw.lumiverse).map(|l| l.universe).unwrap_or(0);
+                    let base = self.e.output.lumiverses.get(sw.lumiverse).map_or(0, |l| l.first());
                     ui.colored_label(t.warn, format!("Sweep U{}", base + sw.current()));
                 }
                 ui.add_space(4.0);
@@ -719,16 +720,18 @@ impl View<'_> {
         for i in 0..self.e.output.lumiverses.len() {
             let l = &self.e.output.lumiverses[i];
             let used = self.e.output.universes_used(i);
+            use lumen_output::usb::State as Usb;
             let (dot, note) = match advanced_output::node_status(&self.e.output, i, &seen) {
                 advanced_output::NodeStatus::Online(n) => (t.ok, format!("{} answering", n)),
                 advanced_output::NodeStatus::Lost { name, .. } => (t.err, format!("{name} not answering")),
+                _ if matches!(self.e.routes.get(i), Some(lumen_output::RouteState::Usb(Usb::NotThere | Usb::Refused(_)))) && l.enabled => (t.err, "adapter not connected".to_string()),
                 _ if self.e.output_enabled && l.enabled => (t.accent, "sending".to_string()),
                 _ => (t.line, if l.enabled { "output off".to_string() } else { "disabled".to_string() }),
             };
             ui.horizontal(|ui| {
                 crate::util::dot(ui, dot);
                 ui.label(&l.name);
-                let unis = if used.is_empty() { "no fixtures".to_string() } else { format!("U{}", engine::universe_ranges(used)) };
+                let unis = if !l.protocol.has_universes() { l.protocol.name().into() } else if used.is_empty() { "no fixtures".to_string() } else { format!("U{}", engine::universe_ranges(used)) };
                 ui.label(egui::RichText::new(format!("{unis} · {note}")).color(t.weak).size(t.text_size - 2.0));
             });
         }
@@ -806,23 +809,13 @@ impl View<'_> {
         };
         let mut detail = String::new();
         if matches!(state, Live | Partial) {
-            let art: Vec<u16> = self.e.health.universes.iter().filter(|(sacn, _)| !sacn).map(|(_, u)| *u).collect();
-            let sacn: Vec<u16> = self.e.health.universes.iter().filter(|(sacn, _)| *sacn).map(|(_, u)| *u + 1).collect();
-            let mut parts = Vec::new();
-            if !art.is_empty() {
-                let first = art.iter().min().copied().unwrap_or(0);
-                parts.push(format!("Art-Net U{} (net {} sub {})", engine::universe_ranges(art.clone()), first >> 8, (first >> 4) & 15));
-            }
-            if !sacn.is_empty() {
-                parts.push(format!("sACN U{}", engine::universe_ranges(sacn.clone())));
-            }
-            let n = art.len() + sacn.len();
-            detail = format!("\n\n{} · {n} universe{} · {:.0} Hz", parts.join(" + "), if n == 1 { "" } else { "s" }, self.e.metrics.output_hz());
+            detail = format!("\n\n{} · {:.0} Hz", engine::what_is_sent(&self.e.health.universes), self.e.metrics.output_hz());
         }
         let b = egui::Button::new(egui::RichText::new(dmx_words(state)).font(theme::bold(t.text_size - 1.0)).color(fg)).fill(fill).min_size(Vec2::new(0.0, 34.0));
         let tip = match state {
             Off => "Nothing is sent to your lights. Click to send.".to_string(),
             Idle => "On, but no fixtures or universes are set up to send yet. See Setup \u{203A} Output. Click to stop.".to_string(),
+            Live if self.e.health.universes.iter().all(|(p, _)| *p != lumen_fixtures::Protocol::ArtNet) => "The light data is leaving this computer for every output. Click to stop sending.".to_string(),
             Live => "Packets are leaving this computer for every universe. Art-Net doesn't confirm delivery: \"answering\" in the Lights card is the proof the controller is there (some cheap controllers never answer). Click to stop sending.".to_string(),
             Partial | Dead => {
                 let e = self.e.health.last_error.as_ref().map(|(_, e)| e.clone()).unwrap_or_default();

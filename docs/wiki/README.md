@@ -5,7 +5,7 @@
 <h1 align="center">Kickline user guide</h1>
 
 <p align="center">
-Sound-reactive DJ lighting and pixel-mapping software. Kickline listens to your set and drives your LED strips, panels and lights in time with it, over Art-Net or sACN.
+Sound-reactive DJ lighting and pixel-mapping software. Kickline listens to your set and drives your LED strips, panels and lights in time with it, over Art-Net, sACN, DDP or a USB DMX adapter.
 </p>
 
 <p align="center">

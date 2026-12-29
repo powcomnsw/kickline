@@ -787,7 +787,7 @@ fn browser(ui: &mut egui::Ui, app: &mut View, beat: f64, audio: &AudioBands, pal
     let mine: Vec<Generator> = own.iter().filter_map(|i| fx::registry::ready(&i.id)).map(|e| Generator::Library(fx::LibraryClip::new(&e))).collect();
     let yours = if mine.is_empty() { usize::MAX } else { cat.len() };
     if !mine.is_empty() {
-        cat.push(("Yours", "Effects you made or added, on this Mac", mine));
+        cat.push(("Yours", "Effects you made or added, on this computer", mine));
     }
     let mut picked = None;
     ui.add_space(4.0);

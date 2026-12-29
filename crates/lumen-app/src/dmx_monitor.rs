@@ -20,13 +20,8 @@ pub fn ui(view: &mut View, ui: &mut egui::Ui) {
         st.key = Some(keys[0]);
     }
     let name = |k: (usize, u16)| {
-        let lv = app
-            .output
-            .lumiverses
-            .get(k.0)
-            .map(|l| l.name.as_str())
-            .unwrap_or("?");
-        format!("{lv} — universe {}", k.1)
+        let lv = app.output.lumiverses.get(k.0).map_or("?", |l| l.name.as_str());
+        format!("{lv} — {}", app.output.universe_name(k.0, k.1))
     };
     ui.horizontal(|ui| {
         ui.label("Universe");
@@ -59,7 +54,7 @@ pub fn ui(view: &mut View, ui: &mut egui::Ui) {
             .filter(|(_, f)| f.lumiverse == key.0)
         {
             for s in app.output.layout(fx) {
-                if lv.universe + s.universe_offset == key.1 {
+                if lv.first() + s.universe_offset == key.1 {
                     for ch in s.start..s.start + s.len {
                         owner[ch] = Some(i);
                     }

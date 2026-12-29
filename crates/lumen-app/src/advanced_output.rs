@@ -19,6 +19,8 @@ pub struct State {
     /// Network ports, refreshed every few seconds.
     ports: Vec<lumen_output::NetIface>,
     ports_at: Option<std::time::Instant>,
+    /// USB adapters, looked for while one of them is being set up.
+    pub plugged: lumen_output::usb::Plugged,
     find_nodes: bool,
     sweep_count: u16,
     /// "Add a controller" form, when open.
@@ -134,7 +136,7 @@ impl NodeStatus {
     }
 }
 
-fn is_broadcast(target: &str) -> bool {
+pub fn is_broadcast(target: &str) -> bool {
     target.trim().ends_with(".255")
 }
 
@@ -225,52 +227,75 @@ pub fn artnet_address(u: u16) -> String {
     format!("{}:{}:{}", u >> 8, (u >> 4) & 15, u & 15)
 }
 
-/// "Sweep universes": light each universe in turn, no fixtures needed.
+/// "Sweep universes": light each universe in turn, no fixtures needed. (Of a
+/// DDP controller 170 LEDs at a time, and of a USB adapter all it has.)
 fn sweep_panel(o: &AdvancedOutput, lv: usize, sweep: &mut Option<crate::engine::Sweep>, out_on: &mut bool, count: &mut u16, ui: &mut egui::Ui) {
     let t = crate::theme::current();
     let Some(l) = o.lumiverses.get(lv) else { return };
     if *count == 0 {
         *count = 4;
     }
+    let (name, count_now) = match l.protocol {
+        Protocol::Ddp => ("Sweep the LEDs", (*count).max(o.universes_used(lv).last().map_or(0, |u| u + 1))),
+        Protocol::Usb => ("Sweep the channels", 1),
+        _ => ("Sweep universes", *count),
+    };
     let mine = sweep.as_ref().is_some_and(|s| s.lumiverse == lv);
     ui.add_space(4.0);
     if !mine {
         ui.horizontal(|ui| {
             if ui
-                .button("Sweep universes")
+                .button(name)
                 .on_hover_text("Check the cable, controller and lights before adding fixtures: a short chase runs across one universe at a time, moving on every 1.5 s. Whatever flickers is listening to that universe. Everything else on this lumiverse is dark while it runs.")
                 .clicked()
             {
-                *sweep = Some(crate::engine::Sweep::new(lv, *count));
+                *sweep = Some(crate::engine::Sweep::new(lv, count_now));
                 *out_on = true;
             }
-            ui.label("first");
-            ui.add(egui::DragValue::new(count).range(1..=64));
-            ui.label("universes");
+            if l.protocol.has_universes() {
+                ui.label("first");
+                ui.add(egui::DragValue::new(count).range(1..=64));
+                ui.label("universes");
+            }
         });
         return;
     }
     let mut stop = false;
     let sw = sweep.as_mut().expect("mine");
     let cur = sw.current();
-    let u = l.universe + cur;
+    let u = l.first() + cur;
+    let what = o.universe_name(lv, u);
+    let (now, help) = match l.protocol {
+        Protocol::Ddp => (format!("{what} are on now ({} of {})", cur + 1, sw.count), "Whatever lights up is on those LEDs. Nothing at all? Check the IP, the network port and that the controller takes DDP."),
+        Protocol::Usb => ("All 512 channels are on now".into(), "Whatever lights up is listening. Nothing at all? Check the adapter, the DMX cable and that the lights are set to DMX."),
+        _ => (
+            format!("Universe {u} is on now ({} of {})", cur + 1, sw.count),
+            "Whatever lights up is listening to this universe. Nothing at all? Check the IP, network port and that the controller is in Art-Net/sACN mode. Lights up one step late or early? The controller counts universes from 1: change Universe above.",
+        ),
+    };
     egui::Frame::new().fill(t.raised).corner_radius(t.radius).inner_margin(8).show(ui, |ui| {
-        ui.label(egui::RichText::new(format!("Universe {u} is on now ({} of {})", cur + 1, sw.count)).font(crate::theme::bold(t.text_size + 1.0)));
-        ui.weak(format!("Art-Net {} · sACN {}", artnet_address(u), u + 1));
-        ui.weak("Whatever lights up is listening to this universe. Nothing at all? Check the IP, network port and that the controller is in Art-Net/sACN mode. Lights up one step late or early? The controller counts universes from 1: change Universe above.");
+        ui.label(egui::RichText::new(now).font(crate::theme::bold(t.text_size + 1.0)));
+        if l.protocol.has_universes() {
+            ui.weak(format!("Art-Net {} · sACN {}", artnet_address(u), u + 1));
+        }
+        ui.weak(help);
         ui.label(egui::RichText::new(if sw.all {
             "All channels are held on: moving heads and smart fixtures may move, strobe or react to control channels. Use the chase for those."
         } else {
-            "A short chase runs across the universe: pixels show a running dot (and which way the data goes); moving heads may twitch."
+            "A short chase runs across it: pixels show a running dot (and which way the data goes); moving heads may twitch."
         }).color(t.warn));
         ui.horizontal(|ui| {
-            if ui.button("‹").clicked() {
-                sw.hold = Some((cur + sw.count - 1) % sw.count);
+            if sw.count > 1 {
+                if ui.button("‹").clicked() {
+                    sw.hold = Some((cur + sw.count - 1) % sw.count);
+                }
+                if ui.button("›").clicked() {
+                    sw.hold = Some((cur + 1) % sw.count);
+                }
             }
-            if ui.button("›").clicked() {
-                sw.hold = Some((cur + 1) % sw.count);
-            }
-            if sw.hold.is_some() {
+            if sw.count == 1 {
+                // (There is nothing to move on to.)
+            } else if sw.hold.is_some() {
                 if ui.button("Auto").on_hover_text("Move on by itself every 1.5 s").clicked() {
                     sw.hold = None;
                     sw.started = std::time::Instant::now() - std::time::Duration::from_secs_f32(crate::engine::Sweep::STEP * cur as f32);
@@ -295,6 +320,7 @@ fn lumiverse_panel(
     o: &mut AdvancedOutput,
     st: &mut State,
     routes: &[lumen_output::RouteState],
+    ears: &lumen_output::hear::Ears,
     nodes: &[SeenNode],
     watcher: &lumen_output::NodeWatcher,
     sweep: &mut Option<crate::engine::Sweep>,
@@ -311,7 +337,7 @@ fn lumiverse_panel(
     let statuses: Vec<NodeStatus> = (0..o.lumiverses.len()).map(|i| node_status(o, i, nodes)).collect();
     if list {
     ui.horizontal(|ui| {
-        ui.heading("Lumiverses").on_hover_text("A lumiverse is one output: where the data goes (a controller's IP), how (Art-Net or sACN) and from which universe. Most rigs need one per controller.");
+        ui.heading("Lumiverses").on_hover_text("A lumiverse is one output: where the data goes (a controller's IP, a USB adapter), how (Art-Net, sACN, DDP or USB) and from which universe. Most rigs need one per controller.");
         if ui.add(egui::Button::new("Find nodes").selected(st.find_nodes)).on_hover_text("List the Art-Net nodes on your network").clicked() {
             st.find_nodes = !st.find_nodes;
             watcher.poll_now();
@@ -329,7 +355,7 @@ fn lumiverse_panel(
                 crate::util::dot(ui, ns.color(&t)).on_hover_text(ns.describe());
             }
             let used = o.fixtures.iter().filter(|f| f.lumiverse == i).count();
-            let text = format!("{}  ·  U{}  ·  {}", l.name, l.universe, l.protocol.name());
+            let text = crate::lumiverse_ui::in_the_list(l);
             if ui
                 .selectable_label(st.lumiverse == i, text)
                 .on_hover_text(format!("{used} fixture(s)"))
@@ -360,115 +386,29 @@ fn lumiverse_panel(
         st.lumiverse = o.lumiverses.len() - 1;
     }
     if ui.button("+ Controller…").on_hover_text("Pick your pixel controller and how many LEDs are on each output: Kickline sets up the universes and addresses to match").clicked() {
-        st.controller = Some(lumen_fixtures::ControllerSetup::new(0, st.lumiverse));
+        // (These are the ones that go by universes.)
+        let fits = |i: &usize| o.lumiverses.get(*i).is_some_and(|l| l.protocol.has_universes());
+        let lv = Some(st.lumiverse).filter(fits).or_else(|| (0..o.lumiverses.len()).find(fits)).unwrap_or_else(|| {
+            o.lumiverses.push(Lumiverse::new(&format!("Lumiverse {}", o.lumiverses.len() + 1), 0));
+            o.lumiverses.len() - 1
+        });
+        st.controller = Some(lumen_fixtures::ControllerSetup::new(0, lv));
         st.controller_error = None;
         st.selected = None;
     }
     }
-    if settings {
-    let mut sweep_here = false;
-    if let Some(l) = o.lumiverses.get_mut(st.lumiverse) {
-        ui.add_space(4.0);
-        egui::Grid::new("lv")
-            .num_columns(2)
-            .spacing([8.0, 4.0])
-            .show(ui, |ui| {
-                ui.label("Name");
-                ui.text_edit_singleline(&mut l.name);
-                ui.end_row();
-                ui.label("Protocol").on_hover_text("How the data travels. Art-Net is the most common for LED controllers; sACN (E1.31) is common on consoles and some controllers. Use what your controller is set to.");
-                egui::ComboBox::from_id_salt("lvproto")
-                    .selected_text(l.protocol.name())
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut l.protocol, Protocol::ArtNet, "Art-Net");
-                        ui.selectable_value(&mut l.protocol, Protocol::Sacn, "sACN");
-                    });
-                ui.end_row();
-                ui.label("Universe").on_hover_text("A universe is 512 channels: about 170 RGB pixels, or one controller output. Kickline counts from 0; if your controller counts from 1, add one.");
-                ui.add(egui::DragValue::new(&mut l.universe).range(0..=32767));
-                ui.end_row();
-                ui.label("Target IP").on_hover_text("The controller's network address. 255.255.255.255 sends to everything on the network (easy, but busier); the controller's own IP is better. Find nodes fills this in.");
-                ui.add_enabled(
-                    l.protocol == Protocol::ArtNet,
-                    egui::TextEdit::singleline(&mut l.target).desired_width(130.0),
-                );
-                ui.end_row();
-                ui.label("Network port").on_hover_text("Which of this Mac's network connections to send through, e.g. a USB Ethernet adapter. Automatic lets macOS choose.");
-                let label = match &l.interface {
-                    None => "Automatic".to_string(),
-                    Some(n) => st.ports.iter().find(|p| &p.name == n).map(|p| p.label()).unwrap_or_else(|| format!("{n} (not connected)")),
-                };
-                egui::ComboBox::from_id_salt("lvport").width(170.0).selected_text(label).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut l.interface, None, "Automatic").on_hover_text("Let the computer choose");
-                    for p in &st.ports {
-                        ui.selectable_value(&mut l.interface, Some(p.name.clone()), p.label());
-                    }
-                });
-                ui.end_row();
-                if l.protocol == Protocol::ArtNet {
-                    let bcast = is_broadcast(&l.target);
-                    ui.label("Frame sync").on_hover_text("ArtSync: after each frame, tells the controller to show all its universes at the same instant, so long runs of pixels don't tear. Controllers that don't support it just ignore it.");
-                    ui.add_enabled(!bcast, egui::Checkbox::new(&mut l.sync, if bcast { "needs the controller's IP" } else { "ArtSync" }))
-                        .on_disabled_hover_text("Frame sync only works when sending straight to a controller, not to 255.255.255.255.");
-                    ui.end_row();
-                }
-                ui.label("Refresh").on_hover_text("Some cheap pixel controllers glitch or flicker when sent frames too fast. If yours does, cap it here (30 Hz is a safe start).");
-                let name = |h: Option<u16>| match h {
-                    None => "As fast as Kickline runs".to_string(),
-                    Some(h) => format!("At most {h} Hz"),
-                };
-                egui::ComboBox::from_id_salt("lvhz").selected_text(name(l.max_hz)).show_ui(ui, |ui| {
-                    for h in [None, Some(40), Some(30), Some(25), Some(20)] {
-                        ui.selectable_value(&mut l.max_hz, h, name(h));
-                    }
-                });
-                ui.end_row();
-                ui.label("Enabled");
-                ui.checkbox(&mut l.enabled, "");
-                ui.end_row();
-            });
-        match &statuses[st.lumiverse] {
-            NodeStatus::NotArtNet => {}
-            NodeStatus::Waiting => {
-                ui.weak(statuses[st.lumiverse].describe());
-            }
-            ns => {
-                ui.colored_label(ns.color(&t), ns.describe());
-            }
-        }
-        match routes.get(st.lumiverse) {
-            Some(lumen_output::RouteState::Up(i)) => {
-                ui.colored_label(t.ok, format!("Sending through {} ({})", i.name, i.ip));
-            }
-            Some(lumen_output::RouteState::Waiting(n)) => {
-                ui.colored_label(t.warn, format!("{n} isn't connected. Kickline keeps trying and resumes by itself."));
-            }
-            _ => {}
-        }
-        sweep_here = true;
-        if let (Some(n), Ok(ip)) = (&l.interface, l.target.trim().parse::<std::net::Ipv4Addr>()) {
-            if let Some(p) = st.ports.iter().find(|p| &p.name == n) {
-                if ip != std::net::Ipv4Addr::BROADCAST && !p.contains(ip) && l.protocol == Protocol::ArtNet {
-                    ui.colored_label(t.warn, format!("{ip} isn't on {}'s network ({}/{}).", p.name, p.ip, p.prefix()));
-                }
-                if ip == std::net::Ipv4Addr::BROADCAST {
-                    ui.weak(format!("Broadcast goes to {} on this port.", p.broadcast));
-                }
-            }
-        }
-        if l.protocol == Protocol::Sacn {
-            ui.weak(format!(
-                "Multicast to 239.255.{}.{}",
-                (l.universe + 1) >> 8,
-                (l.universe + 1) & 0xff
-            ));
-        }
-    }
-    if sweep_here {
+    if let Some(l) = o.lumiverses.get(st.lumiverse).filter(|_| settings) {
         let lv = st.lumiverse;
+        let around = crate::lumiverse_ui::Around {
+            ports: &st.ports,
+            node: &statuses[lv],
+            route: routes.get(lv),
+            adapters: if l.protocol == Protocol::Usb { st.plugged.list() } else { None },
+            heard: l.merge.then(|| crate::engine::heard_on(ears, o, lv)),
+            on: *out_on,
+        };
+        crate::lumiverse_ui::settings(o, lv, &around, ui);
         sweep_panel(o, lv, sweep, out_on, &mut st.sweep_count, ui);
-    }
-
     }
     if !list {
         return;
@@ -476,6 +416,7 @@ fn lumiverse_panel(
     ui.add_space(8.0);
     ui.heading("Fixtures");
     let conflicts = o.conflicts();
+    let past: Vec<usize> = (0..o.lumiverses.len()).flat_map(|lv| o.past_the_adapter(lv)).collect();
     egui::ScrollArea::vertical()
         .id_salt("fxlist")
         .max_height(220.0)
@@ -486,6 +427,8 @@ fn lumiverse_panel(
                 let mut text = egui::RichText::new(format!("{}   {}", fx.name, o.range_label(fx)));
                 if bad {
                     text = text.color(crate::theme::current().err);
+                } else if past.contains(&i) {
+                    text = text.color(crate::theme::current().warn);
                 }
                 if ui.selectable_label(st.selected == Some(i), text).clicked() {
                     st.selected = Some(i);
@@ -577,6 +520,7 @@ fn array_form(o: &mut AdvancedOutput, st: &mut State, ui: &mut egui::Ui) {
         ui.weak("Add a fixture type and a lumiverse first.");
         return;
     }
+    let universes = o.lumiverses[st.lumiverse.min(o.lumiverses.len() - 1)].protocol.has_universes();
     let f = st.array.get_or_insert_with(Default::default);
     egui::Frame::new().fill(t.raised).corner_radius(t.radius).inner_margin(8).show(ui, |ui| {
         ui.strong("Array");
@@ -603,12 +547,14 @@ fn array_form(o: &mut AdvancedOutput, st: &mut State, ui: &mut egui::Ui) {
             ui.label("Wiring");
             ui.checkbox(&mut f.zigzag, "Zig-zag (every other one reversed)");
             ui.end_row();
-            ui.label("Addressing");
-            ui.vertical(|ui| {
-                ui.radio_value(&mut f.own_universe, true, "Each on its own universe");
-                ui.radio_value(&mut f.own_universe, false, "Continue on from the last one");
-            });
-            ui.end_row();
+            if universes {
+                ui.label("Addressing");
+                ui.vertical(|ui| {
+                    ui.radio_value(&mut f.own_universe, true, "Each on its own universe");
+                    ui.radio_value(&mut f.own_universe, false, "Continue on from the last one");
+                });
+                ui.end_row();
+            }
         });
         let spec = lumen_fixtures::ArraySpec {
             name: o.types[st.add_type.min(o.types.len() - 1)].name.clone(),
@@ -629,8 +575,16 @@ fn array_form(o: &mut AdvancedOutput, st: &mut State, ui: &mut egui::Ui) {
         let mut trial = o.clone();
         let r = trial.add_array(&spec);
         let pixels: usize = trial.fixtures[r.clone()].iter().filter_map(|x| trial.types.get(x.type_id)).map(|t| t.pixel_count()).sum();
-        let unis = trial.universes_of(r.clone()).map(|(a, b)| if a == b { format!("universe {a}") } else { format!("universes {a}–{b}") }).unwrap_or_default();
+        let unis = match trial.universes_of(r.clone()) {
+            Some((a, b)) if universes => if a == b { format!("universe {a}") } else { format!("universes {a}–{b}") },
+            Some(_) => format!("the first at {}", trial.range_label(&trial.fixtures[r.start])),
+            None => String::new(),
+        };
         ui.label(format!("{} fixtures, {} pixels, {} on {}", f.count, pixels, unis, o.lumiverses[spec.lumiverse].name));
+        let past = trial.past_the_adapter(spec.lumiverse).into_iter().filter(|i| r.contains(i)).count();
+        if past > 0 {
+            ui.colored_label(t.warn, format!("{past} of them past channel 512, where a USB adapter ends"));
+        }
         // Tell the user about universes we stepped over.
         let taken = o.universes_taken_by_others(spec.lumiverse);
         if let Some((a, b)) = trial.universes_of(r.clone()) {
@@ -674,7 +628,7 @@ fn live_channels(o: &AdvancedOutput, dmx: &std::collections::BTreeMap<(usize, u1
                 egui::Grid::new("live_ch_grid").num_columns(4).spacing([10.0, 2.0]).striped(true).show(ui, |ui| {
                     for ch in map.iter().take(SHOW) {
                         let v = dmx.get(&(fx.lumiverse, ch.universe)).map(|u| u[ch.address as usize - 1]).unwrap_or(0);
-                        ui.monospace(format!("U{} {:>3}", ch.universe, ch.address));
+                        ui.monospace(o.channel_name(fx.lumiverse, ch.universe, ch.address));
                         ui.label(&ch.label);
                         let (r, _) = ui.allocate_exact_size(egui::vec2(110.0, 10.0), Sense::hover());
                         ui.painter().rect_filled(r, 2.0, t.raised);
@@ -757,12 +711,14 @@ fn fixture_inspector(
     ui.add_space(6.0);
     live_channels(o, dmx, *out_on, idx, ui);
     ui.add_space(4.0);
-    let base = o.lumiverses.get(o.fixtures[idx].lumiverse).map(|l| l.universe).unwrap_or(0);
+    let (base, protocol) = o.lumiverses.get(o.fixtures[idx].lumiverse).map_or((0, Protocol::ArtNet), |l| (l.first(), l.protocol));
+    let past = o.past_the_adapter(o.fixtures[idx].lumiverse).contains(&idx);
+    let (had_led, mut first_led) = (o.first_led(&o.fixtures[idx]), o.first_led(&o.fixtures[idx]));
     let has_white = o.types.get(o.fixtures[idx].type_id).is_some_and(|t| {
         t.pixel.contains(&lumen_fixtures::ChannelFn::White) || t.slots.as_ref().is_some_and(|s| s.iter().any(|x| x.func == lumen_fixtures::ChannelFn::White))
     });
     let types: Vec<String> = o.types.iter().map(|t| t.name.clone()).collect();
-    let lvs: Vec<String> = o.lumiverses.iter().map(|l| format!("{} (U{})", l.name, l.universe)).collect();
+    let lvs: Vec<String> = o.lumiverses.iter().map(|l| if l.protocol.has_universes() { format!("{} (U{})", l.name, l.universe) } else { format!("{} ({})", l.name, l.protocol.name()) }).collect();
     let fx = &mut o.fixtures[idx];
     egui::CollapsingHeader::new(egui::RichText::new("Address").font(crate::theme::bold(t.text_size)))
         .id_salt("insp_addr")
@@ -776,15 +732,25 @@ fn fixture_inspector(
                     }
                 });
                 ui.end_row();
-                ui.label("Universe").on_hover_text("A universe is 512 channels: about 170 RGB pixels, or one controller output. Kickline counts from 0; if your controller counts from 1, add one.");
-                let mut abs = base + fx.universe_offset;
-                if ui.add(egui::DragValue::new(&mut abs).range(base..=32767)).changed() {
-                    fx.universe_offset = abs.saturating_sub(base);
+                if protocol == Protocol::Ddp {
+                    ui.label("First LED").on_hover_text("Where on the controller this strip or panel starts, counted from 1. The LEDs of the one before it end just before that.");
+                    ui.add(egui::DragValue::new(&mut first_led).range(1..=1_000_000));
+                    ui.end_row();
+                } else {
+                    if protocol.has_universes() {
+                        ui.label("Universe").on_hover_text("A universe is 512 channels: about 170 RGB pixels, or one controller output. Kickline counts from 0; if your controller counts from 1, add one.");
+                        let mut abs = base + fx.universe_offset;
+                        if ui.add(egui::DragValue::new(&mut abs).range(base..=32767)).changed() {
+                            fx.universe_offset = abs.saturating_sub(base);
+                        }
+                        ui.end_row();
+                    }
+                    ui.label("Address").on_hover_text("The DMX start channel (1–512) within the universe: the first channel this light listens to.");
+                    if ui.add(egui::DragValue::new(&mut fx.address).range(1..=512)).changed() && protocol == Protocol::Usb {
+                        fx.universe_offset = 0; // An adapter has only the one.
+                    }
+                    ui.end_row();
                 }
-                ui.end_row();
-                ui.label("Address").on_hover_text("The DMX start channel (1–512) within the universe: the first channel this light listens to.");
-                ui.add(egui::DragValue::new(&mut fx.address).range(1..=512));
-                ui.end_row();
                 ui.label("Type");
                 egui::ComboBox::from_id_salt("fxtype").selected_text(types.get(fx.type_id).cloned().unwrap_or_default()).show_ui(ui, |ui| {
                     for (i, t) in types.iter().enumerate() {
@@ -793,6 +759,9 @@ fn fixture_inspector(
                 });
                 ui.end_row();
             });
+            if past {
+                ui.colored_label(t.warn, "Past channel 512, where a USB adapter ends: it gets nothing there. Give it an address that is free.");
+            }
         });
     egui::CollapsingHeader::new(egui::RichText::new("Position & size").font(crate::theme::bold(t.text_size)))
         .id_salt("insp_pos")
@@ -849,6 +818,9 @@ fn fixture_inspector(
                 }
             });
         });
+    if first_led != had_led {
+        o.set_first_led(idx, first_led);
+    }
     edit
 }
 
@@ -876,7 +848,7 @@ fn controller_form(o: &mut AdvancedOutput, st: &mut State, ui: &mut egui::Ui) {
         ui.end_row();
         ui.label("Sends on");
         egui::ComboBox::from_id_salt("ctrl_lv").selected_text(o.lumiverses.get(cs.lumiverse).map(|l| l.name.clone()).unwrap_or_default()).show_ui(ui, |ui| {
-            for (i, l) in o.lumiverses.iter().enumerate() {
+            for (i, l) in o.lumiverses.iter().enumerate().filter(|(_, l)| l.protocol.has_universes()) {
                 ui.selectable_value(&mut cs.lumiverse, i, &l.name);
             }
         });
@@ -989,6 +961,7 @@ fn pixel_shown(lights: &[Vec<[u8; 3]>], fixture: usize, pixel: usize) -> Option<
 pub fn ui(app: &mut View, ui: &mut egui::Ui) {
     let View { e, s } = app;
     let (output, frame, lights, st, routes, dmx) = (&mut e.output, &e.frame, &e.lights, &mut s.ao, &e.routes, &e.dmx);
+    let ears = &e.ears;
     let (windows, fe, layout) = (&mut s.windows, &mut s.fe, &mut s.layout);
     let (test, out_on, sweep) = (&mut e.test, &mut e.output_enabled, &mut e.sweep);
     let watcher = s.nodes.clone();
@@ -999,7 +972,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
         .default_size(layout.width("ao_left", 290.0))
         .resizable(true)
         .show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| lumiverse_panel(output, st, routes, &nodes, &watcher, sweep, out_on, ui, true, false));
+            egui::ScrollArea::vertical().show(ui, |ui| lumiverse_panel(output, st, routes, ears, &nodes, &watcher, sweep, out_on, ui, true, false));
         });
     layout.seen("ao_left", r.response.rect.width());
 
@@ -1024,10 +997,10 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
                     let t = crate::theme::current();
                     if let Some(l) = output.lumiverses.get(st.lumiverse) {
                         ui.label(egui::RichText::new(&l.name).font(crate::theme::bold(t.text_size + 4.0)));
-                        ui.weak(format!("{} · universe {} · {}", l.protocol.name(), l.universe, l.target));
+                        ui.weak(crate::lumiverse_ui::under_its_name(l));
                         ui.add_space(6.0);
                     }
-                    lumiverse_panel(output, st, routes, &nodes, &watcher, sweep, out_on, ui, false, true);
+                    lumiverse_panel(output, st, routes, ears, &nodes, &watcher, sweep, out_on, ui, false, true);
                     ui.add_space(8.0);
                     ui.weak("Click a fixture on the canvas or in the list to edit it.");
                 }

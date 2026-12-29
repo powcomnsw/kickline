@@ -5,9 +5,9 @@
 Four short steps: find your controller, tell Kickline what lights you have,
 check each one, then play. About five minutes.
 
-**Before you start:** plug your Art-Net or sACN controller into the computer (an
-Ethernet port or a USB Ethernet adapter), switch it on, and connect your lights
-to it.
+**Before you start:** plug your controller into the computer (an Ethernet port, a
+USB Ethernet adapter, or a USB DMX adapter), switch it on, and connect your
+lights to it.
 
 > The guide opens by itself the first time. To open it again, click the **show
 > name** in the top bar and choose **Setup guide…**.
@@ -22,8 +22,8 @@ then **Next**.
 ![Step 1: find your controller](images/guide-step1-controller.png)
 
 **Not showing up?** After a few seconds Kickline shows **Not showing up?** with
-this Mac's network addresses. The Mac and the controller must be on the same
-network. Many controllers come set to an address starting `2.` or `192.168.`:
+this computer's network addresses. The computer and the controller must be on the same
+network. Many controllers come set to an address starting `2.` or `192.168.`. On a Mac:
 
 1. Open **System Settings › Network ›** your Ethernet adapter **› Details › TCP/IP**.
 2. Set **Configure IPv4** to **Manually**.
@@ -33,9 +33,16 @@ network. Many controllers come set to an address starting `2.` or `192.168.`:
 **On Windows:** Settings › Network & internet › Ethernet › IP assignment › **Edit**,
 choose **Manual**, switch on IPv4 and use the same address and mask.
 
-**Still not there?** Tick **My controller isn't listed: enter it by hand**,
-choose **Art-Net** or **sACN (E1.31)**, type its **IP address** and **First
-universe** (look on its label or in its manual), then **Next**.
+**Still not there, or something else?** Tick **My controller isn't listed, or it's a USB
+adapter: set it up by hand**, and choose how it's reached:
+
+| Choose | Then |
+|---|---|
+| **Art-Net** or **sACN (E1.31)** | Type its **IP address** (Art-Net only) and **First universe**: look on its label or in its manual |
+| **DDP (WLED)** | Type its **IP address**: its web page shows it |
+| **USB DMX adapter** | Choose the adapter |
+
+Then click **Next**.
 
 ---
 
@@ -54,7 +61,7 @@ Pick the kind of light, fill in the boxes, then click **Add**.
 | Colour order | Usually **GRB** for WS2812-type tape. Not sure? Leave it; step 3 tells you |
 | Laid out | **Side by side, across** or **Standing up** |
 | Wiring | Tick **Zig-zag** if each strip runs back the other way |
-| Universes | Tick **Each strip starts on its own universe** if your controller works that way (most pixel controllers do) |
+| Universes | Tick **Each strip starts on its own universe** if your controller works that way (most pixel controllers do). Not there with DDP and USB, which have none |
 
 **Pixel panel / matrix**: enter the pixels across and down, the colour order,
 and tick **Snake** if the rows go back and forth.

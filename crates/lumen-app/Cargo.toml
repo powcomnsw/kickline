@@ -30,6 +30,10 @@ sha2 = "0.11"
 [target.'cfg(windows)'.dependencies]
 rusqlite = { version = "0.44.0", features = ["bundled-sqlcipher-vendored-openssl"] }
 
+# (For a test that listens to the lights' side of sACN next to Kickline itself.)
+[dev-dependencies]
+socket2 = "0.6"
+
 [features]
 default = ["link"]
 # Ableton Link tempo/beat sync. The Link library is GPL-2.0-or-later, so builds

@@ -34,7 +34,8 @@ pub fn evaluate(samples: &[Sample], look_changes_10s: usize) -> Vec<(&'static st
 
     if last.output_on {
         if let Some(p) = last.ports.iter().find(|p| p.ends_with("not connected")) {
-            out.push(("output_port", "error", format!("Lights network port {p}"), "Check the network adapter and its cable; Kickline sends again as soon as it's back."));
+            let what = if p.starts_with("USB") { format!("Lights {p}") } else { format!("Lights network port {p}") };
+            out.push(("output_port", "error", what, "Check the adapter and its cable; Kickline sends again as soon as it's back."));
         } else if full(3) && tail(3).iter().all(|s| s.errors > 0) {
             let why = last.last_error.clone().unwrap_or_default();
             out.push(("output_errors", "error", format!("Lights output failing: {why}"), "Check the cable and the node's IP; on macOS allow Kickline under Local Network."));

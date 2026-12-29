@@ -834,7 +834,7 @@ fn react_picture(ui: &mut egui::Ui, m: &mut Maker, r: &Recipe, i: usize, now: &N
 fn save(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
     let t = theme::current();
     let mut back = false;
-    title(ui, &mut back, if m.editing.is_some() { "Save your changes" } else { "Save your effect" }, "It stays on this Mac.", |_| {});
+    title(ui, &mut back, if m.editing.is_some() { "Save your changes" } else { "Save your effect" }, "It stays on this computer.", |_| {});
     if back && m.saving.is_none() {
         m.screen = Screen::Make;
         return Stay::Here;
