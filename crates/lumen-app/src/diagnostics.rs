@@ -685,22 +685,15 @@ fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
             }
         }
     }
-    let silent = app
-        .e
-        .comp
-        .layers
-        .iter()
-        .filter(|l| l.active.is_none())
-        .count();
-    if silent == app.e.comp.layers.len() {
-        v.push(check(
-            "Project",
-            "Clips",
-            Status::Warn,
-            "no clip is playing — output is black",
-        ));
+    if nothing_plays(&app.e.comp) {
+        v.push(check("Project", "Clips", Status::Warn, "no clip is playing and Auto is off — output is black"));
     }
     v
+}
+
+/// Neither you nor Auto has anything on.
+fn nothing_plays(c: &lumen_core::Composition) -> bool {
+    !c.director.on && c.layers.iter().all(|l| l.active.is_none())
 }
 
 fn perf_checks(app: &View) -> Vec<Check> {
@@ -1791,6 +1784,21 @@ mod ready_tests {
         assert!(!warn);
         let (text, warn) = link_silent_note(ClockSource::Audio);
         assert!(text.contains("from the sound") && warn, "{text}");
+    }
+
+    /// With Auto playing and no clips of your own, the report said "no clip is
+    /// playing — output is black" while the lights ran.
+    #[test]
+    fn the_output_is_only_black_when_auto_is_off_too() {
+        let mut c = lumen_core::Composition::demo();
+        c.layers.iter_mut().for_each(|l| l.active = None);
+        c.director.on = false;
+        assert!(nothing_plays(&c));
+        c.director.on = true;
+        assert!(!nothing_plays(&c));
+        c.director.on = false;
+        c.layers[0].active = Some(0);
+        assert!(!nothing_plays(&c));
     }
 
     #[test]

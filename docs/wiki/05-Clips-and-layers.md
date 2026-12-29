@@ -150,6 +150,8 @@ Effects from the library and ones written by hand can't be opened in the maker.
 The small **wave** button at the right of a setting lets it move by itself,
 between two values that you choose. It lights up while it does.
 
+![The tail of a meteor, moved by a wave](images/moves-by-itself.png)
+
 | | What moves it |
 |---|---|
 | **By hand** | Nothing: it stays where you set it |

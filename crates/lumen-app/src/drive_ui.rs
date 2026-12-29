@@ -46,10 +46,12 @@ pub fn slider(ui: &mut egui::Ui, m: &mut Moves, drives: &mut Drives, p: &Param) 
                     Some(d) => moving(ui, d, p, m.now),
                     None => {
                         let mut v = p.value;
-                        let s = egui::Slider::new(&mut v, p.min..=p.max).logarithmic(p.log).text(&p.name);
-                        if ui.add(if p.whole { s.integer() } else { s }).changed() {
+                        let s = egui::Slider::new(&mut v, p.min..=p.max).logarithmic(p.log);
+                        let r = ui.add(if p.whole { s.integer() } else { s });
+                        if r.changed() {
                             set = Some(v);
                         }
+                        name(ui, p).map(|l| r.labelled_by(l.id));
                     }
                 });
             });
@@ -82,9 +84,12 @@ pub fn moving(ui: &mut egui::Ui, d: &Drive, p: &Param, now: &Moment) {
     q.rect_filled(knob, 4.0, t.accent);
     r.on_hover_text("It moves by itself: the button at the right says how");
     ui.add_sized([44.0, 20.0], egui::Label::new(RichText::new(say(p, v)).color(t.accent)).selectable(false));
-    if !p.name.is_empty() {
-        ui.add(egui::Label::new(p.name.as_str()).truncate().selectable(false));
-    }
+    name(ui, p);
+}
+
+/// What a slider sets, cut short where the button beside it begins. (Whole when it is pointed at.)
+fn name(ui: &mut egui::Ui, p: &Param) -> Option<egui::Response> {
+    (!p.name.is_empty()).then(|| ui.add(egui::Label::new(p.name.as_str()).truncate().selectable(false)))
 }
 
 /// A little wave, drawn.

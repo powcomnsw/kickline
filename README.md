@@ -119,7 +119,7 @@ going full power on the drop.
 
 | # | Part | What it's for |
 |:-:|---|---|
-| 1 | **Part of the song** | Which looks to show |
+| 1 | **Part of the song** | Which looks to show. **Cues**, beside Scenes, has what you've saved |
 | 2 | **The looks** | Each one moves on a small picture of your own lights. Click it to play it now; Auto carries on by itself after a few bars |
 | 3 | **My layers** | Get a column of your own clips ready |
 | 4 | **Close scenes** | Give the stage its room back |
@@ -138,8 +138,8 @@ going full power on the drop.
 |:-:|---|---|
 | 1 | **With my layers** | **Auto only** beside it takes you back. **Steps back to** sets how bright Auto stays while a clip of yours plays |
 | 2 | **Your layers** | Each row is a layer, each box a clip. Click to play, right-click to change, **+** to add |
-| 3 | **Columns** | Play a whole column at once |
-| 4 | **One layer** | Click its name for settings. Beside it: which lights it plays on, its level, and **M** to mute |
+| 3 | **Columns** | Play a whole column. **At once**, at the left, can be the next beat or bar instead |
+| 4 | **One layer** | Click its name for settings. Beside it: which lights it plays on, its level, **S** to solo and **M** to mute. Drag it by the dots to move it |
 | 5 | **Stage mix** | Left, centre, right and A / B faders |
 | 6 | **What's on top of what** | Your clips, and what Auto is playing under them |
 | 7 | **Scenes** | Pick what plays underneath |
@@ -157,10 +157,10 @@ going full power on the drop.
 | # | Part | What it's for |
 |:-:|---|---|
 | 1 | **Auto off** | Press it (or **A**) to turn Auto on. The badge on the right is the part of the song Kickline hears |
-| 2 | **Your layers** | Click a clip to play it |
-| 3 | **+ Layer** | Add an empty layer |
-| 4 | **Columns** | Play a column on every layer |
-| 5 | **Scenes** | With Auto off, a scene fills your layers with its clips, and you can change them from there |
+| 2 | **Your layers** | Click a clip to play it, drag it to move it, right-click to change it |
+| 3 | **+ Layer**, and when clips start | Add an empty layer. The menu beside it starts clips at once, or on the next beat or bar |
+| 4 | **Columns** | Play a column on every layer. **+** adds one |
+| 5 | **Scenes** and **Cues** | With Auto off, a scene fills your layers with its clips, and you can change them from there. **Cues** keeps what you had on, to come back to with one click |
 | 6 | **Colours** | Palettes |
 | 7 | **Hold to build** | Hold, then let go for the drop |
 
@@ -274,10 +274,10 @@ reaches every page.
 
 | # | Part | What it's for |
 |:-:|---|---|
-| 1 | **Setup pages** | Your lights (output, fixture library, DMX values), the music, Auto, controllers and diagnostics. **Theme** is at the bottom |
+| 1 | **Setup pages** | Your lights (output, fixture library, moving heads, DMX values), the music, Auto, controllers and diagnostics. **Theme** is at the bottom |
 | 2 | **Controllers and fixtures** | **Find nodes** searches the network. Below it, every light and the universes it uses |
 | 3 | **Canvas** | Where each light sits. Drag to move, corner to resize, round handle to rotate |
-| 4 | **Settings** | For the controller or light you've selected: protocol, universe, IP address |
+| 4 | **Settings** | For the controller or light you've selected: Art-Net, sACN, DDP or a USB adapter, universe, IP address |
 
 → [Setting up your lights](docs/wiki/09-Setting-up-your-lights.md)
 
@@ -292,7 +292,7 @@ a wash fills the panels. Click **Design**.
 
 | # | Part | What it's for |
 |:-:|---|---|
-| 1 | **Groups and roles** | Name a group and give it a role (Fill, Left, Centre, Outline…) so Auto and the faders know what it is |
+| 1 | **Groups and roles** | Name a group and give it a role (Fill, Left, Centre, Outline…) so Auto and the faders know what it is. **Rules** say what Auto may play on it |
 | 2 | **Stage picture** | Click lights to add them to the chosen group |
 | 3 | **Song sections** | Click one to try its look on the lights |
 | 4 | **Looks** | The colours and brightness for each part of a song |
@@ -553,8 +553,8 @@ crash reports and (if you choose) your project. Nothing is uploaded.
 | Saving | Autosave, reopens your last show, recent shows, rolling backups, New / Open / Save as, undo and redo (⌘Z / ⌘⇧Z) that never stops what's playing |
 | Look | Three dark themes (Tungsten, Gel, Stage) for dark venues, Atkinson Hyperlegible font, live clip thumbnails, a colour per layer |
 | Live page | The stage first, Auto in one column, scenes drawn on your own lights, your layers on top of Auto or alone, Performance mode, a Watch page |
-| Auto | A lighting director that follows the song, 53 built-in looks to choose from by sight, how often each plays and in which drops, modifiers on top of any look (mirror, rotate, reverse, repeat, zoom, trails, chops), Hold / Skip / Never use, style auto-detect, calm looks between tracks, dark just before a drop, long drops that develop, a theme for each track, and the lights follow your bass knob |
-| Composition | Layers × clip grid, column triggers, opacity / blend / bypass / effects / modifiers per layer, master, BPM clock, right-click clip editing |
+| Auto | A lighting director that follows the song, 53 built-in looks to choose from by sight, how often each plays and in which drops, in an order of your own if you like, rules for each group of lights, modifiers on top of any look (mirror, rotate, reverse, repeat, zoom, trails, chops), Hold / Skip / Never use, style auto-detect, calm looks between tracks, dark just before a drop, long drops that develop, a theme for each track, and the lights follow your bass knob |
+| Composition | Layers × clip grid, clips and layers dragged into place, clips that start at once, on the beat or on the bar, columns, cues, opacity / blend / solo / mute / effects / modifiers per layer, settings that move by themselves (with the beat, the drums, the sound or a knob), master, BPM clock |
 | Generators | Solid, Rainbow, Strobe, Chase, Plasma, Audio flash, Bands, Palette wash |
 | Strip effects | Run along every strip on its own, at any angle: Meteor (and bounce), Fill, Kick burst, Segments, Sparkle, Meter, Dashes, Alternate. Reverse, from-the-middle and a ripple across strips. Shown live in the preview |
 | Effects library | New effects without an app update, an effect maker with no code, and effect files to share |

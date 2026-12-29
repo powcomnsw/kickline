@@ -76,6 +76,8 @@ with the higher **Priority**: 0 to 200, and desks usually send at 100.
 With **Merge it in**, Kickline listens to the desk and sends the two as one: the brighter of the
 two on each channel. A desk with a higher priority than Kickline's takes over until it stops or
 goes back down. Under the settings you see which desk is heard, and at what priority.
+(Next to a desk with the same priority, Kickline sends one step above it, so that the lights
+take the picture with both in it.)
 
 - **Blackout** only darkens Kickline's own part: what the desk sends stays on.
 - It's made for brightness and colour. Leave the pan and tilt of a moving head to one of the two.

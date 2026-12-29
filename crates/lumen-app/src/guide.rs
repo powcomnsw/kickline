@@ -523,7 +523,8 @@ fn done(v: &mut View, ui: &mut egui::Ui) {
     ui.add_space(10.0);
     ui.weak(format!("Your show saves automatically. {}+Z undoes anything.", crate::util::CMD));
     ui.add_space(6.0);
-    if primary(ui, "Finish") {
+    // (In a row of its own: there its word is in the middle, like the others'.)
+    if ui.horizontal(|ui| primary(ui, "Finish")).inner {
         close(v);
     }
 }
