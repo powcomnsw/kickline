@@ -66,6 +66,23 @@ impl Composition {
         Cue { id, name, plays, layers: layers.collect(), palette: self.palettes.list.get(self.palettes.active).map_or(String::new(), |p| p.name.clone()), master: self.master }
     }
 
+    /// Whether a cue is what plays: its clips, and its colours where Auto
+    /// doesn't pick them. (Faders moved since don't make it another, nor do
+    /// clips and colours that step on by themselves.)
+    pub fn cue_is_on(&self, cue: &Cue) -> bool {
+        let now = self.as_a_cue(0, String::new());
+        let colours = now.plays != Plays::Mine || self.palettes.advance_on.is_some() || now.palette == cue.palette;
+        let clips = || {
+            now.layers.iter().zip(&self.layers).all(|(l, layer)| {
+                // (One that was deleted since stays dark.)
+                let there = |id: &u64| layer.clips.iter().flatten().any(|c| c.id == *id);
+                let was = cue.layers.iter().find(|c| c.layer == l.layer).and_then(|c| c.clip).filter(there);
+                if layer.advance_on.is_some() { l.clip.is_some() == was.is_some() } else { l.clip == was }
+            })
+        };
+        now.plays == cue.plays && colours && (now.plays == Plays::Auto || clips())
+    }
+
     /// Save what plays now, after the others.
     pub fn save_cue(&mut self) {
         let n = (1..).find(|n| !self.cues.iter().any(|c| c.name == format!("Cue {n}"))).unwrap_or(1);
@@ -185,6 +202,66 @@ mod tests {
         c.palettes.select(0, c.beat);
         c.master = 1.0;
         c.solo(1, false);
+    }
+
+    /// Seen on the page: a cue went on saying "Now" after another column had
+    /// been started. It is on while its clips and its colours are; a fader that
+    /// is moved doesn't make it another. (In a cue that Auto plays, Auto picks
+    /// the colours, and alone what plays as well.)
+    #[test]
+    fn a_cue_is_on_only_while_it_is_what_plays() {
+        let mut c = show();
+        c.save_cue();
+        let on = |c: &Composition| c.cue_is_on(&c.cues[0]);
+        assert!(on(&c));
+        c.layers[0].opacity = 0.3;
+        c.master = 0.9;
+        assert!(on(&c), "brought down a little");
+        c.trigger(0, 1);
+        assert!(!on(&c), "another clip");
+        c.go_to_cue(0);
+        assert!(on(&c));
+        c.palettes.select(0, c.beat);
+        assert!(!on(&c), "other colours");
+        c.go_to_cue(0);
+        c.stop(1);
+        assert!(!on(&c), "one of its clips stopped");
+        c.go_to_cue(0);
+        c.director.on = true;
+        assert!(!on(&c), "Auto as well");
+        c.director.mix = AutoMix::Alone;
+        c.update_cue(0);
+        c.palettes.select(1, c.beat);
+        c.trigger(0, 2);
+        assert!(on(&c), "Auto alone: the colours are its own, and the layers aren't seen");
+        c.director.on = false;
+        assert!(!on(&c));
+        // A layer that steps to its next clip on every kick is still the cue's, and so are colours that go round.
+        c.go_to_cue(0);
+        c.director.on = false;
+        c.trigger(0, 0);
+        c.update_cue(0);
+        c.layers[0].advance_on = Some(crate::AudioBand::Kick);
+        c.trigger(0, 2);
+        assert!(on(&c), "it steps by itself");
+        c.palettes.advance_on = Some(crate::AudioBand::Bar);
+        c.palettes.select(3, c.beat);
+        assert!(on(&c), "and so do the colours");
+        c.palettes.advance_on = None;
+        assert!(!on(&c));
+        c.update_cue(0);
+        c.stop(0);
+        assert!(!on(&c));
+        c.layers[0].advance_on = None;
+        // A clip of it that was deleted since stays dark, and it is on for all that.
+        c.go_to_cue(0);
+        c.director.on = false;
+        c.trigger(0, 0);
+        c.trigger(1, 1);
+        c.update_cue(0);
+        c.layers[1].clips[1] = None;
+        c.go_to_cue(0);
+        assert!(on(&c));
     }
 
     #[test]

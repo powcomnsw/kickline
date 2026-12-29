@@ -51,13 +51,13 @@ pub fn tiles(v: &mut View, ui: &mut egui::Ui) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let word = |s: &str| RichText::new(s).font(theme::bold(t.text_size - 2.0));
-            if let Some(i) = next {
-                let name = &v.e.comp.cues[i].name;
-                let short: String = if name.chars().count() > 14 { name.chars().take(13).chain(['…']).collect() } else { name.clone() };
-                let go = egui::Button::new(word(&format!("Go: {short} ›"))).min_size(Vec2::new(90.0, 30.0));
-                if ui.add(go).on_hover_text("Go to the next cue (G)").clicked() {
-                    asked = Some(Asked::Go(i));
-                }
+            // (It is there from the start and always as wide: when "Save" moved
+            // over for it, a second press landed on "Go".)
+            let words = next.map_or("Go ›".into(), |i| format!("Go: {} ›", v.e.comp.cues[i].name));
+            let go = |ui: &mut egui::Ui| ui.add_sized([150.0, 30.0], egui::Button::new(word(&words)).truncate());
+            let go = ui.add_enabled_ui(next.is_some(), go).inner.on_hover_text("Go to the next cue (G)");
+            if let Some(i) = next.filter(|_| go.clicked()) {
+                asked = Some(Asked::Go(i));
             }
             let roomy = ui.available_width() > 200.0;
             let save = egui::Button::new(word(if roomy { "+ Save this as a cue" } else { "+ Save" })).min_size(Vec2::new(0.0, 30.0));
@@ -97,11 +97,12 @@ pub fn tiles(v: &mut View, ui: &mut egui::Ui) {
                     }
                     let naming = naming.is_some();
                     let id = format!("cue:{}", cue.id);
-                    let now = v.e.comp.cue_now == Some(cue.id);
+                    let last = v.e.comp.cue_now == Some(cue.id);
+                    let now = last && v.e.comp.cue_is_on(cue);
                     let words = Words {
                         title: if naming { format!("{}", i + 1) } else { format!("{}  {}", i + 1, cue.name) },
                         line: made_of(&v.e.comp, cue),
-                        mark: if now { Some("Now") } else if next == Some(i) { Some("Next") } else { None },
+                        mark: if now { Some("Now") } else if next == Some(i) { Some("Next") } else if last { Some("Last") } else { None },
                         lit: now,
                         more: false,
                     };

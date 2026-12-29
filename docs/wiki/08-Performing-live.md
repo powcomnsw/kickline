@@ -44,6 +44,8 @@ A cue is what plays now, saved to come back to with one press: your clips with
 their levels and mutes, the colours, the master, and whether Auto was on. Click
 **Cues** beside **Scenes**.
 
+![Three cues under your layers](images/cues.png)
+
 | To… | Do this |
 |---|---|
 | Save what plays now | **+ Save this as a cue**, then type its name |
@@ -56,6 +58,9 @@ Cues go by the same **At once / On beat / On bar** as your clips
 ([where to set it](05-Clips-and-layers.md#start-on-the-beat)), and the whole cue goes over
 together. A clip that plays already plays on. You can move clips and layers about
 afterwards: a cue still finds them. The stage mix isn't part of a cue.
+
+**Now** marks the cue that plays. Start another clip or pick other colours and it says
+**Last** instead: that is where **Go** counts from. Moving a fader doesn't change it.
 
 ## Stage mix
 

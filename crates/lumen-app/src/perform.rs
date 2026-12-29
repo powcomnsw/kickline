@@ -549,7 +549,7 @@ pub fn refresh_pictures(v: &mut View, time: f64, seen: &[String], draw: impl Fn(
 pub struct Words<'a> {
     pub title: String,
     pub line: String,
-    /// "Playing", "Now", "Next".
+    /// "Playing", "Now", "Next", "Last".
     pub mark: Option<&'a str>,
     /// It is what the lights show.
     pub lit: bool,
