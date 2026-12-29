@@ -215,8 +215,14 @@ impl Loaded {
                 let _ = outline.set(Arc::new(Outline::new(&p)));
             }
             let beats: Vec<f64> = analysis.grid.iter().map(|b| b.ms as f64 / 1000.0).collect();
-            let made = lumen_audio::trackfile::decode_mono(&file, MEASURE_RATE)
-                .and_then(|s| lumen_audio::trackmap::measure(&s, MEASURE_RATE as f32, &beats).ok_or_else(|| format!("{}: too short to measure", file.display())));
+            let sound = lumen_audio::trackfile::decode_mono(&file, MEASURE_RATE);
+            let mark = || parts.of_sound(sound.as_ref().ok().and_then(|s| lumen_audio::mark::Mark::of(s, MEASURE_RATE as f32)));
+            // (It takes a moment. Before its parts only where some are kept for a file of its name; else they come first.)
+            let first = parts.needs_mark();
+            if first {
+                mark();
+            }
+            let made = sound.as_ref().map_err(String::clone).and_then(|s| lumen_audio::trackmap::measure(s, MEASURE_RATE as f32, &beats).ok_or_else(|| format!("{}: too short to measure", file.display())));
             // What the measurements say of the track, before they are handed over:
             // its parts bar by bar, and how full it is beat by beat.
             if let Ok(m) = &made {
@@ -229,6 +235,10 @@ impl Loaded {
                 }
             }
             let _ = map.set(made.map(Arc::new));
+            if !first {
+                mark();
+            }
+            drop(sound);
             if let Ok(s) = lumen_audio::trackfile::decode_mono(&file, lumen_audio::soundprint::FILE_RATE) {
                 // Its fine picture, for hearing another track over it.
                 let _ = fine.set(Arc::new(Picture::fine(&s, lumen_audio::soundprint::FILE_RATE as f32)));

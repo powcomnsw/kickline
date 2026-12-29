@@ -103,8 +103,9 @@ one of that part's looks. The lights carry on meanwhile, so it can be done durin
 
 A part you changed has a pencil on it. **Back to Drop** (or whatever it was) takes one
 back, **Back to how Kickline had it** all of them. It counts for the track whether you
-play it from rekordbox or Mixxx. It's all kept in `Documents/Kickline/Track parts.json`:
-copy that file to take it to another computer.
+play it from rekordbox or Mixxx, and wherever the file is. Another recording or edit is told
+apart by its sound, even when its file has the same name. It's all kept in
+`Documents/Kickline/Track parts.json`: copy that file to take it to another computer.
 
 ### Mixing from one track to the next
 

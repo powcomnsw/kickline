@@ -11,6 +11,7 @@ pub mod filter;
 pub mod input;
 pub mod mac_tap;
 pub mod plain;
+pub mod mark;
 pub mod player;
 pub mod pulse;
 pub mod soundprint;
