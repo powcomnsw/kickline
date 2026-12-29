@@ -280,6 +280,8 @@ impl Default for DirectorSettings {
 pub const CALM_BEATS: f64 = 128.0;
 /// Beats one calm look takes to melt into the next.
 const CALM_FADE_BEATS: f32 = 8.0;
+/// Beats a look takes that comes at once.
+const AT_ONCE_BEATS: f32 = 0.25;
 
 /// Looks change on a line this many bars apart.
 const LINE_BARS: u32 = 8;
@@ -694,6 +696,15 @@ fn role_fade(r: Role) -> f32 {
     }
 }
 
+/// What is on this layer strobes.
+fn strobes(l: &Layer) -> bool {
+    l.active.is_some()
+        && l.clip().is_some_and(|c| match &c.generator {
+            Generator::Library(f) => registry::ready(&f.id).is_some_and(|e| e.tags.strobe),
+            g => scenes::tags_for(&scenes::name(g)).strobe,
+        })
+}
+
 /// How well `e` fits a range: 1 inside, falling off outside.
 fn fit(range: (f32, f32), e: f32) -> f32 {
     let d = if e < range.0 {
@@ -1087,7 +1098,7 @@ impl Director {
             }
             sl.cur = new;
             sl.fade = 0.0;
-            sl.fade_beats = if instant { 0.25 } else { role_fade(role) };
+            sl.fade_beats = if instant { AT_ONCE_BEATS } else { role_fade(role) };
             sl.last_pick = beat;
         }
     }
@@ -1582,15 +1593,16 @@ impl Director {
         // otherwise every pick is just as "stale" and the look would change
         // every frame.
         let beat_free_left = || playbook::looks_for(inp.section).any(|l| self.look_ok(s, l, false));
-        // (One that is being tried only has to give way to Flash-safe.)
+        // (One that is being tried only has to give way to Flash-safe, or when nothing of it is left.)
         let stale = !self.tried && self.look.is_some_and(|l| !self.look_ok(s, l, inp.steady) && (inp.steady || !self.look_ok(s, l, true) || beat_free_left()));
         // An effect file that was taken away, unticked or switched off makes room at once.
         // (Nor is one of the stage's own kept that was switched off, deleted, or lost its groups. The files in it were chosen in it.)
         let own = self.look_name.strip_prefix(stage_look::PREFIX);
-        let own_gone = !self.tried && own.is_some_and(|id| !s.stage_looks.iter().any(|l| l.id == id && Self::stage_ok(s, l, inp)));
+        let trying = self.showing.as_ref().filter(|_| self.tried && own.is_some());
+        let own_gone = own.is_some_and(|id| trying.map_or_else(|| !s.stage_looks.iter().any(|l| l.id == id && Self::stage_ok(s, l, inp)), |l| !l.fits(inp.groups)));
         let may = |e: &EffectFile| if self.tried || own.is_some() { !(s.flash_safe && e.tags.strobe) } else { Self::file_ok(s, e) };
         let gone = self.slots.iter().any(|sl| matches!(&sl.base, Some(Generator::Library(c)) if registry::ready(&c.id).is_none_or(|e| !may(&e))));
-        let flashes = self.tried && s.flash_safe && self.look.is_some_and(|l| l.strobe());
+        let flashes = self.tried && s.flash_safe && (self.look.is_some_and(|l| l.strobe()) || trying.is_some_and(StageLook::strobe));
         let gone = gone || own_gone;
         let mut stale = stale || gone || flashes;
         if inp.idle && (gone || flashes) {
@@ -1754,6 +1766,16 @@ impl Director {
         }
 
         self.modify(s, auto);
+        // Flash-safe is a promise to the people in the room. However it got here, and be it only
+        // while it fades out: nothing that strobes stays on the lights. What is there instead comes at once.
+        if s.flash_safe && auto.iter().any(strobes) {
+            for l in auto.iter_mut().filter(|l| strobes(l)) {
+                (l.active, l.opacity) = (None, 0.0);
+            }
+            for sl in &mut self.slots {
+                sl.fade_beats = AT_ONCE_BEATS;
+            }
+        }
         // Levels and the crossfade.
         for si in 0..self.slots.len() {
             let sl0 = &self.slots[si];
@@ -1810,6 +1832,8 @@ mod tests {
     use super::*;
     use crate::generator::Generator;
     use crate::palette::Paint;
+
+    mod mixed;
 
     pub(super) struct Rig {
         pub(super) d: Director,
@@ -3540,6 +3564,66 @@ mod tests {
             assert_ne!(r.d.look_name, id);
             r.s.flash_safe = false;
         }
+        // A look of the stage's own with a strobe in it, held too: it went on
+        // until its bars were up. (Found by `mixed`, 30 December 2026.)
+        dragon(&mut r);
+        r.s.stage_looks[0].pieces[1].effect = "Strobe".into();
+        for hold in [false, true] {
+            (r.s.flash_safe, r.d.hold) = (false, hold);
+            r.d.preview = Some("stage:fire".into());
+            r.play_from(Section::Drop, 7, 2);
+            assert_eq!(r.d.look_name, "stage:fire");
+            r.s.flash_safe = true;
+            r.play_from(Section::Drop, 9, 1);
+            assert_ne!(r.d.look_name, "stage:fire", "held {hold}");
+        }
+    }
+
+    /// The strobe that Flash-safe ends doesn't go on while it fades out: up to
+    /// two beats of it, eight between tracks, and in a mix as long as the mix.
+    #[test]
+    fn a_strobe_is_gone_the_moment_flash_safe_is_pressed() {
+        let _t = files(&[]);
+        let strobing = |r: &Rig| r.auto.iter().filter(|l| l.active.is_some() && l.opacity > 0.0 && l.clips[0].as_ref().is_some_and(|c| c.name == "Strobe")).count();
+        for (what, then) in [("playing", None), ("fading out in a mix", Some(32.0)), ("between tracks", None)] {
+            let mut r = Rig::new();
+            r.s.flash_safe = false;
+            r.idle = what == "between tracks";
+            r.play(Section::Groove, 8);
+            r.d.preview = Some("drop-strobe".into());
+            r.play_from(Section::Groove, 8, 2);
+            if let Some(beats) = then {
+                r.d.new_track(beats);
+                r.play_from(Section::Groove, 10, 4);
+            }
+            assert!(strobing(&r) > 0, "{what}");
+            r.s.flash_safe = true;
+            r.step(Section::Groove, 14);
+            assert_eq!(strobing(&r), 0, "{what}");
+            // What comes in its place is there at once, not after a fade.
+            r.play_from(Section::Groove, 14, 1);
+            let lit = r.auto.iter().filter(|l| l.active.is_some()).map(|l| l.opacity).fold(0.0, f32::max);
+            assert!(lit > 0.15, "{what}: {lit}");
+        }
+    }
+
+    /// Tried by hand, one of the stage's own whose groups are then taken away
+    /// lit nothing any more, and stayed until its bars were up.
+    #[test]
+    fn a_stages_own_look_being_tried_gives_way_when_there_is_nothing_left_of_it() {
+        let mut r = Rig::new();
+        dragon(&mut r);
+        r.play(Section::Drop, 6);
+        r.d.preview = Some("stage:fire".into());
+        r.play_from(Section::Drop, 6, 2);
+        assert_eq!(r.d.look_name, "stage:fire");
+        r.groups.retain(|g| g != "Eyes");
+        r.play_from(Section::Drop, 8, 1);
+        assert_eq!(r.d.look_name, "stage:fire", "the head is still there");
+        r.groups = vec!["Bar".into()];
+        r.play_from(Section::Drop, 9, 1);
+        assert_ne!(r.d.look_name, "stage:fire");
+        assert!(r.auto.iter().any(|l| l.active.is_some()));
     }
 
     /// The same button for an effect file: it plays by itself, ticked or not,
