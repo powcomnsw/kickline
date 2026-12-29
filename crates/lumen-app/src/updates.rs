@@ -34,7 +34,7 @@ const AGAIN: u64 = 3600;
 /// More than any release (bytes).
 const MOST: u64 = 300 * 1024 * 1024;
 
-/// What to do about a new version.
+/// What to do about a new version. (On the page: Automatically, Notify, Manually.)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum How {

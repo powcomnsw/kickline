@@ -67,9 +67,9 @@ Under **Setup › Updates** you see what the new version brings, and choose what
 
 | Choose | And then |
 |---|---|
-| **Tell me** | It says so, and you press **Update now** when it suits you. This is how it starts |
-| **By itself** (Windows) | It's fetched in the background and goes in when you close Kickline. The next time you open it, it's the new one |
-| **Never look** | Nothing, until you press **Look now** |
+| **Notify** | It says so, and you press **Update now** when it suits you. This is how it starts |
+| **Automatically** (Windows) | It's fetched in the background and goes in when you close Kickline. The next time you open it, it's the new one |
+| **Manually** | Nothing, until you press **Look now** |
 
 - **Never during a set.** Nothing is fetched while music plays, a set is being recorded or **Show mode**
   is on, and nothing goes in by itself within ten minutes of the last music.

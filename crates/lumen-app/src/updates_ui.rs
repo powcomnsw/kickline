@@ -401,9 +401,9 @@ fn choices(v: &mut View, ui: &mut egui::Ui, shown: &Shown) {
     let can = updates::can();
     ui.label(bold("New versions", t.text_size + 1.0));
     let all = [
-        (How::Itself, "By itself", "Fetched in the background, and put in when you close Kickline"),
-        (How::Tell, "Tell me", "It says so on Live, and you choose when"),
-        (How::Never, "Never look", "Only when you press Look now"),
+        (How::Itself, "Automatically", "Fetched in the background, and put in when you close Kickline"),
+        (How::Tell, "Notify", "It says so on Live, and you choose when"),
+        (How::Never, "Manually", "Only when you press Look now"),
     ];
     let all = if can == Can::ByItself { &all[..] } else { &all[1..] };
     let now = if can != Can::ByItself && shown.how == How::Itself { How::Tell } else { shown.how };
@@ -414,11 +414,11 @@ fn choices(v: &mut View, ui: &mut egui::Ui, shown: &Shown) {
     ui.label(RichText::new(match now {
         How::Itself => "Fetched in the background, checked, and put in when you close Kickline. Never while music plays, a set is recorded or Show mode is on.",
         How::Tell => "Kickline looks once a day while no music plays, and says so on Live. You choose when it goes in.",
-        How::Never => "Kickline doesn't look by itself. Look now still does.",
+        How::Never => "Kickline only looks when you press Look now.",
     }).color(t.weak));
     match can {
-        Can::ByHand => { ui.label(RichText::new("Going in by itself comes to the Mac once Kickline is signed with Apple. Until then macOS would ask for the sound and the network again after each one.").color(t.weak)); }
-        Can::Asking => { ui.label(RichText::new("It can't go in by itself here: Kickline was put in for everyone on this computer, so Windows asks each time.").color(t.weak)); }
+        Can::ByHand => { ui.label(RichText::new("Automatically comes to the Mac once Kickline is signed with Apple. Until then macOS would ask for the sound and the network again after each one.").color(t.weak)); }
+        Can::Asking => { ui.label(RichText::new("There is no Automatically here: Kickline was put in for everyone on this computer, so Windows asks each time.").color(t.weak)); }
         _ => {}
     }
 }
