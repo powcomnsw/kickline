@@ -94,7 +94,8 @@ this set, with the drops marked. Hover over it to see each look and its colours.
 | **Blackout** | **B**, or the Blackout button. Press again to bring the lights back |
 | **Master** | The Master slider in the top bar dims everything |
 | **Hold the look** | **H** keeps Auto on what it's showing |
-| **Next look** | **Skip** in Auto's column |
+| **Next look** | **Skip** in Auto's column, or a pad |
+| **Never this look again** | **Never use** in Auto's column, or a pad. **Undo** beside it brings the look back |
 | **Tap tempo** | **Tap** on the Live page, on the beat, while nothing else sets the tempo |
 | **Performance mode** | **P** |
 | **Just the lights** | **W** for Watch |
@@ -113,11 +114,15 @@ Go to **Setup › Controllers**.
 2. Next to a control (Master, Left fader, Blackout, Hold to drop, Play column 1…), click **Learn**.
 3. Move the knob or hit the pad you want to use. Done.
 
+Good ones for pads: **Hold Auto's look**, **Skip to another look** and **Never use
+this look**. (A pad that is hit twice in a row by accident counts once for *Never use*.)
+
 **OSC** (TouchOSC and similar apps on a phone or tablet):
 
 1. Tick **Listen on port** and set the port your app sends to.
 2. These addresses work with no setup: `/kickline/master`, `/left`, `/centre`,
-   `/right`, `/crossfade`, `/blackout`, `/drop`, `/tap`, `/auto`, `/column/1`…, `/cue/next`, `/cue/1`…
+   `/right`, `/crossfade`, `/blackout`, `/drop`, `/tap`, `/auto`, `/hold`, `/skip`,
+   `/never`, `/column/1`…, `/cue/next`, `/cue/1`…
 3. Tick **Send fader positions to** and enter your tablet's address so its
    faders move when Kickline's do.
 

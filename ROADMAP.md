@@ -23,6 +23,7 @@ Finished, and waiting for the next version. Tried on a Linux computer only so fa
 - [x] Solo a layer: only that one is seen, Auto included
 - [x] Cues: the clips with their levels, the colours, the master and Auto, saved under a name, gone back to with a click or in order with G or a pad
 - [x] Settings that move by themselves: with the beat, the drums, the sound or a knob, for every number of an effect, a clip's speed, a layer's level and its effects
+- [x] Skip and Never use on a pad
 
 **The app**
 - [x] A sound card that is missing or pulled out is found again by itself, and Live says which one it is
@@ -44,9 +45,6 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 - [ ] The tempo in the first half minute after a mix: steadier since v0.15.1, but it still wobbles on some tracks
 
 ## Later
-
-**Playing by hand**
-- [ ] Skip and Never use from a MIDI pad
 
 **Auto**
 - [ ] Looks in an order of your own, and rules for each group

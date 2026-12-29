@@ -102,7 +102,7 @@ pub fn set_strip(v: &mut View, ui: &mut egui::Ui) {
     if let Some(pos) = resp.hover_pos() {
         let at = from + ((pos.x - rect.left()) / rect.width()) as f64 * span;
         if let Some(e) = log.iter().rev().find(|e| e.t <= at) {
-            resp.on_hover_text(format!("{}  {:?}\n{}\n{}", clock(e.t), e.section, crate::looks::named(v, &e.look).unwrap_or_default(), e.palette));
+            resp.on_hover_text(format!("{}  {:?}\n{}\n{}", clock(e.t), e.section, crate::looks::named(&v.e.comp, &e.look).unwrap_or_default(), e.palette));
         }
     }
     let drops = log.iter().filter(|e| e.drop).count();
@@ -398,7 +398,7 @@ pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
     ui.add_space(PARTS_H - 30.0 - ui.spacing().item_spacing.y);
     ui.data_mut(|d| d.insert_temp(id, sec));
     let on = v.e.comp.director.on;
-    let live = looks::live(v).map(|l| l.0);
+    let live = looks::live(&v.e.comp).map(|l| l.0);
     let shape = stage::lights_shape(v);
     let places = stage::mini_places(&v.e.output);
     let mut pick = None;
@@ -483,7 +483,7 @@ pub fn own_look_buttons(v: &mut View, ui: &mut egui::Ui, low: bool) {
         return;
     }
     let on = v.e.comp.director.on;
-    let live = looks::live(v).map(|l| l.0);
+    let live = looks::live(&v.e.comp).map(|l| l.0);
     let gap = ui.spacing().item_spacing.x;
     let (least, high, text) = if low { (125.0, 46.0, 17.0) } else { (150.0, 56.0, 20.0) };
     let across = own.len().min((((ui.available_width() + gap) / (least + gap)) as usize).max(1));

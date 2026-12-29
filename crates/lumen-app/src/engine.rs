@@ -147,6 +147,8 @@ const SET_LOG_MAX: usize = 1500;
 pub struct Engine {
     /// What Auto played, in order (the set overview).
     pub set_log: Vec<SetEvent>,
+    /// The look last switched off with "Never use" (its card, its name, when), for Undo.
+    pub switched_off: Option<(String, String, f64)>,
     pub comp: Composition,
     pub output: AdvancedOutput,
     pub frame: Frame,
@@ -312,7 +314,7 @@ pub struct Engine {
     manual_bpm: f64,
     /// The tempo the clock last wrote, to tell a user edit from our own.
     wrote_bpm: f64,
-    time_s: f64,
+    pub time_s: f64,
     seen_hits: [u64; 2],
     prev_section: Option<lumen_core::Section>,
     /// Seconds since the music last made a sound.
@@ -438,6 +440,7 @@ impl Engine {
             seen_hits: [0; 2],
             prev_section: None,
             set_log: Vec::new(),
+            switched_off: None,
             quiet_s: 0.0,
             decks_stopped: false,
             decks_bass: None,
@@ -520,10 +523,12 @@ impl Engine {
         }
     }
 
-    /// Skip: another look for this part, now.
+    /// Skip: another look for this part, now. (Not while the look is held.)
     pub fn skip_look(&mut self) {
-        self.pressed("skip", "");
-        self.comp.director_rt.skip = true;
+        if self.comp.director.on && !self.comp.idle && !self.comp.director_rt.hold {
+            self.pressed("skip", "");
+            self.comp.director_rt.skip = true;
+        }
     }
 
     /// Hold the look, or let it go.

@@ -61,6 +61,8 @@ answers these addresses with no other setup. The status file lists them too:
 |---|---|---|
 | `/kickline/link` | 1 or 0 | Link on or off |
 | `/kickline/hold` | anything | Hold Auto's look, or let it go |
+| `/kickline/skip` | anything | Another look now |
+| `/kickline/never` | anything | Never use this look again, and move on. **Undo** on the Live page brings it back |
 | `/kickline/auto` | anything | Auto on or off |
 | `/kickline/style/auto` | anything | Style: Auto-detect |
 | `/kickline/style/hard-dance` (and `house`, `techno`, `edm`, `trance`, `drum-and-bass`, `hip-hop`) | anything | Pick that style |

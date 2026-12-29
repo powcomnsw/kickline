@@ -27,6 +27,9 @@ pub enum Target {
     /// Go to the next cue, or to this one (0-based).
     NextCue,
     Cue(u8),
+    /// Auto: another look now, or this one never again.
+    Skip,
+    NeverUse,
 }
 
 /// A style's name in an address: "Hard dance" is "hard-dance", "Drum & Bass" "drum-and-bass".
@@ -47,7 +50,7 @@ fn slug(name: &str) -> String {
 impl Target {
     /// Everything that can be bound, in the order the list shows it.
     pub fn all(columns: usize, cues: usize) -> Vec<Target> {
-        let mut v = vec![Target::Master, Target::Left, Target::Centre, Target::Right, Target::Crossfade, Target::Blackout, Target::Drop, Target::Tap, Target::Auto, Target::Hold, Target::Link];
+        let mut v = vec![Target::Master, Target::Left, Target::Centre, Target::Right, Target::Crossfade, Target::Blackout, Target::Drop, Target::Tap, Target::Auto, Target::Hold, Target::Skip, Target::NeverUse, Target::Link];
         v.extend((0..columns.min(16)).map(|c| Target::Column(c as u8)));
         v.push(Target::NextCue);
         v.extend((0..cues.min(16)).map(|c| Target::Cue(c as u8)));
@@ -75,6 +78,8 @@ impl Target {
             Target::NextCue => "Go to the next cue".into(),
             Target::Cue(c) => format!("Go to cue {}", c + 1),
             Target::Hold => "Hold Auto's look".into(),
+            Target::Skip => "Skip to another look".into(),
+            Target::NeverUse => "Never use this look".into(),
             Target::Link => "Link on/off".into(),
             Target::Style(0) => "Style: Auto-detect".into(),
             Target::Style(i) => format!("Style: {}", crate::director::Genre::ALL.get(i as usize - 1).map_or("?", |g| g.name())),
@@ -97,6 +102,8 @@ impl Target {
             Target::NextCue => "/kickline/cue/next".into(),
             Target::Cue(c) => format!("/kickline/cue/{}", c + 1),
             Target::Hold => "/kickline/hold".into(),
+            Target::Skip => "/kickline/skip".into(),
+            Target::NeverUse => "/kickline/never".into(),
             Target::Link => "/kickline/link".into(),
             Target::Style(0) => "/kickline/style/auto".into(),
             Target::Style(i) => format!("/kickline/style/{}", crate::director::Genre::ALL.get(i as usize - 1).map_or("unknown".to_string(), |g| slug(g.name()))),
@@ -371,6 +378,8 @@ mod tests {
         let mut m = ControlMap::default();
         let osc = |a: &str, v: f32| Message::Osc { address: a.into(), value: v };
         assert_eq!(m.handle(&osc("/kickline/hold", 1.0)), vec![Event::Press(Target::Hold)]);
+        assert_eq!(m.handle(&osc("/kickline/skip", 1.0)), vec![Event::Press(Target::Skip)]);
+        assert_eq!(m.handle(&osc("/kickline/never", 1.0)), vec![Event::Press(Target::NeverUse)]);
         assert_eq!(m.handle(&osc("/kickline/link", 0.0)), vec![Event::Set(Target::Link, 0.0)]);
         assert_eq!(m.handle(&osc("/kickline/link", 1.0)), vec![Event::Set(Target::Link, 1.0)]);
         assert_eq!(m.handle(&osc("/kickline/style/auto", 1.0)), vec![Event::Press(Target::Style(0))]);

@@ -10,12 +10,13 @@
 
 use crate::ahead::{self, Coming, Sight};
 use crate::modifiers_ui::{self, Opens};
+use crate::engine::Engine;
 use crate::{auto, clips, stage, stage_look_ui, theme, View};
 use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::fx::registry;
 use lumen_core::stage_look::{self, StageLook};
 use lumen_core::playbook::{Drops, Often};
-use lumen_core::{playbook, Director, DirectorSettings, Modifiers, Paint, Section};
+use lumen_core::{playbook, Composition, Director, DirectorSettings, Modifiers, Paint, Section};
 use std::collections::BTreeMap;
 
 const CARD: Vec2 = Vec2::new(168.0, 132.0);
@@ -102,8 +103,6 @@ pub struct State {
     pub small: BTreeMap<String, Rig>,
     /// One of the stage's own being made or changed: it has the page to itself.
     pub editing: Option<stage_look_ui::Editing>,
-    /// The one last switched off with "Never use" (id, title), for Undo.
-    pub removed: Option<(String, String)>,
 }
 
 /// Can Auto really play it: on, and not kept out by Flash-safe.
@@ -289,18 +288,18 @@ fn items(v: &View) -> Vec<Item> {
 }
 
 /// What Auto is playing: its card's id and its name in full.
-pub fn live(v: &View) -> Option<(String, String)> {
-    let name = &v.e.comp.director_rt.look_name;
+pub fn live(c: &Composition) -> Option<(String, String)> {
+    let name = &c.director_rt.look_name;
     // (Slow breathe has a card on the Between tracks tab only. In a part of a song it means nothing is on.)
-    if !v.e.comp.director.on || name.is_empty() || (name == playbook::IDLE.id && !v.e.comp.idle && !v.e.comp.director_rt.trying()) {
+    if !c.director.on || name.is_empty() || (name == playbook::IDLE.id && !c.idle && !c.director_rt.trying()) {
         return None;
     }
     let own_or_file = name.starts_with(stage_look::PREFIX) || name.starts_with("fx:");
-    Some((if own_or_file { name.clone() } else { format!("look:{name}") }, named(v, name)?))
+    Some((if own_or_file { name.clone() } else { format!("look:{name}") }, named(c, name)?))
 }
 
 /// A look's name in full, from what the engine calls it.
-pub fn named(v: &View, name: &str) -> Option<String> {
+pub fn named(c: &Composition, name: &str) -> Option<String> {
     if name == playbook::IDLE.id {
         return Some(SLOW_BREATHE.to_string());
     }
@@ -308,26 +307,28 @@ pub fn named(v: &View, name: &str) -> Option<String> {
         return Some(look_name(l));
     }
     if let Some(own) = name.strip_prefix(stage_look::PREFIX) {
-        return Some(v.e.comp.director.stage_looks.iter().find(|l| l.id == own).map_or("New look".to_string(), |l| format!("{} · {}", l.section.name(), l.name)));
+        return Some(c.director.stage_looks.iter().find(|l| l.id == own).map_or("New look".to_string(), |l| format!("{} · {}", l.section.name(), l.name)));
     }
     let file = name.strip_prefix("fx:")?;
     Some(registry::all().iter().find(|e| e.id == file).map_or(file.to_string(), |e| e.name.clone()))
 }
 
 /// "Never use this": switched off for good, and Auto moves on at once. Undo brings it back.
-pub fn never_use_live(v: &mut View) {
-    if let Some((id, title)) = live(v) {
-        v.e.pressed("never use", &id);
-        allow(&mut v.e.comp.director, &id, false);
-        v.e.comp.director_rt.let_go();
-        v.s.looks.removed = Some((id, title));
+pub fn never_use_live(e: &mut Engine) {
+    // (A second press straight after the first is a slip: it would take the look that has just come.)
+    let again = e.switched_off.as_ref().is_some_and(|s| e.time_s - s.2 < 1.0);
+    if let Some((id, title)) = live(&e.comp).filter(|_| !again && !e.comp.idle) {
+        e.pressed("never use", &id);
+        allow(&mut e.comp.director, &id, false);
+        e.comp.director_rt.let_go();
+        e.switched_off = Some((id, title, e.time_s));
     }
 }
 
-pub fn undo_never(v: &mut View) {
-    if let Some((id, _)) = v.s.looks.removed.take() {
-        v.e.pressed("undo never use", &id);
-        allow(&mut v.e.comp.director, &id, true);
+pub fn undo_never(e: &mut Engine) {
+    if let Some((id, ..)) = e.switched_off.take() {
+        e.pressed("undo never use", &id);
+        allow(&mut e.comp.director, &id, true);
     }
 }
 
@@ -423,7 +424,7 @@ pub fn next_words(v: &View) -> String {
         _ if idle && Director::calm_now(&v.e.comp.director).len() > 1 => format!("Another calm look about every {CALM_BARS} bars, until the music is back"),
         _ if idle => "Until the music is back".to_string(),
         _ if v.e.comp.bass_out > 0.5 && listening => "Bass out: a hit when it comes back".to_string(),
-        _ if live(v).is_none() && listening => "Switch something on for this part on the Looks page".to_string(),
+        _ if live(&v.e.comp).is_none() && listening => "Switch something on for this part on the Looks page".to_string(),
         (_, Some(n)) if v.e.comp.director_rt.trying() => format!("Trying it: Auto goes on in {n} bar{}, or with the next part", if n == 1 { "" } else { "s" }),
         (_, Some(n)) if v.e.comp.director_rt.next_change(&v.e.comp.director).is_some() => {
             let what = v.e.comp.director_rt.next_change(&v.e.comp.director).unwrap_or_default();
@@ -440,7 +441,7 @@ pub fn next_words(v: &View) -> String {
 pub fn live_bar(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
     let on = v.e.comp.director.on;
-    let now = live(v);
+    let now = live(&v.e.comp);
     let sec = v.e.comp.sections.current();
     let listening = v.e.comp.sections.listening();
     let held = v.e.comp.director_rt.hold;
@@ -459,7 +460,7 @@ pub fn live_bar(v: &mut View, ui: &mut egui::Ui) {
                 v.e.skip_look();
             }
             if ui.add_enabled(can, egui::Button::new("Never use")).on_hover_text("Switch this off for good: Auto moves on now and never picks it again. Undo brings it back.").clicked() {
-                never_use_live(v);
+                never_use_live(&mut v.e);
             }
         };
         ui.horizontal(|ui| {
@@ -489,10 +490,10 @@ pub fn live_bar(v: &mut View, ui: &mut egui::Ui) {
             ui.horizontal(|ui| buttons(v, ui));
         }
         ui.horizontal(|ui| {
-            if let Some((_, title)) = v.s.looks.removed.clone() {
+            if let Some((_, title, _)) = v.e.switched_off.clone() {
                 ui.label(RichText::new(format!("Switched off: {title}")).color(t.warn).size(t.text_size - 2.0));
                 if ui.small_button("Undo").clicked() {
-                    undo_never(v);
+                    undo_never(&mut v.e);
                 }
             } else if on {
                 let words = next_words(v);
@@ -643,8 +644,8 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         v.s.looks.selected = Some(id);
     }
     if let Some((id, on)) = clicked.flip {
-        if v.s.looks.removed.as_ref().is_some_and(|r| r.0 == id) {
-            v.s.looks.removed = None;
+        if v.e.switched_off.as_ref().is_some_and(|r| r.0 == id) {
+            v.e.switched_off = None;
         }
         v.e.pressed(if on { "allow" } else { "never use" }, &id);
         allow(&mut v.e.comp.director, &id, on);
@@ -677,7 +678,7 @@ pub fn try_on_the_lights(v: &mut View, id: &str) {
 fn cards_and_detail(v: &mut View, ui: &mut egui::Ui, all: &[Item], shown: &[&Item], picked: Option<String>) -> Clicked {
     let t = theme::current();
     let mut clicked = Clicked::default();
-    let live = live(v).map(|l| l.0);
+    let live = live(&v.e.comp).map(|l| l.0);
     let there = |id: &String| all.iter().any(|i| &i.id == id);
     let selected = picked.filter(there).or_else(|| live.clone().filter(there)).or_else(|| shown.first().map(|i| i.id.clone()));
     let beat = v.e.comp.beat;

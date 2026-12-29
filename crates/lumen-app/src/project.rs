@@ -147,6 +147,8 @@ fn snapshot(v: &View) -> Project {
 fn apply(v: &mut View, p: Project) {
     v.e.comp.replace_show(p.composition);
     v.e.output = p.output;
+    // (What could be taken back belonged to the show as it was.)
+    v.e.switched_off = None;
     // Selections may point past the end now.
     let n = v.e.output.fixtures.len();
     if v.s.ao.selected.is_some_and(|i| i >= n) {

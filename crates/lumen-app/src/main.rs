@@ -1419,7 +1419,7 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
                 perform::look_into_layers(&mut v.e.comp, l);
             }
         } else if let Some(name) = arg.strip_prefix("--removed=") {
-            v.s.looks.removed = Some((String::new(), name.to_string()));
+            v.e.switched_off = Some((String::new(), name.to_string(), 0.0));
         } else if arg == "--scenes" {
             v.s.play.tray = true;
         } else if arg == "--with-my-layers" {
@@ -1535,7 +1535,7 @@ fn watch_page(v: &mut View, ui: &mut egui::Ui) {
         ui.label(egui::RichText::new(format!("{:.1} BPM", v.e.comp.bpm)).color(t.weak));
         util::beat_dots(ui, &v.e.comp);
         if v.e.comp.director.on {
-            let look = looks::live(v).map_or("waiting".to_string(), |l| l.1);
+            let look = looks::live(&v.e.comp).map_or("waiting".to_string(), |l| l.1);
             ui.label(egui::RichText::new(format!("Auto · {look}")).color(t.weak));
         }
         if v.e.blackout {

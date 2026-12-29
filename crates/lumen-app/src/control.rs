@@ -268,6 +268,8 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
             Target::Cue(c) => e.go_to_cue(c as usize),
             Target::Tap => return true,
             Target::Hold => e.set_hold(!e.comp.director_rt.hold && e.comp.director.on),
+            Target::Skip => e.skip_look(),
+            Target::NeverUse => crate::looks::never_use_live(e),
             Target::Style(0) => e.comp.director.auto_style = true,
             Target::Style(i) => {
                 if let Some(g) = lumen_core::Genre::ALL.get(i as usize - 1) {
@@ -341,7 +343,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 ui.add(egui::TextEdit::singleline(a).desired_width(180.0));
             }
         });
-        ui.label(RichText::new("Addresses that work with no setup: /kickline/master, /left, /centre, /right, /crossfade, /blackout, /drop, /tap, /auto, /column/1…, /cue/next, /cue/1…").color(t.weak).size(t.text_size - 1.0));
+        ui.label(RichText::new("Addresses that work with no setup: /kickline/master, /left, /centre, /right, /crossfade, /blackout, /drop, /tap, /auto, /hold, /skip, /never, /column/1…, /cue/next, /cue/1…").color(t.weak).size(t.text_size - 1.0));
         if let Some(e) = v.s.control.lock().ok().and_then(|c| c.error.clone()) {
             ui.colored_label(t.err, e);
         }
@@ -452,6 +454,51 @@ mod tests {
             e.comp.master
         };
         assert_eq!([Target::NextCue, Target::NextCue, Target::Cue(2), Target::Cue(9), Target::NextCue].map(&mut after), [0.2, 0.5, 0.9, 0.9, 0.2]);
+    }
+
+    /// In the dark, with no mouse at hand: on to another look, or this one
+    /// never again. A pad that is hit twice by accident counts once: the second
+    /// hit would switch off the look that has only just come.
+    #[test]
+    fn a_pad_skips_a_look_or_switches_it_off_for_good() {
+        let p = crate::stage::example_show();
+        let mut e = Engine::new(p.composition, p.output);
+        e.start_demo_audio();
+        let t0 = Instant::now();
+        let run = |e: &mut Engine, secs: f64| (0..(44.0 * secs) as usize).for_each(|_| e.step(1.0 / 44.0, false, t0));
+        let playing = |e: &Engine| e.comp.director_rt.look_name.clone();
+        e.comp.director.off_looks.clear();
+        e.comp.director.on = false;
+        apply(&mut e, Event::Press(Target::NeverUse));
+        e.comp.director.on = true;
+        run(&mut e, 3.0);
+        let first = playing(&e);
+        assert!(!first.is_empty() && e.switched_off.is_none());
+        // Held, it stays.
+        apply(&mut e, Event::Press(Target::Hold));
+        apply(&mut e, Event::Press(Target::Skip));
+        run(&mut e, 0.2);
+        apply(&mut e, Event::Press(Target::Hold));
+        run(&mut e, 0.2);
+        assert_eq!(playing(&e), first);
+        apply(&mut e, Event::Press(Target::Skip));
+        run(&mut e, 0.2);
+        let second = playing(&e);
+        assert_ne!(second, first);
+        assert!(e.comp.director.off_looks.is_empty());
+        apply(&mut e, Event::Press(Target::NeverUse));
+        run(&mut e, 0.2);
+        apply(&mut e, Event::Press(Target::NeverUse));
+        run(&mut e, 0.2);
+        let third = playing(&e);
+        assert_ne!(third, second);
+        assert_eq!(e.comp.director.off_looks, [second.clone()]);
+        assert_eq!(e.switched_off.as_ref().map(|s| s.0.clone()), Some(format!("look:{second}")), "and Live offers to bring it back");
+        run(&mut e, 1.5);
+        apply(&mut e, Event::Press(Target::NeverUse));
+        assert_eq!(e.comp.director.off_looks.len(), 2);
+        crate::looks::undo_never(&mut e);
+        assert_eq!((e.comp.director.off_looks.clone(), e.switched_off.is_none()), (vec![second], true));
     }
 
     #[test]

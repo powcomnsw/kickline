@@ -567,7 +567,7 @@ fn flash_safe(v: &mut View, ui: &mut egui::Ui, word: &str) {
 /// The part (with its colour) and the look, apart: "Drop" and "Flash". The
 /// part is left out where the look says it all ("Slow breathe").
 fn part_and_look(v: &View) -> Option<(Option<(String, Color32)>, String)> {
-    let (_, title) = looks::live(v)?;
+    let (_, title) = looks::live(&v.e.comp)?;
     if v.e.comp.idle || !v.e.comp.sections.listening() {
         return Some((None, title));
     }
@@ -619,7 +619,7 @@ fn headline(v: &View, ui: &mut egui::Ui, size: f32) {
     let t = theme::current();
     let mut words: Vec<(String, Color32)> = Vec::new();
     if v.e.comp.idle || !v.e.comp.sections.listening() {
-        words.push((looks::live(v).map_or(looks::SLOW_BREATHE.to_string(), |n| n.1), looks::BETWEEN));
+        words.push((looks::live(&v.e.comp).map_or(looks::SLOW_BREATHE.to_string(), |n| n.1), looks::BETWEEN));
     } else {
         let sec = v.e.comp.sections.current();
         let (part, name) = part_and_look(v).unwrap_or((Some((sec.name().to_string(), stage::section_color(sec))), String::new()));
@@ -636,7 +636,7 @@ fn three_buttons(v: &mut View, ui: &mut egui::Ui, height: f32, never: bool) {
     let t = theme::current();
     let on = v.e.comp.director.on;
     let held = v.e.comp.director_rt.hold;
-    let can = on && looks::live(v).is_some() && !v.e.comp.idle;
+    let can = on && looks::live(&v.e.comp).is_some() && !v.e.comp.idle;
     let n = if never { 3.0 } else { 2.0 };
     let size = Vec2::new(((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0)) / n).floor(), height);
     // (Taller buttons, on the Performance page, are read from further away; low ones have one line.)
@@ -658,7 +658,7 @@ fn three_buttons(v: &mut View, ui: &mut egui::Ui, height: f32, never: bool) {
             v.e.skip_look();
         }
         if never && button(ui, can, "Never use", "", false).on_hover_text("Switch this off for good: Auto moves on now and never picks it again. Undo brings it back.").clicked() {
-            looks::never_use_live(v);
+            looks::never_use_live(&mut v.e);
         }
     });
 }
@@ -719,15 +719,15 @@ fn next_line(v: &View, ui: &mut egui::Ui, size: f32, cut: bool) {
 /// there, so nothing under it moves when the line comes and goes.
 fn undo_line(v: &mut View, ui: &mut egui::Ui, height: f32) {
     let t = theme::current();
-    let gone = v.s.looks.removed.clone();
+    let gone = v.e.switched_off.clone();
     // (The same height with a line in it and without.)
     let (slot, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::hover());
     at(ui, slot, along(), |ui| {
-        if let Some((_, title)) = gone {
+        if let Some((_, title, _)) = gone {
             ui.add(egui::Label::new(RichText::new(format!("Switched off: {title}")).color(t.warn).size(t.text_size - 3.0)).truncate());
             let undo = egui::Label::new(RichText::new("Undo").font(theme::bold(t.text_size - 3.0)).color(t.accent)).sense(egui::Sense::click());
             if ui.add(undo).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Auto may play it again").clicked() {
-                looks::undo_never(v);
+                looks::undo_never(&mut v.e);
             }
         }
     });
@@ -791,7 +791,7 @@ fn auto_card(v: &mut View, ui: &mut egui::Ui) {
     at(ui, slot, down(), |ui| next_line(v, ui, t.text_size - 1.0, false));
     three_buttons(v, ui, 52.0, true);
     // (With moving heads on the stage, their line has the slot while there is nothing to undo.)
-    if v.s.looks.removed.is_some() || !crate::heads_ui::live_row(v, ui) {
+    if v.e.switched_off.is_some() || !crate::heads_ui::live_row(v, ui) {
         undo_line(v, ui, 24.0);
     }
     ui.separator();
@@ -890,7 +890,7 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
     ui.painter().galley(egui::pos2(ui.max_rect().right() - hint_w, ui.cursor().top() + 8.0), hint, t.weak);
     let room = ui.available_size();
     let (word, colour) = if v.e.comp.idle || !listening { ("BETWEEN TRACKS".to_string(), looks::BETWEEN) } else { (sec.name().to_uppercase(), stage::section_color(sec)) };
-    let look = match (on, looks::live(v)) {
+    let look = match (on, looks::live(&v.e.comp)) {
         (false, _) => "Your layers".to_string(),
         (true, None) => "Nothing on for this part".to_string(),
         (true, Some((_, title))) => short_name(&title, sec.name()),
