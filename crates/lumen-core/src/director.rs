@@ -1015,10 +1015,20 @@ impl Director {
         out
     }
 
-    /// Speed an effect up for a build-up. With flash-safe on, an effect file is
-    /// only as fast as it was checked at.
+    /// Speed an effect up for a build-up. With flash-safe on, what goes on and
+    /// off over all its lights at once does so once a beat at most, and an
+    /// effect file is only as fast as it was checked at. (What runs along the
+    /// lights is on a few of them at a time: that may go as fast as it likes.)
     fn at_most(s: &DirectorSettings, g: &Generator, f: f32) -> f32 {
-        if s.flash_safe && matches!(g, Generator::Library(_)) { f.min(1.0) } else { f }
+        let most = match g {
+            _ if !s.flash_safe => return f,
+            Generator::BeatPulse { per_beat, .. } | Generator::Burst { per_beat, .. } => 1.0 / per_beat.max(0.01),
+            // (On and off again in two of its swaps.)
+            Generator::Checker { beats, .. } => 2.0 * beats,
+            Generator::Library(_) => 1.0,
+            _ => return f,
+        };
+        f.min(most)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3774,6 +3784,38 @@ mod tests {
             }
             assert!(builds > 20, "{builds}");
             assert_eq!(fastest > 1.0, !flash_safe, "{fastest}");
+        }
+    }
+
+    /// What flashes over all its lights keeps to the beat; what runs along
+    /// them goes on getting faster, and so does all of it without Flash-safe.
+    #[test]
+    fn with_flash_safe_a_build_up_never_pulses_more_than_once_a_beat() {
+        let _t = files(&[]);
+        for flash_safe in [true, false] {
+            let mut r = Rig::new();
+            r.s.flash_safe = flash_safe;
+            r.play(Section::Groove, 8);
+            r.play_from(Section::BuildUp, 0, 34);
+            let (mut pulses, mut checks, mut runs) = (0.0f32, 0.0f32, 0.0f32);
+            for id in ["build-chase", "build-burst", "build-checker"] {
+                r.d.preview = Some(id.into());
+                r.play_from(Section::BuildUp, 34, 2);
+                for g in r.auto.iter().filter(|l| l.active.is_some()).filter_map(|l| l.clip()).map(|c| &c.generator) {
+                    match g {
+                        Generator::BeatPulse { per_beat, .. } | Generator::Burst { per_beat, .. } => pulses = pulses.max(*per_beat),
+                        Generator::Checker { beats, .. } => checks = checks.max(0.5 / beats),
+                        Generator::Chase { beats_per_cycle, .. } => runs = runs.max(1.0 / beats_per_cycle),
+                        _ => {}
+                    }
+                }
+            }
+            assert!(runs > 1.1, "the runners get faster: {runs}");
+            if flash_safe {
+                assert!((0.99..=1.001).contains(&pulses) && (0.99..=1.001).contains(&checks), "{pulses} {checks}");
+            } else {
+                assert!(pulses > 2.0 && checks > 1.1, "{pulses} {checks}");
+            }
         }
     }
 

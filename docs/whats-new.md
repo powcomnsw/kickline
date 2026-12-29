@@ -9,6 +9,7 @@ update, all of them are under **Setup › Updates**, and each is the text of its
 - **The log stays when Kickline has closed**: every look with the time and why it came, what you pressed, and the tracks. <!-- diagnostics -->
 - **Set history says why each look came**: the part changed, its bars were up, you pressed Skip. <!-- live -->
 - **Hold to build works out of a pause**: the drop came at a tenth of its brightness in shows with a brightness for each part. <!-- live -->
+- **Flash-safe holds in a build-up too**: at its end, all the lights could pulse up to 2.4 times a beat. Now it's once.
 - **Flash-safe stops a strobe at once**: one that was fading out, or that you were trying, went on for some beats.
 - **The calm look between tracks can be seen again**: on the example stages it was almost dark.
 - **Looks of your own make room when their groups are gone**: the stage stayed dark.

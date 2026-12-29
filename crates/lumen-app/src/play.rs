@@ -561,7 +561,7 @@ fn steps_back(v: &mut View, ui: &mut egui::Ui) {
 }
 
 fn flash_safe(v: &mut View, ui: &mut egui::Ui, word: &str) {
-    util::tick_box(ui, &mut v.e.comp.director.flash_safe, word).on_hover_text("Auto never picks strobing effects. Your own clips and scenes are not held back by this.");
+    util::tick_box(ui, &mut v.e.comp.director.flash_safe, word).on_hover_text("Auto never picks strobing effects, and in a build-up nothing pulses over all the lights more than once a beat. Your own clips and scenes are not held back by this.");
 }
 
 /// The part (with its colour) and the look, apart: "Drop" and "Flash". The

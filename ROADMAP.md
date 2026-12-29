@@ -23,6 +23,7 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 **Put right along the way** (the first test found most of them)
 - [x] Hold to build out of a pause: the drop came at a tenth of its brightness in shows with a brightness for each part (the example stages have that)
+- [x] Flash-safe holds at the end of a build-up: all the lights pulsed up to 2.4 times a beat, six times a second at 150 BPM. Once a beat now, measured on the lights of the example stages
 - [x] Flash-safe stops a strobe at once, also one that was fading out or being tried
 - [x] The calm look between tracks could hardly be seen on the example stages
 - [x] A look of the stage's own that loses its groups makes room: the stage stayed dark

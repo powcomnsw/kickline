@@ -2169,6 +2169,7 @@ mod tests {
     use super::*;
     use lumen_audio::AudioFeed;
 
+    mod flashes;
     mod mixed;
 
     /// Overloaded CI VMs (GitHub's macOS runners) can sleep 100 ms when asked

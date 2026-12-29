@@ -146,7 +146,9 @@ Your controller settings are saved with the show.
   out it keeps trying and **resumes by itself** when it's back.
 - Kickline sends to the lights on its own high-priority thread, even when the
   window is hidden.
-- Turn on **Flash-safe** in Auto if strobing is a problem at your venue.
+- Turn on **Flash-safe** in Auto if strobing is a problem at your venue. It keeps strobes out and
+  holds back what pulses over all the lights. It's a help, not a guarantee: something that runs
+  along the lights can still pass one more than three times a second.
 
 ---
 [← Auto mode](07-Auto-mode.md) · [Next: Setting up your lights →](09-Setting-up-your-lights.md)
