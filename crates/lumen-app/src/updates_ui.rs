@@ -399,12 +399,10 @@ fn new_one(v: &mut View, ui: &mut egui::Ui, shown: &Shown) {
         progress(ui, ui.painter(), rect, *n, f.1);
     }
     if let Some(e) = &shown.trouble {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(e.words(&r.version)).color(t.warn));
-            if e.refused() && link(ui, "Get it from its page \u{203A}") {
-                crate::paths::open(updates::PAGE.as_ref());
-            }
-        });
+        ui.label(RichText::new(e.words(&r.version)).color(t.warn));
+        if e.refused() && link(ui, "Get it from its page \u{203A}") {
+            crate::paths::open(updates::PAGE.as_ref());
+        }
     }
     ui.separator();
     // (What a release says of itself; or this Kickline's own words, if it is a test build of that very version.)
