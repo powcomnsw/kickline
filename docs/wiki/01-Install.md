@@ -75,6 +75,8 @@ Under **Setup › Updates** you see what the new version brings, and choose what
   is on, and nothing goes in by itself within ten minutes of the last music.
 - **Update now** closes Kickline, puts the new one in and opens it again. Your shows and settings stay.
   Start playing while it's still being fetched, and Kickline stays open: press it again when the set is over.
+- **If Windows or a virus scanner won't have it**, Kickline stays open, says why, and nothing changes.
+  Kickline isn't signed yet, so a scanner may take it for something it isn't.
 - **On a Mac**, **Get it** fetches the new version and opens it. Close Kickline and drag the new one into
   **Applications**, as the first time. macOS then asks for its permissions once more.
 - **What's new** opens once after an update. **Show me** takes you to the page it's on.

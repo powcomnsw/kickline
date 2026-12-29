@@ -2,11 +2,10 @@
 //! Updates, and what is new, once after an update.
 
 use crate::theme;
-use crate::updates::{self, Ask, Can, Doing, How, Item, News, Shown};
-use crate::{log, Mode, Page, View};
+use crate::updates::{self, Ask, Can, Doing, How, Item, News, Shown, Trouble};
+use crate::{Mode, Page, View};
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -23,10 +22,8 @@ pub struct State {
     /// Kickline was opened, and music was heard last (or a set recorded).
     opened: Option<Instant>,
     music_at: Option<Instant>,
-    /// "Update now" was pressed: Kickline closes as soon as it is here.
+    /// "Update now" was pressed: Kickline closes as soon as the installer runs.
     going: bool,
-    /// To put in once Kickline has closed, and open again after.
-    after_closing: Option<PathBuf>,
     /// What is new is open: which of `news`, whether all of it is shown, and
     /// whether it opened by itself.
     open: Option<(usize, bool, bool)>,
@@ -95,15 +92,16 @@ pub fn watch(v: &mut View, ctx: &egui::Context) {
         match next(&shown.doing, shown.trouble.is_some(), !quiet || show_mode) {
             Next::Wait => ctx.request_repaint_after(Duration::from_millis(100)),
             Next::GiveUp => s.going = false,
+            Next::Start => match &shown.doing {
+                Doing::Here(f) if updates::can() == Can::ByHand => {
+                    s.going = false;
+                    crate::paths::open(f.as_os_str());
+                }
+                _ => v.s.updates.ask(Ask::Start { open_after: true, done: None }),
+            },
             Next::Close => {
                 s.going = false;
-                let Doing::Here(f) = &shown.doing else { return };
-                if updates::can() == Can::ByHand {
-                    crate::paths::open(f.as_os_str());
-                } else {
-                    s.after_closing = Some(f.clone());
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
     }
@@ -118,6 +116,9 @@ pub fn watch(v: &mut View, ctx: &egui::Context) {
 #[derive(Debug, PartialEq)]
 enum Next {
     Wait,
+    /// The installer (which waits for Kickline to be gone),
+    Start,
+    /// and once that runs, Kickline closes.
     Close,
     GiveUp,
 }
@@ -126,7 +127,8 @@ enum Next {
 fn next(doing: &Doing, trouble: bool, set: bool) -> Next {
     match doing {
         _ if set => Next::GiveUp,
-        Doing::Here(_) => Next::Close,
+        Doing::Here(_) => Next::Start,
+        Doing::Started(_) => Next::Close,
         Doing::Nothing if trouble => Next::GiveUp,
         _ => Next::Wait,
     }
@@ -140,15 +142,9 @@ fn goes_in(how: How, here: bool, can: Can, quiet_for: Duration, switching_off: b
 /// Kickline is closed, and everything is saved.
 pub fn leave(s: &mut crate::LumenApp) {
     let shown = s.updates.shown();
-    let print = shown.newer.and_then(|r| r.file).map(|f| f.2).unwrap_or_default();
     let quiet_for = s.updates_page.quiet_for(Instant::now());
-    let (file, open_after) = match (s.updates_page.after_closing.take(), shown.doing) {
-        (Some(f), _) => (f, true),
-        (None, Doing::Here(f)) if goes_in(shown.how, true, updates::can(), quiet_for, updates::switching_off()) => (f, false),
-        _ => return,
-    };
-    if let Err(e) = updates::put_in(&file, &print, open_after) {
-        log::error("updates", format!("couldn't put it in: {e}"));
+    if goes_in(shown.how, matches!(shown.doing, Doing::Here(_)), updates::can(), quiet_for, updates::switching_off()) {
+        s.updates.start_and_wait();
     }
 }
 
@@ -197,9 +193,7 @@ fn update_button(v: &mut View, ui: &mut egui::Ui, shown: &Shown, word: &str, siz
             crate::paths::open(updates::PAGE.as_ref());
         } else {
             v.s.updates_page.going = true;
-            if !matches!(shown.doing, Doing::Here(_)) {
-                v.s.updates.ask(Ask::Get);
-            }
+            v.s.updates.ask(Ask::Get);
         }
     }
 }
@@ -221,17 +215,24 @@ fn megabytes(b: u64) -> u64 {
 /// there has been none for a while, so that it is never in the way of a set.
 pub fn notice(v: &mut View, ui: &mut egui::Ui, p: &egui::Painter, strip: Rect, from_x: f32) {
     let shown = v.s.updates.shown();
-    let Some(r) = shown.newer.clone().filter(|_| shown.how == How::Tell && !shown.passed || v.s.updates_page.going) else { return };
+    // (That GitHub couldn't be asked for the newest is nothing to do with this one.)
+    let trouble = shown.trouble.as_ref().filter(|t| **t != Trouble::NoAnswer);
+    let refused = trouble.is_some_and(Trouble::refused);
+    let says_so = shown.how == How::Tell || shown.how == How::Itself && refused;
+    let Some(r) = shown.newer.clone().filter(|_| says_so && !shown.passed || v.s.updates_page.going) else { return };
     if v.s.updates_page.quiet_for(Instant::now()) < QUIET || v.e.missing.is_some() || v.e.comp.director.show_mode {
         return;
     }
     let t = theme::current();
     let mid = strip.center().y;
     let fetching = if let Doing::Fetching(n) = shown.doing { Some(n) } else { None };
-    let title = match (fetching, &shown.trouble) {
-        (Some(_), _) => format!("Fetching Kickline {}", r.version),
-        (None, Some(_)) => format!("Couldn't fetch Kickline {}", r.version),
-        _ => format!("Kickline {} is ready", r.version),
+    let going_in = matches!(shown.doing, Doing::Starting | Doing::Started(_));
+    let title = match trouble {
+        _ if fetching.is_some() => format!("Fetching Kickline {}", r.version),
+        _ if going_in => format!("Putting in Kickline {}", r.version),
+        Some(_) if refused => format!("Couldn't put in Kickline {}", r.version),
+        Some(_) => format!("Couldn't fetch Kickline {}", r.version),
+        None => format!("Kickline {} is ready", r.version),
     };
     let title = p.layout_no_wrap(title, theme::bold(t.text_size), t.text);
     let (word, _) = update_words(updates::can());
@@ -246,7 +247,7 @@ pub fn notice(v: &mut View, ui: &mut egui::Ui, p: &egui::Painter, strip: Rect, f
         p.vline(left, strip.top() + 12.0..=strip.bottom() - 12.0, theme::edge());
     }
     let x = left + 18.0;
-    p.circle_filled(Pos2::new(x + 4.0, mid - 11.0), 4.5, if shown.trouble.is_some() { t.warn } else { t.accent });
+    p.circle_filled(Pos2::new(x + 4.0, mid - 11.0), 4.5, if trouble.is_some() { t.warn } else { t.accent });
     p.galley(Pos2::new(x + 18.0, mid - 11.0 - title.size().y / 2.0), title.clone(), t.text);
     let under = Pos2::new(x + 18.0, mid + 12.0);
     let small = egui::FontId::proportional(t.text_size - 1.0);
@@ -255,10 +256,14 @@ pub fn notice(v: &mut View, ui: &mut egui::Ui, p: &egui::Painter, strip: Rect, f
         p.text(Pos2::new(strip.right() - 24.0, mid - 11.0), egui::Align2::RIGHT_CENTER, format!("{} of {} MB", megabytes(n), megabytes(f.1)), small, t.weak);
         return;
     }
-    if shown.trouble.is_some() {
+    if going_in {
+        p.text(under, egui::Align2::LEFT_CENTER, "Kickline closes, and opens again", small, t.weak);
+        return;
+    }
+    if trouble.is_some() && !refused {
         p.text(under, egui::Align2::LEFT_CENTER, "No connection?", small, t.weak);
     } else {
-        let link = p.layout_no_wrap("What's new \u{203A}".into(), theme::bold(t.text_size - 1.0), t.accent);
+        let link = p.layout_no_wrap(if refused { "Why \u{203A}" } else { "What's new \u{203A}" }.into(), theme::bold(t.text_size - 1.0), t.accent);
         let place = Rect::from_min_size(under - Vec2::new(0.0, link.size().y / 2.0), link.size());
         p.galley(place.min, link, t.accent);
         if ui.interact(place.expand(4.0), ui.scope_id().with("update_news"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -268,7 +273,7 @@ pub fn notice(v: &mut View, ui: &mut egui::Ui, p: &egui::Painter, strip: Rect, f
     let buttons = Rect::from_min_size(Pos2::new(strip.right() - 24.0 - 34.0 - 8.0 - wide, mid - 17.0), Vec2::new(wide + 42.0, 34.0));
     let mut place = ui.new_child(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::left_to_right(egui::Align::Center)));
     place.spacing_mut().item_spacing.x = 8.0;
-    update_button(v, &mut place, &shown, if shown.trouble.is_some() { "Again" } else { word }, Vec2::new(wide, 34.0));
+    update_button(v, &mut place, &shown, if trouble.is_some() { "Again" } else { word }, Vec2::new(wide, 34.0));
     let away = place.add(egui::Button::new("").fill(t.raised).min_size(Vec2::splat(34.0)));
     let (c, s) = (away.rect.center(), Stroke::new(1.8, t.text));
     place.painter().line_segment([c - Vec2::splat(4.5), c + Vec2::splat(4.5)], s);
@@ -363,7 +368,7 @@ fn new_one(v: &mut View, ui: &mut egui::Ui, shown: &Shown) {
             ui.label(bold(if known { "You have the newest version" } else { "Kickline hasn't looked for a new version yet" }, t.text_size + 2.0));
         });
         if let Some(e) = &shown.trouble {
-            ui.label(RichText::new(e).color(t.warn));
+            ui.label(RichText::new(e.words("")).color(t.warn));
         }
         return;
     };
@@ -371,6 +376,7 @@ fn new_one(v: &mut View, ui: &mut egui::Ui, shown: &Shown) {
     let by_itself = shown.how == How::Itself && can == Can::ByItself;
     let says = match (&shown.doing, by_itself) {
         (Doing::Fetching(n), _) => format!("Fetching it: {} of {} MB", megabytes(*n), r.megabytes()),
+        (Doing::Starting | Doing::Started(_), _) => "Putting it in. Kickline closes, and opens again.".into(),
         (Doing::Here(_), true) => "It goes in when you close Kickline. The next time you open it, it's the new one.".into(),
         (_, true) => "Kickline fetches it when no music plays, and puts it in when you close it.".into(),
         _ => update_words(can).1.into(),
@@ -380,18 +386,25 @@ fn new_one(v: &mut View, ui: &mut egui::Ui, shown: &Shown) {
         ui.painter().circle_filled(d.center(), 4.5, t.accent);
         ui.label(bold(format!("Kickline {} is {}", r.version, if here { "here" } else { "ready" }), t.text_size + 2.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if !matches!(shown.doing, Doing::Fetching(_)) {
+            if !matches!(shown.doing, Doing::Fetching(_) | Doing::Starting | Doing::Started(_)) {
                 update_button(v, ui, shown, update_words(can).0, Vec2::new(114.0, 36.0));
             }
         });
     });
-    ui.label(RichText::new(says).color(t.weak));
+    if !shown.trouble.as_ref().is_some_and(Trouble::refused) {
+        ui.label(RichText::new(says).color(t.weak));
+    }
     if let (Doing::Fetching(n), Some(f)) = (&shown.doing, &r.file) {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::hover());
         progress(ui, ui.painter(), rect, *n, f.1);
     }
     if let Some(e) = &shown.trouble {
-        ui.label(RichText::new(e).color(t.warn));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(e.words(&r.version)).color(t.warn));
+            if e.refused() && link(ui, "Get it from its page \u{203A}") {
+                crate::paths::open(updates::PAGE.as_ref());
+            }
+        });
     }
     ui.separator();
     // (What a release says of itself; or this Kickline's own words, if it is a test build of that very version.)
@@ -601,10 +614,13 @@ mod tests {
     fn it_never_closes_once_a_set_has_begun() {
         let here = Doing::Here("Kickline-0.15.5-Setup.exe".into());
         assert_eq!(next(&Doing::Fetching(5), false, false), Next::Wait);
-        assert_eq!(next(&here, false, false), Next::Close);
-        assert_eq!(next(&here, false, true), Next::GiveUp);
-        assert_eq!(next(&Doing::Fetching(5), false, true), Next::GiveUp, "nor when the set is over again by then: he has to press it again");
-        assert_eq!(next(&Doing::Nothing, true, false), Next::GiveUp, "it couldn't be fetched");
+        assert_eq!(next(&here, false, false), Next::Start, "its installer first");
+        assert_eq!(next(&Doing::Starting, false, false), Next::Wait);
+        assert_eq!(next(&Doing::Started(5), false, false), Next::Close, "and only once that runs, Kickline goes");
+        for doing in [Doing::Fetching(5), here, Doing::Starting, Doing::Started(5)] {
+            assert_eq!(next(&doing, false, true), Next::GiveUp, "{doing:?}: he has to press it again when the set is over");
+        }
+        assert_eq!(next(&Doing::Nothing, true, false), Next::GiveUp, "it couldn't be fetched, or Windows won't start it");
         assert_eq!(next(&Doing::Nothing, false, false), Next::Wait, "asked for a moment ago");
     }
 

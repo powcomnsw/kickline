@@ -106,6 +106,12 @@ jobs:
           Start-Process pwsh -ArgumentList '-c',"Start-Sleep 5; Stop-Process -Id $($open.Id)" -WindowStyle Hidden
           Must ((Update) -eq 0) "it waits for one that is still closing"
           Must (Test-Path $exe) "and then goes in"
+          # As "Update now" does it: started while the one it takes the place of
+          # is still open, which closes a moment later.
+          Copy-Item "$env:SystemRoot\System32\cmd.exe" $exe -Force
+          Start-Process $exe -ArgumentList '/c','ping -n 6 127.0.0.1 > nul' -WindowStyle Hidden
+          Must ((Update) -eq 0) "started before the very one it replaces has closed"
+          Must ((Get-Item $exe).Length -gt 5MB) "and Kickline is there in its place"
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:

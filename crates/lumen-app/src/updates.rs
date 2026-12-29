@@ -241,6 +241,39 @@ impl Fetch for Folder {
     }
 }
 
+/// What went wrong.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trouble {
+    /// GitHub couldn't be asked which is the newest.
+    NoAnswer,
+    ShowMode,
+    /// It didn't come, or not as it should be.
+    NotFetched,
+    /// It came, and was gone again: a virus scanner does that.
+    TakenAway,
+    /// Windows wouldn't start it; why, in its own words.
+    NotStarted(String),
+}
+
+impl Trouble {
+    pub fn words(&self, version: &str) -> String {
+        match self {
+            Trouble::NoAnswer => "Couldn't reach GitHub. Kickline tries again later.".into(),
+            Trouble::ShowMode => SHOW_MODE.into(),
+            Trouble::NotFetched => format!("Couldn't fetch {version}. Kickline tries again later."),
+            Trouble::TakenAway => format!("{version} was fetched, and then the file was gone. A virus scanner may have taken it."),
+            // ("The file contains a virus. (os error 225)": the number is in the log.)
+            Trouble::NotStarted(why) => format!("Windows didn't start {version}. It says: \"{}\"", why.split(" (os error").next().unwrap_or(why)),
+        }
+    }
+
+    /// This computer won't have it: it is no use fetching it again.
+    pub fn refused(&self) -> bool {
+        matches!(self, Trouble::TakenAway | Trouble::NotStarted(_))
+    }
+}
+
 /// Kept between starts.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -253,6 +286,9 @@ struct Memory {
     passed: String,
     /// The newest of `news()` that has been shown.
     shown: String,
+    /// The version this computer wouldn't have, and what happened. It isn't fetched again by itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refused: Option<(String, Trouble)>,
 }
 
 /// What it is doing.
@@ -265,6 +301,10 @@ pub enum Doing {
     Fetching(u64),
     /// It is here, and its fingerprint is right.
     Here(PathBuf),
+    /// Its installer is being started,
+    Starting,
+    /// and runs since then: it waits for Kickline to be gone.
+    Started(u64),
 }
 
 /// What the window sees of it.
@@ -277,7 +317,7 @@ pub struct Shown {
     /// Its notice was put away.
     pub passed: bool,
     pub doing: Doing,
-    pub trouble: Option<String>,
+    pub trouble: Option<Trouble>,
     /// What is new hasn't been shown yet: which version. (Not on the very first start: then all of it is.)
     pub news_for: Option<String>,
 }
@@ -285,8 +325,10 @@ pub struct Shown {
 pub enum Ask {
     /// "Look now".
     Look,
-    /// Fetch it now, whatever is chosen: he asked for it.
+    /// Fetch it now, whatever is chosen: he asked for it. (If it is here, it is only looked at once more.)
     Get,
+    /// Start the installer of what is here, before Kickline closes: a virus scanner may keep it shut. `done`: told when it runs, or won't.
+    Start { open_after: bool, done: Option<Sender<()>> },
     How(How),
     /// The notice was put away.
     Pass,
@@ -309,7 +351,19 @@ pub struct Handle {
 
 impl Handle {
     pub fn ask(&self, a: Ask) {
+        // (What he presses has begun as soon as he presses it.)
+        if let (Ask::Get | Ask::Start { .. }, Ok(mut s)) = (&a, self.shown.lock()) {
+            s.doing = if matches!(a, Ask::Get) { Doing::Fetching(0) } else { Doing::Starting };
+            s.trouble = None;
+        }
         let _ = self.ask.send(a);
+    }
+
+    /// Kickline is closed: its installer starts, or won't.
+    pub fn start_and_wait(&self) {
+        let (done, is_done) = std::sync::mpsc::channel();
+        self.ask(Ask::Start { open_after: false, done: Some(done) });
+        let _ = is_done.recv_timeout(Duration::from_secs(30));
     }
 
     pub fn shown(&self) -> Shown {
@@ -317,15 +371,19 @@ impl Handle {
     }
 }
 
+/// Start a file; true: Kickline opens again after.
+type Start = Box<dyn Fn(&Path, bool) -> std::io::Result<()> + Send>;
+
 struct Updates {
     data: PathBuf,
     fetch: Box<dyn Fetch>,
+    start: Start,
     system: System,
     /// What this Kickline is.
     version: String,
     memory: Memory,
     doing: Doing,
-    trouble: Option<String>,
+    trouble: Option<Trouble>,
     /// After trouble: not before this time.
     not_before: u64,
     out: Arc<Mutex<Shown>>,
@@ -333,7 +391,8 @@ struct Updates {
 }
 
 pub const SHOW_MODE: &str = "Show mode is on, so nothing is fetched.";
-const CANT_REACH: &str = "Couldn't reach GitHub. Kickline tries again later.";
+/// An installer waits this long for Kickline to be gone, and some more (seconds).
+const WAITS: u64 = 60;
 
 /// `first_start`: Kickline has never run on this computer.
 pub fn start(first_start: bool, show_mode: bool) -> Handle {
@@ -371,12 +430,13 @@ fn run(mut u: Updates, asks: Receiver<Ask>) {
 impl Updates {
     fn new(data: PathBuf, fetch: Box<dyn Fetch>, system: System, version: &str, first_start: bool) -> Updates {
         let memory: Memory = std::fs::read(data.join("updates.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let mut u = Updates { data, fetch, system, version: version.into(), memory, doing: Doing::Nothing, trouble: None, not_before: 0, out: Default::default(), may: Default::default() };
+        let mut u = Updates { data, fetch, start: Box::new(start_installer), system, version: version.into(), memory, doing: Doing::Nothing, trouble: None, not_before: 0, out: Default::default(), may: Default::default() };
         if first_start && u.memory.shown.is_empty() {
             u.memory.shown = newest_news();
             u.remember();
         }
         u.look_at_what_is_here();
+        u.trouble = u.refused();
         u.show();
         u
     }
@@ -387,6 +447,22 @@ impl Updates {
 
     fn newer(&self) -> Option<&Release> {
         self.memory.newest.as_ref().filter(|r| is_newer(&r.version, &self.version))
+    }
+
+    /// What happened to the newest, if this computer wouldn't have it.
+    fn refused(&self) -> Option<Trouble> {
+        self.newer().zip(self.memory.refused.as_ref()).filter(|(r, (version, _))| r.version == *version).map(|(_, (_, trouble))| trouble.clone())
+    }
+
+    /// This computer won't have it: said until there is another, and it isn't fetched again by itself.
+    fn refuse(&mut self, trouble: Trouble) {
+        let version = self.newer().map_or(String::new(), |r| r.version.clone());
+        crate::log::warn("updates", trouble.words(&version));
+        self.memory.refused = Some((version, trouble.clone()));
+        self.remember();
+        // (The file is no use here.)
+        let _ = std::fs::remove_dir_all(self.folder());
+        (self.doing, self.trouble) = (Doing::Nothing, Some(trouble));
     }
 
     fn remember(&self) {
@@ -432,6 +508,13 @@ impl Updates {
         match a {
             Ask::Look => self.look(now),
             Ask::Get => self.get(now),
+            Ask::Start { open_after, done } => {
+                self.start(open_after, now);
+                self.show();
+                if let Some(d) = done {
+                    let _ = d.send(());
+                }
+            }
             Ask::How(h) => {
                 self.memory.how = h;
                 self.not_before = 0;
@@ -451,6 +534,14 @@ impl Updates {
 
     /// What it does without being asked, while there is no set to disturb.
     fn by_itself(&mut self, now: u64) {
+        // (Kickline stayed open after all, because a set began: its installer has given up by now.)
+        if let Doing::Started(at) = self.doing {
+            if now < at + WAITS {
+                return;
+            }
+            self.look_at_what_is_here();
+            self.show();
+        }
         if self.memory.how == How::Never || !self.may.quiet.load(Ordering::Relaxed) || self.may.show_mode.load(Ordering::Relaxed) || now < self.not_before {
             return;
         }
@@ -467,7 +558,7 @@ impl Updates {
 
     fn look(&mut self, now: u64) {
         if self.may.show_mode.load(Ordering::Relaxed) {
-            self.trouble = Some(SHOW_MODE.into());
+            self.trouble = Some(Trouble::ShowMode);
             return;
         }
         let was = std::mem::replace(&mut self.doing, Doing::Looking);
@@ -482,10 +573,11 @@ impl Updates {
                 self.memory.newest = Some(r);
                 self.remember();
                 self.look_at_what_is_here();
+                self.trouble = self.refused();
             }
             Err(e) => {
                 crate::log::warn("updates", format!("looking for a new version: {e}"));
-                (self.doing, self.trouble, self.not_before) = (was, Some(CANT_REACH.into()), now + AGAIN);
+                (self.doing, self.trouble, self.not_before) = (was, Some(Trouble::NoAnswer), now + AGAIN);
             }
         }
     }
@@ -493,12 +585,17 @@ impl Updates {
     /// (Asked for or not, it stops when a set begins.)
     fn get(&mut self, now: u64) {
         if self.may.show_mode.load(Ordering::Relaxed) {
-            self.trouble = Some(SHOW_MODE.into());
+            self.trouble = Some(Trouble::ShowMode);
             return;
         }
         let Some((r, (url, size, print))) = self.newer().and_then(|r| Some((r.clone(), r.file.clone()?))) else { return };
         let Some(name) = self.system.file(&r.version) else { return };
         self.trouble = None;
+        let to = self.folder().join(&name);
+        if is_right(&to, &print) {
+            self.doing = Doing::Here(to);
+            return;
+        }
         self.doing = Doing::Fetching(0);
         self.show();
         let (out, may) = (self.out.clone(), self.may.clone());
@@ -513,21 +610,42 @@ impl Updates {
             if b.len() as u64 != size || fingerprint(&b) != print {
                 return Err("its fingerprint isn't right: thrown away".to_string());
             }
-            let (folder, to) = (self.folder(), self.folder().join(&name));
             let part = to.with_extension("part");
-            std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&part, &b)).and_then(|()| std::fs::rename(&part, &to)).map_err(|e| e.to_string())?;
-            Ok(to)
+            std::fs::create_dir_all(self.folder()).and_then(|()| std::fs::write(&part, &b)).and_then(|()| std::fs::rename(&part, &to)).map_err(|e| e.to_string())
         });
         match kept {
-            Ok(f) => {
+            // (Read once more, from the disk.)
+            Ok(()) if !is_right(&to, &print) => self.refuse(Trouble::TakenAway),
+            Ok(()) => {
                 crate::log::info("updates", format!("Kickline {} is here", r.version));
-                self.doing = Doing::Here(f);
+                self.doing = Doing::Here(to);
+                if self.memory.refused.take().is_some() {
+                    self.remember();
+                }
             }
             // (A set began: another time.)
             Err(e) if e == STOPPED => {}
             Err(e) => {
                 crate::log::warn("updates", format!("fetching {}: {e}", r.version));
-                (self.trouble, self.not_before) = (Some(format!("Couldn't fetch {}. Kickline tries again later.", r.version)), now + AGAIN);
+                (self.trouble, self.not_before) = (Some(Trouble::NotFetched), now + AGAIN);
+            }
+        }
+    }
+
+    /// Kickline is about to close, or has just been closed.
+    fn start(&mut self, open_after: bool, now: u64) {
+        let Doing::Here(f) = self.doing.clone() else { return };
+        // (Once more: it may have been lying there for days.)
+        if !self.newer().and_then(|r| r.file.as_ref()).is_some_and(|(_, _, print)| is_right(&f, print)) {
+            self.refuse(Trouble::TakenAway);
+            return;
+        }
+        crate::log::info("updates", format!("putting in {}", f.display()));
+        match (self.start)(&f, open_after) {
+            Ok(()) => self.doing = Doing::Started(now),
+            Err(e) => {
+                crate::log::warn("updates", format!("its installer didn't start: {e}"));
+                self.refuse(Trouble::NotStarted(e.to_string()));
             }
         }
     }
@@ -579,14 +697,9 @@ fn by_installer(exe: &Path, uninstaller: bool, programs: &[PathBuf]) -> Can {
     }
 }
 
-/// Kickline is being closed: put the new version in now. `open_after`: he
-/// pressed "Update now", so he sees how it goes, and it opens when it is done.
-pub fn put_in(file: &Path, print: &str, open_after: bool) -> std::io::Result<()> {
-    // (Once more: it may have been lying there for days.)
-    if !is_right(file, print) {
-        return Err(std::io::Error::other("its fingerprint isn't right any more"));
-    }
-    crate::log::info("updates", format!("putting in {}", file.display()));
+/// It waits for Kickline to be gone. `open_after`: he pressed "Update now", so
+/// he sees how it goes, and Kickline opens when it is done.
+fn start_installer(file: &Path, open_after: bool) -> std::io::Result<()> {
     if !cfg!(windows) {
         return Ok(());
     }
@@ -711,6 +824,12 @@ mod tests {
         u.asked(Ask::Get, NOW);
         let Doing::Here(f) = seen(&u).doing else { panic!("{:?}", seen(&u)) };
         assert_eq!((f.file_name().unwrap().to_str().unwrap(), std::fs::read(&f).unwrap().as_slice()), ("Kickline-0.16.0-Setup.exe", SETUP));
+        // Asked for again, it is looked at again, not fetched: unless it has gone since.
+        u.asked(Ask::Get, NOW);
+        assert_eq!((seen(&u).doing, web.fetched.load(Ordering::Relaxed)), (Doing::Here(f.clone()), 1));
+        std::fs::remove_file(&f).unwrap();
+        u.asked(Ask::Get, NOW);
+        assert_eq!((seen(&u).doing, web.fetched.load(Ordering::Relaxed)), (Doing::Here(f.clone()), 2));
         assert_eq!(seen(&kickline(&d, &web)).doing, Doing::Here(f.clone()));
         // Put in, it is gone.
         let after = Updates::new(d.clone(), Box::new(web), System::Windows, "0.16.0", false);
@@ -734,7 +853,7 @@ mod tests {
         assert_eq!(counts(), (0, 0));
         u.asked(Ask::Look, NOW);
         u.asked(Ask::Get, NOW);
-        assert_eq!((counts(), seen(&u).trouble.as_deref()), ((0, 0), Some(SHOW_MODE)), "in Show mode not even when asked");
+        assert_eq!((counts(), seen(&u).trouble), ((0, 0), Some(Trouble::ShowMode)), "in Show mode not even when asked");
         u.may.show_mode.store(false, Ordering::Relaxed);
         u.by_itself(NOW);
         assert_eq!(counts(), (1, 1));
@@ -775,7 +894,7 @@ mod tests {
         assert_eq!(web.file.lock().unwrap().len(), SETUP.len());
         u.asked(Ask::Get, NOW);
         assert_eq!(seen(&u).doing, Doing::Nothing);
-        assert!(seen(&u).trouble.unwrap().contains("0.15.5"));
+        assert_eq!(seen(&u).trouble, Some(Trouble::NotFetched));
         assert!(std::fs::read_dir(d.join("updates")).is_ok_and(|mut f| f.next().is_none()) || !d.join("updates").exists());
         *web.file.lock().unwrap() = [SETUP, b" and more"].concat();
         u.asked(Ask::Get, NOW);
@@ -787,6 +906,95 @@ mod tests {
         assert_eq!(seen(&kickline(&d, &web)).doing, Doing::Nothing);
         assert!(!is_right(&f, &fingerprint(SETUP)));
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// A virus scanner takes the file as soon as it is written. Kickline says
+    /// so, and doesn't fetch it every hour, with a warning from Windows each time.
+    #[cfg(unix)]
+    #[test]
+    fn what_a_virus_scanner_takes_away_is_fetched_once() {
+        let (d, web) = (folder("taken"), github("0.15.5"));
+        let mut u = kickline(&d, &web);
+        u.asked(Ask::How(How::Itself), NOW);
+        u.asked(Ask::Look, NOW);
+        // (What is written there is gone at once.)
+        std::fs::create_dir_all(d.join("updates")).unwrap();
+        std::os::unix::fs::symlink("/dev/null", d.join("updates/Kickline-0.15.5-Setup.part")).unwrap();
+        u.by_itself(NOW);
+        assert_eq!((seen(&u).doing, seen(&u).trouble), (Doing::Nothing, Some(Trouble::TakenAway)));
+        for k in 1..60 {
+            u.by_itself(NOW + k * AGAIN);
+        }
+        let mut u = kickline(&d, &web);
+        assert_eq!(seen(&u).trouble, Some(Trouble::TakenAway), "said again the next time");
+        u.by_itself(NOW + 9 * DAY);
+        assert_eq!((web.fetched.load(Ordering::Relaxed), seen(&u).trouble), (1, Some(Trouble::TakenAway)));
+        // He asks for it himself (and has told the scanner to let it be), or there is another.
+        u.asked(Ask::Get, NOW + 9 * DAY);
+        assert!(matches!(seen(&u).doing, Doing::Here(_)) && seen(&u).trouble.is_none());
+        assert_eq!(seen(&kickline(&d, &web)).trouble, None);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// "Update now" closed Kickline first and started the installer last. One
+    /// that Windows won't start would have left him without a Kickline: now it
+    /// has to be running before Kickline closes.
+    #[test]
+    fn he_is_told_when_windows_wont_start_the_new_one() {
+        let (d, web) = (folder("shut"), github("0.15.5"));
+        let mut u = kickline(&d, &web);
+        u.asked(Ask::How(How::Itself), NOW);
+        u.by_itself(NOW);
+        let Doing::Here(f) = seen(&u).doing else { panic!() };
+        u.start = Box::new(|_, _| Err(std::io::Error::other("the file contains a virus")));
+        u.asked(Ask::Start { open_after: true, done: None }, NOW);
+        let trouble = Some(Trouble::NotStarted("the file contains a virus".into()));
+        assert_eq!((seen(&u).doing, seen(&u).trouble), (Doing::Nothing, trouble.clone()), "so Kickline doesn't close");
+        let e = Trouble::NotStarted("The file contains a virus. (os error 225)".into());
+        assert_eq!(e.words("0.15.5"), "Windows didn't start 0.15.5. It says: \"The file contains a virus.\"");
+        // By itself it isn't fetched and started again every time Kickline is closed.
+        let mut u = kickline(&d, &web);
+        u.by_itself(NOW + 3 * DAY);
+        assert_eq!((seen(&u).doing, seen(&u).trouble, web.fetched.load(Ordering::Relaxed)), (Doing::Nothing, trouble, 1));
+        // There is another: that one is fetched, and it starts.
+        *web.json.lock().unwrap() = Ok(release("0.15.6", SETUP));
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let s = started.clone();
+        u.start = Box::new(move |f, open_after| {
+            s.lock().unwrap().push((f.to_path_buf(), open_after));
+            Ok(())
+        });
+        u.by_itself(NOW + 5 * DAY);
+        let (done, is_done) = std::sync::mpsc::channel();
+        u.asked(Ask::Start { open_after: false, done: Some(done) }, NOW + 5 * DAY);
+        let new = f.with_file_name("Kickline-0.15.6-Setup.exe");
+        assert_eq!((seen(&u).doing, seen(&u).trouble, is_done.try_recv()), (Doing::Started(NOW + 5 * DAY), None, Ok(())));
+        assert_eq!(*started.lock().unwrap(), [(new.clone(), false)]);
+        // Kickline stayed open after all (a set began): its installer gives up, and it is ready for another time.
+        u.may.quiet.store(false, Ordering::Relaxed);
+        u.by_itself(NOW + 5 * DAY + 20);
+        assert_eq!(seen(&u).doing, Doing::Started(NOW + 5 * DAY), "it is still waiting");
+        u.by_itself(NOW + 5 * DAY + 70);
+        assert_eq!(seen(&u).doing, Doing::Here(new.clone()));
+        // Changed on the disk since: it is never started.
+        std::fs::write(&new, b"something else").unwrap();
+        u.asked(Ask::Start { open_after: true, done: None }, NOW);
+        assert_eq!((started.lock().unwrap().len(), seen(&u).trouble), (1, Some(Trouble::TakenAway)));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// "Again" after trouble. The window looks before the new attempt has
+    /// begun: with the old trouble still there it would give it up.
+    #[test]
+    fn what_he_presses_begins_at_once() {
+        let (ask, _asks) = std::sync::mpsc::channel();
+        let h = Handle { shown: Default::default(), may: Default::default(), ask };
+        h.shown.lock().unwrap().trouble = Some(Trouble::NotFetched);
+        h.ask(Ask::Get);
+        assert_eq!((h.shown().doing, h.shown().trouble), (Doing::Fetching(0), None));
+        // (And two presses don't start two installers.)
+        h.ask(Ask::Start { open_after: true, done: None });
+        assert_eq!(h.shown().doing, Doing::Starting);
     }
 
     #[test]
@@ -817,7 +1025,7 @@ mod tests {
         for s in 0..10 {
             u.by_itself(NOW + s * 20);
         }
-        assert_eq!((web.looked.load(Ordering::Relaxed), seen(&u).trouble.as_deref()), (1, Some(CANT_REACH)));
+        assert_eq!((web.looked.load(Ordering::Relaxed), seen(&u).trouble), (1, Some(Trouble::NoAnswer)));
         *web.json.lock().unwrap() = Ok(release("0.15.5", SETUP));
         u.by_itself(NOW + AGAIN);
         assert!(seen(&u).newer.is_some() && seen(&u).trouble.is_none());
