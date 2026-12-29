@@ -20,6 +20,7 @@ kick on top of that.
 | Move a clip | **Drag** it to another slot, on any layer. One that is there changes places with it |
 | Copy a clip | Hold **⌘** (Ctrl on Windows) and drag it to an empty slot |
 | Choose which lights a layer plays on | Click the menu beside its name |
+| Solo a layer (only it is seen, and Auto isn't) | Click **S** beside its slider. Hold **⌘** (Ctrl) to solo more than one |
 | Mute a layer | Click **M** beside its slider |
 | Fade a layer | Drag the slider under its name |
 | Change a layer | Click its **name** |

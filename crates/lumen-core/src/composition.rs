@@ -85,6 +85,9 @@ pub struct Layer {
     pub blend: BlendMode,
     pub effects: Vec<Effect>,
     pub bypass: bool,
+    /// Only this one is seen, and others that are soloed with it.
+    #[serde(skip)]
+    pub solo: bool,
     /// Layer opacity follows an audio band.
     #[serde(default)]
     pub audio_opacity: Option<AudioLink>,
@@ -245,6 +248,7 @@ impl Layer {
             blend: BlendMode::Add,
             effects: Vec::new(),
             bypass: false,
+            solo: false,
             audio_opacity: None,
             advance_on: None,
             target: None,
@@ -462,7 +466,9 @@ impl Composition {
         new.master = self.master;
         new.play_on(self);
         for l in &mut new.layers {
-            l.seen_hits = self.layers.iter().find(|o| o.id == l.id).and_then(|o| o.seen_hits);
+            let old = self.layers.iter().find(|o| o.id == l.id);
+            l.seen_hits = old.and_then(|o| o.seen_hits);
+            l.solo = old.is_some_and(|o| o.solo);
         }
         new.palettes.keep_live(&self.palettes);
         new.sections = std::mem::take(&mut self.sections);
@@ -660,10 +666,34 @@ impl Composition {
         !self.director.on || self.director.mix == crate::director::AutoMix::Layered
     }
 
+    /// A layer of yours is soloed: only that is seen, and Auto isn't either.
+    pub fn soloed(&self) -> bool {
+        self.mine_play() && self.layers.iter().any(|l| l.solo)
+    }
+
+    /// Whether what this layer of yours plays is seen: not muted, and none soloed but it.
+    pub fn shows(&self, l: &Layer) -> bool {
+        !l.bypass && (l.solo || !self.soloed())
+    }
+
+    /// Solo a layer, or let it go. `too`: along with those that are soloed, instead of in their place.
+    pub fn solo(&mut self, layer: usize, too: bool) {
+        let alone = self.layers.iter().filter(|l| l.solo).count() == 1;
+        for (i, l) in self.layers.iter_mut().enumerate() {
+            l.solo = match (i == layer, too) {
+                (true, true) => !l.solo,
+                (true, false) => !(l.solo && alone),
+                (false, _) => l.solo && too,
+            };
+        }
+    }
+
     /// Layers from the top: yours (unless Auto plays alone), then Auto's.
     fn stack(&self) -> impl DoubleEndedIterator<Item = &Layer> + '_ {
+        let solo = self.soloed();
         let mine = if self.mine_play() { &self.layers[..] } else { &[] };
-        mine.iter().chain(self.auto.iter()).chain(self.beside.iter().flat_map(|b| b.auto.iter()))
+        let (auto, beside) = if solo { (&[][..], None) } else { (&self.auto[..], self.beside.as_ref()) };
+        mine.iter().filter(move |l| l.solo || !solo).chain(auto).chain(beside.into_iter().flat_map(|b| b.auto.iter()))
     }
 
     /// One of your own layers is playing and is heard.
@@ -1308,6 +1338,49 @@ mod tests {
         c.trigger_column(0);
         let p = c.render().pixels[0];
         assert_eq!((p.r, p.b), (1.0, 0.0));
+    }
+
+    /// Only this one: the others are dark, and Auto under them too, until it
+    /// is let go. It is for now, not for the show: one opened next week with
+    /// every layer but one dark would be a riddle.
+    #[test]
+    fn a_soloed_layer_is_all_there_is_to_see() {
+        let mut c = Composition::new(1, 1, 1);
+        let mk = |col| {
+            let mut l = Layer::new("L", 1);
+            l.clips[0] = Some(Clip::new("c", Generator::Solid { color: Paint::Rgb(col) }));
+            l.active = Some(0);
+            l
+        };
+        c.layers = vec![mk([1.0, 0.0, 0.0]), mk([0.0, 1.0, 0.0]), mk([0.0, 0.0, 1.0])];
+        c.auto = vec![mk([0.2, 0.2, 0.2])];
+        c.director.on = true;
+        c.director.mix = crate::director::AutoMix::Layered;
+        let seen = |c: &Composition| c.render().pixels[0].to_u8();
+        let all = seen(&c);
+        assert_eq!(all, [255, 255, 255]);
+        c.solo(1, false);
+        assert_eq!(seen(&c), [0, 255, 0]);
+        assert!(c.shows(&c.layers[1]) && !c.shows(&c.layers[0]));
+        c.solo(2, false);
+        assert_eq!(seen(&c), [0, 0, 255], "one takes over from another");
+        c.solo(0, true);
+        assert_eq!(seen(&c), [255, 0, 255], "or joins it");
+        // Another copy of the show put in its place (undo): it is still what is looked at.
+        c.replace_show(c.clone());
+        assert!(c.layers[0].solo && c.layers[2].solo);
+        let mut before = c.clone();
+        before.layers.iter_mut().for_each(|l| l.solo = false);
+        c.replace_show(before);
+        assert!(c.layers[0].solo && c.layers[2].solo);
+        assert!(!serde_json::to_string(&c).unwrap().contains("solo"));
+        c.solo(0, true);
+        c.solo(2, false);
+        assert_eq!(seen(&c), all, "pressed again, it is let go");
+        // With Auto alone your layers wait: a solo left on among them darkens nothing.
+        c.solo(1, false);
+        c.director.mix = crate::director::AutoMix::Alone;
+        assert!(seen(&c)[0] > 0);
     }
 
     #[test]

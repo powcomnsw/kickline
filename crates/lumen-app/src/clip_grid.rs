@@ -155,6 +155,8 @@ struct Asked {
     put: Option<(Slot, Slot, bool)>,
     /// A layer put in the gap that many from the top.
     layer: Option<(usize, usize)>,
+    /// Solo this layer (or let it go), and whether along with others.
+    solo: Option<(usize, bool)>,
     add_column: Option<usize>,
     remove_column: Option<usize>,
 }
@@ -187,6 +189,9 @@ pub fn grid(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>)
     }
     if let Some(c) = asked.column {
         app.e.comp.launch_column(c);
+    }
+    if let Some((l, too)) = asked.solo {
+        app.e.comp.solo(l, too);
     }
     if let Some(i) = asked.inspect {
         app.s.play.inspect = Some(i);
@@ -242,7 +247,7 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
     let beat = app.e.comp.beat;
     let audio = app.e.comp.audio;
     let palette = app.e.comp.palettes.current(beat);
-    let into = app.e.comp.into_the_wait();
+    let (into, soloed) = (app.e.comp.into_the_wait(), app.e.comp.soloed());
     let selected = app.s.play.inspect;
     let groups = app.e.output.group_names();
     let cell = Vec2::new(slot_width(ui.available_width(), cols), slot_h);
@@ -296,14 +301,13 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
     for li in 0..app.e.comp.layers.len() {
         let layer = &mut app.e.comp.layers[li];
         let local = (beat - layer.trigger_beat).max(0.0);
+        let seen = !layer.bypass && (layer.solo || !soloed);
         let row = ui.horizontal(|ui| {
             ui.allocate_ui_with_layout(Vec2::new(NAME_W, slot_h), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_min_size(Vec2::new(NAME_W, slot_h));
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.add_space((slot_h - 56.0).max(0.0) / 2.0);
-                if layer_head(ui, layer, li, &groups, selected == Some(Inspect::Layer(li))) {
-                    asked.inspect = Some(Inspect::Layer(li));
-                }
+                layer_head(ui, layer, li, &groups, selected == Some(Inspect::Layer(li)), seen, asked);
             });
             for ci in 0..layer.clips.len() {
                 let here = (li, ci);
@@ -312,7 +316,7 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
                 let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
                 if ui.is_rect_visible(rect) {
                     match &layer.clips[ci] {
-                        Some(c) => paint_clip(&p, rect, c, Shown { playing: active && !layer.bypass, hovered: r.hovered(), waits: layer.waiting.filter(|w| w.next.clip == Some(ci)).map(|_| into) }, Now { beat: if active { local } else { beat }, audio: &audio, colours: &palette }),
+                        Some(c) => paint_clip(&p, rect, c, Shown { playing: active && seen, hovered: r.hovered(), waits: layer.waiting.filter(|w| w.next.clip == Some(ci)).map(|_| into) }, Now { beat: if active { local } else { beat }, audio: &audio, colours: &palette }),
                         None => paint_empty(&p, rect, r.hovered()),
                     }
                 }
@@ -452,20 +456,22 @@ fn grip(ui: &mut egui::Ui) -> egui::Response {
 }
 
 /// A layer's own part of its row: its name (click it for its settings, drag it
-/// to move the layer), the lights it plays on, its level, and its mute. True when its settings are asked for.
-fn layer_head(ui: &mut egui::Ui, layer: &mut Layer, li: usize, groups: &[String], selected: bool) -> bool {
+/// to move the layer), the lights it plays on, its level, its solo and its mute.
+/// `seen`: what it plays shows on the lights.
+fn layer_head(ui: &mut egui::Ui, layer: &mut Layer, li: usize, groups: &[String], selected: bool, seen: bool, asked: &mut Asked) {
     let t = theme::current();
-    let mut open = false;
     ui.horizontal(|ui| {
         ui.set_min_height(26.0);
         ui.allocate_ui_with_layout(Vec2::new(NAME_W - 76.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.set_min_width(NAME_W - 76.0);
             grip(ui).on_hover_text("Drag to move this layer up or down").dnd_set_drag_payload(Held::Layer(li));
-            let ink = if selected { t.accent } else if layer.bypass { t.weak } else { t.text };
+            let ink = if selected { t.accent } else if seen { t.text } else { t.weak };
             let name = egui::Label::new(RichText::new(&layer.name).font(theme::bold(t.text_size - 1.0)).color(ink)).truncate().sense(Sense::click_and_drag());
             let r = ui.add(name).on_hover_text("Layer settings").on_hover_cursor(egui::CursorIcon::PointingHand);
             r.dnd_set_drag_payload(Held::Layer(li));
-            open = r.clicked();
+            if r.clicked() {
+                asked.inspect = Some(Inspect::Layer(li));
+            }
         });
         ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
         let on = layer.target.clone().unwrap_or_else(|| "All".into());
@@ -480,18 +486,21 @@ fn layer_head(ui: &mut egui::Ui, layer: &mut Layer, li: usize, groups: &[String]
     });
     ui.push_id(("layer_head", li), |ui| {
         ui.horizontal(|ui| {
-            ui.spacing_mut().slider_width = NAME_W - 84.0;
+            ui.spacing_mut().slider_width = NAME_W - 110.0;
             ui.add(egui::Slider::new(&mut layer.opacity, 0.0..=1.0).show_value(false)).on_hover_text("This layer's level");
             ui.add_sized([36.0, 20.0], egui::Label::new(RichText::new(format!("{:.0}%", layer.opacity * 100.0)).font(theme::bold(t.text_size - 4.0))));
-            let m = egui::Button::new(RichText::new("M").font(theme::bold(t.text_size - 4.0)).color(if layer.bypass { t.on_accent } else { t.weak }))
-                .fill(if layer.bypass { t.warn } else { t.raised })
-                .min_size(Vec2::new(22.0, 20.0));
-            if ui.add(m).on_hover_text("Mute this layer").clicked() {
+            let button = |word: &str, lit: Option<Color32>| {
+                let ink = if lit.is_some() { t.on_accent } else { t.weak };
+                egui::Button::new(RichText::new(word).font(theme::bold(t.text_size - 4.0)).color(ink)).fill(lit.unwrap_or(t.raised)).min_size(Vec2::new(22.0, 20.0))
+            };
+            if ui.add(button("S", layer.solo.then_some(t.accent))).on_hover_text(format!("Solo: only this layer is seen. With {} held, along with others that are soloed.", crate::util::CMD)).clicked() {
+                asked.solo = Some((li, ui.input(|i| i.modifiers.command || i.modifiers.shift)));
+            }
+            if ui.add(button("M", layer.bypass.then_some(t.warn))).on_hover_text("Mute this layer").clicked() {
                 layer.bypass = !layer.bypass;
             }
         });
     });
-    open
 }
 
 #[cfg(test)]

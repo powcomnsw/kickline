@@ -473,12 +473,13 @@ fn stage_beside(v: &mut View, ui: &mut egui::Ui, rect: Rect) {
         add(&name, t.text);
     }
     let back = format!("Stepped back to {:.0}%", v.e.comp.director.under_manual * 100.0);
-    two(lower, t.panel, egui::Stroke::new(1.0, t.line), job, if playing { back } else { "At full, while nothing of yours plays".into() }, t.weak);
+    let how = if v.e.comp.soloed() { "Dark while a layer is soloed".into() } else if playing { back } else { "At full, while nothing of yours plays".into() };
+    two(lower, t.panel, egui::Stroke::new(1.0, t.line), job, how, t.weak);
 }
 
 /// What is playing on your layers, from the top: "Searchlights · Hi-hat sparkle".
 fn your_clips(v: &View) -> String {
-    let names = v.e.comp.layers.iter().filter(|l| !l.bypass && l.opacity > 0.0).filter_map(|l| l.clip());
+    let names = v.e.comp.layers.iter().filter(|l| v.e.comp.shows(l) && l.opacity > 0.0).filter_map(|l| l.clip());
     names.map(|c| lumen_core::scenes::shown(&c.name).into_owned()).collect::<Vec<_>>().join(" · ")
 }
 
