@@ -93,6 +93,9 @@ shows which universe is on. Whatever lights up is listening to that universe.
 > If it lights **one step late**, your controller counts universes from 1.
 > Moving heads and strobes will move or flash during the sweep.
 
+The other outputs go on with the show meanwhile. A sweep and **Test this light** don't run
+together: the one you start last ends the other. **Blackout** ends them both.
+
 ## Place and arrange lights
 
 On the canvas:

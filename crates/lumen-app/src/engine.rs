@@ -21,7 +21,9 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod lights;
 mod sending;
+pub use lights::{FixtureTest, Sweep, Who};
 pub use sending::{heard_on, what_is_sent, OtherDesks};
 
 /// Where the audio analysis comes from.
@@ -206,8 +208,10 @@ pub struct Engine {
     pub onset: [(f32, f32); 3],
     /// When each lumiverse last sent, for its refresh-rate cap.
     last_sent: std::collections::HashMap<usize, Instant>,
-    /// Every light dark (the fixture test and sweep still work).
+    /// Every light dark. (Who has the lights is decided in `lights`.)
     pub blackout: bool,
+    /// Who had the lights in the last frame.
+    with: Who,
     /// The colour each fixture's pixels were sent, in wiring order (for the
     /// preview: exactly what the lights get).
     pub lights: Vec<Vec<[u8; 3]>>,
@@ -434,6 +438,7 @@ impl Engine {
             health: Default::default(),
             last_sent: Default::default(),
             blackout: false,
+            with: Who::default(),
             lights: Vec::new(),
             ticks: 0,
             recorder: None,
@@ -1566,6 +1571,7 @@ impl Engine {
             "output": {
                 "on": self.output_enabled,
                 "blackout": self.blackout,
+                "lights_with": self.with.name(),
                 "errors_last_s": last.as_ref().map_or(0, |s| s.errors),
                 "ports": last.as_ref().map(|s| s.ports.clone()).unwrap_or_default(),
             },
@@ -1711,14 +1717,6 @@ impl Engine {
             let out = self.bass_cut.out();
             r.event("bass", &format!("{back} {}", (out * 4.0).ceil() as u32), serde_json::json!({ "out": out, "back": back, "by": if self.decks_bass.is_some() { "knob" } else { "ear" } }));
         }
-    }
-
-    /// What the lights get instead of Auto's, while they follow the player on the parts page.
-    fn follows_the_player(&self) -> Option<crate::listen::Now> {
-        if self.blackout || self.test.is_some() || self.set_playing().is_some() {
-            return None;
-        }
-        self.player.as_ref()?.upgrade()?.for_the_lights(Instant::now()).filter(|n| n.lights.len() == self.output.fixtures.len() && !n.dmx.is_empty())
     }
 
     /// Who plays a set now, if anyone does: the player may not be heard over it, nor take the lights.
@@ -1961,73 +1959,6 @@ impl Engine {
         }
         lights
     }
-
-    fn send_dmx(&mut self, drawn: &mut lumen_core::Drawn) {
-        self.output.aspect = self.comp.width as f32 / self.comp.height as f32;
-        let t = Instant::now();
-        // Strip clips are laid over the mapped canvas per pixel; the fixture
-        // test overrides all but Blackout.
-        let stage = self.comp.strip_stage();
-        let count = |group: Option<&str>| {
-            self.output.fixtures.iter().filter(|f| group.is_none_or(|g| f.groups.iter().any(|x| x == g))).map(|f| self.output.types.get(f.type_id).map_or(0, |t| t.pixel_count())).sum()
-        };
-        stage.time(&count, drawn);
-        // Blackout is for all the light there is of Kickline's: it ends a light
-        // test and a sweep as well, and they don't come back with the lights.
-        let blackout = self.blackout;
-        if blackout {
-            (self.test, self.sweep) = (None, None);
-            self.glow.clear();
-        }
-        let test = self.test.filter(|t| t.fixture < self.output.fixtures.len()).map(|t| (t.fixture, t.step(), t.phase()));
-        let instead = |p: &StripPixel| match test {
-            None => blackout.then_some(Rgba::BLACK),
-            Some((fixture, step, k)) => {
-                let (fi, i, n) = (p.fixture, p.index, p.count);
-                Some(if fi != fixture {
-                    Rgba::BLACK
-                } else {
-                    match step {
-                        TestStep::Red => Rgba::rgb(1.0, 0.0, 0.0),
-                        TestStep::Green => Rgba::rgb(0.0, 1.0, 0.0),
-                        TestStep::Blue => Rgba::rgb(0.0, 0.0, 1.0),
-                        TestStep::White => Rgba::rgb(1.0, 1.0, 1.0),
-                        TestStep::Run => {
-                            // A short white dot travelling in wiring order, first pixel stays red.
-                            let pos = (k * n as f32) as usize;
-                            if i == 0 {
-                                Rgba::rgb(1.0, 0.0, 0.0)
-                            } else if i.abs_diff(pos) <= (n / 40).max(1) {
-                                Rgba::rgb(1.0, 1.0, 1.0)
-                            } else {
-                                Rgba::BLACK
-                            }
-                        }
-                    }
-                })
-            }
-        };
-        (self.dmx, self.lights) = onto_the_lights(&self.output, &self.comp, &self.frame, &stage, drawn, &instead, Some((&mut self.glow, self.tick_s)), &self.heads.now);
-        // (The light of a test says nothing about how bright the look is.)
-        self.heads.seen(if test.is_some() { &[] } else { &self.lights });
-        if let Some(n) = self.follows_the_player() {
-            (self.dmx, self.lights) = (n.dmx, n.lights);
-        }
-        if let Some(sw) = &self.sweep {
-            if let Some(l) = self.output.lumiverses.get(sw.lumiverse) {
-                let base = l.first();
-                let on = sw.current();
-                // Only the swept lumiverse: one universe lit, the rest dark.
-                self.dmx.retain(|(lv, _), _| *lv != sw.lumiverse);
-                for k in 0..sw.count {
-                    let data = if k == on { sw.frame() } else { [0; UNIVERSE_SIZE] };
-                    self.dmx.insert((sw.lumiverse, base + k), data);
-                }
-            }
-        }
-        Metrics::smooth(&mut self.metrics.dmx_ms, t.elapsed().as_secs_f32() * 1000.0);
-        self.send_out();
-    }
 }
 
 /// What the status bar needs to say whether output is alive.
@@ -2089,111 +2020,6 @@ pub fn universe_ranges(mut u: Vec<u16>) -> String {
         i += 1;
     }
     out.join(", ")
-}
-
-/// Lights each universe of a lumiverse in turn, so you can see the cable,
-/// controller and lights work before adding any fixtures.
-#[derive(Clone, Copy, Debug)]
-pub struct Sweep {
-    pub lumiverse: usize,
-    /// How many universes, starting at the lumiverse's own.
-    pub count: u16,
-    /// Value sent on every channel of the lit universe.
-    pub level: u8,
-    pub started: Instant,
-    /// Stay on this one (manual stepping) instead of moving on by itself.
-    pub hold: Option<u16>,
-    /// Hold every channel on (true) or run a short chase across them (false).
-    pub all: bool,
-}
-
-impl Sweep {
-    pub const STEP: f32 = 1.5;
-
-    pub fn new(lumiverse: usize, count: u16) -> Self {
-        Sweep { lumiverse, count: count.max(1), level: 128, started: Instant::now(), hold: None, all: false }
-    }
-    /// The bytes for the lit universe. Chase: three channels at a time race
-    /// across the universe, so no channel is held at a value (some fixtures
-    /// treat a held value on a control channel as "reset" or "lamp off").
-    pub fn frame(&self) -> [u8; UNIVERSE_SIZE] {
-        if self.all {
-            return [self.level; UNIVERSE_SIZE];
-        }
-        let mut u = [0u8; UNIVERSE_SIZE];
-        let pos = ((self.started.elapsed().as_secs_f32() / 0.75).fract() * (UNIVERSE_SIZE - 3) as f32) as usize;
-        for b in &mut u[pos..pos + 3] {
-            *b = 255;
-        }
-        u
-    }
-
-    /// Offset (0-based) of the universe that's lit right now.
-    pub fn current(&self) -> u16 {
-        match self.hold {
-            Some(h) => h % self.count,
-            None => ((self.started.elapsed().as_secs_f32() / Self::STEP) as u16) % self.count,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TestStep {
-    Red,
-    Green,
-    Blue,
-    White,
-    Run,
-}
-
-impl TestStep {
-    pub const ALL: [TestStep; 5] = [TestStep::Red, TestStep::Green, TestStep::Blue, TestStep::White, TestStep::Run];
-
-    /// What the user should see on the real light right now.
-    pub fn expect(self) -> &'static str {
-        match self {
-            TestStep::Red => "all RED",
-            TestStep::Green => "all GREEN",
-            TestStep::Blue => "all BLUE",
-            TestStep::White => "all WHITE",
-            TestStep::Run => "a white dot running away from the RED first pixel",
-        }
-    }
-
-    pub fn wrong(self) -> &'static str {
-        match self {
-            TestStep::Red | TestStep::Green | TestStep::Blue => "Wrong colour? Change the colour order (e.g. GRB) in the fixture type.",
-            TestStep::White => "Pinkish or bluish? Check the colour order or the white mode.",
-            TestStep::Run => "Dot runs the wrong way? Tick Reverse. Starts in the middle? Check the address.",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct FixtureTest {
-    pub fixture: usize,
-    pub started: Instant,
-}
-
-impl FixtureTest {
-    pub const STEP: f32 = 1.5;
-
-    pub fn new(fixture: usize) -> Self {
-        FixtureTest { fixture, started: Instant::now() }
-    }
-    fn t(&self) -> f32 {
-        self.started.elapsed().as_secs_f32() / Self::STEP
-    }
-    pub fn step(&self) -> TestStep {
-        // The running dot gets two steps' time.
-        let i = (self.t() as usize) % 6;
-        TestStep::ALL[i.min(4)]
-    }
-    /// 0..1 progress through the running-dot step.
-    pub fn phase(&self) -> f32 {
-        let t = self.t() % 6.0;
-        ((t - 4.0) / 2.0).clamp(0.0, 1.0)
-    }
 }
 
 /// Minimum gap between packets when a hit triggers an early send.
