@@ -309,7 +309,7 @@ as many together as you like. Auto never adds any by itself.
 | **Zoom** | The effect larger, about its middle. Good for shapes that fill the group; something small that travels is out of sight near its ends |
 | **Pump on kick** | Larger still on each kick |
 | **Trails** | What moves leaves light behind it that fades |
-| **Chops a beat** | On and off 1, 2 or 4 times a beat. With Flash-safe on, never more than three flashes a second |
+| **Chops a beat** | On and off 1, 2 or 4 times a beat. With Flash-safe on, never more than three flashes a second, also while two tracks are mixed |
 
 They can go on:
 

@@ -940,9 +940,12 @@ impl Composition {
     }
 
     /// 1, or 0 in the dark half of a layer that is chopped on the beat.
+    /// (Flash-safe: all of them by the show's own clock, the other look in a mix
+    /// too. By turns, two that each keep to the limit flash twice as often.)
     fn chopped(&self, l: &Layer) -> f32 {
-        let beat = l.own.map_or(self.beat, |o| o.beat);
-        if l.modifiers.lit(beat, self.bpm, l.flash_safe || self.director.flash_safe) { 1.0 } else { 0.0 }
+        let safe = l.flash_safe || self.director.flash_safe;
+        let beat = l.own.filter(|_| !safe).map_or(self.beat, |o| o.beat);
+        if l.modifiers.lit(beat, self.bpm, safe) { 1.0 } else { 0.0 }
     }
 
     /// The trails on every light, and those on the lights of each group (`Modifiers::trails`).
@@ -1947,6 +1950,37 @@ mod tests {
         run(&mut c, 3.0, |_| None);
         assert!(c.beside.is_none(), "and the first is gone with its track");
         assert_eq!(c.director_rt.look_name, second);
+    }
+
+    /// Two looks chopped on the beat, in a mix. The limit was worked out from
+    /// the tempo of the track that has the lights, and the look of a faster one
+    /// went over it: 35 flashes in ten seconds. And two that each keep to it by
+    /// their own beat flash by turns, on the same lights: twice as many.
+    #[test]
+    fn with_flash_safe_a_mix_never_flashes_more_than_three_times_a_second() {
+        for (main, next) in [(150.0, 150.0), (150.0, 210.0), (180.0, 186.0), (210.0, 210.0), (210.0, 150.0), (90.0, 175.0)] {
+            let mut c = Composition::new(32, 18, 1);
+            c.director.on = true;
+            assert!(c.director.flash_safe, "as it comes");
+            let chop = crate::Modifiers { chop: 4, ..Default::default() };
+            c.director.look_modifiers.extend(crate::playbook::looks_for(Section::Melodic).map(|l| (l.id.to_string(), chop)));
+            (c.bpm, c.track_id) = (main, Some(1));
+            run(&mut c, 8.0, |_| None);
+            // (Not quite in time with the first, and brought up to its tempo by hand.)
+            let pitch = |t: f64| 1.0 + 0.04 * (t * 0.5).sin();
+            let other = |t: f64| Some(mixing(0.4, false, 2, 100.3 + t * next / 60.0 * pitch(t)));
+            run(&mut c, 2.0, other);
+            let mut lit = Vec::new();
+            for _ in 0..400 {
+                run(&mut c, 0.025, other);
+                let on = |layers: &[Layer]| layers.iter().any(|l| l.active.is_some() && l.opacity > 0.01 && c.chopped(l) > 0.0) as u8;
+                lit.push([on(&c.auto), on(&c.beside.as_ref().unwrap().auto)]);
+            }
+            let flashes = |of: &dyn Fn(&[u8; 2]) -> u8| lit.windows(2).filter(|w| of(&w[1]) > of(&w[0])).count();
+            let (first, second, both) = (flashes(&|l| l[0]), flashes(&|l| l[1]), flashes(&|l| l[0] + l[1]));
+            assert!(first >= 10 && second >= 10, "{main} and {next}: they do flash: {first}, {second}");
+            assert!(first <= 30 && second <= 30 && both <= 30, "{main} and {next}: {first} and {second} in ten seconds, together {both}");
+        }
     }
 
     /// Held, the look stays as it is, mix or not; without the decks nothing is any different.
