@@ -164,6 +164,7 @@ impl Composition {
                 Some((p.column, p.since, p.released))
             });
             l.active = on.map(|o| o.0);
+            l.waiting = None;
             l.released_at = on.and_then(|o| o.2);
             if let Some((_, since, _)) = on {
                 l.trigger_beat = since;

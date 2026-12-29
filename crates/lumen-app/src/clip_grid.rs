@@ -10,7 +10,7 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Rich
 use lumen_core::grid::{Slot, MOST_COLUMNS};
 use lumen_core::palette::Rgb;
 use lumen_core::scenes::shown;
-use lumen_core::{fx, AudioBands, Clip, Generator, Layer};
+use lumen_core::{fx, AudioBands, Clip, Generator, Launch, Layer};
 
 /// The column with each layer's name, lights and level.
 const NAME_W: f32 = 172.0;
@@ -52,6 +52,8 @@ struct Now<'a> {
 struct Shown {
     playing: bool,
     hovered: bool,
+    /// It starts on the next beat or bar: how much of the wait is over.
+    waits: Option<f32>,
 }
 
 /// An empty slot: a dashed edge, and a + for adding an effect.
@@ -99,6 +101,20 @@ fn paint_clip(p: &egui::Painter, rect: Rect, c: &Clip, how: Shown, now: Now) {
     if how.playing {
         p.rect_stroke(rect, r, Stroke::new(2.0, t.accent), StrokeKind::Inside);
     }
+    if let Some(k) = how.waits {
+        paint_wait(p, rect, pic, k);
+    }
+}
+
+/// A clip that starts on the next beat or bar: a dashed edge, and a line that fills up to it.
+pub fn paint_wait(p: &egui::Painter, rect: Rect, pic: Rect, k: f32) {
+    let t = theme::current();
+    let e = rect.shrink(1.0);
+    let edge = [e.left_top(), e.right_top(), e.right_bottom(), e.left_bottom(), e.left_top()];
+    p.extend(egui::Shape::dashed_line(&edge, Stroke::new(2.0, t.accent), 6.0, 4.0));
+    let bar = pic.with_min_y(pic.bottom() - 5.0);
+    p.rect_filled(bar, 0.0, Color32::BLACK);
+    p.rect_filled(bar.with_max_x(bar.left() + bar.width() * k.clamp(0.0, 1.0)).with_min_y(bar.top() + 1.0), 0.0, t.accent);
 }
 
 /// Flashes hard: Flash-safe keeps Auto off these, but not you.
@@ -167,10 +183,10 @@ pub fn grid(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>)
         add_layer(app);
     }
     if let Some((l, c)) = asked.play {
-        app.e.comp.trigger(l, c);
+        app.e.comp.launch_clip(l, c);
     }
     if let Some(c) = asked.column {
-        app.e.comp.trigger_column(c);
+        app.e.comp.launch_column(c);
     }
     if let Some(i) = asked.inspect {
         app.s.play.inspect = Some(i);
@@ -226,6 +242,7 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
     let beat = app.e.comp.beat;
     let audio = app.e.comp.audio;
     let palette = app.e.comp.palettes.current(beat);
+    let into = app.e.comp.into_the_wait();
     let selected = app.s.play.inspect;
     let groups = app.e.output.group_names();
     let cell = Vec2::new(slot_width(ui.available_width(), cols), slot_h);
@@ -237,13 +254,16 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(Vec2::new(NAME_W, HEAD_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.set_min_size(Vec2::new(NAME_W, HEAD_H));
-            ui.spacing_mut().button_padding.x = 7.0;
+            // (The name, the button and the menu just fit: the columns begin where the clips under them do.)
+            ui.spacing_mut().button_padding.x = if title.is_some() { 5.0 } else { 6.0 };
             if let Some(title) = title {
                 ui.label(RichText::new(title).font(theme::bold(t.text_size - 3.0)).color(t.accent));
             }
-            let w = if title.is_some() { 0.0 } else { 104.0 };
-            let b = egui::Button::new(RichText::new("+ Layer").font(theme::bold(t.text_size - if title.is_some() { 4.0 } else { 2.0 }))).min_size(Vec2::new(w, HEAD_H));
+            let small = t.text_size - if title.is_some() { 4.0 } else { 2.0 };
+            let w = if title.is_some() { 0.0 } else { 90.0 };
+            let b = egui::Button::new(RichText::new("+ Layer").font(theme::bold(small))).min_size(Vec2::new(w, HEAD_H));
             asked.add_layer = ui.add(b).on_hover_text("Add an empty layer on top").clicked();
+            launch_menu(ui, &mut app.e.comp.launch, t.text_size - if title.is_some() { 4.5 } else { 3.5 });
         });
         for c in 0..cols {
             let clips = app.e.comp.layers.iter().filter(|l| l.clips.get(c).is_some_and(|x| x.is_some())).count();
@@ -292,7 +312,7 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
                 let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
                 if ui.is_rect_visible(rect) {
                     match &layer.clips[ci] {
-                        Some(c) => paint_clip(&p, rect, c, Shown { playing: active && !layer.bypass, hovered: r.hovered() }, Now { beat: if active { local } else { beat }, audio: &audio, colours: &palette }),
+                        Some(c) => paint_clip(&p, rect, c, Shown { playing: active && !layer.bypass, hovered: r.hovered(), waits: layer.waiting.filter(|w| w.next.clip == Some(ci)).map(|_| into) }, Now { beat: if active { local } else { beat }, audio: &audio, colours: &palette }),
                         None => paint_empty(&p, rect, r.hovered()),
                     }
                 }
@@ -343,7 +363,7 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
                 let rect = Rect::from_min_size(at + Vec2::new(10.0, 8.0), Vec2::new(cell.x, slot_h.min(84.0)));
                 let p = ui.ctx().layer_painter(over);
                 p.add(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(190) }.as_shape(rect, t.radius + 1));
-                paint_clip(&p, rect, c, Shown { playing: false, hovered: true }, Now { beat, audio: &audio, colours: &palette });
+                paint_clip(&p, rect, c, Shown { hovered: true, ..Default::default() }, Now { beat, audio: &audio, colours: &palette });
             }
         }
         Held::Layer(from) => {
@@ -371,6 +391,17 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
         }
     }
     keep_in_sight(ui, at);
+}
+
+/// When a clip that is clicked starts.
+fn launch_menu(ui: &mut egui::Ui, launch: &mut Launch, size: f32) {
+    drop_menu(ui, launch.name(), size, Vec2::new(ui.available_width(), HEAD_H), |ui| {
+        ui.set_min_width(230.0);
+        for (l, word) in [(Launch::AtOnce, "At once"), (Launch::Beat, "On the next beat"), (Launch::Bar, "On the next bar")] {
+            ui.selectable_value(launch, l, word);
+        }
+    })
+    .on_hover_text("When a clip or a column you click starts. A scene or a pad on your controller goes by it too.");
 }
 
 /// What is dragged to the edge of the grid brings the rest of it into sight.

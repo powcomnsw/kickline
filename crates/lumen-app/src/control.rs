@@ -263,7 +263,7 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
                 e.set_auto(!e.comp.director.on);
             }
             Target::Drop => e.comp.sections.force(Section::BuildUp, 64),
-            Target::Column(c) => e.comp.trigger_column(c as usize),
+            Target::Column(c) => e.comp.launch_column(c as usize),
             Target::Tap => return true,
             Target::Hold => e.set_hold(!e.comp.director_rt.hold && e.comp.director.on),
             Target::Style(0) => e.comp.director.auto_style = true,

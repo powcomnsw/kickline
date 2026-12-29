@@ -239,7 +239,7 @@ fn stage_first(v: &mut View, ui: &mut egui::Ui, room: Rect) {
             }
         }
         if let Some(c) = column {
-            v.e.comp.trigger_column(c);
+            v.e.comp.launch_column(c);
         }
         if ui.add(egui::Button::new(RichText::new("+ Layer").font(theme::bold(t.text_size - 2.0))).min_size(Vec2::new(0.0, 30.0))).on_hover_text("Add an empty layer. Your layers show with Auto off, or on With my layers.").clicked() {
             clip_grid::add_layer(v);

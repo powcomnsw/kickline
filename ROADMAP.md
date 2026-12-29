@@ -19,6 +19,7 @@ Finished, and waiting for the next version. Tried on a Linux computer only so fa
 
 **Playing by hand**
 - [x] Drag a clip to another slot, or a copy of it; drag a layer up or down; add and remove columns. What plays goes on playing
+- [x] Clips that start on the next beat or bar: clicked ones, columns, scenes and pads on a controller
 
 **The app**
 - [x] A sound card that is missing or pulled out is found again by itself, and Live says which one it is
@@ -42,7 +43,6 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 ## Later
 
 **Playing by hand**
-- [ ] Clip changes that wait for the beat or the bar
 - [ ] Solo a layer
 - [ ] Cue list: palette, clips and master saved and recalled
 - [ ] Parameters driven by LFOs, envelopes, audio and MIDI

@@ -28,6 +28,16 @@ kick on top of that.
 | Add a column | **+** after the last one, or right-click **▶ 1**, **▶ 2**… to add one beside it |
 | Remove a column | Right-click its **▶** button. **⌘Z** brings it back |
 
+### Start on the beat
+
+Beside **+ Layer** you choose when a clip starts: **At once**, on the next
+**beat**, or on the next **bar**. A clip that is waiting has a dashed edge and
+fills up until it starts; what was playing plays on until then. Columns, scenes
+and pads on your controller go by it too. Click just after the "1" and it still
+counts for that bar. With no music playing, clips start at once.
+
+### Move things about
+
 A clip that is playing goes on playing when you drag it, and so does a layer.
 (Dragged to a layer that is already playing something, it waits there to be clicked.)
 **Esc** puts back what you are holding.

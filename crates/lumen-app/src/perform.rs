@@ -3,6 +3,7 @@
 
 use crate::{engine, looks, stage, theme, util, View};
 use eframe::egui::{self, Color32, RichText, Vec2};
+use lumen_core::launch::Next;
 use lumen_core::scenes::{self, Role};
 use lumen_core::stage_look::{self, StageLook};
 use lumen_core::{playbook, Clip, Composition, Generator, Layer, Section};
@@ -179,7 +180,7 @@ pub fn look_into_layers(comp: &mut Composition, look: &playbook::Look) {
         let found = layer_for(comp, role);
         let Some(generator) = generator else {
             if let Some(li) = found {
-                comp.stop(li);
+                comp.play_next(li, Next::default());
                 above = li;
             }
             continue;
@@ -203,8 +204,7 @@ pub fn look_into_layers(comp: &mut Composition, look: &playbook::Look) {
         if here.is_none() {
             comp.layers[li].clips[ci] = Some(Clip::new(clip_name(&generator), generator));
         }
-        comp.layers[li].opacity = level;
-        comp.trigger(li, ci);
+        comp.play_next(li, Next { clip: Some(ci), level: Some(level) });
     }
 }
 
@@ -216,7 +216,7 @@ fn stage_layer(group: &str) -> String {
 fn stop_stage_layers(comp: &mut Composition) {
     for li in 0..comp.layers.len() {
         if comp.layers[li].name.starts_with("Stage: ") {
-            comp.stop(li);
+            comp.play_next(li, Next::default());
         }
     }
 }
@@ -227,7 +227,7 @@ fn stop_stage_layers(comp: &mut Composition) {
 pub fn stage_look_into_layers(comp: &mut Composition, look: &StageLook) {
     for role in [Role::Wash, Role::Motion, Role::Accent] {
         if let Some(li) = layer_for(comp, role) {
-            comp.stop(li);
+            comp.play_next(li, Next::default());
         }
     }
     stop_stage_layers(comp);
@@ -253,16 +253,23 @@ pub fn stage_look_into_layers(comp: &mut Composition, look: &StageLook) {
         }
         l.clips[ci] = Some(clip);
         l.target = Some(piece.group.clone());
-        l.opacity = piece.level;
-        comp.trigger(li, ci);
+        comp.play_next(li, Next { clip: Some(ci), level: Some(piece.level) });
     }
 }
 
-/// Is this one of the stage's own what those layers are playing?
-pub fn stage_look_in_layers(comp: &Composition, look: &StageLook) -> bool {
+/// What a layer plays, or with `soon`, once what it waits for has come.
+fn clip_of(l: &Layer, soon: bool) -> Option<&Clip> {
+    match l.waiting.filter(|_| soon) {
+        Some(w) => l.clips.get(w.next.clip?)?.as_ref(),
+        None => l.clip(),
+    }
+}
+
+/// Is this one of the stage's own what those layers are playing (or will be, with `soon`)?
+pub fn stage_look_in_layers(comp: &Composition, look: &StageLook, soon: bool) -> bool {
     !look.pieces.is_empty()
         && look.pieces.iter().all(|p| {
-            let playing = comp.layers.iter().find(|l| l.name == stage_layer(&p.group) && !l.bypass).and_then(|l| l.clip());
+            let playing = comp.layers.iter().find(|l| l.name == stage_layer(&p.group) && !l.bypass).and_then(|l| clip_of(l, soon));
             playing.is_some_and(|c| c.name == look.name && Some(&c.generator) == p.generator(look.section).as_ref())
         })
 }
@@ -304,10 +311,10 @@ impl Scene {
         }
     }
 
-    fn in_layers(&self, comp: &Composition) -> bool {
+    fn in_layers(&self, comp: &Composition, soon: bool) -> bool {
         match self {
-            Scene::Own(l) => stage_look_in_layers(comp, l),
-            Scene::Look(l) => look_in_layers(comp, l),
+            Scene::Own(l) => stage_look_in_layers(comp, l, soon),
+            Scene::Look(l) => look_in_layers(comp, l, soon),
         }
     }
 }
@@ -323,11 +330,11 @@ fn clip_name(g: &Generator) -> String {
     scenes::shown(&scenes::name(g)).into_owned()
 }
 
-/// Is this look what those three layers are playing?
-pub fn look_in_layers(comp: &Composition, look: &playbook::Look) -> bool {
+/// Is this look what those three layers are playing (or will be, with `soon`)?
+pub fn look_in_layers(comp: &Composition, look: &playbook::Look, soon: bool) -> bool {
     picks(look).into_iter().any(|(_, g, _)| g.is_some())
         && picks(look).into_iter().all(|(role, g, _)| {
-            let playing = layer_for(comp, role).map(|li| &comp.layers[li]).filter(|l| !l.bypass).and_then(|l| l.clip());
+            let playing = layer_for(comp, role).map(|li| &comp.layers[li]).filter(|l| !l.bypass).and_then(|l| clip_of(l, soon));
             playing.map(|c| &c.generator) == g.as_ref()
         })
 }
@@ -380,11 +387,15 @@ pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
                         continue;
                     }
                     let id = l.id();
-                    let playing = if on { live.as_deref().map(|x| x.strip_prefix("look:").unwrap_or(x)) == Some(&id) } else { l.in_layers(&v.e.comp) };
+                    let playing = if on { live.as_deref().map(|x| x.strip_prefix("look:").unwrap_or(x)) == Some(&id) } else { l.in_layers(&v.e.comp, false) };
+                    let waits = (!on && !playing && v.e.comp.layers.iter().any(|l| l.waiting.is_some()) && l.in_layers(&v.e.comp, true)).then(|| v.e.comp.into_the_wait());
                     let more = l.more(&v.e.comp.director);
                     let lights = v.s.play.tiles.lights.get(&id).map_or(&[][..], |x| &x.1);
                     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
                     tile(&p, rect, l, (shape, &places, lights), playing, more, r.hovered());
+                    if let Some(k) = waits {
+                        crate::clip_grid::paint_wait(&p, rect, rect.shrink(6.0), k);
+                    }
                     if r.on_hover_text(match l {
                         Scene::Own(own) => format!("{}: {}", own.name, crate::stage_look_ui::made_of(own)),
                         Scene::Look(_) => format!("{}: {}", l.title(), l.line()),
@@ -453,7 +464,7 @@ pub fn own_look_buttons(v: &mut View, ui: &mut egui::Ui, low: bool) {
     for line in own.chunks(across) {
         ui.horizontal(|ui| {
             for l in line {
-                let playing = if on { live.as_deref() == Some(&l.engine_id()) } else { stage_look_in_layers(&v.e.comp, l) };
+                let playing = if on { live.as_deref() == Some(&l.engine_id()) } else { stage_look_in_layers(&v.e.comp, l, false) };
                 let flash = v.e.comp.director.flash_safe && l.strobe();
                 let (fill, ink) = if playing { (t.accent, t.on_accent) } else { (t.raised, t.text) };
                 let r = ui.add_enabled_ui(!flash, |ui| util::two_line_button(ui, size, &l.name, l.section.name(), text, fill, ink)).inner;
@@ -577,6 +588,25 @@ mod tests {
     use super::*;
     use lumen_core::SectionDetector;
 
+    /// With clips set to start on the bar, a scene goes over in one piece on
+    /// it: its levels and the layers it stops don't run ahead of its clips.
+    #[test]
+    fn a_scene_waits_for_the_bar_in_one_piece() {
+        let mut c = Composition::new(16, 9, 3);
+        let (first, second) = (playbook::find("groove-radar").unwrap(), playbook::find("groove-sweep").unwrap());
+        look_into_layers(&mut c, first);
+        c.launch = lumen_core::Launch::Bar;
+        c.tick(0.5);
+        let levels: Vec<f32> = c.layers.iter().map(|l| l.opacity).collect();
+        look_into_layers(&mut c, second);
+        assert!(look_in_layers(&c, first, false) && look_in_layers(&c, second, true));
+        assert_eq!(c.layers.iter().map(|l| l.opacity).collect::<Vec<_>>(), levels);
+        for _ in 0..40 {
+            c.tick(0.05);
+        }
+        assert!(look_in_layers(&c, second, false) && !look_in_layers(&c, first, false));
+    }
+
     #[test]
     fn holding_builds_and_letting_go_drops() {
         let mut s = SectionDetector::default();
@@ -616,18 +646,18 @@ mod tests {
         let mut c = Composition::new(16, 9, 6);
         c.layers.push(Layer::new("Mine", 6));
         let look = playbook::find("groove-sweep").unwrap();
-        assert!(!look_in_layers(&c, look));
+        assert!(!look_in_layers(&c, look, false));
         look_into_layers(&mut c, look);
         let names: Vec<_> = c.layers.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names, ["Mine", "Accent", "Motion", "Wash"], "the wash underneath, and yours where it was");
         assert_eq!(playing(&c).iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["Beat pulse", "Left / right", "Palette wash"]);
         assert_eq!(c.layers[3].opacity, 0.5, "at the level the look has it");
-        assert!(look_in_layers(&c, look));
+        assert!(look_in_layers(&c, look, false));
         // The same one again uses the same slots; another one stops being it.
         look_into_layers(&mut c, look);
         assert_eq!(c.layers.iter().map(|l| l.clips.iter().flatten().count()).sum::<usize>(), 3);
         look_into_layers(&mut c, playbook::find("groove-meteors").unwrap());
-        assert!(!look_in_layers(&c, look));
+        assert!(!look_in_layers(&c, look, false));
         assert_eq!(c.layers.len(), 4);
     }
 
@@ -639,7 +669,7 @@ mod tests {
         let less = playbook::LOOKS.iter().find(|l| l.accent.is_none() && l.moves().count() > 0).expect("a look without an accent");
         look_into_layers(&mut c, less);
         assert_eq!(playing(&c).len(), less.moves().count());
-        assert!(look_in_layers(&c, less));
+        assert!(look_in_layers(&c, less, false));
     }
 
     /// The dragon's own looks are scenes too, first in their part, and with
@@ -661,14 +691,14 @@ mod tests {
         look_into_layers(&mut c, playbook::find("groove-sweep").unwrap());
         let fire = &own[0];
         stage_look_into_layers(&mut c, fire);
-        assert!(stage_look_in_layers(&c, fire) && !look_in_layers(&c, playbook::find("groove-sweep").unwrap()));
+        assert!(stage_look_in_layers(&c, fire, false) && !look_in_layers(&c, playbook::find("groove-sweep").unwrap(), false));
         assert_eq!(playing(&c).len(), 1 + fire.pieces.len(), "yours goes on: {:?}", playing(&c));
         assert!(c.layers.iter().filter(|l| l.name.starts_with("Stage: ")).all(|l| l.target.as_deref() == l.name.strip_prefix("Stage: ")));
         // Another, the same again, and one of Kickline's: nothing is left over from the one before.
         let layers = c.layers.len();
         for l in own.iter().chain(&own) {
             stage_look_into_layers(&mut c, l);
-            assert!(stage_look_in_layers(&c, l), "{}", l.name);
+            assert!(stage_look_in_layers(&c, l, false), "{}", l.name);
             assert_eq!(playing(&c).len(), 1 + l.pieces.len(), "{}", l.name);
         }
         assert_eq!(c.layers.len(), layers);
@@ -705,7 +735,7 @@ mod tests {
         c.layers.push(wash);
         for l in playbook::LOOKS {
             look_into_layers(&mut c, l);
-            assert!(l.moves().count() == 0 || look_in_layers(&c, l), "{} plays", l.id);
+            assert!(l.moves().count() == 0 || look_in_layers(&c, l, false), "{} plays", l.id);
         }
         let li = layer_for(&c, Role::Wash).unwrap();
         for k in 0..3 {

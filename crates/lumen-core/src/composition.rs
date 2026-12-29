@@ -109,6 +109,9 @@ pub struct Layer {
     /// Beat at which the clip was told to stop and is fading out.
     #[serde(skip)]
     pub released_at: Option<f64>,
+    /// What it has been told to play next, until the beat or the bar it waits for (see `launch`).
+    #[serde(skip)]
+    pub waiting: Option<crate::launch::Waiting>,
     /// Drawn mirrored, left for right (Auto turns a look round in a long drop).
     #[serde(skip)]
     pub mirrored: bool,
@@ -250,6 +253,7 @@ impl Layer {
             deck: Deck::Both,
             seen_hits: None,
             released_at: None,
+            waiting: None,
             mirrored: false,
             modifiers: Modifiers::default(),
             flash_safe: false,
@@ -283,6 +287,12 @@ pub struct Composition {
     /// Crossfader: 0 = all deck A, 1 = all deck B, the middle = both at full.
     #[serde(default = "half")]
     pub crossfade: f32,
+    /// When a clip that is clicked starts.
+    #[serde(default)]
+    pub launch: crate::launch::Launch,
+    /// How far past its last line the beat was, in the frame before.
+    #[serde(skip)]
+    pub(crate) line: crate::launch::Line,
     /// Left, centre and right faders for the stage roles.
     #[serde(default)]
     pub gains: crate::roles::RoleGains,
@@ -398,6 +408,8 @@ impl Composition {
             layers: Vec::new(),
             master: 1.0,
             crossfade: 0.5,
+            launch: Default::default(),
+            line: Default::default(),
             gains: Default::default(),
             controls: Default::default(),
             bpm: 120.0,
@@ -516,6 +528,7 @@ impl Composition {
         self.analysis_beat = self.beat;
         self.bar_pos = None;
         self.steady = false;
+        self.start_what_waits();
     }
 
     /// Take the decided clock: the render beat the lights use, the analysis
@@ -525,6 +538,7 @@ impl Composition {
         self.analysis_beat = o.analysis_beat;
         self.bar_pos = o.bar_pos;
         self.steady = o.steady;
+        self.start_what_waits();
     }
 
     /// Follow an external clock (Ableton Link): jump straight to its beat and tempo.
@@ -817,6 +831,7 @@ impl Composition {
                 l.active = Some(column);
                 l.trigger_beat = beat;
                 l.released_at = None;
+                l.waiting = None;
             }
         }
     }
@@ -832,6 +847,7 @@ impl Composition {
     pub fn stop(&mut self, layer: usize) {
         let beat = self.beat;
         if let Some(l) = self.layers.get_mut(layer) {
+            l.waiting = None;
             if l.clip().is_some_and(|c| c.fade_out > 0.0) && l.released_at.is_none() {
                 l.released_at = Some(beat);
             } else {
