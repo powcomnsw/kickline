@@ -23,20 +23,54 @@ struct Track {
     /// Only for whoever reads the file.
     #[serde(default)]
     title: String,
-    /// Its sound (`Mark::to_text`). None: kept before tracks had one, and not played since.
+    /// Its sound (`Sound::to_text`). None: kept before tracks had a mark.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mark: Option<String>,
     parts: Vec<Mine>,
 }
 
+/// What tells a recording from the others of its name.
+#[derive(Clone, Debug, PartialEq)]
+enum Sound {
+    /// Not known: it was kept before there were marks, or in the moment before its mark was there.
+    /// It belongs to the first of its name to be played.
+    Unknown,
+    /// It can't have a mark (it is too short): there is its name to go by, and that it has none.
+    None,
+    Mark(Mark),
+}
+
+const NO_MARK: &str = "none";
+
+impl Sound {
+    fn to_text(&self) -> Option<String> {
+        match self {
+            Sound::Unknown => None,
+            Sound::None => Some(NO_MARK.into()),
+            Sound::Mark(m) => Some(m.to_text()),
+        }
+    }
+}
+
 impl Track {
-    fn is_named(&self, file: &str, length_s: f64) -> bool {
-        self.file == file && (self.length_s - length_s).abs() < APART_S
+    fn sound(&self) -> Sound {
+        match self.mark.as_deref() {
+            Some(NO_MARK) => Sound::None,
+            m => m.and_then(Mark::from_text).map_or(Sound::Unknown, Sound::Mark),
+        }
     }
 
-    /// By its sound, if both have a mark; else there is only the name to go by.
-    fn is(&self, file: &str, length_s: f64, mark: Option<&Mark>) -> bool {
-        self.is_named(file, length_s) && self.mark.as_deref().and_then(Mark::from_text).zip(mark).is_none_or(|(a, b)| a.same(b))
+    /// Whether this is kept for that recording.
+    fn is(&self, file: &str, length_s: f64, sound: &Sound) -> bool {
+        self.file == file
+            && (self.length_s - length_s).abs() < APART_S
+            && match (self.sound(), sound) {
+                (Sound::Mark(a), Sound::Mark(b)) => a.same(b),
+                (Sound::None, Sound::None) | (Sound::Unknown, _) => true,
+                // (Never one with a mark for one without: it would show its
+                // parts, and be thrown away when that one keeps its own.)
+                _ => false,
+            }
     }
 }
 
@@ -47,13 +81,15 @@ struct Kept {
 }
 
 impl Kept {
-    fn of(&self, file: &str, length_s: f64, mark: Option<&Mark>) -> Option<&Track> {
-        self.tracks.iter().find(|t| t.is(file, length_s, mark))
+    /// (Its own first, and then what belongs to the first that comes.)
+    fn of(&self, file: &str, length_s: f64, sound: &Sound) -> Option<&Track> {
+        let known = |t: &&Track| t.sound() != Sound::Unknown;
+        let all = || self.tracks.iter().filter(|t| t.is(file, length_s, sound));
+        all().find(known).or_else(|| all().next())
     }
 
     fn put(&mut self, new: Track) {
-        let mark = new.mark.as_deref().and_then(Mark::from_text);
-        self.tracks.retain(|t| !t.is(&new.file, new.length_s, mark.as_ref()));
+        self.tracks.retain(|t| !t.is(&new.file, new.length_s, &new.sound()));
         if !new.parts.is_empty() {
             self.tracks.push(new);
         }
@@ -100,7 +136,8 @@ pub fn files() -> Vec<String> {
 pub struct Parts {
     own: OnceLock<Arc<TrackParts>>,
     file: OnceLock<String>,
-    mark: OnceLock<Mark>,
+    /// Its mark, once it is worked out; none, if it can't have one.
+    mark: OnceLock<Option<Mark>>,
     shown: Mutex<Option<(u64, Arc<TrackParts>)>>,
 }
 
@@ -118,10 +155,18 @@ impl Parts {
         self.file.get().is_some_and(|f| with(|k| k.tracks.iter().any(|t| t.file == *f)))
     }
 
-    /// What it sounds like.
+    /// What it sounds like, or that there is no telling.
     pub fn of_sound(&self, mark: Option<Mark>) {
-        if let Some(m) = mark {
-            let _ = self.mark.set(m);
+        let _ = self.mark.set(mark);
+        // (What was shown until now went by less.)
+        *self.shown.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    fn sound(&self) -> Sound {
+        match self.mark.get() {
+            None => Sound::Unknown,
+            Some(None) => Sound::None,
+            Some(Some(m)) => Sound::Mark(m.clone()),
         }
     }
 
@@ -152,10 +197,11 @@ impl Parts {
     pub fn mine(&self) -> Vec<Mine> {
         let (Some(own), Some(file)) = (self.own.get(), self.file.get()) else { return Vec::new() };
         with(|k| {
-            let Some(t) = k.of(file, own.end_s, self.mark.get()).cloned() else { return Vec::new() };
-            // Kept before tracks had a mark: from now on it is this recording's, and no other's.
-            if let (None, Some(m)) = (&t.mark, self.mark.get()) {
-                k.put(Track { mark: Some(m.to_text()), ..t.clone() });
+            let sound = self.sound();
+            let Some(t) = k.of(file, own.end_s, &sound).cloned() else { return Vec::new() };
+            // Not known whose it is: from now on it is this one's, and no other's.
+            if t.sound() == Sound::Unknown && sound != Sound::Unknown {
+                k.put(Track { mark: sound.to_text(), ..t.clone() });
                 CHANGES.fetch_add(1, Ordering::Release);
                 if !cfg!(test) {
                     if let Err(e) = k.write(&at()) {
@@ -172,7 +218,7 @@ impl Parts {
         let (Some(own), Some(file)) = (self.own.get(), self.file.get()) else { return Err("the track isn't ready yet".into()) };
         mine.retain(|m| own.bars_in(m.from_s, m.to_s).any(|i| own.bars[i].1 != m.part));
         let said = with(|k| {
-            k.put(Track { file: file.clone(), length_s: own.end_s, title: title.into(), mark: self.mark.get().map(Mark::to_text), parts: mine });
+            k.put(Track { file: file.clone(), length_s: own.end_s, title: title.into(), mark: self.sound().to_text(), parts: mine });
             if cfg!(test) { Ok(()) } else { k.write(&at()) }
         });
         CHANGES.fetch_add(1, Ordering::Release);
@@ -235,6 +281,51 @@ mod tests {
         assert_eq!((at(&a, 30.0), at(&a, 70.0), at(&other, 30.0), at(&other, 70.0)), (Section::Groove, Section::Drop, Section::Drop, Section::Groove));
         copy.keep("The one", Vec::new()).unwrap();
         assert_eq!((at(&a, 30.0), at(&other, 70.0)), (Section::Drop, Section::Groove));
+    }
+
+    /// One without a mark (too short for it) was taken for every recording of
+    /// its name: it showed the parts of one of them, and keeping its own threw
+    /// away what was put right in all the others.
+    #[test]
+    fn a_recording_without_a_mark_leaves_those_with_one_alone() {
+        let groove = |from_s: f64, to_s: f64| vec![Mine { from_s, to_s, part: Section::Groove }];
+        let of = |folder: &str, m: Option<Mark>| {
+            let p = parts(&format!("/{folder}/No mark.mp3"), 100.0);
+            p.of_sound(m);
+            p
+        };
+        let (a, b, short, copy) = (of("a", mark(11, false)), of("b", mark(12, false)), of("short", None), of("usb", None));
+        a.keep("A", groove(10.0, 20.0)).unwrap();
+        b.keep("B", groove(30.0, 40.0)).unwrap();
+        assert_eq!(short.mine(), [], "none of them is its own");
+        short.keep("Short", groove(50.0, 60.0)).unwrap();
+        let all = || [&a, &b, &short, &copy].map(|p| p.mine().first().map_or(0.0, |m| m.from_s));
+        assert_eq!(all(), [10.0, 30.0, 50.0, 50.0], "each has what was put right in it, and two without a mark go by their name");
+        short.keep("Short", Vec::new()).unwrap();
+        assert_eq!(all(), [10.0, 30.0, 0.0, 0.0], "taken back");
+        // And the other way round: one with a mark leaves those without alone.
+        copy.keep("Copy", groove(70.0, 80.0)).unwrap();
+        a.keep("A", Vec::new()).unwrap();
+        assert_eq!(all(), [0.0, 30.0, 70.0, 70.0]);
+        assert_eq!(of("another", mark(13, false)).mine(), [], "nor does one with a mark of its own get theirs");
+    }
+
+    /// Its mark takes a moment. What is kept, or shown, before it is there is
+    /// looked at again when it is.
+    #[test]
+    fn a_mark_that_comes_later_still_counts() {
+        let groove = vec![Mine { from_s: 10.0, to_s: 20.0, part: Section::Groove }];
+        let (a, b) = (parts("/a/Later.mp3", 100.0), parts("/b/Later.mp3", 100.0));
+        a.of_sound(mark(21, false));
+        a.keep("A", groove.clone()).unwrap();
+        assert_eq!(b.get().unwrap().at(15.0), Some(Section::Drop), "it isn't known to be the same one yet");
+        b.of_sound(mark(21, true));
+        assert_eq!(b.get().unwrap().at(15.0), Some(Section::Groove));
+        let (c, d) = (parts("/c/Quick.mp3", 100.0), parts("/d/Quick.mp3", 100.0));
+        c.keep("C", groove).unwrap();
+        c.of_sound(mark(22, false));
+        d.of_sound(mark(23, false));
+        assert_eq!((c.mine().len(), d.mine().len()), (1, 0), "put right in the first half second, and still its own");
     }
 
     /// The whole way: music files of one name in three folders, two of them one
@@ -300,8 +391,7 @@ mod tests {
         played.of_sound(mark(5, false));
         another.of_sound(mark(6, false));
         assert_eq!((played.mine().len(), another.mine().len()), (1, 0));
-        // One that can't be heard (too short, or not a file Kickline reads twice the same) goes by its name, as ever.
-        assert_eq!(parts("/usb/From before.mp3", 181.0).mine().len(), 1);
+        assert_eq!(played.mine().len(), 1, "and it stays with that one");
         assert!(!parts("/music/Never put right.mp3", 180.0).needs_mark());
     }
 
