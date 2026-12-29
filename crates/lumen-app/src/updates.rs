@@ -1051,9 +1051,9 @@ mod tests {
         let all = news();
         assert!(all.windows(2).all(|w| is_newer(&w[0].version, &w[1].version)), "the newest first");
         assert!(all.iter().all(|n| !n.items.is_empty() && !n.title.is_empty() && number(&n.version).is_some()));
-        assert!(all[1..].iter().all(|n| n.day.ends_with("2026")), "only the first may be still to come");
+        assert!(all[1..].iter().all(|n| n.day.split(' ').count() == 3), "only the first may be still to come");
         assert!(!is_newer(VERSION, &all[0].version), "the version has a section of its own");
-        let i = &all[0].items[0];
+        let i = &all.iter().find(|n| n.version == "0.15.5").unwrap().items[0];
         assert_eq!((i.what.as_str(), i.page.as_deref(), i.picture.as_deref()), ("Cues", Some("live"), Some("cues")));
         assert!(i.how.starts_with("save what plays now") && !i.how.contains("<!--"));
         for i in all.iter().flat_map(|n| &n.items) {

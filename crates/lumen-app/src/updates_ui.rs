@@ -59,6 +59,7 @@ fn page_of(word: &str) -> Option<(Mode, Page)> {
         "auto" => setup(Page::Auto),
         "controllers" => setup(Page::Controllers),
         "updates" => setup(Page::Updates),
+        "diagnostics" => setup(Page::Diagnostics),
         _ => None,
     }
 }
@@ -629,7 +630,7 @@ mod tests {
             assert!(i.page.as_deref().is_none_or(|p| page_of(p).is_some()), "{i:?}");
             assert!(i.picture.as_deref().is_none_or(|p| picture(p).is_some_and(|b| image::load_from_memory(b).is_ok())), "{i:?}");
         }
-        assert_eq!(updates::news()[0].items.iter().filter(|i| i.picture.is_some()).count(), 4);
+        assert_eq!(updates::news().iter().find(|n| n.version == "0.15.5").unwrap().items.iter().filter(|i| i.picture.is_some()).count(), 4);
     }
 
     #[test]

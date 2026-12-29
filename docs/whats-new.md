@@ -4,6 +4,18 @@ What each version of Kickline brought. The newest section is shown once in the a
 update, all of them are under **Setup › Updates**, and each is the text of its release.
 (Written as `- **What**: how`. Behind it, hidden, the page **Show me** goes to, and its picture.)
 
+## 0.15.6: Steadier underneath
+
+- **The log stays when Kickline has closed**: every look with the time and why it came, what you pressed, and the tracks. <!-- diagnostics -->
+- **Set history says why each look came**: the part changed, its bars were up, you pressed Skip. <!-- live -->
+- **Hold to build works out of a pause**: the drop came at a tenth of its brightness in shows with a brightness for each part. <!-- live -->
+- **Flash-safe stops a strobe at once**: one that was fading out, or that you were trying, went on for some beats.
+- **The calm look between tracks can be seen again**: on the example stages it was almost dark.
+- **Looks of your own make room when their groups are gone**: the stage stayed dark.
+- **A sweep and a light test no longer run over each other**: the one you start last goes on. <!-- output -->
+- **It says so when settings can't be saved**: a full disk made them go back in silence.
+- **Moving heads don't flash when a light test ends.**
+
 ## 0.15.5: Cues, clips on the beat, and USB DMX (30 December 2026)
 
 - **Cues**: save what plays now, and go back to it with a click, a pad or G. <!-- live cues -->

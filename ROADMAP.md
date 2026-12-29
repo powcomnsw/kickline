@@ -15,11 +15,19 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 ## Coming next
 
-**Steadier underneath**
-- [ ] A test that mixes features at random, set as the app comes: Blackout is dark, Flash-safe keeps its limit and your own order is kept, whatever else is on
-- [ ] One place that decides what wins on the lights: Blackout, a light test, a sweep, a head being aimed, the player, Auto
-- [ ] The log kept after Kickline is closed, with the reason for every change of look
-- [ ] It says so when a setting can't be saved
+**Steadier underneath** (done, not in a build yet)
+- [x] A test that mixes features at random, set as the app comes: Blackout is dark, nothing strobes with Flash-safe on, your own order is kept and the lights come back, whatever else is on
+- [x] One place that decides what wins on the lights: Blackout, a light test, a sweep, the player, the show
+- [x] The log kept after Kickline is closed, with the reason for every change of look; the set history says it too
+- [x] It says so when a setting can't be saved, and what was there stays
+
+**Put right along the way** (the first test found most of them)
+- [x] Hold to build out of a pause: the drop came at a tenth of its brightness in shows with a brightness for each part (the example stages have that)
+- [x] Flash-safe stops a strobe at once, also one that was fading out or being tried
+- [x] The calm look between tracks could hardly be seen on the example stages
+- [x] A look of the stage's own that loses its groups makes room: the stage stayed dark
+- [x] Moving heads don't flash when a light test ends
+- [x] A sweep and a light test ran over each other: the one started last goes on
 
 ## Next
 
