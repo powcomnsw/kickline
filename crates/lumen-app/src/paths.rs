@@ -1,7 +1,7 @@
 //! Where files go. Apps launched from Finder start in "/", which is
 //! read-only, so nothing may be written relative to the working directory.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn home() -> PathBuf {
     std::env::var_os("HOME")
@@ -86,7 +86,7 @@ pub fn last_project() -> Option<PathBuf> {
 }
 
 pub fn set_last_project(path: &std::path::Path) {
-    let _ = std::fs::write(last_project_file(), path.to_string_lossy().as_bytes());
+    crate::settings::keep(&last_project_file(), &path.to_string_lossy());
     add_recent(path);
 }
 
@@ -110,7 +110,7 @@ fn add_recent(path: &std::path::Path) {
     list.insert(0, path.to_path_buf());
     list.truncate(10);
     let text: Vec<String> = list.iter().map(|p| p.to_string_lossy().to_string()).collect();
-    let _ = std::fs::write(recent_file(), text.join("\n"));
+    crate::settings::keep(&recent_file(), &text.join("\n"));
 }
 
 /// Where automatic backups of a show go: ~/Documents/Kickline/Backups/<show>/
@@ -155,6 +155,23 @@ pub fn reports_dir() -> PathBuf {
     } else {
         projects_dir()
     }
+}
+
+/// Where a file is written before it takes the place of the one that is there.
+pub fn part_of(file: &Path) -> PathBuf {
+    let mut name = file.file_name().unwrap_or_default().to_os_string();
+    name.push(".part");
+    file.with_file_name(name)
+}
+
+/// Write a file whole, or not at all: what was there stays if it can't be.
+pub fn write_whole(file: &Path, what: &[u8]) -> std::io::Result<()> {
+    let part = part_of(file);
+    let done = std::fs::write(&part, what).and_then(|()| std::fs::rename(&part, file));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    done
 }
 
 /// Show a file in Finder / Explorer / the file manager.

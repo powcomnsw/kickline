@@ -99,6 +99,14 @@ pub fn dot(ui: &mut egui::Ui, colour: Color32) -> egui::Response {
     resp
 }
 
+/// A line or two over the bottom of the window, for a few seconds. (All of
+/// them have this one place: who shows one looks that no other is there.)
+pub fn bottom_note(ctx: &egui::Context, id: &'static str, say: impl FnOnce(&mut egui::Ui)) {
+    egui::Area::new(egui::Id::unique(id)).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -18.0]).order(egui::Order::Foreground).interactable(false).show(ctx, |ui| {
+        egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(14, 9)).show(ui, |ui| ui.horizontal(say));
+    });
+}
+
 /// Which way a triangle points.
 #[derive(Clone, Copy)]
 pub enum Point {

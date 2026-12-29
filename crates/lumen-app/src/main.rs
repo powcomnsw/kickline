@@ -58,6 +58,7 @@ mod theme;
 mod modifiers_ui;
 mod monitor;
 mod set_recording;
+mod settings;
 #[cfg(test)]
 mod detect_study;
 mod topbar;
@@ -230,6 +231,8 @@ pub struct LumenApp {
     pub wave: wave::History,
     /// Faults in the pages, and what is shown after one.
     pub mishaps: mishap::Mishaps,
+    /// That settings can't be saved.
+    pub settings_note: settings::Note,
     /// New versions of Kickline.
     pub updates: updates::Handle,
     pub updates_page: updates_ui::State,
@@ -324,6 +327,7 @@ impl LumenApp {
             maker: None,
             maker_kept: Vec::new(),
             mishaps: Default::default(),
+            settings_note: Default::default(),
             parts: None,
             stage: Default::default(),
             looks: Default::default(),
@@ -1184,6 +1188,7 @@ impl LumenApp {
         if room {
             guide::ui(&mut v, ctx);
             opened_note(&mut v, ctx);
+            settings::note(&mut v, ctx);
             mishap::note(&mut v, ctx);
             updates_ui::whats_new(&mut v, ctx);
         }
@@ -1277,14 +1282,10 @@ fn opened_note(v: &mut View, ctx: &egui::Context) {
         return;
     }
     let t = theme::current();
-    egui::Area::new(egui::Id::unique("opened_note")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -18.0]).order(egui::Order::Foreground).interactable(false).show(ctx, |ui| {
-        egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(14, 9)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                util::tick(ui.painter(), r.center(), 12.0, t.ok);
-                ui.label(egui::RichText::new(format!("Opened {}", v.s.session.name())).font(theme::bold(t.text_size)));
-            });
-        });
+    util::bottom_note(ctx, "opened_note", |ui| {
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+        util::tick(ui.painter(), r.center(), 12.0, t.ok);
+        ui.label(egui::RichText::new(format!("Opened {}", v.s.session.name())).font(theme::bold(t.text_size)));
     });
 }
 

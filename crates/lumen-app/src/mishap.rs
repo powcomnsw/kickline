@@ -85,14 +85,10 @@ pub fn note(v: &mut View, ctx: &egui::Context) {
         return;
     }
     let t = theme::current();
-    egui::Area::new(egui::Id::unique("mishap_note")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -18.0]).order(egui::Order::Foreground).interactable(false).show(ctx, |ui| {
-        egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(14, 9)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                ui.painter().circle_filled(r.center(), 4.0, t.warn);
-                ui.label(RichText::new("That page hit an error, so it was closed. The lights carry on.").font(theme::bold(t.text_size)));
-            });
-        });
+    crate::util::bottom_note(ctx, "mishap_note", |ui| {
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+        ui.painter().circle_filled(r.center(), 4.0, t.warn);
+        ui.label(RichText::new("That page hit an error, so it was closed. The lights carry on.").font(theme::bold(t.text_size)));
     });
 }
 

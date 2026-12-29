@@ -893,6 +893,14 @@ fn perf_checks(app: &View) -> Vec<Check> {
     }
     v.push(auto_check(app));
     v.push(alerts_check(app));
+    v.push(match &app.s.session.save_error {
+        None => check("Saving", "Show", Status::Pass, format!("{} is kept as you change it", app.s.session.name())),
+        Some(e) => check("Saving", "Show", Status::Warn, format!("not saved: {e}")).hint("Is the disk full, or the folder locked? Kickline keeps trying. Save as… puts it somewhere else."),
+    });
+    v.push(match crate::settings::trouble() {
+        None => check("Saving", "Settings", Status::Pass, "kept for the next start"),
+        Some((file, e)) => check("Saving", "Settings", Status::Warn, format!("can't be saved: {e} ({})", file.display())).hint("Is the disk full, or the folder locked? Until it can, they'll be back to what they were the next time."),
+    });
     let (w, e) = log::counts();
     v.push(check(
         "Log",

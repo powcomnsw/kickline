@@ -106,9 +106,7 @@ impl Kept {
     }
 
     fn write(&self, at: &Path) -> std::io::Result<()> {
-        let part = at.with_extension("part");
-        std::fs::write(&part, serde_json::to_string_pretty(self).unwrap_or_default())?;
-        std::fs::rename(&part, at)
+        crate::paths::write_whole(at, serde_json::to_string_pretty(self).unwrap_or_default().as_bytes())
     }
 }
 
@@ -204,9 +202,7 @@ impl Parts {
                 k.put(Track { mark: sound.to_text(), ..t.clone() });
                 CHANGES.fetch_add(1, Ordering::Release);
                 if !cfg!(test) {
-                    if let Err(e) = k.write(&at()) {
-                        crate::log::warn("parts", format!("not saved: {e}"));
-                    }
+                    crate::settings::went(&at(), k.write(&at()));
                 }
             }
             t.parts

@@ -136,7 +136,7 @@ pub fn saved() -> Option<usize> {
 /// Switch theme and remember it for next launch.
 pub fn choose(ctx: &egui::Context, i: usize) {
     set(ctx, i);
-    let _ = std::fs::write(settings_file(), current().name);
+    crate::settings::keep(&settings_file(), current().name);
 }
 
 /// Atkinson Hyperlegible (designed for low-vision legibility) for text,

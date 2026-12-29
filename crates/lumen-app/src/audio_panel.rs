@@ -74,8 +74,8 @@ fn source_file() -> std::path::PathBuf {
 /// Remember the source for next launch: "off", "demo", "app:<bundle id>" or "device:<id>".
 /// Its name goes in a file of its own, to say which one is missing.
 fn remember(what: &str, name: &str) {
-    let _ = std::fs::write(source_file(), what);
-    let _ = std::fs::write(source_name_file(), name);
+    crate::settings::keep(&source_file(), what);
+    crate::settings::keep(&source_name_file(), name);
 }
 
 fn source_name_file() -> std::path::PathBuf {
@@ -180,7 +180,7 @@ pub fn keep_settings(e: &Engine, saved: &mut String, dragging: bool) {
     }
     let now = settings_text(&e.sync, &e.audio_settings);
     if now != *saved {
-        let _ = std::fs::write(timing_file(), &now);
+        crate::settings::keep(&timing_file(), &now);
         *saved = now;
     }
 }

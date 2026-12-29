@@ -100,6 +100,13 @@ another effect.
 Everything you've got still works. Check the internet connection (a venue's
 Wi-Fi often wants you to log in first), then press **Try again**.
 
+## "Kickline can't save its settings"
+
+The theme, the music source, the panels' widths and the like couldn't be written to disk, with
+the reason under it: usually the disk is full, or the folder is locked. Everything works as it
+is, but next time those settings are back to what they were. **Setup › Diagnostics** names the
+file, under **Saving**. (A show that can't be saved says so in the top bar, beside its name.)
+
 ## My show won't open
 
 Kickline never overwrites a show it can't read. It renames it *"… (couldn't

@@ -466,11 +466,9 @@ impl Updates {
     }
 
     fn remember(&self) {
-        let part = self.data.join("updates.part");
-        let written = serde_json::to_vec_pretty(&self.memory).map_err(std::io::Error::other).and_then(|b| std::fs::write(&part, b)).and_then(|()| std::fs::rename(&part, self.data.join("updates.json")));
-        if let Err(e) = written {
-            crate::log::warn("updates", format!("not saved: {e}"));
-        }
+        let file = self.data.join("updates.json");
+        let written = serde_json::to_vec_pretty(&self.memory).map_err(std::io::Error::other).and_then(|b| crate::paths::write_whole(&file, &b));
+        crate::settings::went(&file, written);
     }
 
     fn show(&self) {
@@ -610,8 +608,7 @@ impl Updates {
             if b.len() as u64 != size || fingerprint(&b) != print {
                 return Err("its fingerprint isn't right: thrown away".to_string());
             }
-            let part = to.with_extension("part");
-            std::fs::create_dir_all(self.folder()).and_then(|()| std::fs::write(&part, &b)).and_then(|()| std::fs::rename(&part, &to)).map_err(|e| e.to_string())
+            std::fs::create_dir_all(self.folder()).and_then(|()| crate::paths::write_whole(&to, &b)).map_err(|e| e.to_string())
         });
         match kept {
             // (Read once more, from the disk.)
@@ -919,7 +916,7 @@ mod tests {
         u.asked(Ask::Look, NOW);
         // (What is written there is gone at once.)
         std::fs::create_dir_all(d.join("updates")).unwrap();
-        std::os::unix::fs::symlink("/dev/null", d.join("updates/Kickline-0.15.5-Setup.part")).unwrap();
+        std::os::unix::fs::symlink("/dev/null", crate::paths::part_of(&d.join("updates/Kickline-0.15.5-Setup.exe"))).unwrap();
         u.by_itself(NOW);
         assert_eq!((seen(&u).doing, seen(&u).trouble), (Doing::Nothing, Some(Trouble::TakenAway)));
         for k in 1..60 {

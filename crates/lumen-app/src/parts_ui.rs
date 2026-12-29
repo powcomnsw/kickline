@@ -101,7 +101,7 @@ impl Playback {
     fn save(&mut self) {
         let text = self.text();
         if text != self.saved {
-            let _ = std::fs::write(Self::file(), &text);
+            crate::settings::keep(&Self::file(), &text);
             self.saved = text;
         }
     }

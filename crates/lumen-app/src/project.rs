@@ -270,9 +270,7 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("json.saving");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
+    paths::write_whole(path, text.as_bytes())
 }
 
 fn write(path: &Path, p: &Project) -> Result<(), String> {
@@ -609,7 +607,7 @@ mod tests {
         write(&path, &p).unwrap();
         let q = read(&path).unwrap();
         assert_eq!(key(&p), key(&q));
-        assert!(!path.with_extension("json.saving").exists());
+        assert!(!paths::part_of(&path).exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

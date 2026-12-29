@@ -231,8 +231,7 @@ pub fn kept_of(music: &Path, id: &str, dir: &Path) -> Result<Kept, String> {
     }
     let bytes = print.to_bytes();
     for (at, bytes) in [(&at, &bytes), (&beside, &picture.to_bytes())] {
-        let part = at.with_extension("part");
-        std::fs::write(&part, bytes).and_then(|_| std::fs::rename(&part, at)).map_err(|e| format!("{}: {e}", at.display()))?;
+        crate::paths::write_whole(at, bytes).map_err(|e| format!("{}: {e}", at.display()))?;
     }
     // (As it reads back, so the first time is no different from the next.)
     Ok(Kept { print: (Print::from_bytes(&bytes).unwrap_or(print), at), picture: (picture, beside) })
@@ -363,7 +362,7 @@ fn made_of(music: &Path, id: &str, grid: PlainGrid, dir: &Path) -> Result<(), St
     let sound = lumen_audio::trackfile::decode_mono(music, RATE)?;
     let made = lumen_audio::plain::made_of(&sound, RATE as f32, grid).ok_or_else(|| format!("{}: too short", music.display()))?;
     let at = kept_at(music, id, dir)?.with_extension("kpl");
-    std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&at, made.to_bytes())).map_err(|e| format!("{}: {e}", at.display()))
+    std::fs::create_dir_all(dir).and_then(|_| crate::paths::write_whole(&at, &made.to_bytes())).map_err(|e| format!("{}: {e}", at.display()))
 }
 
 /// Which grid a track's stretches were worked out against (it can be put right in rekordbox later).
@@ -398,7 +397,7 @@ pub fn stretches_of(music: &Path, id: &str, grid: &[GridBeat], dir: &Path) -> Re
     let found = lumen_audio::speeds::stretches(&sound, RATE as f32, &beats);
     let text = std::iter::once(grid_mark(grid)).chain(found.iter().map(|s| format!("{} {} {} {}", s.from_s, s.to_s, s.beat_s, s.bpm))).collect::<Vec<_>>().join("\n");
     let at = kept_at(music, id, dir)?.with_extension("kst");
-    std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&at, text)).map_err(|e| format!("{}: {e}", at.display()))?;
+    std::fs::create_dir_all(dir).and_then(|_| crate::paths::write_whole(&at, text.as_bytes())).map_err(|e| format!("{}: {e}", at.display()))?;
     Ok(found)
 }
 

@@ -38,7 +38,7 @@ impl Layout {
     /// Write changes once the mouse is let go.
     pub fn save_when_idle(&mut self, ctx: &egui::Context) {
         if self.dirty && !ctx.input(|i| i.pointer.any_down()) {
-            let _ = std::fs::write(file(), text(&self.widths));
+            crate::settings::keep(&file(), &text(&self.widths));
             self.dirty = false;
         }
     }
@@ -156,7 +156,7 @@ pub fn mend_saved_file(path: &std::path::Path) {
     let is_window = |l: &str| l.trim_start().starts_with("\"window\":");
     if text.lines().any(|l| is_window(l) && !can_open(l)) {
         let mended: String = text.lines().filter(|l| !is_window(l)).map(|l| format!("{l}\n")).collect();
-        let _ = std::fs::write(path, mended);
+        crate::settings::keep(path, &mended);
     }
 }
 

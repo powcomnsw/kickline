@@ -54,11 +54,7 @@ impl Record {
 
 /// Write a file whole or not at all.
 pub fn put(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = path.with_extension("part");
-    std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, path)).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("Couldn't save {}: {e}", path.file_name().unwrap_or_default().to_string_lossy())
-    })
+    crate::paths::write_whole(path, bytes).map_err(|e| format!("Couldn't save {}: {e}", path.file_name().unwrap_or_default().to_string_lossy()))
 }
 
 /// What reading the folder found.

@@ -117,9 +117,7 @@ pub fn alerts_dir() -> PathBuf {
 /// Write `value` to `path` whole: to a temporary file first, then renamed,
 /// so a reader never sees half a file.
 pub fn write_atomic(path: &Path, value: &serde_json::Value) -> std::io::Result<()> {
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(value).unwrap_or_default())?;
-    std::fs::rename(&tmp, path)
+    crate::paths::write_whole(path, &serde_json::to_vec_pretty(value).unwrap_or_default())
 }
 
 type Job = Box<dyn FnOnce() + Send>;
