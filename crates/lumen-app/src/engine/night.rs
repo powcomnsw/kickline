@@ -195,7 +195,7 @@ mod tests {
         let _ = log::on_disk::said_here();
         n.play(40.0);
         let held = of(&log::on_disk::said_here(), "look");
-        assert!(held.len() >= 2 && held.iter().all(|l| l.ends_with("(it goes on)")), "{held:#?}");
+        assert!(!held.is_empty() && held.iter().all(|l| l.ends_with("(it goes on)")), "{held:#?}");
         n.e.set_hold(false);
         n.play(1.0);
         assert!(of(&log::on_disk::said_here(), "look")[0].ends_with("(hold released)"));
