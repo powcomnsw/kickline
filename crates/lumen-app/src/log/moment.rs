@@ -37,11 +37,11 @@ impl Moment {
             mday: c_int,
             mon: c_int,
             year: c_int,
-            wday: c_int,
-            yday: c_int,
-            isdst: c_int,
-            gmtoff: c_long,
-            zone: *const c_char,
+            _wday: c_int,
+            _yday: c_int,
+            _isdst: c_int,
+            _gmtoff: c_long,
+            _zone: *const c_char,
         }
         extern "C" {
             fn localtime_r(time: *const i64, to: *mut Tm) -> *mut Tm;
@@ -67,7 +67,7 @@ impl Moment {
         struct Time {
             year: u16,
             month: u16,
-            week_day: u16,
+            _week_day: u16,
             day: u16,
             hour: u16,
             minute: u16,

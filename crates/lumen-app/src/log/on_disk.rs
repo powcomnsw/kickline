@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Files kept, the one being written included.
 const KEPT: usize = 10;
@@ -59,7 +59,7 @@ pub fn start(dir: PathBuf, who: String) {
             match rx.recv() {
                 Ok(Said::Line(l)) => {
                     let lost = LOST.swap(0, Ordering::Relaxed);
-                    if lost > 0 {
+                    if lost > 0 && !book.closed {
                         book.put(&format!("(and {lost} more, left out: the disk was too slow)\n"));
                     }
                     book.write(&l);
@@ -100,9 +100,15 @@ pub fn said_here() -> Vec<(&'static str, String)> {
 pub fn close() {
     let Some(tx) = DESK.get() else { return };
     let (done, written) = sync_channel(1);
-    if tx.try_send(Said::Closing(done)).is_ok() {
-        let _ = written.recv_timeout(Duration::from_secs(1));
+    let until = Instant::now() + Duration::from_secs(1);
+    // (Full: the disk is slow. There will be room for one more in a moment.)
+    while tx.try_send(Said::Closing(done.clone())).is_err() {
+        if Instant::now() >= until {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
+    let _ = written.recv_timeout(until.saturating_duration_since(Instant::now()));
 }
 
 /// The last two files (this run's, and the one before), each with its last `most` lines: for a report.
@@ -154,7 +160,9 @@ fn was_closed(file: &Path) -> bool {
 struct Book {
     dir: PathBuf,
     who: String,
+    /// None: it can't be written to right now.
     file: Option<File>,
+    path: Option<PathBuf>,
     bytes: u64,
     longest: u64,
     /// When the line before was said.
@@ -168,7 +176,7 @@ struct Book {
 
 impl Book {
     fn begin(dir: &Path, at: Moment, who: &str) -> Book {
-        let mut b = Book { dir: dir.into(), who: who.into(), file: None, bytes: 0, longest: LONGEST, last: at, in_minute: 0, left_out: 0, closed: false, trouble: None };
+        let mut b = Book { dir: dir.into(), who: who.into(), file: None, path: None, bytes: 0, longest: LONGEST, last: at, in_minute: 0, left_out: 0, closed: false, trouble: None };
         let before = files(dir).pop().filter(|f| !was_closed(f));
         b.open(at);
         if let Some(f) = before {
@@ -180,20 +188,44 @@ impl Book {
     /// A new file, with who this is and the day at the top. The oldest go.
     fn open(&mut self, at: Moment) {
         let stem = format!("Kickline {:04}-{:02}-{:02} {:02}.{:02}.{:02}", at.year, at.month, at.day, at.hour, at.minute, at.second);
-        let new = |more: &str| OpenOptions::new().write(true).create_new(true).open(self.dir.join(format!("{stem}{more}.txt")));
         // (More than one in a second: the letter goes after the name, and so does the file.)
-        let made = std::fs::create_dir_all(&self.dir).and_then(|()| {
-            ["", "b", "c", "d"].iter().map(|m| new(m)).find(|f| !matches!(f, Err(e) if e.kind() == ErrorKind::AlreadyExists)).unwrap_or(Err(ErrorKind::AlreadyExists.into()))
+        let names = ["", "b", "c", "d"].map(|more| self.dir.join(format!("{stem}{more}.txt")));
+        let new = |path: &PathBuf| Some((OpenOptions::new().write(true).create_new(true).open(path), path.clone()));
+        let made = std::fs::create_dir_all(&self.dir).and_then(|()| match names.iter().filter_map(new).find(|(f, _)| !matches!(f, Err(e) if e.kind() == ErrorKind::AlreadyExists)) {
+            Some((f, path)) => f.map(|f| (f, path)),
+            None => Err(ErrorKind::AlreadyExists.into()),
         });
-        self.bytes = 0;
+        let head = format!("{}\n{}\n\n", self.who, at.date());
+        let made = made.and_then(|(mut f, path)| match f.write_all(head.as_bytes()) {
+            Ok(()) => Ok((f, path)),
+            // (An empty one is no use, and would push out one that is.)
+            Err(e) => {
+                let _ = std::fs::remove_file(path);
+                Err(e)
+            }
+        });
         match made {
-            Ok(f) => (self.file, self.trouble) = (Some(f), None),
+            Ok((f, path)) => {
+                (self.file, self.path, self.bytes, self.trouble) = (Some(f), Some(path), head.len() as u64, None);
+                let all = files(&self.dir);
+                for old in &all[..all.len().saturating_sub(KEPT)] {
+                    let _ = std::fs::remove_file(old);
+                }
+            }
             Err(e) => (self.file, self.trouble) = (None, Some(e.to_string())),
         }
-        self.put(&format!("{}\n{}\n\n", self.who, at.date()));
-        let all = files(&self.dir);
-        for old in &all[..all.len().saturating_sub(KEPT)] {
-            let _ = std::fs::remove_file(old);
+    }
+
+    /// It couldn't be written to: once more, in the same file if there is one.
+    fn again(&mut self, at: Moment) {
+        let Some(path) = &self.path else { return self.open(at) };
+        match OpenOptions::new().append(true).open(path) {
+            Ok(f) => {
+                (self.file, self.trouble) = (Some(f), None);
+                self.put("\n(some is missing here: it couldn't be written)\n");
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => self.open(at),
+            Err(e) => self.trouble = Some(e.to_string()),
         }
     }
 
@@ -214,8 +246,7 @@ impl Book {
             self.next_minute();
             // (The disk may have room again.)
             if self.file.is_none() {
-                self.open(l.at);
-                self.last = l.at;
+                self.again(l.at);
             }
         }
         self.in_minute += 1;
@@ -368,6 +399,31 @@ mod tests {
         let text = &read(&d.0)[0].1;
         assert_eq!(text.matches("dmx  ").count(), MOST_A_MINUTE as usize);
         assert!(text.ends_with(&format!("(and {} more in that minute, left out)\n20:02:00.4  look        the next minute\n", 5000 - MOST_A_MINUTE)), "{}", &text[text.len() - 200..]);
+    }
+
+    /// The disk was full for half an hour. Every minute it was tried again with
+    /// a new file, and as only ten are kept, the nights before would have gone.
+    #[test]
+    fn a_full_disk_costs_none_of_the_nights_before() {
+        let d = folder("full");
+        for day in 20..29 {
+            Book::begin(&d.0, Moment { day, ..at(20, 0, 0) }, "Kickline").close(Moment { day, ..at(23, 0, 0) });
+        }
+        let mut b = Book::begin(&d.0, at(20, 0, 0), "Kickline");
+        b.write(&line(at(20, 0, 1), "app", "before"));
+        let full = || File::open(d.0.join("Kickline 2026-12-30 20.00.00.txt")).ok(); // (Can only be read: as good as full.)
+        for minute in 1..31 {
+            b.file = full();
+            b.write(&line(at(20, minute, 0), "look", "not written"));
+            assert!(b.trouble.is_some());
+        }
+        b.write(&line(at(20, 31, 0), "look", "after"));
+        assert!(b.trouble.is_none());
+        let all = read(&d.0);
+        assert_eq!(all.len(), KEPT);
+        assert!(all[0].0.contains("2026-12-20"), "{:?}", all.iter().map(|f| &f.0).collect::<Vec<_>>());
+        let text = &all[9].1;
+        assert!(text.contains("before\n") && text.contains("missing") && text.ends_with("20:31:00.4  look        after\n"), "in the same file, and it says that some is missing: {text}");
     }
 
     /// The folder can't be written to: Kickline runs all the same.

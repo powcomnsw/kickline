@@ -38,19 +38,20 @@ impl Who {
 }
 
 impl Engine {
-    fn wants_the_lights(&self, who: Who) -> bool {
+    /// (`player`: it would have the lights show something.)
+    fn wants_the_lights(&self, who: Who, player: bool) -> bool {
         match who {
             Who::Blackout => self.blackout,
             Who::Test => self.test.is_some(),
             Who::Sweep => self.sweep.is_some(),
-            Who::Player => self.set_playing().is_none() && self.players_lights().is_some(),
+            Who::Player => self.set_playing().is_none() && player,
             Who::Show => true,
         }
     }
 
     /// Who has the lights now. What can't go on beside it ends, and doesn't
     /// come back by itself afterwards.
-    pub(super) fn settle_the_lights(&mut self) -> Who {
+    fn settle_the_lights(&mut self, player: bool) -> Who {
         self.test = self.test.filter(|t| t.fixture < self.output.fixtures.len());
         self.sweep = self.sweep.filter(|s| s.lumiverse < self.output.lumiverses.len());
         // Of a test and a sweep the one started last goes on.
@@ -61,7 +62,7 @@ impl Engine {
         if self.blackout {
             (self.test, self.sweep) = (None, None);
         }
-        let who = Who::ORDER.into_iter().find(|w| self.wants_the_lights(*w)).unwrap_or_default();
+        let who = Who::ORDER.into_iter().find(|w| self.wants_the_lights(*w, player)).unwrap_or_default();
         if std::mem::replace(&mut self.with, who) != who {
             log::info("lights", format!("now with the {}", who.name()));
         }
@@ -85,7 +86,8 @@ impl Engine {
         let stage = self.comp.strip_stage();
         let count = |group: Option<&str>| self.output.fixtures.iter().filter(|f| group.is_none_or(|g| f.groups.iter().any(|x| x == g))).map(|f| self.output.types.get(f.type_id).map_or(0, |t| t.pixel_count())).sum();
         stage.time(&count, drawn);
-        let who = self.settle_the_lights();
+        let player = self.players_lights();
+        let who = self.settle_the_lights(player.is_some());
         if who == Who::Blackout {
             self.glow.clear();
         }
@@ -106,7 +108,7 @@ impl Engine {
                 }
             }
             Who::Player => {
-                if let Some(n) = self.players_lights() {
+                if let Some(n) = player {
                     (self.dmx, self.lights) = (n.dmx, n.lights);
                 }
             }
