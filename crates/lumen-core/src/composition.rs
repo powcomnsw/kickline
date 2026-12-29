@@ -379,6 +379,9 @@ pub struct Composition {
     /// The brightness given for the part of the song that came last.
     #[serde(skip, default = "one")]
     part_level: f32,
+    /// The part of the song a moment ago.
+    #[serde(skip)]
+    part_was: Option<Section>,
     /// The beat the lights are drawn at (the analysis beat moved earlier by the
     /// output lookahead).
     #[serde(skip)]
@@ -471,6 +474,7 @@ impl Composition {
             quiet: false,
             look_level: 1.0,
             part_level: 1.0,
+            part_was: None,
             beat: 0.0,
             analysis_beat: 0.0,
             bar_pos: None,
@@ -519,7 +523,7 @@ impl Composition {
         new.auto_shapes = std::mem::take(&mut self.auto_shapes);
         new.beside = self.beside.take();
         (new.track_id, new.other_track, new.taken_over, new.mixed_at_s, new.drop_size) = (self.track_id, self.other_track, self.taken_over, self.mixed_at_s, self.drop_size);
-        (new.look_level, new.part_level) = (self.look_level, self.part_level);
+        (new.look_level, new.part_level, new.part_was) = (self.look_level, self.part_level, self.part_was);
         (new.cue_now, new.cue_waits, new.line) = (self.cue_now, None, self.line);
         (new.knobs, new.last_hits) = (std::mem::take(&mut self.knobs), self.last_hits);
         *self = new;
@@ -677,9 +681,11 @@ impl Composition {
             if matches!(s, Section::Drop) || (s == Section::Groove && matches!(self.sections.past.back(), Some((Section::Pause, _)))) {
                 self.phrase.anchor();
             }
-            if self.looks.auto {
-                self.apply_look(s);
-            }
+        }
+        // (The part that shows: one the DJ calls by hand is one too.)
+        let part = self.sections.current();
+        if self.part_was.replace(part).is_some_and(|was| was != part) && self.looks.auto {
+            self.apply_look(part);
         }
         self.run_director();
         // (Between tracks is no pause in a song: the calm look is as bright as it is meant to be.)
@@ -1410,6 +1416,34 @@ mod tests {
         back.looks.auto = true;
         back.set_audio(AudioBands::default());
         assert_eq!(back.look_level, 1.0);
+    }
+
+    /// "Hold to build" and the drop after it. Auto went along, but the clips,
+    /// colours and brightness for each part stayed with the part that is heard:
+    /// a drop by hand out of a pause came at a tenth. (Found by `mixed`.)
+    #[test]
+    fn the_looks_for_each_part_go_with_a_build_and_a_drop_by_hand() {
+        let mut c = Composition::demo();
+        c.looks.auto = true;
+        c.looks.level = [0.8, 0.6, 0.9, 0.1, 1.0];
+        c.layers[2].looks[Section::Drop.index()] = LayerLook::Play(1);
+        let run = |c: &mut Composition, beats: f64| {
+            let end = c.beat + beats;
+            while c.beat < end {
+                c.tick(0.025);
+                c.set_audio(AudioBands::default());
+            }
+            (c.sections.current(), c.look_level, c.layers[2].active)
+        };
+        let before = run(&mut c, 1.0);
+        assert_eq!(before.1, 1.0, "nothing has changed yet");
+        c.sections.force(Section::BuildUp, 64);
+        assert_eq!(run(&mut c, 1.0), (Section::BuildUp, 0.9, before.2));
+        c.sections.force(Section::Drop, 16);
+        assert_eq!(run(&mut c, 1.0), (Section::Drop, 1.0, Some(1)));
+        // Then it is what is heard again.
+        let (part, level, _) = run(&mut c, 20.0);
+        assert_eq!((part, level), (Section::Pause, 0.1));
     }
 
     #[test]

@@ -2008,7 +2008,8 @@ impl Engine {
             }
         };
         (self.dmx, self.lights) = onto_the_lights(&self.output, &self.comp, &self.frame, &stage, drawn, &instead, Some((&mut self.glow, self.tick_s)), &self.heads.now);
-        self.heads.seen(&self.lights);
+        // (The light of a test says nothing about how bright the look is.)
+        self.heads.seen(if test.is_some() { &[] } else { &self.lights });
         if let Some(n) = self.follows_the_player() {
             (self.dmx, self.lights) = (n.dmx, n.lights);
         }
@@ -2378,6 +2379,8 @@ fn beats_to_land(l: &crate::rekordbox::Lock, now: Instant) -> f32 {
 mod tests {
     use super::*;
     use lumen_audio::AudioFeed;
+
+    mod mixed;
 
     /// Overloaded CI VMs (GitHub's macOS runners) can sleep 100 ms when asked
     /// for 20 ms. Rate assertions are meaningless there.

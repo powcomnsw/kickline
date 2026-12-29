@@ -383,6 +383,23 @@ mod tests {
         assert!(e.lights[first + 1][0] != [255; 3] || e.lights[first][0] != [0; 3]);
     }
 
+    /// They go by how bright the other lights were in the last frame, and a
+    /// light being tested was one of those: all of them flashed when it ended.
+    #[test]
+    fn they_do_not_flash_when_a_light_test_ends() {
+        let mut e = engine();
+        e.comp.master = 0.0;
+        run(&mut e, 44);
+        for tested in 0..e.output.fixtures.len() - EXAMPLES {
+            e.test = Some(crate::engine::FixtureTest::new(tested));
+            run(&mut e, 3);
+            assert!(e.lights[tested].iter().flatten().any(|v| *v > 0));
+            e.test = None;
+            run(&mut e, 1);
+            assert!(e.lights.iter().flatten().flatten().all(|v| *v == 0), "after {tested}: {:?}", (0..EXAMPLES).map(|i| sent(&e, i, 4)).collect::<Vec<_>>());
+        }
+    }
+
     /// The example ones must never reach a real light.
     #[test]
     fn the_example_heads_are_on_a_lumiverse_that_sends_nothing() {
