@@ -22,8 +22,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod lights;
+mod night;
 mod sending;
 pub use lights::{FixtureTest, Sweep, Who};
+pub use night::SetEvent;
 pub use sending::{heard_on, what_is_sent, OtherDesks};
 
 /// Where the audio analysis comes from.
@@ -135,23 +137,10 @@ pub enum Hears {
     All,
 }
 
-/// One change in what Auto was showing, kept so a night can be reviewed.
-#[derive(Clone, Debug)]
-pub struct SetEvent {
-    /// Seconds since Kickline started.
-    pub t: f64,
-    pub section: lumen_core::Section,
-    pub look: String,
-    pub palette: String,
-    /// The section just became a drop.
-    pub drop: bool,
-}
-
-const SET_LOG_MAX: usize = 1500;
-
 pub struct Engine {
     /// What Auto played, in order (the set overview).
     pub set_log: Vec<SetEvent>,
+    noted: night::Noted,
     /// The look last switched off with "Never use" (its card, its name, when), for Undo.
     pub switched_off: Option<(String, String, f64)>,
     pub comp: Composition,
@@ -451,6 +440,7 @@ impl Engine {
             seen_hits: [0; 2],
             prev_section: None,
             set_log: Vec::new(),
+            noted: Default::default(),
             switched_off: None,
             quiet_s: 0.0,
             decks_stopped: false,
@@ -505,33 +495,6 @@ impl Engine {
     /// Seconds the engine has been running.
     pub fn uptime_s(&self) -> f64 {
         self.time_s
-    }
-
-    /// Note a change of look or section while Auto is running.
-    fn log_set(&mut self) {
-        if !self.comp.director.on || self.comp.director_rt.look_name.is_empty() {
-            return;
-        }
-        let section = self.comp.sections.current();
-        let look = &self.comp.director_rt.look_name;
-        if self.set_log.last().is_some_and(|l| l.section == section && l.look == *look) {
-            return;
-        }
-        let drop = section == lumen_core::Section::Drop && self.set_log.last().is_none_or(|l| l.section != section);
-        self.set_log.push(SetEvent { t: self.time_s, section, look: look.clone(), palette: self.comp.director_rt.palette_name.clone(), drop });
-        if self.set_log.len() > SET_LOG_MAX {
-            self.set_log.remove(0);
-        }
-    }
-
-    /// Something the user pressed, for the set recording: what it was, what it
-    /// was on (a scene, a look) if anything, and what was showing. Without it
-    /// a burst of looks can't be told from the engine's own doing afterwards.
-    pub fn pressed(&mut self, what: &str, on: &str) {
-        let (section, look) = (self.comp.sections.current().name(), &self.comp.director_rt.look_name);
-        if let Some(r) = &mut self.set_rec {
-            r.event("press", "", serde_json::json!({ "what": what, "on": (!on.is_empty()).then_some(on), "section": section, "look": look }));
-        }
     }
 
     /// Skip: another look for this part, now. (Not while the look is held.)
@@ -944,7 +907,7 @@ impl Engine {
         let t = Instant::now();
         let mut drawn = lumen_core::Drawn::default();
         self.frame = self.comp.render_drawn(&|_| None, &mut drawn);
-        self.log_set();
+        self.note_the_night();
         self.heads.step(&self.output, &self.comp, &self.frame, dt as f32);
         Metrics::smooth(
             &mut self.metrics.render_ms,
@@ -1459,7 +1422,7 @@ impl Engine {
             }
             if let Some(dir) = &self.alerts_dir {
                 let tail: Vec<_> = recent.iter().rev().take(60).rev().collect();
-                let looks: Vec<_> = self.set_log.iter().rev().take(30).rev().map(|e| serde_json::json!({ "t": e.t, "section": e.section.name(), "look": e.look })).collect();
+                let looks: Vec<_> = self.set_log.iter().rev().take(30).rev().map(|e| serde_json::json!({ "t": e.t, "section": e.section.name(), "look": e.look, "why": e.why })).collect();
                 let evidence = serde_json::json!({ "status": self.status_json(), "trace": tail, "looks": looks });
                 let (dir, a) = (dir.clone(), a.clone());
                 crate::monitor::write_later(move || {

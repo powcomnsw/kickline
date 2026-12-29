@@ -126,6 +126,11 @@ Kickline has kept a report of what happened: please send it, as below.
 
 Nothing is uploaded by Kickline itself.
 
+**Did it happen last night?** Kickline keeps a log of the last ten times it ran: each look and
+why it came, what you pressed, the tracks, and every warning, all with the time. The report has
+this time and the one before in it. To read them yourself: **Setup › Diagnostics**, open
+**Event log** at the bottom, and click **Show the files**.
+
 **Lights doing the wrong thing at the wrong time?** Record the set and send that too:
 see [Recording a set](13-Watching-a-set.md#recording-a-set). The report and the
 recording both say which version and build you have.

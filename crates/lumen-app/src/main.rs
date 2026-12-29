@@ -1263,6 +1263,7 @@ impl eframe::App for LumenApp {
             let _ = h.join();
         }
         updates_ui::leave(self);
+        log::on_disk::close();
     }
 }
 
@@ -1296,16 +1297,10 @@ fn main() -> eframe::Result {
     }
     // (Before anything is read or written: the other one has the same files.)
     let Some(_open) = only_one::or_show_the_other() else { return Ok(()) };
+    log::info("app", format!("Kickline {} starting on {}/{}", version_and_build(), std::env::consts::OS, std::env::consts::ARCH));
+    // (From here on: that is its first line anyway.)
+    log::on_disk::start(paths::logs_dir(), format!("Kickline {}, {} {}", version_and_build(), std::env::consts::OS, std::env::consts::ARCH));
     priority::before_other_programs();
-    log::info(
-        "app",
-        format!(
-            "Kickline {} starting on {}/{}",
-            version_and_build(),
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        ),
-    );
     let crashes = log::previous_crashes();
     if !crashes.is_empty() {
         log::warn(
@@ -1330,7 +1325,7 @@ fn main() -> eframe::Result {
         persistence_path: Some(layout::saved_file()),
         ..Default::default()
     };
-    eframe::run_native(
+    let ended = eframe::run_native(
         "Kickline",
         options,
         Box::new(move |cc| {
@@ -1364,7 +1359,13 @@ fn main() -> eframe::Result {
             apply_args(&mut app, &args);
             Ok(Box::new(app))
         }),
-    )
+    );
+    if let Err(e) = &ended {
+        log::error("app", format!("the window couldn't be opened: {e}"));
+    }
+    // (Closed in `on_exit` already, if there was a window.)
+    log::on_disk::close();
+    ended
 }
 
 /// Handy for testing: --open=advanced,fixtures,dmx,audio,diagnostics  --audio=demo  --audio=file:song.mp3@60  --decks=<what Mixxx's add-on said beside that>  --dmx-out

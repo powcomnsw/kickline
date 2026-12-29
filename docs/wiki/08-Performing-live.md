@@ -91,7 +91,8 @@ With more than six, set the ones you want here to **More** on the Looks page.
 ## Set history
 
 **Set history ›** in Auto's column is a coloured timeline of what Auto has played
-this set, with the drops marked. Hover over it to see each look and its colours.
+this set, with the drops marked. Hover over it to see each look, its colours, and why it
+came: the part changed, its bars were up, you pressed Skip.
 
 ## Quick controls
 

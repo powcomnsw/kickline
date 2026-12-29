@@ -50,6 +50,11 @@ pub fn crash_dir() -> PathBuf {
     d
 }
 
+/// The log of the last times Kickline ran (`log::on_disk`).
+pub fn logs_dir() -> PathBuf {
+    data_dir().join("logs")
+}
+
 /// User-visible project folder: ~/Documents/Kickline.
 pub fn projects_dir() -> PathBuf {
     let d = home().join("Documents").join("Kickline");

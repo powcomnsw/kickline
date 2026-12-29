@@ -28,6 +28,23 @@ status file. Kickline keeps the newest 30.
 Diagnostics shows the alerts too, under **Monitor**, and every diagnostics
 report lists all the alerts from the session.
 
+## The log
+
+What happened on a night stays, also after Kickline has closed: a text file for each time it
+ran, the last ten of them, in the **logs** folder next to the status file. (**Setup ›
+Diagnostics › Event log › Show the files** opens it.)
+
+```
+23:40:12.4  track       recognised Some track (place, by its sound)
+23:40:27.1  look        Drop · Chase, UV (part change)
+23:40:43.2  pressed     skip
+23:40:43.3  look        Drop · Bounce, UV (skip)
+23:41:02.8  output      warning: ...
+```
+
+Each line has the time on your computer's clock. If the last line isn't "Kickline closed", it
+crashed or the computer went off; the next start says so in its own file.
+
 ## The live status file
 
 It's called `status.json` and lives in Kickline's data folder:

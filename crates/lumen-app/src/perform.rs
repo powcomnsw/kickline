@@ -102,11 +102,12 @@ pub fn set_strip(v: &mut View, ui: &mut egui::Ui) {
     if let Some(pos) = resp.hover_pos() {
         let at = from + ((pos.x - rect.left()) / rect.width()) as f64 * span;
         if let Some(e) = log.iter().rev().find(|e| e.t <= at) {
-            resp.on_hover_text(format!("{}  {:?}\n{}\n{}", clock(e.t), e.section, crate::looks::named(&v.e.comp, &e.look).unwrap_or_default(), e.palette));
+            resp.on_hover_text(format!("{}  {:?}\n{}\n{}\nWhy: {}", clock(e.t), e.section, crate::looks::named(&v.e.comp, &e.look).unwrap_or_default(), e.palette, e.why));
         }
     }
     let drops = log.iter().filter(|e| e.drop).count();
-    ui.label(RichText::new(format!("{} looks · {} drops · last {}", log.len(), drops, clock(span))).color(t.weak).size(t.text_size - 2.0));
+    let of = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    ui.label(RichText::new(format!("{} · {} · last {}", of(log.len(), "look"), of(drops, "drop"), clock(span))).color(t.weak).size(t.text_size - 2.0));
     if ui.small_button("Clear").clicked() {
         v.e.set_log.clear();
     }

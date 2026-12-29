@@ -1,5 +1,8 @@
 //! In-memory event log for the diagnostics report, plus crash capture.
 
+mod moment;
+pub mod on_disk;
+
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
@@ -47,27 +50,47 @@ pub fn uptime() -> f64 {
         .unwrap_or(0.0)
 }
 
+impl Log {
+    /// Adds a line, and returns what goes to disk for it. (There, one that
+    /// comes again and again is written once, and later how often it came.)
+    fn add(&mut self, t: f64, level: Level, source: &'static str, message: String) -> Vec<(&'static str, String)> {
+        if let Some(last) = self.entries.back_mut() {
+            if last.source == source && last.message == message && last.level == level {
+                last.count += 1;
+                last.t = t;
+                return Vec::new();
+            }
+        }
+        let again = self.entries.back().filter(|e| e.count > 1).map(|e| (e.source, format!("(the same {} more times, the last {:.0} s ago)", e.count - 1, t - e.t)));
+        if self.entries.len() >= MAX {
+            self.entries.pop_front();
+        }
+        let on_disk = match level {
+            Level::Info => message.clone(),
+            Level::Warn => format!("warning: {message}"),
+            Level::Error => format!("error: {message}"),
+        };
+        self.entries.push_back(Entry { t, level, source, message, count: 1 });
+        again.into_iter().chain([(source, on_disk)]).collect()
+    }
+}
+
 pub fn push(level: Level, source: &'static str, message: impl Into<String>) {
     let message = message.into();
-    let Ok(mut l) = log().lock() else { return };
-    let t = l.start.elapsed().as_secs_f64();
-    if let Some(last) = l.entries.back_mut() {
-        if last.source == source && last.message == message && last.level == level {
-            last.count += 1;
-            last.t = t;
-            return;
-        }
+    let to_disk = {
+        let Ok(mut l) = log().lock() else { return };
+        let t = l.start.elapsed().as_secs_f64();
+        l.add(t, level, source, message)
+    };
+    for (source, text) in to_disk {
+        on_disk::line(source, &text);
     }
-    if l.entries.len() >= MAX {
-        l.entries.pop_front();
-    }
-    l.entries.push_back(Entry {
-        t,
-        level,
-        source,
-        message,
-        count: 1,
-    });
+}
+
+/// Only for the log on disk: what comes so often that it would push all else
+/// out of the one here.
+pub fn note(source: &'static str, m: impl Into<String>) {
+    on_disk::line(source, &m.into());
 }
 
 pub fn info(source: &'static str, m: impl Into<String>) {
@@ -87,12 +110,10 @@ pub fn entries() -> Vec<Entry> {
         .unwrap_or_default()
 }
 
+/// (Asked with every picture of the window: no copy is made for it.)
 pub fn counts() -> (usize, usize) {
-    let e = entries();
-    (
-        e.iter().filter(|x| x.level == Level::Warn).count(),
-        e.iter().filter(|x| x.level == Level::Error).count(),
-    )
+    let of = |level| log().lock().map_or(0, |l| l.entries.iter().filter(|x| x.level == level).count());
+    (of(Level::Warn), of(Level::Error))
 }
 
 thread_local! {
@@ -155,6 +176,8 @@ pub fn install_panic_hook() {
             return;
         }
         let (iso, file) = crate::paths::timestamp();
+        // (First, and to another thread: whatever comes of the rest, it's in the log on disk.)
+        on_disk::line("app", &format!("{}: {info}", if caught { "hit an error and carried on" } else { "crashed" }));
         let bt = std::backtrace::Backtrace::force_capture();
         // (Never waits: whatever went wrong may be holding it.)
         let showing = SHOWING.try_lock().map(|s| s.clone()).unwrap_or_default();
@@ -237,16 +260,21 @@ mod tests {
         assert!(!CAUGHT.get());
     }
 
+    /// An output that fails with every frame: one line here with its number,
+    /// and on disk one line, with how often it came once something else does.
     #[test]
-    fn dedups_repeats() {
-        error("test-dedup", "boom");
-        error("test-dedup", "boom");
-        error("test-dedup", "boom");
-        let e: Vec<_> = entries()
-            .into_iter()
-            .filter(|e| e.source == "test-dedup")
-            .collect();
-        assert_eq!(e.len(), 1);
-        assert_eq!(e[0].count, 3);
+    fn what_comes_again_and_again_is_one_line() {
+        let mut l = Log { start: Instant::now(), entries: VecDeque::new() };
+        let mut say = |t: f64, level, m: &str| l.add(t, level, "dmx", m.to_string()).into_iter().map(|x| x.1).collect::<Vec<_>>();
+        assert_eq!(say(1.0, Level::Error, "no route"), ["error: no route"]);
+        assert_eq!(say(2.0, Level::Error, "no route"), [""; 0]);
+        assert_eq!(say(3.0, Level::Error, "no route"), [""; 0]);
+        assert_eq!(say(10.0, Level::Info, "no route"), ["(the same 2 more times, the last 7 s ago)", "no route"], "(as information it's another)");
+        assert_eq!(say(11.0, Level::Warn, "slow"), ["warning: slow"]);
+        assert_eq!(l.entries.iter().map(|e| (e.count, e.t)).collect::<Vec<_>>(), [(3, 3.0), (1, 10.0), (1, 11.0)]);
+        for k in 0..MAX + 5 {
+            l.add(12.0, Level::Info, "dmx", k.to_string());
+        }
+        assert_eq!((l.entries.len(), l.entries[0].message.as_str()), (MAX, "5"), "the oldest go");
     }
 }

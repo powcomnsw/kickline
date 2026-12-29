@@ -1416,6 +1416,8 @@ struct Report<'a> {
     /// Kickline's own alerts this session, oldest first.
     alerts: Vec<crate::monitor::Alert>,
     log: Vec<log::Entry>,
+    /// The log on disk of this run and the one before: what Kickline was closed over is still there.
+    log_on_disk: Vec<LogFile>,
     crashes: Vec<Crash>,
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<serde_json::Value>,
@@ -1426,6 +1428,12 @@ struct Summary {
     pass: usize,
     warn: usize,
     fail: usize,
+}
+
+#[derive(Serialize)]
+struct LogFile {
+    file: String,
+    lines: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -1587,10 +1595,11 @@ pub fn export(app: &mut View) -> Result<PathBuf, String> {
             .rev()
             .take(300)
             .rev()
-            .map(|e| serde_json::json!({ "t": e.t, "section": e.section.name(), "look": e.look, "palette": e.palette, "drop": e.drop }))
+            .map(|e| serde_json::json!({ "t": e.t, "section": e.section.name(), "look": e.look, "palette": e.palette, "drop": e.drop, "why": e.why }))
             .collect(),
         alerts: app.e.monitor.history.clone(),
         log: log::entries(),
+        log_on_disk: log::on_disk::read_back(&paths::logs_dir(), 3000).into_iter().map(|(file, lines)| LogFile { file, lines }).collect(),
         crashes: log::previous_crashes()
             .into_iter()
             .map(|(file, text)| Crash { file, text })
@@ -1717,7 +1726,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
     });
     ui.horizontal(|ui| {
         ui.checkbox(&mut app.diag.include_project, "Include project");
-        ui.weak("The report contains IP addresses, device names and your project. Nothing is sent anywhere.");
+        ui.weak("The report contains IP addresses, device names, the tracks that played and your project. Nothing is sent anywhere.");
     });
     let (p, w, f) = app.diag.summary_counts();
     ui.horizontal(|ui| {
@@ -1756,6 +1765,13 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
             }
             ui.add_space(8.0);
             ui.collapsing("Event log", |ui| {
+                ui.horizontal(|ui| {
+                    ui.weak("Kept in a file as well, for the last ten times Kickline ran, with each look and why it came.");
+                    if ui.small_button("Show the files").clicked() {
+                        paths::reveal(&log::on_disk::newest(&paths::logs_dir()));
+                    }
+                });
+                ui.add_space(4.0);
                 for e in log::entries().iter().rev().take(200) {
                     let col = match e.level {
                         Level::Info => Color32::from_gray(170),
