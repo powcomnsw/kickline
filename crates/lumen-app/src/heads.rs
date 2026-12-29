@@ -371,6 +371,13 @@ mod tests {
         let d = e.heads.now.get(first).unwrap().told.direction;
         let want = Aim::new(10.0, 20.0).direction();
         assert!((0..3).all(|k| (d[k] - want[k]).abs() < 0.01));
+        // (Blackout comes first, as with every other test of a light.)
+        e.blackout = true;
+        run(&mut e, 2);
+        assert!((0..EXAMPLES).all(|i| sent(&e, i, 4) == 0), "dark while they are aimed");
+        e.blackout = false;
+        run(&mut e, 2);
+        assert!(sent(&e, 1, 4) > 0);
         e.heads.aiming = None;
         run(&mut e, 2);
         assert!(e.lights[first + 1][0] != [255; 3] || e.lights[first][0] != [0; 3]);
