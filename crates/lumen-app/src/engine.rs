@@ -3065,11 +3065,14 @@ mod tests {
         p.composition.director.library_effects = lumen_core::fx::registry::all().iter().map(|e| e.id.clone()).collect();
         let minutes = std::env::var("SOAK_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(1);
         let (p99, _) = soak_with(minutes, p);
+        // (Without the compiler's help an effect takes several times as long:
+        // on GitHub's Intel Mac, busy with the other tests, one was switched
+        // off for it. How fast they are is judged as they are used.)
         if !cfg!(debug_assertions) {
             assert!(p99 < 5.0, "99% of ticks should take under 5 ms, not {p99:.2} ms");
+            let off: Vec<_> = lumen_core::fx::registry::switched_off().iter().map(|(e, why)| format!("{}: {why}", e.name)).collect();
+            assert!(off.is_empty(), "none of them is slow enough to be switched off: {off:?}");
         }
-        let off = lumen_core::fx::registry::switched_off();
-        assert!(off.is_empty(), "none of them is slow enough to be switched off: {off:?}");
     }
 
     #[test]
