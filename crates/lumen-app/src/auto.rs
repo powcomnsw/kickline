@@ -229,6 +229,9 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
             }
             ui.checkbox(&mut v.e.comp.director.drops_develop, "A long drop keeps its look: the other way round, then in other colours, and only then another")
                 .on_hover_text("Off, the look makes way for another each time its bars are up. Your own looks keep their colours.");
+            if v.e.comp.director.drops_develop && v.e.comp.director.own_order[lumen_core::Section::Drop.index()].on {
+                ui.label(RichText::new("Your drops go in your own order: there the next one comes instead.").color(t.weak).size(t.text_size - 2.0));
+            }
             ui.checkbox(&mut v.e.comp.director.track_theme, "Each track has a theme: one kind of movement and its colours come back in every part")
                 .on_hover_text("The theme opens a part where a look of its kind is on and suits the drop. After that the looks take turns as always. Another track, another theme.");
             ui.checkbox(&mut v.e.comp.director.bass_knob, "The lights follow your bass knob: low while the bass is out, and a hit when it slams back in")

@@ -32,6 +32,17 @@ pub(super) enum Turn {
     File(Arc<EffectFile>),
 }
 
+impl Turn {
+    /// As the engine calls it.
+    fn id(&self) -> String {
+        match self {
+            Turn::Look(l) => l.id.to_string(),
+            Turn::Own(l) => l.engine_id(),
+            Turn::File(e) => format!("fx:{}", e.id),
+        }
+    }
+}
+
 impl DirectorSettings {
     /// Everything there is for a part of the song, on or off, in the DJ's
     /// order. What he hasn't placed (something new) comes last, as it always stood.
@@ -74,6 +85,11 @@ impl Director {
         next(true).or_else(|| next(false))
     }
 
+    /// Whether the DJ's own order has another look to go on to than the one showing.
+    pub(super) fn another_in_order(&self, s: &DirectorSettings, inp: &Input) -> bool {
+        self.next_in_order(s, inp).is_some_and(|t| t.id() != self.look_name)
+    }
+
     /// This one, if Auto may play it just now. `strict`: only with the beat it
     /// needs, and in a drop it is for.
     fn may_play(&self, s: &DirectorSettings, inp: &Input, what: &str, strict: bool) -> Option<Turn> {
@@ -109,10 +125,11 @@ mod tests {
         v.iter().map(|x| x.to_string()).collect()
     }
 
-    /// A stage whose drops go by an order, in it only these.
+    /// A stage whose drops go by an order, in it only these; all else as it
+    /// comes with the app. (`Rig` has some of that off, and so hid a clash with it.)
     fn in_order(list: &[&str]) -> Rig {
         let mut r = Rig::new();
-        r.s.flash_safe = false;
+        r.s = DirectorSettings { on: true, flash_safe: false, ..Default::default() };
         r.s.own_order[Drop.index()] = OwnOrder { on: true, list: ids(list) };
         r.s.off_looks = playbook::looks_for(Drop).map(|l| l.id.to_string()).filter(|l| !list.contains(&l.as_str())).collect();
         r
@@ -132,6 +149,49 @@ mod tests {
         assert_eq!((r.d.look_name.as_str(), r.d.why), ("drop-bloom", "its bars were up"));
         // The other parts are mixed up as ever.
         assert!(looks_of(&mut r, Groove, 4).iter().all(|l| l.starts_with("groove-")));
+    }
+
+    /// What a drop of `bars` bars plays, one look or change of it after another,
+    /// and what Kickline said would come next.
+    fn a_drop(r: &mut Rig, bars: u32) -> (Vec<(String, u8)>, Vec<&'static str>) {
+        let (mut seen, mut said) = (Vec::new(), Vec::new());
+        r.play(Pause, 8);
+        for bar in 0..bars {
+            r.play_from(Drop, bar * 4, 4);
+            seen.push((r.d.look_name.clone(), r.d.turn()));
+            said.extend(r.d.next_change(&r.s));
+        }
+        seen.dedup();
+        said.dedup();
+        (seen, said)
+    }
+
+    /// A long drop turned its look round and recoloured it before it went on to
+    /// the next in the order: of four, two had a turn in 32 bars.
+    #[test]
+    fn a_long_drop_goes_on_to_the_next_in_it() {
+        let _t = files(&[]);
+        let mut r = in_order(&["drop-ring", "drop-flash", "drop-chase", "drop-bloom"]);
+        assert!(r.s.drops_develop, "as it comes with the app");
+        let (seen, said) = a_drop(&mut r, 40);
+        assert_eq!(seen, ["drop-ring", "drop-flash", "drop-chase", "drop-bloom", "drop-ring"].map(|l| (l.to_string(), 0)));
+        assert_eq!(said, [""; 0], "it says that another look comes next");
+    }
+
+    /// With nothing else to go on to, it changes the one it has, as without an order.
+    #[test]
+    fn a_long_drop_changes_the_only_look_there_is_for_it() {
+        let _t = files(&[]);
+        let changes = |seen: Vec<(String, u8)>| seen.into_iter().map(|(l, n)| (l == "drop-chase", n)).collect::<Vec<_>>();
+        let mut r = in_order(&["drop-chase"]);
+        let (seen, said) = a_drop(&mut r, 32);
+        assert_eq!(changes(seen), [(true, 0), (true, 1), (true, 2), (true, 0)]);
+        assert_eq!(said[..2], ["The other way round", "Other colours"]);
+        // The others are kept for the biggest drop, and this isn't it.
+        let mut r = in_order(&["drop-chase", "drop-bloom", "drop-ring"]);
+        r.s.drop_looks.extend(["drop-bloom", "drop-ring"].map(|l| (l.to_string(), Drops::OnlyBiggest)));
+        r.drop = Some(0.5);
+        assert_eq!(changes(a_drop(&mut r, 32).0), [(true, 0), (true, 1), (true, 2), (true, 0)]);
     }
 
     #[test]

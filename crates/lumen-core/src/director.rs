@@ -538,6 +538,8 @@ pub struct Director {
     pub skip: bool,
     /// Bars until the look changes by itself, while that is known.
     pub next_in_bars: Option<u32>,
+    /// In a drop that goes by the DJ's own order: another look has the next turn.
+    another_next: bool,
     idle: bool,
     /// The calm look that last had its turn between tracks, and the beat it (or one being tried) came on.
     calm_last: String,
@@ -627,6 +629,7 @@ impl Default for Director {
             draft: None,
             skip: false,
             next_in_bars: None,
+            another_next: false,
             as_written: false,
             next: [0; 3],
             stood: Vec::new(),
@@ -818,7 +821,7 @@ impl Director {
     fn next_turn(&self, s: &DirectorSettings) -> Option<(u8, Vec<Option<choreography::Turned>>)> {
         // (One the DJ made keeps the colours he gave it, and one asked for by hand is left as it is.)
         let own = self.look_name.starts_with(stage_look::PREFIX);
-        if !s.drops_develop || self.tried || self.look.is_none() {
+        if !s.drops_develop || self.another_next || self.tried || self.look.is_none() {
             return None;
         }
         (self.turn + 1..=2).filter(|n| *n == 1 || !own).find_map(|n| {
@@ -1637,7 +1640,9 @@ impl Director {
         let mix = self.new_track.take().filter(|_| !self.hold && !inp.idle);
         let want_new = want_new || mix.is_some();
         let mut look_changed = false;
-        // A long drop changes its look first, and only then has another.
+        // A long drop changes its look first, and only then has another. (In the DJ's own order the
+        // next one comes at once: he said what plays, and in which order.)
+        self.another_next = inp.section == Section::Drop && s.drops_develop && self.another_in_order(s, inp);
         // (On an eight-bar line the part's first look comes before the part has settled: it opens the part all the same.)
         let opens = self.shown != Some(inp.section);
         let its_time = want_new && !opens && self.look.is_some() && !(idle_changed || stale || part_due || skip || mix.is_some());

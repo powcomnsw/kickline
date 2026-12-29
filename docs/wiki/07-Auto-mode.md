@@ -136,6 +136,7 @@ Three things tie a track's looks together. Each has its own setting under
   round, then in other colours, and only then does another take its place. Auto's column says which
   is next, for example **The other way round in 4 bars**. A look you made yourself turns
   round but keeps its colours. An effect with no way round, like a flash, goes straight to other colours.
+  With your drops in [an order of your own](#in-an-order-of-your-own) the next one comes instead.
 - **Each track has a theme:** runners, sweeps, rings or blocks. Each part opens with a look
   that moves that way, where one is on and suits it, and never the same look twice running. The
   colours a part had come back when the part does. The next track gets another theme.
@@ -245,10 +246,12 @@ time. If you'd rather say which comes when:
 ![Drops in an order of your own](images/looks-in-my-order.png)
 
 - After the last one it starts again. **Skip** goes to the next, and so does a long part when a look's bars are up.
+- That goes for a long drop too: it goes on to the next one, without turning the look round or changing
+  its colours first. It only does that when there is no other look to go on to.
 - A **–** in place of a number: it won't play, because it's off or because it strobes and Flash-safe is on. It keeps its place.
 - A look you start yourself, from Scenes or **Try it on the lights now**, is where Auto goes on from.
 - Looks of your stage and library effects have a place in it like the others.
-- **How often** has no say in it, and of **In which drops** only what you picked yourself counts.
+- **How often** and the track's theme have no say in it, and of **In which drops** only what you picked yourself counts.
 - Each part has its own order. **Mixed up** goes back, and keeps your order for another time.
 
 ## Moves for moving heads
