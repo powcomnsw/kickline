@@ -47,18 +47,24 @@ jobs:
         env:
           SOAK_MINUTES: "20"
         run: cargo test --release -p lumen-app --locked soak_long -- --ignored --nocapture
+      - name: Read version
+        id: ver
+        run: |
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          # (A test build is named as the Windows one: see there.)
+          if [ "$GITHUB_REF" = refs/heads/main ] || [[ "$GITHUB_REF" == refs/tags/* ]]; then file="$v"; else file="$v-build$(git rev-list --count HEAD)"; fi
+          echo "file=$file" >> "$GITHUB_OUTPUT"
       - name: Build app and disk image
         env:
           DEVELOPER_ID: ${{ secrets.DEVELOPER_ID }}
+          KICKLINE_FILE: ${{ steps.ver.outputs.file }}
         run: ./scripts/build-macos.sh
       - name: Upload disk image
         uses: actions/upload-artifact@v4
         with:
           name: Kickline-macOS
           path: dist/Kickline-*.dmg
-      - name: Read version
-        id: ver
-        run: echo "version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
       # main and version tags publish a release; a run started by hand on any
       # other branch publishes a test build instead (a pre-release, so the
       # latest release stays the last proper one).
@@ -68,7 +74,7 @@ jobs:
         with:
           tag_name: test-${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
-          name: "Test build: ${{ github.ref_name }} (${{ steps.ver.outputs.version }}+)"
+          name: "Test build: ${{ github.ref_name }} (${{ steps.ver.outputs.file }})"
           body: "A test build from the ${{ github.ref_name }} branch, not a release. Try it, and only what works becomes the next version."
           prerelease: true
           files: dist/Kickline-*.dmg

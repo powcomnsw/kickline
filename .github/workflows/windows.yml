@@ -2,11 +2,17 @@
 # on GitHub's Windows runners. Runs on every push to main, beside the Mac
 # build, and adds the installer to the same release; started by hand on
 # another branch it publishes a test build instead.
-# The Mac build runs the tests and the long run; this one only builds.
+# The Mac build runs the tests and the long run; this one only builds, unless
+# the tests are ticked when it is started by hand.
 name: Windows build
 
 on:
   workflow_dispatch:
+    inputs:
+      tests:
+        description: "Run the tests on Windows too (the installer doesn't wait for them)"
+        type: boolean
+        default: false
   push:
     branches: [main]
     tags: ["v*"]
@@ -100,3 +106,20 @@ jobs:
           files: dist/Kickline-*-Setup.exe
           generate_release_notes: true
           overwrite_files: true
+
+  tests:
+    if: inputs.tests
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
+      - uses: ilammy/setup-nasm@v1
+      - name: Test
+        run: cargo test --workspace --no-fail-fast --locked

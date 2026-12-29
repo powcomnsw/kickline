@@ -93,7 +93,8 @@ fi
 codesign --verify --strict "$APP"
 
 echo "==> Disk image"
-DMG="$OUT/Kickline-$VERSION.dmg"
+# (A test build has its build number in its name: KICKLINE_FILE, from macos.yml.)
+DMG="$OUT/Kickline-${KICKLINE_FILE:-$VERSION}.dmg"
 STAGE="$OUT/dmg"
 rm -rf "$STAGE" "$DMG"; mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/"
