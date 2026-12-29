@@ -15,7 +15,13 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 ## Coming next
 
-Nothing waiting: it's all in v0.15.4.
+Finished, and waiting for the next version. Tried on a Linux computer only so far.
+
+**Playing by hand**
+- [x] Drag a clip to another slot, or a copy of it; drag a layer up or down; add and remove columns. What plays goes on playing
+
+**The app**
+- [x] A sound card that is missing or pulled out is found again by itself, and Live says which one it is
 
 ## Next
 
@@ -36,7 +42,6 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 ## Later
 
 **Playing by hand**
-- [ ] Drag clips to reorder them; reorder layers; add columns
 - [ ] Clip changes that wait for the beat or the bar
 - [ ] Solo a layer
 - [ ] Cue list: palette, clips and master saved and recalled

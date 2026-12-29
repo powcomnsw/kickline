@@ -17,11 +17,20 @@ kick on top of that.
 | Play a whole column on every layer | Click **▶ 1**, **▶ 2**… above the column |
 | Change a clip | **Right-click** it |
 | Add a clip to an empty slot | Click **+** |
+| Move a clip | **Drag** it to another slot, on any layer. One that is there changes places with it |
+| Copy a clip | Hold **⌘** (Ctrl on Windows) and drag it to an empty slot |
 | Choose which lights a layer plays on | Click the menu beside its name |
 | Mute a layer | Click **M** beside its slider |
 | Fade a layer | Drag the slider under its name |
 | Change a layer | Click its **name** |
 | Add a layer | **+ Layer** above the grid |
+| Move a layer up or down | Drag it by the six dots before its name, or by the name |
+| Add a column | **+** after the last one, or right-click **▶ 1**, **▶ 2**… to add one beside it |
+| Remove a column | Right-click its **▶** button. **⌘Z** brings it back |
+
+A clip that is playing goes on playing when you drag it, and so does a layer.
+(Dragged to a layer that is already playing something, it waits there to be clicked.)
+**Esc** puts back what you are holding.
 
 Launching clips during a set never fills up the undo list, so **⌘Z**
 (Ctrl+Z on Windows) is always there for real mistakes.

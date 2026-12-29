@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Clip {
+    /// Its own number (see `grid::fresh_id`): it stays the same clip wherever it is dragged.
+    #[serde(default = "crate::grid::fresh_id")]
+    pub id: u64,
     pub name: String,
     pub generator: Generator,
     /// How fast the clip runs against the clock (0.25 to 4 is usual).
@@ -65,13 +68,16 @@ pub enum Transport {
 
 impl Clip {
     pub fn new(name: impl Into<String>, generator: Generator) -> Self {
-        Clip { name: name.into(), generator, speed: 1.0, transport: Transport::Loop, length_beats: 8.0, fade_in: 0.0, fade_out: 0.0 }
+        Clip { id: crate::grid::fresh_id(), name: name.into(), generator, speed: 1.0, transport: Transport::Loop, length_beats: 8.0, fade_in: 0.0, fade_out: 0.0 }
     }
 }
 
 /// A row of clip slots. Index 0 in `Composition::layers` is the TOP layer.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Layer {
+    /// Its own number (see `grid::fresh_id`).
+    #[serde(default = "crate::grid::fresh_id")]
+    pub id: u64,
     pub name: String,
     pub clips: Vec<Option<Clip>>,
     pub active: Option<usize>,
@@ -228,6 +234,7 @@ impl Layer {
 
     pub fn new(name: impl Into<String>, columns: usize) -> Self {
         Layer {
+            id: crate::grid::fresh_id(),
             name: name.into(),
             clips: vec![None; columns],
             active: None,
@@ -441,12 +448,9 @@ impl Composition {
         new.audio = self.audio;
         new.bpm = self.bpm;
         new.master = self.master;
-        for (i, l) in new.layers.iter_mut().enumerate() {
-            if let Some(old) = self.layers.get(i) {
-                l.active = old.active.filter(|&c| l.clips.get(c).is_some_and(|c| c.is_some()));
-                l.trigger_beat = old.trigger_beat;
-                l.seen_hits = old.seen_hits;
-            }
+        new.play_on(self);
+        for l in &mut new.layers {
+            l.seen_hits = self.layers.iter().find(|o| o.id == l.id).and_then(|o| o.seen_hits);
         }
         new.palettes.keep_live(&self.palettes);
         new.sections = std::mem::take(&mut self.sections);

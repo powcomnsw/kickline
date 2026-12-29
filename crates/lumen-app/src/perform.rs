@@ -246,7 +246,12 @@ pub fn stage_look_into_layers(comp: &mut Composition, look: &StageLook) {
             comp.columns - 1
         });
         let l = &mut comp.layers[li];
-        l.clips[ci] = Some(Clip::new(look.name.clone(), generator));
+        // (The same clip as before, where this look has one: clicking a scene again changes nothing in the show.)
+        let mut clip = Clip::new(look.name.clone(), generator);
+        if let Some(was) = &l.clips[ci] {
+            clip.id = was.id;
+        }
+        l.clips[ci] = Some(clip);
         l.target = Some(piece.group.clone());
         l.opacity = piece.level;
         comp.trigger(li, ci);

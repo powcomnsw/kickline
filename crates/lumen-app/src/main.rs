@@ -6,6 +6,7 @@ mod ahead;
 mod auto;
 mod backdrop;
 mod audio_panel;
+mod clip_grid;
 mod clips;
 mod chrome;
 mod control;

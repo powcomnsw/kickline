@@ -5,7 +5,7 @@
 //! same show read from two metres: the part, the look, three big buttons.
 
 use crate::ahead::{Coming, SOON_BARS};
-use crate::{auto, clips, looks, perform, stage, theme, util, wave, Mode, Page, View};
+use crate::{auto, clip_grid, clips, looks, perform, stage, theme, util, wave, Mode, Page, View};
 use eframe::egui::{self, Color32, Rect, RichText, Vec2};
 use lumen_core::director::AutoMix;
 
@@ -234,7 +234,7 @@ fn stage_first(v: &mut View, ui: &mut egui::Ui, room: Rect) {
         let mut column = None;
         for c in 0..v.e.comp.columns.min(8) {
             let any = v.e.comp.layers.iter().any(|l| l.clips.get(c).is_some_and(|x| x.is_some()));
-            if clips::column_button(ui, c, Vec2::new(52.0, 30.0), any).on_hover_text("Get this column ready on every layer: it shows once your layers play").clicked() {
+            if clip_grid::column_button(ui, c, Vec2::new(52.0, 30.0), any).on_hover_text("Get this column ready on every layer: it shows once your layers play").clicked() {
                 column = Some(c);
             }
         }
@@ -242,7 +242,7 @@ fn stage_first(v: &mut View, ui: &mut egui::Ui, room: Rect) {
             v.e.comp.trigger_column(c);
         }
         if ui.add(egui::Button::new(RichText::new("+ Layer").font(theme::bold(t.text_size - 2.0))).min_size(Vec2::new(0.0, 30.0))).on_hover_text("Add an empty layer. Your layers show with Auto off, or on With my layers.").clicked() {
-            clips::add_layer(v);
+            clip_grid::add_layer(v);
         }
     });
 }
@@ -503,10 +503,10 @@ fn layers_alone(v: &mut View, ui: &mut egui::Ui, room: Rect) {
     let (rest, foot) = split_down(rest, rest.height() - FOOT_H, 0.0);
     let rest = rest.with_max_y(rest.bottom() - GAP);
     let slot_h = 76.0;
-    let scenes = scenes_share(rest.height(), clips::grid_height(v.e.comp.layers.len(), slot_h) + PAD * 2.0);
+    let scenes = scenes_share(rest.height(), clip_grid::grid_height(v.e.comp.layers.len(), slot_h) + PAD * 2.0);
     let (upper, lower) = split_down(rest, rest.height() - scenes - GAP, GAP);
     let inner = card(ui, upper);
-    at(ui, inner, down(), |ui| clips::grid(v, ui, slot_h, None));
+    at(ui, inner, down(), |ui| clip_grid::grid(v, ui, slot_h, None));
     let inner = card(ui, lower);
     at(ui, inner, down(), |ui| perform::scene_tiles(v, ui, "A look fills your layers"));
     foot_with_hold(v, ui, foot);
@@ -530,7 +530,7 @@ fn layers_on_top(v: &mut View, ui: &mut egui::Ui, room: Rect) {
     let rows = v.e.comp.layers.len();
     let open = v.s.play.tray;
     let upper = if open {
-        let scenes = scenes_share(rest.height(), clips::grid_height(rows, 76.0) + PAD * 2.0);
+        let scenes = scenes_share(rest.height(), clip_grid::grid_height(rows, 76.0) + PAD * 2.0);
         let (upper, lower) = split_down(rest, rest.height() - scenes - GAP, GAP);
         let inner = card(ui, lower);
         at(ui, inner, down(), |ui| perform::scene_tiles(v, ui, "Plays underneath"));
@@ -539,10 +539,10 @@ fn layers_on_top(v: &mut View, ui: &mut egui::Ui, room: Rect) {
         rest
     };
     // (A tall window gives its rows more height.)
-    let slot_h = ((upper.height() - PAD * 2.0 - clips::grid_height(1, 0.0)) / rows.max(1) as f32 - 6.0).clamp(76.0, 110.0).floor();
+    let slot_h = ((upper.height() - PAD * 2.0 - clip_grid::grid_height(1, 0.0)) / rows.max(1) as f32 - 6.0).clamp(76.0, 110.0).floor();
     let inner = card(ui, upper);
     ui.painter().rect_stroke(upper, t.radius + 3, egui::Stroke::new(1.0, theme::mix(t.panel, t.accent, 0.5)), egui::StrokeKind::Inside);
-    at(ui, inner, down(), |ui| clips::grid(v, ui, slot_h, Some("On top")));
+    at(ui, inner, down(), |ui| clip_grid::grid(v, ui, slot_h, Some("On top")));
     theme::card(ui.painter(), foot, t.radius + 3);
     foot_row(v, ui, foot.shrink2(Vec2::new(10.0, 8.0)), false, true);
 }

@@ -14,6 +14,7 @@ pub mod effect;
 pub mod frame;
 pub mod fx;
 pub mod generator;
+pub mod grid;
 pub mod heads;
 pub mod kicks;
 pub mod modifiers;
