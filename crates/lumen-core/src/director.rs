@@ -22,7 +22,7 @@ use crate::choreography::{self, BeforeDrop, Theme};
 use crate::modifiers::{Mirror, Modifiers};
 use crate::palette::Palettes;
 use crate::scenes::{self, Role};
-use crate::playbook::{self, Bag, Drops, Look, Often, Ramp};
+use crate::playbook::{self, Drops, Look, Often, Ramp};
 use crate::sections::{GenreProfile, Section};
 use crate::stage_look::{self, StageLook};
 use serde::{Deserialize, Serialize};
@@ -30,10 +30,14 @@ use serde::{Deserialize, Serialize};
 mod energy;
 mod landing;
 mod order;
+mod pick;
 mod rules;
+mod track;
 
 use energy::{way_up, Energy};
 use landing::Landing;
+use pick::{Dice, Picks, Wanted};
+use track::{Track, COLOURS_BEATS};
 pub use order::OwnOrder;
 use order::Turn;
 pub use rules::{ByGroup, GroupRules, There};
@@ -461,10 +465,6 @@ const PART_SOON_BARS: f32 = 4.0;
 /// often enough to be this stage's, seldom enough to stay special.
 const STAGE_ONE_IN: u32 = 3;
 
-/// Beats the colours stay in a long part: sixteen bars, a hair less so that they
-/// change with the look on the eight-bar line, and not a bar after it.
-const COLOURS_BEATS: f64 = 63.0;
-
 /// Beats a groove or a breakdown lasts before its look shows.
 const CALM_SETTLE_BEATS: u32 = 2;
 /// Beats within which going back to the part before brings its look back
@@ -473,21 +473,19 @@ const BACK_BEATS: f64 = 5.0;
 
 #[derive(Clone, Debug)]
 pub struct Director {
-    rng: u64,
+    dice: Dice,
     last_beat: f64,
     energy: Energy,
     landing: Landing,
     last_section: Option<Section>,
-    last_palette: f64,
     slots: Vec<Slot>,
     /// Freeze what Auto is showing.
     pub hold: bool,
     /// What Auto is showing: (what it is, effect name).
     pub now: Vec<(String, String)>,
     pub palette_name: String,
-    bags: [Bag; 5],
-    /// The strongest drop looks, kept for a track's biggest drop.
-    big: Bag,
+    picks: Picks,
+    track: Track,
     look: Option<&'static Look>,
     /// The part the look that is showing was picked for.
     shown: Option<Section>,
@@ -497,13 +495,6 @@ pub struct Director {
     bars_in_look: u32,
     /// How far out the DJ has the bass (set by the composition).
     pub bass_out: f32,
-    /// The track's theme, and the palette each part had in it.
-    theme: Option<Theme>,
-    colours: [Option<String>; 5],
-    /// The looks that last opened each part, and the themes still to come.
-    opened: [Option<&'static str>; 5],
-    themes: Vec<Theme>,
-    seen_drops: u32,
     /// How often the look has been changed without another taking its place.
     turn: u8,
     /// The next track took over: the beats its look has to come in (`new_track`).
@@ -562,28 +553,22 @@ pub struct Director {
 impl Default for Director {
     fn default() -> Self {
         Director {
-            rng: 0x9E37_79B9_7F4A_7C15,
+            dice: Dice::default(),
             last_beat: 0.0,
             energy: Energy::default(),
             landing: Landing::default(),
             last_section: None,
-            last_palette: -1e9,
             slots: Vec::new(),
             hold: false,
             now: Vec::new(),
             palette_name: String::new(),
-            bags: Default::default(),
-            big: Bag::default(),
+            picks: Picks::default(),
+            track: Track::default(),
             look: None,
             shown: None,
             left: None,
             bars_in_look: 0,
             bass_out: 0.0,
-            theme: None,
-            colours: Default::default(),
-            opened: [None; 5],
-            themes: Vec::new(),
-            seen_drops: 0,
             turn: 0,
             new_track: None,
             mixing: false,
@@ -641,115 +626,15 @@ fn strobes(l: &Layer) -> bool {
         })
 }
 
-/// How well `e` fits a range: 1 inside, falling off outside.
-fn fit(range: (f32, f32), e: f32) -> f32 {
-    let d = if e < range.0 {
-        range.0 - e
-    } else if e > range.1 {
-        e - range.1
-    } else {
-        0.0
-    };
-    1.0 / (1.0 + 8.0 * d)
-}
-
 impl Director {
     /// Start the random choices from a known place (tests, replays).
     pub fn seed(&mut self, seed: u64) {
-        self.rng = seed | 1;
-    }
-
-    fn rand(&mut self) -> f32 {
-        // xorshift64*
-        let mut x = self.rng;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.rng = x;
-        ((x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40) as f32) / (1u64 << 24) as f32
-    }
-
-    fn weighted(&mut self, weights: &[f32]) -> Option<usize> {
-        let total: f32 = weights.iter().sum();
-        if total <= 0.0 {
-            return None;
-        }
-        let mut r = self.rand() * total;
-        for (i, w) in weights.iter().enumerate() {
-            if r < *w {
-                return Some(i);
-            }
-            r -= w;
-        }
-        weights.iter().rposition(|w| *w > 0.0)
-    }
-
-    /// The next look for a section from its shuffled bag.
-    /// `drop`: how big the drop is, where that is known: each look has the
-    /// drops it is for (`DirectorSettings::drops`).
-    fn pick_look(&mut self, s: &DirectorSettings, section: Section, steady: bool, drop: Option<f32>, opens: bool) -> Option<&'static Look> {
-        let allowed = |l: &Look| {
-            !s.off_looks.iter().any(|o| o == l.id)
-                && !(l.strobe() && s.flash_safe)
-                && !(l.needs_beat() && !steady)
-                && !l.moves().any(|m| s.off_effects.iter().any(|o| o == m.effect))
-        };
-        // Kickline's own picks give way when they leave a drop with one look, over
-        // and over; the DJ's hold. With nothing at all for it, it has all that is on.
-        let drop = drop.filter(|_| section == Section::Drop);
-        let chosen = |l: &Look| s.drop_looks.contains_key(l.id);
-        let suits = |l: &Look| s.drops(l).suit(drop);
-        let on: Vec<&Look> = playbook::looks_for(section).filter(|l| allowed(l)).collect();
-        let picks = on.iter().filter(|l| suits(l)).count() >= 2 || on.iter().any(|l| chosen(l) && suits(l));
-        let hold = on.iter().any(|l| suits(l) || !chosen(l));
-        let biggest = picks && drop.is_some_and(|d| d >= 1.0);
-        let ok = |l: &Look| allowed(l) && (drop.is_none() || suits(l) || !hold || !picks && !chosen(l));
-        let bag = if biggest { &mut self.big } else { &mut self.bags[section.index()] };
-        let mut bag = std::mem::take(bag);
-        let often = |l: &Look| s.often(l.id);
-        // A part opens with the track's theme, where a look of it may play: not the one that opened the part last time.
-        let theme = self.theme.filter(|_| opens && section != Section::Pause);
-        let opened = self.opened[section.index()];
-        let mut look = theme.and_then(|t| bag.next_within(section, ok, |l| t.has(l), often, opened, || self.rand()));
-        if look.is_none() {
-            look = bag.next_by(section, ok, often, || self.rand());
-        }
-        if look.is_none() && !steady {
-            // Never go dark for want of a beat-free look: play a beat look instead.
-            look = bag.next_by(
-                section,
-                |l| !s.off_looks.iter().any(|o| o == l.id) && !(l.strobe() && s.flash_safe) && !l.moves().any(|m| s.off_effects.iter().any(|o| o == m.effect)),
-                often,
-                || self.rand(),
-            );
-        }
-        *if biggest { &mut self.big } else { &mut self.bags[section.index()] } = bag;
-        if opens {
-            self.opened[section.index()] = look.map(|l| l.id);
-        }
-        look
-    }
-
-    /// Another track: a theme it hasn't had lately, and no colours yet.
-    fn new_theme(&mut self) {
-        self.colours = Default::default();
-        if self.themes.is_empty() {
-            self.themes = Theme::ALL.to_vec();
-            for i in (1..self.themes.len()).rev() {
-                let j = (self.rand() * (i + 1) as f32) as usize % (i + 1);
-                self.themes.swap(i, j);
-            }
-            // (Not the same one for two tracks running.)
-            if self.themes.last().copied() == self.theme {
-                self.themes.rotate_right(1);
-            }
-        }
-        self.theme = self.themes.pop();
+        self.dice = Dice::from(seed);
     }
 
     /// The track's theme, while there is one.
     pub fn theme(&self) -> Option<Theme> {
-        self.theme
+        self.track.theme
     }
 
     /// How energetic the music is right now (0..1).
@@ -831,7 +716,7 @@ impl Director {
     }
 
     fn look_ok(&self, s: &DirectorSettings, l: &Look, steady: bool) -> bool {
-        !s.off_looks.iter().any(|o| o == l.id) && !(l.strobe() && s.flash_safe) && !(l.needs_beat() && !steady) && !l.moves().any(|m| s.off_effects.iter().any(|o| o == m.effect))
+        pick::may(s, l, steady)
     }
 
     /// Put a look on the slots: each role gets its move, crossfading from what
@@ -1088,36 +973,6 @@ impl Director {
         }
     }
 
-    /// `part`: one that starts now. In a track with a theme it has the colours
-    /// it had before; within a part they change among the track's own.
-    fn pick_palette(&mut self, s: &DirectorSettings, palettes: &mut Palettes, part: Option<Section>, beat: f64, over: Option<f32>) {
-        let themed = s.track_theme && self.theme.is_some();
-        let there = |n: &String| palettes.list.iter().position(|p| p.name == *n).filter(|_| !s.off_palettes.contains(n));
-        if let Some(i) = part.filter(|_| themed).and_then(|p| self.colours[p.index()].as_ref()).and_then(there) {
-            if i != palettes.active {
-                palettes.select_over(i, beat, over);
-            }
-            self.palette_name = palettes.list[i].name.clone();
-            return;
-        }
-        let own: Vec<usize> = self.colours.iter().flatten().filter_map(there).filter(|i| *i != palettes.active).collect();
-        let among = |i: usize| !themed || part.is_some() || own.is_empty() || own.contains(&i);
-        let e = self.energy.goal;
-        let weights: Vec<f32> = palettes
-            .list
-            .iter()
-            .enumerate()
-            .map(|(i, p)| if s.off_palettes.contains(&p.name) || !among(i) { 0.0 } else { fit(scenes::palette_energy(&p.name), e) * if i == palettes.active { 0.1 } else { 1.0 } })
-            .collect();
-        if let Some(i) = self.weighted(&weights) {
-            palettes.select_over(i, beat, over);
-            self.palette_name = palettes.list[i].name.clone();
-            if let Some(p) = part {
-                self.colours[p.index()] = Some(self.palette_name.clone());
-            }
-        }
-    }
-
     /// Play this now, asked for by hand: a look (by its id) or an effect file
     /// ("fx:<id>"), by itself, whether or not Auto may pick it. It stays until
     /// the next change Auto would make anyway. False when it can't be shown:
@@ -1294,7 +1149,7 @@ impl Director {
     pub fn beside(&self, beat: f64) -> Director {
         Director {
             last_beat: beat,
-            last_palette: beat - 64.0,
+            track: self.track.beside(beat),
             last_section: None,
             slots: Vec::new(),
             now: Vec::new(),
@@ -1306,8 +1161,6 @@ impl Director {
             draft: None,
             preview: None,
             landing: Landing::from(beat),
-            theme: None,
-            seen_drops: 0,
             new_track: None,
             mixing: false,
             tried: false,
@@ -1321,7 +1174,7 @@ impl Director {
     /// another clock): what is playing carries on where it is.
     pub fn count_from(&mut self, by: f64) {
         self.last_beat += by;
-        self.last_palette += by;
+        self.track.coloured_at += by;
         self.landing.count_from(by);
         self.calm_at += by;
         if let Some(l) = &mut self.left {
@@ -1487,16 +1340,7 @@ impl Director {
         if changed {
             self.last_section = Some(inp.section);
         }
-        // A track of its own has a theme of its own. (By ear the count of drops starting again tells it.)
-        if s.track_theme {
-            let by_ear = inp.drops < self.seen_drops && inp.part_ahead.is_none();
-            if self.theme.is_none() || self.new_track.is_some() || by_ear || self.idle && !inp.idle {
-                self.new_theme();
-            }
-        } else {
-            self.theme = None;
-        }
-        self.seen_drops = inp.drops;
+        self.track.follow(s, inp, self.new_track.is_some() || self.idle && !inp.idle, &mut self.dice);
         // The moment before a drop. (Not in a mix, unless it has begun.)
         let before = Landing::wanted(s) && !self.hold && !inp.idle && !self.tried && (!self.mixing || self.landing.waits());
         let hit = self.landing.wait(s, inp, before, heard, beat, dbeat as f32);
@@ -1621,11 +1465,12 @@ impl Director {
             // With none of those allowed: one of the stage's own all the same, or an effect file.
             let quick = back_file.is_none() && matches!(inp.section, Section::Pause | Section::Drop);
             let was_there = back.is_some();
+            let wanted = Wanted { part: inp.section, steady: inp.steady, drop: inp.drop, opens: !its_time && !skip, theme: self.track.theme };
             let turn = back_file.map(Turn::File).or(back_own.map(Turn::Own)).or(back.map(Turn::Look));
             let turn = turn
                 .or_else(|| self.next_in_order(s, inp))
                 .or_else(|| self.stage_due(s, inp, false).map(Turn::Own))
-                .or_else(|| self.pick_look(s, inp.section, inp.steady, inp.drop, !its_time && !skip).map(Turn::Look))
+                .or_else(|| self.picks.look(s, &wanted, &mut self.dice).map(Turn::Look))
                 .or_else(|| self.stage_due(s, inp, true).map(Turn::Own))
                 .or_else(|| self.file_alone(s, inp).map(Turn::File));
             look_changed = turn.is_some() && (part_due || opens);
@@ -1680,10 +1525,13 @@ impl Director {
             }
         }
 
-        if s.palettes && !self.hold && (look_changed && inp.section != Section::Pause || (bar_crossed && !part_soon && beat - self.last_palette >= COLOURS_BEATS)) {
-            self.last_palette = beat;
+        if s.palettes && !self.hold && (look_changed && inp.section != Section::Pause || (bar_crossed && !part_soon && beat - self.track.coloured_at >= COLOURS_BEATS)) {
+            self.track.coloured_at = beat;
             let over = mix.filter(|_| inp.section != Section::Drop);
-            self.pick_palette(s, palettes, look_changed.then_some(inp.section), beat, over);
+            let change = track::Change { energy: self.energy.goal, part: look_changed.then_some(inp.section), beat, over };
+            if let Some(name) = self.track.recolour(s, palettes, &change, &mut self.dice) {
+                self.palette_name = name;
+            }
         }
 
         self.modify(s, auto);
@@ -3225,13 +3073,13 @@ mod tests {
             let mut r = Rig::new();
             r.s.palettes = true;
             r.play(Section::Groove, 60);
-            let was = r.d.last_palette;
+            let was = r.d.track.coloured_at;
             // Their sixteen bars are up now.
-            r.d.last_palette = r.beat - 64.0;
-            let due = r.d.last_palette;
+            r.d.track.coloured_at = r.beat - 64.0;
+            let due = r.d.track.coloured_at;
             r.part_ahead = part_ahead;
             r.play_from(Section::Groove, 60, 8);
-            assert_eq!(r.d.last_palette == due, waits, "part in {part_ahead:?} bars (last changed at beat {was})");
+            assert_eq!(r.d.track.coloured_at == due, waits, "part in {part_ahead:?} bars (last changed at beat {was})");
         }
     }
 

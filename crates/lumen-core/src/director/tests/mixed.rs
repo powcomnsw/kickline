@@ -56,7 +56,7 @@ pub(super) const FILES: [(&str, &str, &str, &str, bool); 3] = [("waves", "motion
 pub(super) struct Mixed {
     pub(super) r: Rig,
     d: Dice,
-    part: Section,
+    pub(super) part: Section,
     beats_in: u32,
     part_beats: u32,
     /// Something is done about once in so many beats. (Some of what goes wrong needs a while with nothing.)

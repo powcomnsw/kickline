@@ -80,6 +80,11 @@ fn auto_in_numbers() {
             m.r.s.group_rules.insert("Head".into(), GroupRules { wash: false, brightest: 0.6, ..Default::default() });
             m.r.s.group_rules.insert("Mouth".into(), GroupRules { accent: false, parts: [true, false, true, true, true], ..Default::default() });
         }
+        if n % 7 == 1 {
+            for l in playbook::LOOKS.iter().step_by(3) {
+                m.r.s.look_modifiers.insert(l.id.into(), Modifiers { mirror: Mirror::Sides, ..Default::default() });
+            }
+        }
         let mut sums = Sums([Sum::new(); 3]);
         let mut beside: Option<(Director, Vec<Layer>, Palettes)> = None;
         let mut beside_sums = Sums([Sum::new(); 3]);
@@ -99,6 +104,11 @@ fn auto_in_numbers() {
             } else if beat % 90 == 89 {
                 beside = None;
             }
+            // A drop that is known to come (or doesn't, after all), and the bass out for a while.
+            if n % 4 != 3 && m.r.drop_ahead.is_none() && matches!(m.part, Section::BuildUp | Section::Pause) {
+                m.r.drop_ahead = m.r.part_ahead.map(|bars| bars * 4.0);
+            }
+            m.r.d.bass_out = if beat % 50 < 6 { 0.2 * (beat % 50) as f32 } else { 0.0 };
             let mut tick = 0;
             let went = m.play_and(1, |r, inp| {
                 sums.add(&r.d, &r.auto, &r.pal, tick == 0);
