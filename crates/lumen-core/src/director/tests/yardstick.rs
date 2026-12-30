@@ -42,7 +42,7 @@ impl Sums {
     /// `all`: what is drawn as well, which takes long to write down.
     fn add(&mut self, d: &Director, auto: &[Layer], pal: &Palettes, all: bool) {
         let [chosen, bright, colours] = &mut self.0;
-        write!(chosen, "{} {} {} {:?} {} {}", d.look_name, d.why, d.picked, d.next_in_bars, d.turn(), d.waits_for_a_drop()).unwrap();
+        write!(chosen, "{} {} {} {:?} {} {}", d.look_name, d.why(), d.picked, d.next_in_bars, d.turn(), d.waits_for_a_drop()).unwrap();
         write!(colours, "{} {}", d.palette_name, pal.active).unwrap();
         bright.bytes(&d.energy().to_bits().to_le_bytes());
         for l in auto {
@@ -52,6 +52,7 @@ impl Sums {
         }
         if all {
             write!(chosen, "{:?} {:?}", d.now, d.theme()).unwrap();
+            write!(colours, "{pal:?}").unwrap();
             for l in auto {
                 write!(chosen, "{} {:?} {:?} {:?} {} {:?}", l.name, l.by_group, l.target, l.modifiers, l.flash_safe, l.clip().map(|c| (&c.name, &c.generator))).unwrap();
             }

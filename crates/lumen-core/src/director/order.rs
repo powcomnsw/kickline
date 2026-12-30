@@ -1,6 +1,7 @@
 //! Looks in an order of the DJ's own: in a part of the song Auto plays them
 //! one after another and then round again, in place of dealing them mixed up.
 
+use super::pick;
 use super::turns::{may_file, may_own, reads};
 use super::{Director, DirectorSettings, Input};
 use crate::fx::{registry, EffectFile};
@@ -104,7 +105,7 @@ impl Director {
             return registry::ready(file).filter(|e| may_file(s, e) && reads(&self.slots, e, inp)).map(Turn::File);
         }
         let l = playbook::find(what)?;
-        (self.look_ok(s, l, steady) && drop(s.drops(l))).then_some(Turn::Look(l))
+        (pick::may(s, l, steady) && drop(s.drops(l))).then_some(Turn::Look(l))
     }
 
     /// The look showing has had its turn in the order of this part.
@@ -145,9 +146,9 @@ mod tests {
         // Skip goes to the next one, and so does a long drop when its bars are up.
         r.d.skip = true;
         r.play_from(Drop, 8, 1);
-        assert_eq!((r.d.look_name.as_str(), r.d.why), ("drop-chase", "skip"));
+        assert_eq!((r.d.look_name.as_str(), r.d.why()), ("drop-chase", "skip"));
         r.play_from(Drop, 32, 40);
-        assert_eq!((r.d.look_name.as_str(), r.d.why), ("drop-bloom", "its bars were up"));
+        assert_eq!((r.d.look_name.as_str(), r.d.why()), ("drop-bloom", "its bars were up"));
         // The other parts are mixed up as ever.
         assert!(looks_of(&mut r, Groove, 4).iter().all(|l| l.starts_with("groove-")));
     }

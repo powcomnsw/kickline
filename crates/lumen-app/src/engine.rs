@@ -651,7 +651,7 @@ impl Engine {
         let r = self.set_rec.as_mut().unwrap();
         let rt = &self.comp.director_rt;
         // (New colours for the look that is on already are written down too, as what they are.)
-        let why = if r.looks_seen == rt.picked { "colours" } else { rt.why };
+        let why = if r.looks_seen == rt.picked { "colours" } else { rt.why() };
         if r.event("look", &format!("{}|{}|{}", rt.look_name, rt.palette_name, rt.turn()), serde_json::json!({ "section": self.comp.sections.current().name(), "look": rt.look_name, "palette": rt.palette_name, "why": why, "theme": rt.theme().map(|t| t.name()) })) {
             r.looks_seen = rt.picked;
         }
@@ -3467,7 +3467,7 @@ mod hearing_tests {
                 bands.hits[0] = ((from + t) / 0.4) as _;
                 e.bands_for_test = Some(bands);
                 e.step(dt, false, now);
-                let (look, why) = (e.comp.director_rt.look_name.clone(), e.comp.director_rt.why);
+                let (look, why) = (e.comp.director_rt.look_name.clone(), e.comp.director_rt.why());
                 if looks.last().is_none_or(|l| l.1 != look) {
                     looks.push((t, look, why.to_string()));
                 }
@@ -3731,7 +3731,7 @@ mod hearing_tests {
                         out.write_all(p).unwrap();
                     }
                     let d = &e.comp.director_rt;
-                    writeln!(notes, "{pos:.3}\t{}\t{}\t{}\t{}\t{}\t{}", e.comp.sections.current().name(), d.look_name, d.turn(), d.palette_name, d.theme().map_or("", |t| t.name()), d.why).unwrap();
+                    writeln!(notes, "{pos:.3}\t{}\t{}\t{}\t{}\t{}\t{}", e.comp.sections.current().name(), d.look_name, d.turn(), d.palette_name, d.theme().map_or("", |t| t.name()), d.why()).unwrap();
                 },
             );
         }

@@ -303,7 +303,7 @@ impl Mixed {
         let files_there = self.r.d.slots.iter().all(|s| !matches!(&s.base, Some(Generator::Library(f)) if !self.may(&format!("fx:{}", f.id), true)));
         let was_ok = (self.may(&was, true) || idle_was) && files_there;
         self.r.step_and(self.part, self.beats_in, look);
-        let (now, why) = (self.r.d.look_name.clone(), self.r.d.why);
+        let (now, why) = (self.r.d.look_name.clone(), self.r.d.why());
         let by_hand = asked.is_some() && why == "asked for by hand";
 
         // Something always plays (but for a look that is meant to be dark), and

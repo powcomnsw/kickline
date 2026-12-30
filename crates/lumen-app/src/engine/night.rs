@@ -59,7 +59,7 @@ impl Engine {
         }
         // (One that stays on into the next part, or only gets other colours, wasn't picked for it.)
         let why = match () {
-            _ if !to_log || n.picked != rt.picked => rt.why,
+            _ if !to_log || n.picked != rt.picked => rt.why(),
             _ if n.part != Some(part) => "it goes on",
             _ => "colours",
         };

@@ -33,6 +33,7 @@ mod rules;
 mod slots;
 mod track;
 mod turns;
+mod why;
 
 use energy::Energy;
 use landing::Landing;
@@ -40,6 +41,7 @@ use pick::{Dice, Picks, Wanted};
 use slots::{Light, Slots};
 use track::{Track, COLOURS_BEATS};
 use turns::{may_file, may_own, FileTurns, StageTurns};
+use why::Why;
 pub use order::OwnOrder;
 use order::Turn;
 pub use rules::{ByGroup, GroupRules, There};
@@ -399,6 +401,51 @@ const CALM_SETTLE_BEATS: u32 = 2;
 /// (a drop given up is back in four; two bars away is a part of its own).
 const BACK_BEATS: f64 = 5.0;
 
+/// The part last left.
+#[derive(Clone, Debug)]
+struct Left {
+    part: Section,
+    /// The look it had, or the effect file or the stage's own look, by name, that played by itself.
+    look: &'static Look,
+    by_itself: Option<String>,
+    /// The beat it was left on.
+    at: f64,
+}
+
+/// One frame, as all the steps of it see it.
+struct Moment {
+    beat: f64,
+    /// Beats since the last one.
+    dbeat: f32,
+    /// The music's part has just changed.
+    new_part: bool,
+    /// A bar begins.
+    new_bar: bool,
+    /// A drop's own hit was heard.
+    hit: bool,
+}
+
+/// What is showing may not stay.
+#[derive(Clone, Copy, PartialEq)]
+enum Stale {
+    /// It needs a beat, and the beat is unsure.
+    Beat,
+    /// It was switched off.
+    Off,
+    /// It strobes, or it isn't there any more: not even what is tried by hand stays.
+    Gone,
+}
+
+/// A change of look that is due.
+struct Due {
+    why: Why,
+    /// The part's own look: it has had none yet.
+    part: bool,
+    skip: bool,
+    /// Another track took over: the beats its look has to come in.
+    over: Option<f32>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Director {
     dice: Dice,
@@ -417,8 +464,7 @@ pub struct Director {
     look: Option<&'static Look>,
     /// The part the look that is showing was picked for.
     shown: Option<Section>,
-    /// The part last left, the look it had (or the effect file or the stage's own look, by name, that played by itself), and the beat it was left on.
-    left: Option<(Section, &'static Look, Option<String>, f64)>,
+    left: Option<Left>,
     /// Bars since the look was picked.
     bars_in_look: u32,
     /// How far out the DJ has the bass (set by the composition).
@@ -428,10 +474,10 @@ pub struct Director {
     /// The next track took over: the beats its look has to come in (`new_track`).
     new_track: Option<f32>,
     mixing: bool,
-    /// The beat the current section started on, for ramps.
+    /// What is showing, as the engine calls it.
     pub look_name: String,
-    /// Why the look that is showing came on, in words (set recordings keep it).
-    pub why: &'static str,
+    /// Why that came on.
+    why: Option<Why>,
     /// Looks put on so far, the same one again included.
     pub picked: u32,
     /// The part changed while the look was held.
@@ -483,7 +529,7 @@ impl Default for Director {
             new_track: None,
             mixing: false,
             look_name: String::new(),
-            why: "",
+            why: None,
             picked: 0,
             held_over: false,
             preview: None,
@@ -531,6 +577,11 @@ impl Director {
         self.track.theme
     }
 
+    /// Why what is showing came on, in words (set recordings keep it).
+    pub fn why(&self) -> &'static str {
+        self.why.map_or("", Why::words)
+    }
+
     /// How energetic the music is right now (0..1).
     pub fn energy(&self) -> f32 {
         self.energy.now
@@ -576,12 +627,8 @@ impl Director {
         self.turn = n;
         self.picked += 1;
         self.bars_in_look = 0;
-        self.why = if n == 1 { "the other way round" } else { "other colours" };
+        self.why = Some(if n == 1 { Why::OtherWayRound } else { Why::OtherColours });
         true
-    }
-
-    fn look_ok(&self, s: &DirectorSettings, l: &Look, steady: bool) -> bool {
-        pick::may(s, l, steady)
     }
 
     /// Put this on: each slot gets its part of it, crossfading from what it was
@@ -622,7 +669,7 @@ impl Director {
         };
         let Some(what) = what else { return false };
         self.put_on(s, what, How::BY_HAND, inp, auto, beat);
-        self.why = "asked for by hand";
+        self.why = Some(Why::ByHand);
         self.tried = true;
         self.shown = Some(inp.section);
         self.calm_at = beat;
@@ -672,7 +719,7 @@ impl Director {
         let id = list[i];
         let what = id.strip_prefix("fx:").and_then(registry::ready).map_or_else(|| Turn::Look(playbook::find_any(id).unwrap_or(&playbook::IDLE)), Turn::File);
         self.put_on(s, what, How::MELTING, inp, auto, beat);
-        self.why = if starting { "between tracks" } else if gone { "switched off" } else { "its bars were up" };
+        self.why = Some(if starting { Why::BetweenTracks } else if gone { Why::SwitchedOff } else { Why::ItsBarsWereUp });
         if !starting {
             self.slots.melt_over(CALM_FADE_BEATS);
         }
@@ -739,7 +786,7 @@ impl Director {
         self.landing.count_from(by);
         self.calm_at += by;
         if let Some(l) = &mut self.left {
-            l.3 += by;
+            l.at += by;
         }
     }
 
@@ -794,208 +841,264 @@ impl Director {
 
     /// Run one frame of the director.
     pub fn step(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut Vec<Layer>, palettes: &mut Palettes) {
-        let beat = inp.beat;
         let heard = std::mem::take(&mut self.landing.heard);
         if !s.on {
             if !auto.is_empty() || !self.slots.is_empty() {
                 self.clear(auto);
             }
-            self.last_beat = beat;
+            self.last_beat = inp.beat;
             self.last_section = None;
             return;
         }
         if self.slots.set_up(s, inp, auto) && self.look.is_some() {
-            self.put_back(s, inp, auto, beat);
+            self.put_back(s, inp, auto, inp.beat);
         }
+        let now = self.listen(s, inp, heard);
+        let mut stale = self.stale(s, inp);
+        if inp.idle && stale == Some(Stale::Gone) {
+            self.tried = false; // so the calm looks take over again
+        }
+        if self.play_what_was_asked_for(s, inp, auto) {
+            stale = None;
+        }
+        // The music has stopped for good: idle calmly rather than go dark.
+        let was_idle = std::mem::replace(&mut self.idle, inp.idle);
+        if inp.idle {
+            self.step_calm(s, inp, auto, !was_idle, now.beat);
+        }
+        let due = self.due(s, inp, stale, was_idle && !inp.idle);
+        self.next_in_bars = self.changes_in(s, inp);
+        // A long drop changes its look first, and only then has another. (In the DJ's own order the
+        // next one comes at once: he said what plays, and in which order.)
+        self.another_next = inp.section == Section::Drop && s.drops_develop && self.another_in_order(s, inp);
+        let over = due.as_ref().and_then(|d| d.over);
+        let changed = due.is_some_and(|d| self.change(s, &d, inp, auto));
+        self.land(s, inp, &now);
+        self.slots.climb(s, self.energy.climb, auto, now.beat);
+        self.colour(s, inp, &now, changed, over, palettes);
+        self.show(s, inp, &now, auto);
+    }
 
-        let dbeat = if beat >= self.last_beat { (beat - self.last_beat).min(1.0) } else { 0.0 };
+    /// The music, a frame on: where in the beat, how energetic, a drop about to land.
+    fn listen(&mut self, s: &DirectorSettings, inp: &Input, heard: bool) -> Moment {
+        let (was, beat) = (std::mem::replace(&mut self.last_beat, inp.beat), inp.beat);
         let bar = s.genre.profile().bar_beats() as f64;
-        let bar_crossed = beat >= self.last_beat && (self.last_beat / bar).floor() != (beat / bar).floor();
-        self.last_beat = beat;
-
-        let changed = self.last_section != Some(inp.section);
-        if changed {
-            self.last_section = Some(inp.section);
-        }
+        let mut now = Moment {
+            beat,
+            dbeat: if beat >= was { (beat - was).min(1.0) as f32 } else { 0.0 },
+            new_part: self.last_section.replace(inp.section) != Some(inp.section),
+            new_bar: beat >= was && (was / bar).floor() != (beat / bar).floor(),
+            hit: false,
+        };
         self.track.follow(s, inp, self.new_track.is_some() || self.idle && !inp.idle, &mut self.dice);
         // The moment before a drop. (Not in a mix, unless it has begun.)
         let before = Landing::wanted(s) && !self.hold && !inp.idle && !self.tried && (!self.mixing || self.landing.waits());
-        let hit = self.landing.wait(s, inp, before, heard, beat, dbeat as f32);
-        // Energy: the section's character, nudged by how loud it is now.
-        self.energy.step(s, inp, changed, Landing::up_by(s, inp, before), dbeat as f32);
-
-        // Which look: a new one when the section changes, and in a long section
-        // on a phrase line (every 8 bars) once the look has had its time.
-        let bar_beats = s.genre.profile().bar_beats();
+        now.hit = self.landing.wait(s, inp, before, heard, beat, now.dbeat);
+        self.energy.step(s, inp, now.new_part, Landing::up_by(s, inp, before), now.dbeat);
         if inp.phrase.new_bar {
             self.bars_in_look += 1;
         }
-        let min_bars = s.min_bars();
-        let line = inp.phrase.new_bar && inp.phrase.bar_in_phrase.is_multiple_of(LINE_BARS);
-        let long_section = !matches!(inp.section, Section::Pause | Section::Drop) || inp.beats_in >= bar_beats * 8;
-        // A look is stale when it's no longer allowed. Needing a beat that's
-        // unsure only counts if a beat-free look is there to change to:
-        // otherwise every pick is just as "stale" and the look would change
-        // every frame.
-        let beat_free_left = || playbook::looks_for(inp.section).any(|l| self.look_ok(s, l, false));
-        // (One that is being tried only has to give way to Flash-safe, or when nothing of it is left.)
-        let stale = !self.tried && self.look.is_some_and(|l| !self.look_ok(s, l, inp.steady) && (inp.steady || !self.look_ok(s, l, true) || beat_free_left()));
+        now
+    }
+
+    /// Why what is showing may not stay, if it may not.
+    fn stale(&self, s: &DirectorSettings, inp: &Input) -> Option<Stale> {
         // An effect file that was taken away, unticked or switched off makes room at once.
         // (Nor is one of the stage's own kept that was switched off, deleted, or lost its groups. The files in it were chosen in it.)
         let own = self.look_name.strip_prefix(stage_look::PREFIX);
         let trying = self.showing.as_ref().filter(|_| self.tried && own.is_some());
         let own_gone = own.is_some_and(|id| trying.map_or_else(|| !s.stage_looks.iter().any(|l| l.id == id && may_own(s, l, inp)), |l| !l.fits(inp.groups)));
         let may = |e: &EffectFile| if self.tried || own.is_some() { !(s.flash_safe && e.tags.strobe) } else { may_file(s, e) };
-        let gone = self.slots.iter().any(|sl| matches!(&sl.base, Some(Generator::Library(c)) if registry::ready(&c.id).is_none_or(|e| !may(&e))));
+        let file_gone = self.slots.iter().any(|sl| matches!(&sl.base, Some(Generator::Library(c)) if registry::ready(&c.id).is_none_or(|e| !may(&e))));
         let flashes = self.tried && s.flash_safe && (self.look.is_some_and(|l| l.strobe()) || trying.is_some_and(StageLook::strobe));
-        let gone = gone || own_gone;
-        let mut stale = stale || gone || flashes;
-        if inp.idle && (gone || flashes) {
-            self.tried = false; // so the calm looks take over again
+        if file_gone || own_gone || flashes {
+            return Some(Stale::Gone);
         }
-        if let Some(id) = self.preview.take() {
-            if self.try_now(s, &id, inp, auto, beat) {
-                stale = false;
-                self.had_its_turn(s, inp.section);
-            }
+        // (One that is being tried only has to give way to Flash-safe, or when nothing of it is left.)
+        let look = self.look.filter(|l| !self.tried && !pick::may(s, l, inp.steady))?;
+        if inp.steady || !pick::may(s, look, true) {
+            return Some(Stale::Off);
         }
-        // The music has stopped for good: idle calmly rather than go dark.
-        let idle_changed = inp.idle != self.idle;
-        self.idle = inp.idle;
-        if inp.idle {
-            self.step_calm(s, inp, auto, idle_changed, beat);
+        // Needing a beat that's unsure only counts if a beat-free look is there
+        // to change to: otherwise every pick is just as stale, and the look
+        // would change every frame.
+        playbook::looks_for(inp.section).any(|l| pick::may(s, l, false)).then_some(Stale::Beat)
+    }
+
+    /// What a button asked for, if one did. True when it plays now.
+    fn play_what_was_asked_for(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut [Layer]) -> bool {
+        let plays = self.preview.take().is_some_and(|id| self.try_now(s, &id, inp, auto, inp.beat));
+        if plays {
+            self.had_its_turn(s, inp.section);
         }
+        plays
+    }
+
+    /// Another part is about to start and brings its own look: not two changes running.
+    /// (So is another track, whose look comes in with it.)
+    fn part_soon(&self, inp: &Input) -> bool {
+        self.mixing || inp.part_ahead.is_some_and(|bars| bars < PART_SOON_BARS)
+    }
+
+    /// Whether the look should change now, and why. `back_on`: the music is back.
+    fn due(&mut self, s: &DirectorSettings, inp: &Input, stale: Option<Stale>, back_on: bool) -> Option<Due> {
         // The look goes with the part. A groove or a breakdown gets its look
         // once it has lasted `CALM_SETTLE_BEATS` (by ear a part can flicker by
         // inside a second); a drop, a build-up and a pause at once, and so
         // does whatever follows a pause.
         let calm = matches!(inp.section, Section::Groove | Section::Melodic);
         let settling = calm && inp.beats_in < CALM_SETTLE_BEATS && self.shown.is_some_and(|p| p != Section::Pause);
-        let part_due = self.shown != Some(inp.section) && !settling && !self.hold;
-        let skip = std::mem::take(&mut self.skip) && !self.hold && !inp.idle;
+        let part = self.shown != Some(inp.section) && !settling && !self.hold;
+        let skip = std::mem::take(&mut self.skip) && !self.hold;
+        // Another track took over: a look of its own, whatever its part.
+        let over = self.new_track.take().filter(|_| !self.hold);
         if self.hold {
             self.held_over = self.shown != Some(inp.section);
         }
-        // Another part is about to start and brings its own look: not two changes running.
-        // (So is another track, whose look comes in with it.)
-        let part_soon = self.mixing || inp.part_ahead.is_some_and(|bars| bars < PART_SOON_BARS);
-        let want_new = (idle_changed && !inp.idle) || (!inp.idle && (self.look.is_none() || stale || part_due || skip || (!self.hold && line && self.bars_in_look >= min_bars && long_section && !part_soon)));
-        // How long until the look changes by itself: its time, then the next eight-bar line.
-        self.next_in_bars = (!self.hold && !inp.idle && !matches!(inp.section, Section::Pause)).then(|| {
-            let mut to_line = LINE_BARS - inp.phrase.bar_in_phrase % LINE_BARS;
-            // (A drop doesn't move on in its first eight bars.)
-            let phrase_bar = s.genre.profile().beats_per_bar.clamp(2, 12) as f32;
-            let too_early = |to_line: u32| inp.section == Section::Drop && inp.beats_in as f32 + ((to_line as f32 - inp.phrase.in_bar) * phrase_bar).ceil() < (bar_beats * 8) as f32;
-            while self.bars_in_look + to_line < min_bars || too_early(to_line) {
-                to_line += LINE_BARS;
-            }
-            to_line
-        });
-        // (Never by itself, if the next part comes first or right after.)
-        self.next_in_bars = self.next_in_bars.filter(|n| inp.part_ahead.is_none_or(|part| part - (*n as f32 - inp.phrase.in_bar) >= PART_SOON_BARS));
-        // Another track took over: a look of its own, whatever its part.
-        let mix = self.new_track.take().filter(|_| !self.hold && !inp.idle);
-        let want_new = want_new || mix.is_some();
-        let mut look_changed = false;
-        // A long drop changes its look first, and only then has another. (In the DJ's own order the
-        // next one comes at once: he said what plays, and in which order.)
-        self.another_next = inp.section == Section::Drop && s.drops_develop && self.another_in_order(s, inp);
+        if inp.idle {
+            return None;
+        }
+        let why = if back_on {
+            Why::MusicIsBack
+        } else if self.look.is_none() {
+            Why::FirstLook
+        } else if over.is_some() {
+            Why::NextTrack
+        } else if part {
+            if self.held_over { Why::HoldReleased } else { Why::PartChange }
+        } else if skip {
+            Why::Skip
+        } else if let Some(stale) = stale {
+            if stale == Stale::Beat { Why::BeatUnsure } else { Why::SwitchedOff }
+        } else if self.time_is_up(s, inp) {
+            Why::ItsBarsWereUp
+        } else {
+            return None;
+        };
+        Some(Due { why, part, skip, over })
+    }
+
+    /// In a long part the look changes on a phrase line, once it has had its time.
+    fn time_is_up(&self, s: &DirectorSettings, inp: &Input) -> bool {
+        let line = inp.phrase.new_bar && inp.phrase.bar_in_phrase.is_multiple_of(LINE_BARS);
+        let long = !matches!(inp.section, Section::Pause | Section::Drop) || inp.beats_in >= s.genre.profile().bar_beats() * 8;
+        !self.hold && line && self.bars_in_look >= s.min_bars() && long && !self.part_soon(inp)
+    }
+
+    /// Bars until the look changes by itself: its time, then the next
+    /// eight-bar line. None when it won't, or the next part comes first or right after.
+    fn changes_in(&self, s: &DirectorSettings, inp: &Input) -> Option<u32> {
+        if self.hold || inp.idle || inp.section == Section::Pause {
+            return None;
+        }
+        let p = s.genre.profile();
+        let mut to_line = LINE_BARS - inp.phrase.bar_in_phrase % LINE_BARS;
+        // (A drop doesn't move on in its first eight bars.)
+        let phrase_bar = p.beats_per_bar.clamp(2, 12) as f32;
+        let too_early = |to_line: u32| inp.section == Section::Drop && inp.beats_in as f32 + ((to_line as f32 - inp.phrase.in_bar) * phrase_bar).ceil() < (p.bar_beats() * 8) as f32;
+        while self.bars_in_look + to_line < s.min_bars() || too_early(to_line) {
+            to_line += LINE_BARS;
+        }
+        Some(to_line).filter(|n| inp.part_ahead.is_none_or(|part| part - (*n as f32 - inp.phrase.in_bar) >= PART_SOON_BARS))
+    }
+
+    /// Change the look. True when the part or the track has its own now, and
+    /// with it colours of its own.
+    fn change(&mut self, s: &DirectorSettings, due: &Due, inp: &Input, auto: &mut [Layer]) -> bool {
         // (On an eight-bar line the part's first look comes before the part has settled: it opens the part all the same.)
         let opens = self.shown != Some(inp.section);
-        let its_time = want_new && !opens && self.look.is_some() && !(idle_changed || stale || part_due || skip || mix.is_some());
-        let want_new = want_new && !(its_time && inp.section == Section::Drop && self.develop(s, auto));
-        if want_new {
-            // Back to a part left under `BACK_BEATS` ago (a short pause, a
-            // drop that was given up): the look it had, not a new one.
-            let back = self.left.clone().filter(|l| part_due && mix.is_none() && l.0 == inp.section && beat - l.3 < BACK_BEATS && self.look_ok(s, l.1, inp.steady));
-            self.why = if idle_changed {
-                "the music is back"
-            } else if self.look.is_none() {
-                "first look"
-            } else if mix.is_some() {
-                "the next track"
-            } else if part_due && self.held_over {
-                "hold released"
-            } else if back.is_some() {
-                "back to the part before"
-            } else if part_due {
-                "part change"
-            } else if skip {
-                "skip"
-            } else if stale {
-                // (Allowed but for the beat it needs, or not allowed any more.)
-                if !gone && !flashes && !inp.steady && self.look.is_some_and(|l| self.look_ok(s, l, true)) { "the beat is unsure" } else { "switched off" }
-            } else {
-                "its bars were up"
-            };
-            self.held_over = false;
-            let back_name = back.as_ref().and_then(|l| l.2.clone()).unwrap_or_default();
-            let back_file = back_name.strip_prefix("fx:").and_then(registry::ready).filter(|e| may_file(s, e));
-            let back_own = back_name.strip_prefix(stage_look::PREFIX).and_then(|id| s.stage_looks.iter().find(|l| l.id == id)).filter(|l| may_own(s, l, inp)).cloned();
-            let back = back.filter(|l| l.2.is_none()).map(|l| l.1);
-            if let (Some(part), Some(old)) = (self.shown.filter(|p| *p != inp.section), self.look) {
-                // (Not one that was only being tried: that isn't the part's own look.)
-                self.left = (!self.tried).then(|| (part, old, self.by_itself().map(str::to_string), beat));
-            }
-            // The look it had, if it is back; else the next in the DJ's own order, if the part
-            // has one; else one of the stage's own when it is their turn, and one of Kickline's.
-            // With none of those allowed: one of the stage's own all the same, or an effect file.
-            let quick = back_file.is_none() && matches!(inp.section, Section::Pause | Section::Drop);
-            let was_there = back.is_some();
-            let wanted = Wanted { part: inp.section, steady: inp.steady, drop: inp.drop, opens: !its_time && !skip, theme: self.track.theme };
-            let turn = back_file.map(Turn::File).or(back_own.map(Turn::Own)).or(back.map(Turn::Look));
-            let turn = turn
-                .or_else(|| self.next_in_order(s, inp))
-                .or_else(|| self.stage_turns.due(s, inp, false).map(Turn::Own))
-                .or_else(|| self.picks.look(s, &wanted, &mut self.dice).map(Turn::Look))
-                .or_else(|| self.stage_turns.due(s, inp, true).map(Turn::Own))
-                .or_else(|| self.file_turns.alone(s, &self.slots, inp).map(Turn::File));
-            look_changed = turn.is_some() && (part_due || opens);
-            match turn {
-                Some(what) => self.put_on(s, what, How { at_once: quick, back: was_there, as_written: false }, inp, auto, beat),
-                // Nothing at all is allowed for it: idle calmly, as when the music stops.
-                None if self.look.is_none_or(|l| l.id != playbook::IDLE.id) => self.put_on(s, Turn::Look(&playbook::IDLE), How::MELTING, inp, auto, beat),
-                None => self.bars_in_look = 0,
-            }
-            self.shown = Some(inp.section);
-            self.had_its_turn(s, inp.section);
+        let its_time = due.why == Why::ItsBarsWereUp && !opens;
+        if its_time && inp.section == Section::Drop && self.develop(s, auto) {
+            return false;
         }
-        if let Some(beats) = mix {
-            look_changed = true;
-            // (A drop or a pause comes at once, mix or not.)
-            if !matches!(inp.section, Section::Pause | Section::Drop) {
-                self.slots.melt_over_at_least(beats);
-            }
+        // Back to a part left under `BACK_BEATS` ago (a short pause, a
+        // drop that was given up): the look it had, not a new one.
+        let back = self.left.clone().filter(|l| due.part && due.over.is_none() && l.part == inp.section && inp.beat - l.at < BACK_BEATS && pick::may(s, l.look, inp.steady));
+        self.why = Some(if back.is_some() && due.why == Why::PartChange { Why::BackToThePartBefore } else { due.why });
+        self.held_over = false;
+        if let (Some(part), Some(look)) = (self.shown.filter(|p| *p != inp.section), self.look) {
+            // (Not one that was only being tried: that isn't the part's own look.)
+            self.left = (!self.tried).then(|| Left { part, look, by_itself: self.by_itself().map(str::to_string), at: inp.beat });
         }
-        if changed && inp.section == Section::Drop && !inp.idle && !self.hold && self.look.is_some() {
-            // A drop lands with a one-bar impact before its look settles
-            // (unless its hit has already landed: by ear it comes first).
-            // (The biggest takes two bars to ease.)
-            self.landing.hit(beat, bar_beats as f64 * if inp.drop.is_some_and(|d| d >= 1.0) { 2.0 } else { 1.0 });
+        let back = back.and_then(|l| Self::had_before(s, l, inp));
+        let quick = !matches!(back, Some(Turn::File(_))) && matches!(inp.section, Section::Pause | Section::Drop);
+        let how = How { at_once: quick, back: matches!(back, Some(Turn::Look(_))), as_written: false };
+        let opens_with = !its_time && !due.skip;
+        let next = back.or_else(|| self.whose_turn(s, inp, opens_with));
+        let its_own = next.is_some() && (due.part || opens);
+        match next {
+            Some(what) => self.put_on(s, what, how, inp, auto, inp.beat),
+            // Nothing at all is allowed for it: idle calmly, as when the music stops.
+            None if self.look.is_none_or(|l| l.id != playbook::IDLE.id) => self.put_on(s, Turn::Look(&playbook::IDLE), How::MELTING, inp, auto, inp.beat),
+            None => self.bars_in_look = 0,
         }
-        if hit && !inp.idle && inp.section != Section::Pause {
-            self.landing.hit(beat, bar_beats as f64);
+        self.shown = Some(inp.section);
+        self.had_its_turn(s, inp.section);
+        // (A drop or a pause comes at once, mix or not.)
+        if let Some(beats) = due.over.filter(|_| !matches!(inp.section, Section::Pause | Section::Drop)) {
+            self.slots.melt_over_at_least(beats);
         }
+        its_own || due.over.is_some()
+    }
 
-        self.slots.climb(s, self.energy.climb, auto, beat);
-
-        if s.palettes && !self.hold && (look_changed && inp.section != Section::Pause || (bar_crossed && !part_soon && beat - self.track.coloured_at >= COLOURS_BEATS)) {
-            self.track.coloured_at = beat;
-            let over = mix.filter(|_| inp.section != Section::Drop);
-            let change = track::Change { energy: self.energy.goal, part: look_changed.then_some(inp.section), beat, over };
-            if let Some(name) = self.track.recolour(s, palettes, &change, &mut self.dice) {
-                self.palette_name = name;
-            }
+    /// What the part last left had on, if that may play.
+    fn had_before(s: &DirectorSettings, l: Left, inp: &Input) -> Option<Turn> {
+        let Some(name) = l.by_itself else { return Some(Turn::Look(l.look)) };
+        match name.strip_prefix("fx:") {
+            Some(file) => registry::ready(file).filter(|e| may_file(s, e)).map(Turn::File),
+            None => s.stage_looks.iter().find(|l| l.engine_id() == name).filter(|l| may_own(s, l, inp)).cloned().map(Turn::Own),
         }
+    }
 
+    /// The next in the DJ's own order, if the part has one; else one of the
+    /// stage's own when it is their turn, and one of Kickline's. With none of
+    /// those allowed: one of the stage's own all the same, or an effect file.
+    fn whose_turn(&mut self, s: &DirectorSettings, inp: &Input, opens: bool) -> Option<Turn> {
+        let wanted = Wanted { part: inp.section, steady: inp.steady, drop: inp.drop, opens, theme: self.track.theme };
+        self.next_in_order(s, inp)
+            .or_else(|| self.stage_turns.due(s, inp, false).map(Turn::Own))
+            .or_else(|| self.picks.look(s, &wanted, &mut self.dice).map(Turn::Look))
+            .or_else(|| self.stage_turns.due(s, inp, true).map(Turn::Own))
+            .or_else(|| self.file_turns.alone(s, &self.slots, inp).map(Turn::File))
+    }
+
+    /// A drop lands with a one-bar impact before its look settles (unless its
+    /// hit has already landed: by ear it comes first). The biggest takes two
+    /// bars to ease.
+    fn land(&mut self, s: &DirectorSettings, inp: &Input, now: &Moment) {
+        let bar = s.genre.profile().bar_beats() as f64;
+        if now.new_part && inp.section == Section::Drop && !inp.idle && !self.hold && self.look.is_some() {
+            self.landing.hit(now.beat, bar * if inp.drop.is_some_and(|d| d >= 1.0) { 2.0 } else { 1.0 });
+        }
+        if now.hit && !inp.idle && inp.section != Section::Pause {
+            self.landing.hit(now.beat, bar);
+        }
+    }
+
+    /// The colours: with the look of a part or a track, and in a long part once
+    /// they have had their time. `over`: the beats the next track comes in over.
+    fn colour(&mut self, s: &DirectorSettings, inp: &Input, now: &Moment, changed: bool, over: Option<f32>, palettes: &mut Palettes) {
+        let time_up = || now.new_bar && !self.part_soon(inp) && now.beat - self.track.coloured_at >= COLOURS_BEATS;
+        if !s.palettes || self.hold || !(changed && inp.section != Section::Pause || time_up()) {
+            return;
+        }
+        self.track.coloured_at = now.beat;
+        let change = track::Change { energy: self.energy.goal, part: changed.then_some(inp.section), beat: now.beat, over: over.filter(|_| inp.section != Section::Drop) };
+        if let Some(name) = self.track.recolour(s, palettes, &change, &mut self.dice) {
+            self.palette_name = name;
+        }
+    }
+
+    /// All of it on the layers: what is on top of the look, how bright each is, the groups' rules.
+    fn show(&mut self, s: &DirectorSettings, inp: &Input, now: &Moment, auto: &mut [Layer]) {
         self.modify(s, auto);
         if s.flash_safe {
             self.slots.no_strobes(auto);
         }
-        let light = Light { energy: self.energy.now, duck: self.energy.duck, climb: self.energy.climb, impact: self.landing.impact(beat), bass_out: self.bass_out, dark: self.landing.dark };
-        self.slots.light(s, inp, &light, dbeat as f32, auto);
+        let light = Light { energy: self.energy.now, duck: self.energy.duck, climb: self.energy.climb, impact: self.landing.impact(now.beat), bass_out: self.bass_out, dark: self.landing.dark };
+        self.slots.light(s, inp, &light, now.dbeat, auto);
         // (The part the look is for, so that a group goes off and comes on with it.)
-        self.slots.by_the_rules(s, inp, self.shown.unwrap_or(inp.section), dbeat as f32, auto);
+        self.slots.by_the_rules(s, inp, self.shown.unwrap_or(inp.section), now.dbeat, auto);
         self.now = self.slots.now(auto);
     }
 }
@@ -1434,7 +1537,7 @@ mod tests {
         r.d.new_track(6.0);
         r.play_from(Section::Melodic, 24, 1);
         assert_ne!(r.d.look_name, old, "the same part, but another track");
-        assert_eq!(r.d.why, "the next track");
+        assert_eq!(r.d.why(), "the next track");
         assert_ne!(r.pal.active, colours);
         let lit = |r: &Rig, old: bool| (0..r.d.slots.len()).map(|i| r.auto[i * 2 + if old { layers[i] } else { 1 - layers[i] }].opacity).fold(0.0f32, f32::max);
         assert!(lit(&r, true) > 3.0 * lit(&r, false), "a beat in, mostly the old one: {} and {}", lit(&r, true), lit(&r, false));
@@ -2288,43 +2391,43 @@ mod tests {
         let mut r = Rig::new();
         r.s.flash_safe = false;
         r.play(Section::Groove, 4);
-        assert_eq!((r.d.why, r.d.picked), ("first look", 1));
+        assert_eq!((r.d.why(), r.d.picked), ("first look", 1));
         r.d.skip = true;
         r.play_from(Section::Groove, 4, 1);
-        assert_eq!((r.d.why, r.d.picked), ("skip", 2));
+        assert_eq!((r.d.why(), r.d.picked), ("skip", 2));
         r.play(Section::Drop, 1);
-        assert_eq!((r.d.why, r.d.picked), ("part change", 3));
+        assert_eq!((r.d.why(), r.d.picked), ("part change", 3));
         r.d.preview = Some("drop-chase".into());
         r.play_from(Section::Drop, 1, 1);
-        assert_eq!((r.d.why, r.d.picked), ("asked for by hand", 4));
+        assert_eq!((r.d.why(), r.d.picked), ("asked for by hand", 4));
         r.d.let_go();
         r.s.off_looks.push("drop-chase".into());
         r.play_from(Section::Drop, 2, 1);
-        assert_eq!((r.d.why, r.d.picked), ("switched off", 5));
+        assert_eq!((r.d.why(), r.d.picked), ("switched off", 5));
         // Held through a change of part: the look comes when the hold goes.
         r.d.hold = true;
         r.play(Section::Melodic, 8);
         assert_eq!(r.d.picked, 5);
         r.d.hold = false;
         r.play_from(Section::Melodic, 8, 1);
-        assert_eq!((r.d.why, r.d.picked), ("hold released", 6));
+        assert_eq!((r.d.why(), r.d.picked), ("hold released", 6));
         // Left alone in one long part, its bars run out.
         r.play_from(Section::Melodic, 9, 64);
-        assert_eq!(r.d.why, "its bars were up");
+        assert_eq!(r.d.why(), "its bars were up");
         assert!(r.d.picked > 6);
         // A part left for under two bars and come back to.
         let was = r.d.look_name.clone();
         r.play(Section::Pause, 3);
-        assert_eq!(r.d.why, "part change");
+        assert_eq!(r.d.why(), "part change");
         r.play(Section::Melodic, 1);
-        assert_eq!((r.d.why, r.d.look_name.clone()), ("back to the part before", was));
+        assert_eq!((r.d.why(), r.d.look_name.clone()), ("back to the part before", was));
         // The music stops for good, and starts again.
         r.idle = true;
         r.play_from(Section::Melodic, 1, 1);
-        assert_eq!(r.d.why, "between tracks");
+        assert_eq!(r.d.why(), "between tracks");
         r.idle = false;
         r.play_from(Section::Melodic, 2, 1);
-        assert_eq!(r.d.why, "the music is back");
+        assert_eq!(r.d.why(), "the music is back");
     }
 
     /// From the set of 24 December: five looks in 1.3 seconds at 0:19, and
@@ -2464,7 +2567,7 @@ mod tests {
             if waits {
                 r.part_ahead = None;
                 r.play(Section::Drop, 1);
-                assert_eq!(r.d.why, "part change", "one change, with the part");
+                assert_eq!(r.d.why(), "part change", "one change, with the part");
             }
         }
     }
