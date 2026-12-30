@@ -132,7 +132,8 @@ impl Kickline {
         static NTH: AtomicUsize = AtomicUsize::new(1);
         let nowhere = crate::paths::projects_dir().join(format!("On the table {}.json", NTH.fetch_add(1, Ordering::Relaxed)));
         let behind = Behind { nodes: lumen_output::NodeWatcher::idle(), rekordbox: Default::default(), control: Default::default(), fx: fx_library::Handle::to_nobody(), updates: updates::Handle::to_nobody() };
-        let app = LumenApp::over(engine, project::Session::new(nowhere, true), guide::Guide::starting(false), behind);
+        let mut app = LumenApp::over(engine, project::Session::new(nowhere, true), guide::Guide::starting(false), behind);
+        app.layout = Default::default(); // (not the panels as another test left them)
         Kickline { glass: Glass::smallest(), app }
     }
 
@@ -170,4 +171,15 @@ fn every_page_can_be_drawn_without_a_window() {
         k.click(word);
         assert!(k.sees(sees), "{word}");
     }
+}
+
+/// It stopped the Mac build of 0.15.6: a test had left the list of lights wide,
+/// and what another one looked for had no room beside it.
+#[test]
+fn a_table_is_never_as_another_test_left_it() {
+    let mut left = crate::layout::Layout::load();
+    left.seen("ao_left", 420.0);
+    left.save_when_idle(&egui::Context::default());
+    let k = Kickline::with_the_face();
+    assert_eq!(k.app.layout.width("ao_left", 262.0), 262.0);
 }
