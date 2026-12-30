@@ -30,7 +30,8 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 - [x] One place that decides what wins on the lights: Blackout, a light test, a sweep, the player, the show
 - [x] The log kept after Kickline is closed, with the reason for every change of look; the set history says it too
 - [x] It says so when a setting can't be saved, and what was there stays
-- [x] Auto and the engine taken apart into small pieces with named steps: the energy, the landing of a drop, picking looks, the music style, the followed track, the change of tracks. The lights do just what they did: 233 minutes of recorded sets and 3,000 random mixes give the same, value for value (not in a build yet)
+- [x] Auto and the engine taken apart into small pieces with named steps: the energy, the landing of a drop, picking looks, the music style, the followed track, the change of tracks. The lights do just what they did: 233 minutes of recorded sets and 3,000 random mixes give the same, value for value (in test build 296)
+- [x] The part that drives the lights no longer depends on the pages, and a test fails when a new link the wrong way appears: 29 of the app's modules lean on each other now, 52 before (not in a build yet)
 
 **Put right along the way** (the first test found most of them)
 - [x] Hold to build out of a pause: the drop came at a tenth of its brightness in shows with a brightness for each part (the example stages have that)
