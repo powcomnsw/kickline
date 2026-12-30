@@ -1844,6 +1844,7 @@ mod tests {
     use crate::palette::Paint;
 
     mod mixed;
+    mod yardstick;
 
     pub(super) struct Rig {
         pub(super) d: Director,
@@ -1851,7 +1852,7 @@ mod tests {
         pub(super) auto: Vec<Layer>,
         pub(super) pal: Palettes,
         audio: AudioBands,
-        beat: f64,
+        pub(super) beat: f64,
         pub(super) groups: Vec<String>,
         user: bool,
         phrase: crate::set::Phrase,
@@ -1862,7 +1863,7 @@ mod tests {
         part_ahead: Option<f32>,
         drop_ahead: Option<f32>,
         pub(super) drop: Option<f32>,
-        shapes: Vec<(String, crate::shape::Shape)>,
+        pub(super) shapes: Vec<(String, crate::shape::Shape)>,
     }
 
     impl Rig {
@@ -1893,10 +1894,16 @@ mod tests {
 
         /// A twentieth of a beat.
         pub(super) fn step(&mut self, section: Section, beats_in: u32) {
+            self.step_and(section, beats_in, |_, _| {});
+        }
+
+        /// The same, and a look at it with what it was told.
+        pub(super) fn step_and(&mut self, section: Section, beats_in: u32, mut look: impl FnMut(&Rig, &Input)) {
             self.audio.set(AudioBand::Level, 0.7);
             self.phrase.update(self.beat, None, 4);
             let inp = Input { audio: &self.audio, beat: self.beat, section, beats_in, groups: &self.groups, user_playing: self.user, phrase: self.phrase, steady: self.steady, drops: self.drops, roles: &self.roles, idle: self.idle, part_ahead: self.part_ahead, drop_ahead: self.drop_ahead, drop: self.drop, shapes: &self.shapes };
             self.d.step(&self.s, &inp, &mut self.auto, &mut self.pal);
+            look(self, &inp);
             self.beat += 0.05;
             if let Some(b) = &mut self.part_ahead {
                 *b -= 0.05 / 4.0;

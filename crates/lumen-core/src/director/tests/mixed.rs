@@ -49,12 +49,12 @@ impl Dice {
     }
 }
 
-const GROUPS: [&str; 6] = ["Head", "Eye left", "Eye right", "Mouth", "Brow left", "Brow right"];
+pub(super) const GROUPS: [&str; 6] = ["Head", "Eye left", "Eye right", "Mouth", "Brow left", "Brow right"];
 /// Effect files: id, the parts it suits, whether it strobes.
-const FILES: [(&str, &str, &str, &str, bool); 3] = [("waves", "motion", ANY, PANEL, false), ("sparks", "accent", ANY, PANEL, false), ("blinder", "motion", ANY, PANEL, true)];
+pub(super) const FILES: [(&str, &str, &str, &str, bool); 3] = [("waves", "motion", ANY, PANEL, false), ("sparks", "accent", ANY, PANEL, false), ("blinder", "motion", ANY, PANEL, true)];
 
-struct Mixed {
-    r: Rig,
+pub(super) struct Mixed {
+    pub(super) r: Rig,
     d: Dice,
     part: Section,
     beats_in: u32,
@@ -71,7 +71,7 @@ struct Mixed {
 }
 
 impl Mixed {
-    fn new(n: u64) -> Mixed {
+    pub(super) fn new(n: u64) -> Mixed {
         let mut d = Dice::new(n);
         let mut r = Rig::new();
         r.d.seed(n);
@@ -296,12 +296,12 @@ impl Mixed {
     }
 
     /// A twentieth of a beat, and whether every promise was kept.
-    fn step(&mut self) -> Result<(), String> {
+    fn step_and(&mut self, look: impl FnMut(&Rig, &Input)) -> Result<(), String> {
         let (was, held, idle_was, asked, picks) = (self.r.d.look_name.clone(), self.r.d.hold, self.r.d.idle, self.r.d.preview.clone(), self.r.d.picked);
         // (Nor has one of the effect files in it been unticked.)
         let files_there = self.r.d.slots.iter().all(|s| !matches!(&s.base, Some(Generator::Library(f)) if !self.may(&format!("fx:{}", f.id), true)));
         let was_ok = (self.may(&was, true) || idle_was) && files_there;
-        self.r.step(self.part, self.beats_in);
+        self.r.step_and(self.part, self.beats_in, look);
         let (now, why) = (self.r.d.look_name.clone(), self.r.d.why);
         let by_hand = asked.is_some() && why == "asked for by hand";
 
@@ -357,6 +357,10 @@ impl Mixed {
 
     /// `beats` of it. What went wrong, if something did.
     fn play(&mut self, beats: u32) -> Result<(), String> {
+        self.play_and(beats, |_, _| {})
+    }
+
+    pub(super) fn play_and(&mut self, beats: u32, mut look: impl FnMut(&Rig, &Input)) -> Result<(), String> {
         for _ in 0..beats {
             if self.beats_in >= self.part_beats {
                 self.next_part();
@@ -365,7 +369,7 @@ impl Mixed {
                 self.do_something();
             }
             for _ in 0..20 {
-                self.step()?;
+                self.step_and(&mut look)?;
             }
             self.beats_in += 1;
         }

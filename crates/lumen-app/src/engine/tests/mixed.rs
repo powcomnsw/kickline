@@ -76,6 +76,8 @@ struct Mixed {
     down: u32,
     /// Since when there ought to be light, and the most there was since.
     lit_since: Option<(f64, u8)>,
+    /// Everything sent so far as one number, and everything drawn.
+    sent: [u64; 2],
 }
 
 impl Mixed {
@@ -113,7 +115,7 @@ impl Mixed {
         e.player = Some(Arc::downgrade(&player));
         let every_s = d.of(&[0.3, 1.0, 3.0]);
         let left_out = (0..KINDS).filter(|_| d.one_in(2)).collect();
-        let mut m = Mixed { e, d, t0: Instant::now(), s: 0.0, music: false, bass: true, hits: [0; 5], player, player_plays: false, every_s, not_before: 0.0, left_out, saved: None, done: vec![], down: 0, lit_since: None };
+        let mut m = Mixed { e, d, t0: Instant::now(), s: 0.0, music: false, bass: true, hits: [0; 5], player, player_plays: false, every_s, not_before: 0.0, left_out, saved: None, done: vec![], down: 0, lit_since: None, sent: [0xcbf2_9ce4_8422_2325; 2] };
         m.music(true);
         for _ in 0..m.d.below(24) {
             m.do_something();
@@ -325,6 +327,12 @@ impl Mixed {
         self.player.lights_for_test(crate::listen::Now { playing: self.player_plays, lights: players.clone(), dmx: [((0, 0), [77; UNIVERSE_SIZE])].into(), at: Some(Instant::now()), ..Default::default() });
         self.e.step(1.0 / HZ, false, now);
         self.s += 1.0 / HZ;
+        let sum = |to: &mut u64, b: &[u8]| b.iter().for_each(|x| *to = (*to ^ *x as u64).wrapping_mul(0x0000_0100_0000_01b3));
+        for ((l, u), data) in &self.e.dmx {
+            sum(&mut self.sent[0], &[*l as u8, *u as u8]);
+            sum(&mut self.sent[0], data);
+        }
+        self.e.lights.iter().flatten().for_each(|rgb| sum(&mut self.sent[1], rgb));
         self.check(&players)
     }
 
@@ -513,6 +521,27 @@ fn seen(c: &Composition) -> (bool, Vec<(usize, usize)>) {
     let alone = c.director.on && c.director.mix == AutoMix::Alone;
     let auto = c.director.on && (alone || !c.soloed());
     (auto, c.layers.iter().enumerate().filter(|(_, l)| !alone && c.shows(l) && l.clip().is_some() && l.released_at.is_none()).map(|(i, l)| (i, l.active.unwrap())).collect())
+}
+
+/// For work on the inside of Auto and the engine that nobody should see: every
+/// value sent to the lights over many random mixes, as a number for each, to
+/// lay beside those from before the work.
+///
+/// `YARDSTICK=/tmp/before.txt cargo test --release -p lumen-app
+/// everything_sent_in_numbers -- --ignored`, change something, the same to
+/// another file, and `diff` the two.
+#[test]
+#[ignore = "for work on the inside: see above"]
+fn everything_sent_in_numbers() {
+    let to = std::env::var("YARDSTICK").expect("YARDSTICK=<a file to write to>");
+    let many = std::env::var("MIXES").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
+    let mut out = String::new();
+    for n in 0..many {
+        let mut m = Mixed::new(n);
+        let went = m.play(20.0);
+        out += &format!("{n} sent {:016x} drawn {:016x} {}\n", m.sent[0], m.sent[1], went.err().unwrap_or_default());
+    }
+    std::fs::write(&to, out).unwrap();
 }
 
 #[test]
