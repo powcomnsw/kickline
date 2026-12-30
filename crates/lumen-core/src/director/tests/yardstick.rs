@@ -8,6 +8,7 @@
 
 use super::mixed::{Mixed, GROUPS};
 use super::*;
+use crate::modifiers::Mirror;
 use crate::roles::StageRole;
 use crate::shape::Shape;
 use std::fmt::Write;
@@ -52,7 +53,7 @@ impl Sums {
         if all {
             write!(chosen, "{:?} {:?}", d.now, d.theme()).unwrap();
             for l in auto {
-                write!(chosen, "{} {:?} {:?} {} {:?}", l.name, l.target, l.modifiers, l.flash_safe, l.clip().map(|c| (&c.name, &c.generator))).unwrap();
+                write!(chosen, "{} {:?} {:?} {:?} {} {:?}", l.name, l.by_group, l.target, l.modifiers, l.flash_safe, l.clip().map(|c| (&c.name, &c.generator))).unwrap();
             }
         }
     }

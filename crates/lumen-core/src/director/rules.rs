@@ -1,7 +1,8 @@
 //! What Auto may do on one group of lights: the DJ's rules for it. The looks
 //! are picked as ever; what a rule keeps from a group isn't seen there.
 
-use super::{Director, DirectorSettings, Input, Role};
+use super::slots::Slots;
+use super::{DirectorSettings, Input, Role};
 use crate::composition::Layer;
 use crate::sections::Section;
 use serde::{Deserialize, Serialize};
@@ -100,11 +101,11 @@ enum Kind {
 
 const KINDS: [Kind; 5] = [Kind::Of(Role::Wash), Kind::Of(Role::Motion), Kind::Of(Role::Accent), Kind::Piece, Kind::Eyes];
 
-impl Director {
-    /// Tell every layer what it is on the groups that have rules. The part of
-    /// the song is the one the look showing is for, so that a group goes off
-    /// and comes on with the look: at once in a drop or a pause, else over a beat.
-    pub(super) fn by_the_rules(&mut self, s: &DirectorSettings, inp: &Input, dbeat: f32, auto: &mut [Layer]) {
+impl Slots {
+    /// Tell every layer what it is on the groups that have rules, in this part
+    /// of the song: a group goes off and comes on at once in a drop or a
+    /// pause, else over a beat.
+    pub fn by_the_rules(&mut self, s: &DirectorSettings, inp: &Input, part: Section, dbeat: f32, auto: &mut [Layer]) {
         if s.group_rules.is_empty() {
             if auto.iter().any(|l| !l.by_group.is_empty()) {
                 auto.iter_mut().for_each(|l| l.by_group = Default::default());
@@ -112,7 +113,6 @@ impl Director {
             self.group_on.clear();
             return;
         }
-        let part = self.shown.unwrap_or(inp.section);
         let at_once = matches!(part, Section::Pause | Section::Drop);
         let mut lists: [Vec<There>; KINDS.len()] = Default::default();
         for (group, r) in s.group_rules.iter().filter(|(g, _)| inp.groups.contains(g)) {
@@ -130,9 +130,9 @@ impl Director {
             }
         }
         let lists = lists.map(Arc::new);
-        let slots = self.slots.len();
+        let slots = self.len();
         for (i, l) in auto.iter_mut().enumerate() {
-            let kind = if i >= slots * 2 { Kind::Eyes } else if self.slots[i / 2].piece[i % 2] { Kind::Piece } else { Kind::Of(self.slots[i / 2].role) };
+            let kind = if i >= slots * 2 { Kind::Eyes } else if self[i / 2].piece[i % 2] { Kind::Piece } else { Kind::Of(self[i / 2].role) };
             l.by_group = KINDS.iter().position(|k| *k == kind).map(|k| lists[k].clone()).unwrap_or_default();
         }
     }

@@ -11,17 +11,16 @@
 //! crossfade: the new effect starts on the idle layer and fades in while the
 //! old one fades out.
 
-use crate::fx::{registry, EffectFile, LibraryClip};
+use crate::fx::{registry, EffectFile};
 use crate::generator::Generator;
 use std::collections::BTreeMap;
 use crate::audio::AudioBands;
-use crate::composition::{Clip, Layer};
-use crate::blend::BlendMode;
+use crate::composition::Layer;
 use crate::choreography::{self, BeforeDrop, Theme};
-use crate::modifiers::{Mirror, Modifiers};
+use crate::modifiers::Modifiers;
 use crate::palette::Palettes;
-use crate::scenes::{self, Role};
-use crate::playbook::{self, Drops, Look, Often, Ramp};
+use crate::scenes::Role;
+use crate::playbook::{self, Drops, Look, Often};
 use crate::sections::{GenreProfile, Section};
 use crate::stage_look::{self, StageLook};
 use serde::{Deserialize, Serialize};
@@ -31,12 +30,14 @@ mod landing;
 mod order;
 mod pick;
 mod rules;
+mod slots;
 mod track;
 mod turns;
 
-use energy::{way_up, Energy};
+use energy::Energy;
 use landing::Landing;
 use pick::{Dice, Picks, Wanted};
+use slots::{Light, Slots};
 use track::{Track, COLOURS_BEATS};
 use turns::{may_file, may_own, FileTurns, StageTurns};
 pub use order::OwnOrder;
@@ -290,8 +291,6 @@ impl Default for DirectorSettings {
 pub const CALM_BEATS: f64 = 128.0;
 /// Beats one calm look takes to melt into the next.
 const CALM_FADE_BEATS: f32 = 8.0;
-/// Beats a look takes that comes at once.
-const AT_ONCE_BEATS: f32 = 0.25;
 
 /// Looks change on a line this many bars apart.
 const LINE_BARS: u32 = 8;
@@ -389,74 +388,6 @@ pub struct Input<'a> {
     pub shapes: &'a [(String, crate::shape::Shape)],
 }
 
-#[derive(Clone, Debug)]
-struct Slot {
-    role: Role,
-    group: Option<String>,
-    /// Which layer of the pair is showing the current effect.
-    cur: usize,
-    fade: f32,
-    fade_beats: f32,
-    last_pick: f64,
-    name: String,
-    /// The unscaled effect, and the ramp that speeds it up or brightens it.
-    base: Option<crate::generator::Generator>,
-    ramp: Ramp,
-    move_level: f32,
-    speed: f32,
-    /// Half a cycle behind the other half of its pair.
-    answers: bool,
-    /// Which of the two layers has a piece of one of the stage's own looks on it.
-    piece: [bool; 2],
-}
-
-impl Slot {
-    fn new(role: Role, group: Option<String>) -> Self {
-        Slot { role, group, cur: 0, fade: 1.0, fade_beats: 1.0, last_pick: -1e9, name: String::new(), base: None, ramp: Ramp::NONE, move_level: 1.0, speed: 1.0, answers: false, piece: [false; 2] }
-    }
-}
-
-/// How bright each part of a drop's look is, for how big the drop is. The
-/// ones before the biggest hold back what lies under everything, so the effect
-/// stands out on a dark rig and its kicks land as hard as ever; the biggest
-/// fills the rig. (With all of it only a little dimmer, a track's three drops
-/// were within a tenth of each other, which nobody sees.)
-fn drop_level(level: f32, role: Role, size: Option<f32>) -> f32 {
-    match (size, role) {
-        // (Less of what lies under it all: at full, the kicks had nothing left to stand out from.)
-        (Some(s), Role::Wash) if s >= 1.0 => level + (1.0 - level) * 0.2,
-        (Some(s), _) if s >= 1.0 => level + (1.0 - level) * 0.6,
-        (Some(s), Role::Wash) => level * (0.15 + 0.6 * s),
-        (Some(s), Role::Motion) => level * (0.7 + 0.3 * s),
-        _ => level,
-    }
-}
-
-/// With the bass out (0: all there, 1: gone) the lights are low and tense:
-/// what lies under it all nearly goes, and what moves with the tune stays.
-fn without_bass(role: Role, out: f32) -> f32 {
-    1.0 - out.clamp(0.0, 1.0)
-        * match role {
-            Role::Wash => 0.85,
-            Role::Motion => 0.5,
-            Role::Accent => 0.7,
-        }
-}
-
-/// How bright the eyes are while they are all there is.
-const EYES: f32 = 0.9;
-
-/// How much the groups an effect wasn't written for join in, of the ones it
-/// was: hardly in a small drop, and the whole rig leads in the biggest.
-const SUPPORT: f32 = 0.4;
-fn drop_support(size: Option<f32>) -> f32 {
-    match size {
-        Some(s) if s >= 1.0 => 1.0,
-        Some(s) => SUPPORT * s,
-        None => SUPPORT,
-    }
-}
-
 /// Bars before the song's next part in which a look whose time is up waits
 /// for it. (In the sets of 25 December the needless changes came one and two
 /// bars before the part, a look's worth of four being the least worth seeing.)
@@ -475,7 +406,7 @@ pub struct Director {
     energy: Energy,
     landing: Landing,
     last_section: Option<Section>,
-    slots: Vec<Slot>,
+    slots: Slots,
     /// Freeze what Auto is showing.
     pub hold: bool,
     /// What Auto is showing: (what it is, effect name).
@@ -523,10 +454,6 @@ pub struct Director {
     stage_turns: StageTurns,
     /// The last each part had, for the DJ's own order.
     had: [Option<String>; 5],
-    /// How far each group with rules is on in this part of the song.
-    group_on: BTreeMap<String, f32>,
-    /// The slots of the right halves of pairs.
-    rights: Vec<usize>,
     /// The stage's own look that is on, as it was put on.
     showing: Option<StageLook>,
     /// One of the stage's own that is being made: tried before it is saved.
@@ -541,7 +468,7 @@ impl Default for Director {
             energy: Energy::default(),
             landing: Landing::default(),
             last_section: None,
-            slots: Vec::new(),
+            slots: Slots::default(),
             hold: false,
             now: Vec::new(),
             palette_name: String::new(),
@@ -567,8 +494,6 @@ impl Default for Director {
             file_turns: FileTurns::default(),
             stage_turns: StageTurns::default(),
             had: Default::default(),
-            group_on: BTreeMap::new(),
-            rights: Vec::new(),
             showing: None,
             draft: None,
             skip: false,
@@ -576,31 +501,6 @@ impl Default for Director {
             another_next: false,
         }
     }
-}
-
-fn role_gain(r: Role) -> f32 {
-    match r {
-        Role::Wash => 0.55,
-        Role::Motion => 0.9,
-        Role::Accent => 0.8,
-    }
-}
-
-fn role_fade(r: Role) -> f32 {
-    match r {
-        Role::Wash => 2.0,
-        Role::Motion => 1.0,
-        Role::Accent => 0.5,
-    }
-}
-
-/// What is on this layer strobes.
-fn strobes(l: &Layer) -> bool {
-    l.active.is_some()
-        && l.clip().is_some_and(|c| match &c.generator {
-            Generator::Library(f) => registry::ready(&f.id).is_some_and(|e| e.tags.strobe),
-            g => scenes::tags_for(&scenes::name(g)).strobe,
-        })
 }
 
 /// How something is put on.
@@ -660,23 +560,7 @@ impl Director {
         if !s.drops_develop || self.another_next || self.tried || self.look.is_none() {
             return None;
         }
-        (self.turn + 1..=2).filter(|n| *n == 1 || !own).find_map(|n| {
-            let new: Vec<Option<choreography::Turned>> = self
-                .slots
-                .iter()
-                .map(|sl| {
-                    let g = sl.base.as_ref()?;
-                    match n {
-                        1 if sl.role == Role::Accent => None,
-                        1 => choreography::turned(g),
-                        _ => choreography::recoloured(g).map(|generator| choreography::Turned { generator, mirror: false, shift: 0.0 }),
-                    }
-                })
-                .collect();
-            // (It has to be seen: what moves has to be the one that changes.)
-            let seen = self.slots.iter().zip(&new).any(|(sl, t)| sl.role == Role::Motion && t.is_some());
-            seen.then_some((n, new))
-        })
+        (self.turn + 1..=2).filter(|n| *n == 1 || !own).find_map(|n| Some((n, self.slots.turned(n)?)))
     }
 
     /// What comes at the next change, in words, when it isn't another look.
@@ -688,20 +572,7 @@ impl Director {
     /// melts over like any change, and goes on from where it was.
     fn develop(&mut self, s: &DirectorSettings, auto: &mut [Layer]) -> bool {
         let Some((n, new)) = self.next_turn(s) else { return false };
-        for (si, t) in new.into_iter().enumerate() {
-            let Some(t) = t else { continue };
-            let sl = &mut self.slots[si];
-            let (old, new) = (si * 2 + sl.cur, si * 2 + 1 - sl.cur);
-            let (beat, mirrored) = (auto[old].trigger_beat - t.shift, auto[old].mirrored != t.mirror);
-            let g = if sl.ramp.is_none() { t.generator.clone() } else { playbook::scale_speed(&t.generator, sl.speed) };
-            let l = &mut auto[new];
-            l.clips[0] = Some(Clip::new(sl.name.clone(), g));
-            (l.active, l.trigger_beat, l.mirrored) = (Some(0), beat, mirrored);
-            sl.base = Some(t.generator);
-            sl.cur = 1 - sl.cur;
-            sl.fade = 0.0;
-            sl.fade_beats = role_fade(sl.role);
-        }
+        self.slots.turn(new, auto);
         self.turn = n;
         self.picked += 1;
         self.bars_in_look = 0;
@@ -711,52 +582,6 @@ impl Director {
 
     fn look_ok(&self, s: &DirectorSettings, l: &Look, steady: bool) -> bool {
         pick::may(s, l, steady)
-    }
-
-    /// Put a look on the slots: each role gets its move, crossfading from what
-    /// it was playing (a role the look doesn't use fades out).
-    /// The look's motion for one group: as written, or (when it wouldn't read
-    /// on the group's shape) the nearest effect in energy that does.
-    fn fit_shape(s: &DirectorSettings, m: playbook::Move, shape: crate::shape::Shape, section: Section) -> playbook::Move {
-        use crate::shape::suits;
-        let bank = scenes::bank();
-        let strip = |name: &str| bank.iter().find(|sc| sc.name == name).is_some_and(|sc| sc.generator.is_strip());
-        if suits(m.effect, strip(m.effect), shape) {
-            return m;
-        }
-        let mid = |e: (f32, f32)| (e.0 + e.1) / 2.0;
-        let want = mid(scenes::tags_for(m.effect).energy);
-        bank.iter()
-            .filter(|sc| {
-                let t = scenes::tags_for(&sc.name);
-                t.role == scenes::Role::Motion
-                    && t.suits(section)
-                    && !(s.flash_safe && t.strobe)
-                    && !s.off_effects.contains(&sc.name)
-                    && suits(&sc.name, sc.generator.is_strip(), shape)
-            })
-            .min_by(|a, b| {
-                let da = (mid(scenes::tags_for(&a.name).energy) - want).abs();
-                let db = (mid(scenes::tags_for(&b.name).energy) - want).abs();
-                da.total_cmp(&db).then_with(|| a.name.cmp(&b.name))
-            })
-            .map_or(m, |sc| playbook::Move { effect: sc.name.as_str(), ..m })
-    }
-
-    /// Speed an effect up for a build-up. With flash-safe on, what goes on and
-    /// off over all its lights at once does so once a beat at most, and an
-    /// effect file is only as fast as it was checked at. (What runs along the
-    /// lights is on a few of them at a time: that may go as fast as it likes.)
-    fn at_most(s: &DirectorSettings, g: &Generator, f: f32) -> f32 {
-        let most = match g {
-            _ if !s.flash_safe => return f,
-            Generator::BeatPulse { per_beat, .. } | Generator::Burst { per_beat, .. } => 1.0 / per_beat.max(0.01),
-            // (On and off again in two of its swaps.)
-            Generator::Checker { beats, .. } => 2.0 * beats,
-            Generator::Library(_) => 1.0,
-            _ => return f,
-        };
-        f.min(most)
     }
 
     /// Put this on: each slot gets its part of it, crossfading from what it was
@@ -776,106 +601,9 @@ impl Director {
         self.tried = false;
         self.bars_in_look = 0;
         self.turn = 0;
-        for si in 0..self.slots.len() {
-            let role = self.slots[si].role;
-            let mv = match role {
-                Role::Wash => look.wash,
-                Role::Motion => look.motion,
-                Role::Accent => look.accent,
-            };
-            let mv = match (role, turns::shape_of(&self.slots[si], inp)) {
-                (Role::Motion, Some(sh)) => mv.map(|m| Self::fit_shape(s, m, sh, inp.section)),
-                _ => mv,
-            };
-            let new = 1 - self.slots[si].cur;
-            let gen = mv.and_then(|m| playbook::generator_for(&m, inp.drops, inp.section).map(|g| (m, g, m.effect.to_string())));
-            let gen = match (gen, &stand_ins[si]) {
-                (Some((m, mut own, _)), Some(e)) => {
-                    let mut c = LibraryClip::new(e);
-                    c.color = own.paint_mut().map_or(crate::palette::Paint::Slot(m.slot), |p| *p);
-                    Some((m, Generator::Library(c), e.name.clone()))
-                }
-                // By itself: the look has nothing here.
-                (None, Some(e)) => Some((playbook::Move { effect: "", slot: 0, level: 1.0, ramp: Ramp::NONE }, Generator::Library(LibraryClip::new(e)), e.name.clone())),
-                (g, _) => g,
-            };
-            // One of the stage's own: this group's piece of it, just as it was made.
-            let piece = of_stage.as_ref().filter(|_| role == Role::Motion).and_then(|l| l.piece(self.slots[si].group.as_deref()?));
-            self.slots[si].piece[new] = piece.is_some();
-            let gen = match piece.and_then(|p| Some((p, p.as_move(inp.section)?))) {
-                Some((p, m)) => p.generator(inp.section).map(|g| {
-                    let name = scenes::name(&g);
-                    (m, g, name)
-                }),
-                None => gen,
-            };
-            let l = &mut auto[si * 2 + new];
-            let sl = &mut self.slots[si];
-            match gen {
-                Some((m, g, name)) => {
-                    sl.base = Some(g.clone());
-                    sl.ramp = m.ramp;
-                    sl.move_level = m.level;
-                    sl.speed = m.ramp.speed_at(0.0);
-                    sl.speed = Self::at_most(s, &g, sl.speed);
-                    let g = if m.ramp.is_none() { g } else { playbook::scale_speed(&g, sl.speed) };
-                    l.clips[0] = Some(Clip::new(name.clone(), g));
-                    l.active = Some(0);
-                    l.mirrored = false;
-                    // (From a whole beat: a look put on between two, for another track or by hand, pulsed between them ever after.)
-                    l.trigger_beat = beat.round();
-                    // The right half of a pair answers the left, half a cycle behind.
-                    sl.answers = role == Role::Motion && sl.group.as_ref().is_some_and(|g| inp.roles.get(g) == Some(crate::roles::StageRole::Right));
-                    if sl.answers {
-                        l.trigger_beat = beat.round() - 2.0;
-                    }
-                    sl.name = name;
-                }
-                None => {
-                    l.clips[0] = None;
-                    l.active = None;
-                    sl.base = None;
-                    sl.ramp = Ramp::NONE;
-                    sl.move_level = 1.0;
-                    sl.name = "—".into();
-                }
-            }
-            sl.cur = new;
-            sl.fade = 0.0;
-            sl.fade_beats = if how.at_once { AT_ONCE_BEATS } else { role_fade(role) };
-            sl.last_pick = beat;
-        }
+        self.slots.put(s, look, &stand_ins, of_stage.as_ref(), how.at_once, inp, auto, beat);
         if of_stage.is_some() {
             self.showing = of_stage;
-        }
-    }
-
-    /// How strongly a slot plays given the stage's roles: motion leads on the
-    /// role its effect was written for and supports softly elsewhere; accents
-    /// gather on the eyes. Without roles every slot plays fully.
-    fn support_gain(&self, s: &DirectorSettings, sl: &Slot, inp: &Input) -> f32 {
-        use crate::roles::StageRole;
-        let roles = inp.roles;
-        match sl.role {
-            Role::Motion => {
-                let (Some(g), Some(m)) = (&sl.group, self.look.and_then(|l| l.motion)) else { return 1.0 };
-                if roles.is_empty() {
-                    return 1.0;
-                }
-                let lead = playbook::lead_for(m.effect);
-                let mut set = roles.groups_for(lead, inp.groups);
-                if lead == StageRole::Left {
-                    set.extend(roles.groups_for(StageRole::Right, inp.groups));
-                }
-                set.retain(|g| s.group_rules.get(g).is_none_or(|r| r.motion && r.parts[inp.section.index()]));
-                if set.is_empty() || set.contains(g) {
-                    1.0
-                } else {
-                    drop_support(inp.drop)
-                }
-            }
-            Role::Accent if sl.group.is_none() && roles.has(StageRole::Eyes, inp.groups) => 0.6,
-            _ => 1.0,
         }
     }
 
@@ -946,9 +674,7 @@ impl Director {
         self.put_on(s, what, How::MELTING, inp, auto, beat);
         self.why = if starting { "between tracks" } else if gone { "switched off" } else { "its bars were up" };
         if !starting {
-            for sl in &mut self.slots {
-                sl.fade_beats = CALM_FADE_BEATS;
-            }
+            self.slots.melt_over(CALM_FADE_BEATS);
         }
         self.calm_last = id.to_string();
         self.calm_at = beat;
@@ -988,7 +714,7 @@ impl Director {
             last_beat: beat,
             track: self.track.beside(beat),
             last_section: None,
-            slots: Vec::new(),
+            slots: self.slots.beside(),
             now: Vec::new(),
             look: None,
             shown: None,
@@ -1015,58 +741,6 @@ impl Director {
         if let Some(l) = &mut self.left {
             l.3 += by;
         }
-        for sl in &mut self.slots {
-            sl.last_pick += by;
-        }
-    }
-
-    /// The layers this stage needs, a pair for each slot; kept as they are
-    /// while the groups stay the same. True when they were made anew, empty.
-    fn set_up(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut Vec<Layer>) -> bool {
-        // Which layers Auto needs: a wash and accents over everything, and
-        // motion per group (or over everything when there are no groups).
-        let mut wanted: Vec<(Role, Option<String>)> = vec![(Role::Wash, None), (Role::Accent, None)];
-        let groups: Vec<&String> = inp.groups.iter().filter(|g| !s.off_groups.contains(g)).collect();
-        if groups.is_empty() {
-            wanted.push((Role::Motion, None));
-        } else {
-            for g in groups {
-                wanted.push((Role::Motion, Some(g.clone())));
-            }
-            // Focal points get an accent of their own.
-            for g in inp.roles.direct(crate::roles::StageRole::Eyes, inp.groups).into_iter().filter(|g| !s.off_groups.contains(g)) {
-                wanted.push((Role::Accent, Some(g)));
-            }
-        }
-        self.rights = wanted.iter().enumerate().filter(|(_, w)| w.1.as_ref().is_some_and(|g| inp.roles.get(g) == Some(crate::roles::StageRole::Right))).map(|x| x.0).collect();
-        let same = self.slots.len() == wanted.len() && self.slots.iter().zip(&wanted).all(|(a, b)| a.role == b.0 && a.group == b.1);
-        if !same {
-            auto.clear();
-            self.slots = wanted.into_iter().map(|(r, g)| Slot::new(r, g)).collect();
-            for sl in &self.slots {
-                for ab in ["A", "B"] {
-                    let label = match &sl.group {
-                        Some(g) => format!("Auto {} {} {}", sl.role.name(), g, ab),
-                        None => format!("Auto {} {}", sl.role.name(), ab),
-                    };
-                    let mut l = Layer::new(label, 1);
-                    l.blend = BlendMode::Add;
-                    l.opacity = 0.0;
-                    l.target = sl.group.clone();
-                    auto.push(l);
-                }
-            }
-            // And the eyes by themselves, for the moment before a drop.
-            for g in inp.roles.direct(crate::roles::StageRole::Eyes, inp.groups).into_iter().filter(|g| !s.off_groups.contains(g)) {
-                let mut l = Layer::new(format!("Auto Eyes {g}"), 1);
-                l.blend = BlendMode::Add;
-                l.opacity = 0.0;
-                l.clips[0] = Some(Clip::new("Solid", Generator::Solid { color: crate::palette::Paint::WHITE }));
-                l.target = Some(g);
-                auto.push(l);
-            }
-        }
-        !same
     }
 
     /// The groups have changed and the layers are new: what was showing goes on them, and stays its time.
@@ -1103,45 +777,19 @@ impl Director {
 
     fn picture_with(s: &DirectorSettings, what: Turn, inp: &Input, since: f64) -> Vec<Layer> {
         let (mut d, mut auto) = (Director::default(), Vec::new());
-        d.set_up(s, inp, &mut auto);
+        d.slots.set_up(s, inp, &mut auto);
         d.put_on(s, what, How::BY_HAND, inp, &mut auto, since);
-        d.settled(s, inp, &mut auto);
+        d.modify(s, &mut auto);
+        d.slots.by_the_rules(s, inp, d.shown.unwrap_or(inp.section), 1.0, &mut auto);
+        d.slots.settled(s, inp, &mut auto);
         auto
     }
 
     /// What is on top of the look showing, group by group: as it is set now, so
-    /// a change is seen at once. (A look going out keeps what it had.) In one of
-    /// the stage's own, a group's own go before those of the whole look.
+    /// a change is seen at once.
     fn modify(&mut self, s: &DirectorSettings, auto: &mut [Layer]) {
         let own = self.look_name.strip_prefix(stage_look::PREFIX).and_then(|id| s.stage_looks.iter().find(|l| l.id == id).filter(|_| !self.tried).or(self.showing.as_ref()));
-        let whole = s.look_modifiers.get(&self.look_name).copied().unwrap_or_default();
-        let of: Vec<Modifiers> = self.slots.iter().map(|sl| own.zip(sl.group.as_deref()).and_then(|(look, g)| look.piece(g)).map(|p| p.modifiers).filter(|m| !m.is_none()).unwrap_or(whole)).collect();
-        for ((si, sl), m) in self.slots.iter_mut().enumerate().zip(of) {
-            let l = &mut auto[si * 2 + sl.cur];
-            l.modifiers = m;
-            // (Mirrored, the two halves of a pair go together: neither answers the other.)
-            let right = sl.role == Role::Motion && l.active.is_some() && self.rights.contains(&si);
-            let answers = right && !matches!(m.mirror, Mirror::Sides | Mirror::Both);
-            if answers != sl.answers {
-                l.trigger_beat += if answers { -2.0 } else { 2.0 };
-                sl.answers = answers;
-            }
-            l.flash_safe = s.flash_safe;
-        }
-    }
-
-    /// Everything just put on as it is once faded in, at full energy.
-    fn settled(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut [Layer]) {
-        self.modify(s, auto);
-        self.by_the_rules(s, inp, 1.0, auto);
-        let progress = way_up(inp, 1.0);
-        for (si, sl) in self.slots.iter().enumerate() {
-            let l = &mut auto[si * 2 + sl.cur];
-            l.opacity = role_gain(sl.role) * sl.move_level * sl.ramp.level_at(progress) * self.support_gain(s, sl, inp);
-            if let (Some(base), Some(c), false) = (&sl.base, l.clips[0].as_mut(), sl.ramp.is_none()) {
-                c.generator = playbook::scale_speed(base, Self::at_most(s, base, sl.ramp.speed_at(progress)));
-            }
-        }
+        self.slots.modify(s, own, s.look_modifiers.get(&self.look_name).copied().unwrap_or_default(), auto);
     }
 
     /// Run one frame of the director.
@@ -1156,7 +804,7 @@ impl Director {
             self.last_section = None;
             return;
         }
-        if self.set_up(s, inp, auto) && self.look.is_some() {
+        if self.slots.set_up(s, inp, auto) && self.look.is_some() {
             self.put_back(s, inp, auto, beat);
         }
 
@@ -1316,9 +964,7 @@ impl Director {
             look_changed = true;
             // (A drop or a pause comes at once, mix or not.)
             if !matches!(inp.section, Section::Pause | Section::Drop) {
-                for sl in &mut self.slots {
-                    sl.fade_beats = beats.max(role_fade(sl.role));
-                }
+                self.slots.melt_over_at_least(beats);
             }
         }
         if changed && inp.section == Section::Drop && !inp.idle && !self.hold && self.look.is_some() {
@@ -1331,26 +977,7 @@ impl Director {
             self.landing.hit(beat, bar_beats as f64);
         }
 
-        // Ramps: speed and brightness follow how far through the section we are.
-        let progress = self.energy.climb;
-        for si in 0..self.slots.len() {
-            let ramp = self.slots[si].ramp;
-            if ramp.is_none() {
-                continue;
-            }
-            let f = self.slots[si].base.as_ref().map_or(1.0, |g| Self::at_most(s, g, ramp.speed_at(progress)));
-            if (f - self.slots[si].speed).abs() > 0.04 {
-                if let Some(base) = self.slots[si].base.clone() {
-                    let (idx, old) = (si * 2 + self.slots[si].cur, self.slots[si].speed);
-                    if let Some(c) = auto[idx].clips[0].as_mut() {
-                        c.generator = playbook::scale_speed(&base, f);
-                    }
-                    // Keep the effect's phase where it was while it speeds up.
-                    auto[idx].trigger_beat = beat - (beat - auto[idx].trigger_beat) * (old / f) as f64;
-                    self.slots[si].speed = f;
-                }
-            }
-        }
+        self.slots.climb(s, self.energy.climb, auto, beat);
 
         if s.palettes && !self.hold && (look_changed && inp.section != Section::Pause || (bar_crossed && !part_soon && beat - self.track.coloured_at >= COLOURS_BEATS)) {
             self.track.coloured_at = beat;
@@ -1362,63 +989,14 @@ impl Director {
         }
 
         self.modify(s, auto);
-        // Flash-safe is a promise to the people in the room. However it got here, and be it only
-        // while it fades out: nothing that strobes stays on the lights. What is there instead comes at once.
-        if s.flash_safe && auto.iter().any(strobes) {
-            for l in auto.iter_mut().filter(|l| strobes(l)) {
-                (l.active, l.opacity) = (None, 0.0);
-            }
-            for sl in &mut self.slots {
-                sl.fade_beats = AT_ONCE_BEATS;
-            }
+        if s.flash_safe {
+            self.slots.no_strobes(auto);
         }
-        // Levels and the crossfade.
-        for si in 0..self.slots.len() {
-            let sl0 = &self.slots[si];
-            let support = self.support_gain(s, sl0, inp);
-            let mut level = self.energy.now.powf(0.8) * role_gain(sl0.role) * self.energy.duck * sl0.move_level * sl0.ramp.level_at(progress) * support;
-            level = drop_level(level, sl0.role, inp.drop);
-            if let Some(k) = self.landing.impact(beat) {
-                // The impact: everything hits hard, easing down over the bar.
-                level = level + (1.0 - level) * k * if sl0.role == Role::Motion { 0.4 } else { 1.0 };
-            }
-            level *= without_bass(sl0.role, self.bass_out) * (1.0 - self.landing.dark);
-            let sl = &mut self.slots[si];
-            sl.fade = (sl.fade + dbeat as f32 / sl.fade_beats.max(0.01)).min(1.0);
-            let (new, old) = (si * 2 + sl.cur, si * 2 + 1 - sl.cur);
-            if auto[new].active.is_some() {
-                auto[new].opacity = level * sl.fade;
-            }
-            if auto[old].active.is_some() {
-                auto[old].opacity = level * (1.0 - sl.fade);
-                if sl.fade >= 1.0 {
-                    auto[old].active = None;
-                    auto[old].opacity = 0.0;
-                }
-            }
-        }
-
-        let eyes = if s.before_drop == BeforeDrop::Eyes { self.landing.dark * EYES * self.energy.duck } else { 0.0 };
-        for l in &mut auto[self.slots.len() * 2..] {
-            l.opacity = eyes;
-            l.active = (eyes > 0.0).then_some(0);
-        }
-        self.by_the_rules(s, inp, dbeat as f32, auto);
-
-        self.now = self
-            .slots
-            .iter()
-            .enumerate()
-            .map(|(si, sl)| {
-                let what = match &sl.group {
-                    Some(g) => format!("{} · {}", sl.role.name(), g),
-                    None => sl.role.name().to_string(),
-                };
-                // (Kept off this group: it does nothing there.)
-                let off = sl.group.as_deref().is_some_and(|g| auto[si * 2 + sl.cur].on_groups(&|x| x == g).0 <= 0.0);
-                (what, if off { "—".into() } else { sl.name.clone() })
-            })
-            .collect();
+        let light = Light { energy: self.energy.now, duck: self.energy.duck, climb: self.energy.climb, impact: self.landing.impact(beat), bass_out: self.bass_out, dark: self.landing.dark };
+        self.slots.light(s, inp, &light, dbeat as f32, auto);
+        // (The part the look is for, so that a group goes off and comes on with it.)
+        self.slots.by_the_rules(s, inp, self.shown.unwrap_or(inp.section), dbeat as f32, auto);
+        self.now = self.slots.now(auto);
     }
 }
 
@@ -1585,7 +1163,7 @@ mod tests {
                 r.roles.set("Eyes", Some(crate::roles::StageRole::Eyes));
             }
             up_to_a_drop(&mut r, 1.0);
-            assert_eq!(light(&r), (0.0, if eyes { EYES } else { 0.0 }));
+            assert_eq!(light(&r), (0.0, if eyes { slots::EYES } else { 0.0 }));
             (r.part_ahead, r.drop_ahead) = (None, None);
             r.play(Section::Drop, 1);
             assert_eq!(light(&r).1, 0.0);

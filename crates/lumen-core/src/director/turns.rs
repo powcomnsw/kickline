@@ -2,7 +2,8 @@
 //! looks made for this stage. No chance in it, so a show without any of them
 //! plays just what it did.
 
-use super::{DirectorSettings, Input, Slot};
+use super::slots::Slot;
+use super::{DirectorSettings, Input};
 use crate::fx::{registry, EffectFile};
 use crate::playbook::{Look, Often};
 use crate::scenes::Role;
