@@ -508,8 +508,8 @@ impl View<'_> {
             .enumerate()
             {
                 let sel = here == i;
-                let b = egui::Button::new(egui::RichText::new(name).font(theme::bold(t.text_size - 0.5)).color(if sel { t.on_accent } else { t.weak }))
-                    .fill(if sel { t.accent } else { Color32::TRANSPARENT })
+                let b = egui::Button::new(egui::RichText::new(name).font(theme::bold(t.text_size - 0.5)).color(if sel { theme::on().1 } else { t.weak }))
+                    .fill(if sel { theme::on().0 } else { Color32::TRANSPARENT })
                     .stroke(egui::Stroke::NONE)
                     .min_size(Vec2::new(if i == 0 { 77.0 } else { 58.0 }, 36.0));
                 // (New effects, or a new version: a dot by the word, and how many when it is pointed at.)
@@ -520,7 +520,7 @@ impl View<'_> {
                 };
                 let r = ui.add(b);
                 if new.is_some() {
-                    ui.painter().circle_filled(r.rect.right_top() + Vec2::new(-5.0, 10.0), 3.0, if sel { t.on_accent } else { t.accent });
+                    ui.painter().circle_filled(r.rect.right_top() + Vec2::new(-5.0, 10.0), 3.0, t.accent);
                 }
                 if r.on_hover_text(new.as_deref().unwrap_or(tip)).clicked() {
                     match i {
@@ -546,6 +546,7 @@ impl View<'_> {
                 if top_icon(ui, if bo { Some("Blackout") } else { None }, if bo { t.err } else { theme::dim(t.err, 0.25) }, |p, c| paint_dark_bulb(p, c, if bo { Color32::WHITE } else { theme::mix(t.err, Color32::WHITE, 0.25) })).on_hover_text("Blackout: all lights dark, instantly (B)").clicked() {
                     self.e.hand.set_blackout(!bo);
                 }
+                ui.add_space(10.0);
                 // Record set, always in reach.
                 let rec = self.e.set_rec.as_ref().map(|r| r.seconds());
                 let time = rec.map(|secs| format!("{:.0}:{:02.0}", (secs / 60.0).floor(), secs % 60.0));
@@ -617,7 +618,7 @@ impl View<'_> {
         let t = theme::current();
         let synced = self.e.clock_out.source != lumen_core::ClockSource::Manual;
         let link = self.e.sync.link_enabled;
-        let b = egui::Button::new(egui::RichText::new("Link").font(theme::bold(t.text_size)).color(if link { t.on_accent } else { t.weak })).fill(if link { t.accent } else { t.raised }).min_size(Vec2::new(60.0, 30.0));
+        let b = egui::Button::new(egui::RichText::new("Link").font(theme::bold(t.text_size)).color(if link { theme::on().1 } else { t.weak })).fill(if link { theme::on().0 } else { t.raised }).min_size(Vec2::new(60.0, 30.0));
         if ui.add(b).on_hover_text(if link::LinkSync::AVAILABLE { "Follow tempo and beat from rekordbox via Ableton Link" } else { "This build was made without Ableton Link" }).clicked() {
             self.e.sync.link_enabled = !link;
         }
@@ -798,6 +799,8 @@ impl View<'_> {
         let state = self.e.health.state(on);
         let blink = (ui.input(|i| i.time) * 2.0).fract() < 0.6;
         let (fill, fg) = match state {
+            // (With music playing it is the thing that is wrong.)
+            Off if self.e.sound_is_on() && self.e.comp.sections.listening() && !self.e.comp.idle => (theme::dim(t.err, 0.3), theme::mix(t.err, Color32::WHITE, 0.35)),
             Off => (theme::dim(t.accent, 0.2), t.accent),
             Idle => (theme::dim(t.warn, 0.35), t.warn),
             Live => (t.ok, t.on_accent),
@@ -819,6 +822,7 @@ impl View<'_> {
                 format!("{e}\nRight-click for Diagnostics. Click to stop sending.")
             }
         };
+        let b = if state == Off && fill == theme::dim(t.err, 0.3) { b.stroke(egui::Stroke::new(1.5, t.err)) } else { b };
         let r = ui.add(b).on_hover_text(format!("{tip}{detail}"));
         if r.clicked() {
             ask::first(self, ask::Ask::DmxOff { on });

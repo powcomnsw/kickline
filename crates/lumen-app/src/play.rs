@@ -116,7 +116,57 @@ fn badge(v: &View, ui: &mut egui::Ui, size: f32) {
 }
 
 /// What the buttons at the right of the track row need, with Link, Tap and the beat.
-const TRACK_BUTTONS_W: f32 = 590.0;
+const TRACK_BUTTONS_W: f32 = 690.0;
+
+/// What has to be right before doors: each line, whether it is, and what it says.
+fn ready_lines(e: &crate::engine::Engine, shared: bool) -> [(bool, String); 5] {
+    let used = e.output.fixtures.len();
+    let plays = e.comp.layers.iter().any(|l| l.active.is_some());
+    let line = |ok: bool, yes: &str, no: &str| (ok, if ok { yes } else { no }.to_string());
+    [
+        (used > 0, if used > 0 { format!("{} in the show", util::count(used, "light")) } else { "No lights yet: Setup \u{203a} Output".into() }),
+        line(!shared, "Every light has its own address", "Lights share an address: the red ones in Setup \u{203a} Output"),
+        line(e.hand.sending(), "DMX is on", "DMX is off: your lights get nothing"),
+        match (e.sound_is_on() && e.missing.is_none(), e.comp.sections.listening()) {
+            (true, true) => (true, "Music is heard".into()),
+            // (Before doors there is none, and that is right.)
+            (true, false) => (true, "Listening, no music yet".into()),
+            (false, _) => (false, "No music source: Setup \u{203a} Music".into()),
+        },
+        if e.comp.director.on { (true, "Auto is on".into()) } else { line(plays, "Your layers play", "Nothing plays: Auto is off") },
+    ]
+}
+
+/// "Ready", or not, and why: Diagnostics' answer where a DJ looks before doors.
+fn ready_button(v: &mut View, ui: &mut egui::Ui, h: f32) {
+    let t = theme::current();
+    // (Channel by channel: once a second is often enough.)
+    let shared = match v.s.play.shared {
+        Some((at, was)) if at.elapsed().as_millis() < 1000 => was,
+        _ => !v.e.output.conflicts().is_empty(),
+    };
+    if v.s.play.shared.is_none_or(|(at, _)| at.elapsed().as_millis() >= 1000) {
+        v.s.play.shared = Some((std::time::Instant::now(), shared));
+    }
+    let lines = ready_lines(v.e, shared);
+    let ready = lines.iter().all(|l| l.0);
+    let ink = if ready { t.ok } else { t.warn };
+    let b = egui::Button::new(RichText::new(if ready { "Ready \u{203a}" } else { "Not ready \u{203a}" }).font(theme::bold(t.text_size - 1.0)).color(ink)).fill(theme::dim(ink, 0.18)).min_size(Vec2::new(0.0, h));
+    egui::containers::menu::MenuButton::from_button(b).ui(ui, |ui| {
+        ui.set_min_width(300.0);
+        for (ok, words) in lines {
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(18.0), egui::Sense::hover());
+                if ok {
+                    util::tick(ui.painter(), r.center(), 12.0, t.ok);
+                } else {
+                    ui.painter().circle_filled(r.center(), 4.5, t.warn);
+                }
+                ui.label(RichText::new(words).color(if ok { t.weak } else { t.text }));
+            });
+        }
+    });
+}
 
 /// Across the top: the track, how far in, how far to trust the parts.
 pub fn track_row(v: &mut View, ui: &mut egui::Ui) {
@@ -172,6 +222,7 @@ pub fn track_row(v: &mut View, ui: &mut egui::Ui) {
                 ui.set_min_width(380.0);
                 v.music_card(ui);
             });
+            ready_button(v, ui, h);
             ui.add_space(6.0);
             // (Laid out from the left, in the order they read: Link, Tap, the beat.)
             ui.allocate_ui_with_layout(Vec2::new(if manual { 280.0 } else { 190.0 }, h), along(), |ui| v.tempo_controls(ui));
@@ -196,7 +247,9 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
     if !layers_lead(on, v.e.comp.director.mix) {
         return stage_first(v, ui, room);
     }
-    let (left, right) = split_across(room, stage_width(room.width(), true), PAD);
+    // (A wide rig needs the width: at three tenths it was a small strip in a tall, empty card.)
+    let wide = wide_rig(stage::lights_shape(v));
+    let (left, right) = split_across(room, if wide && room.width() > 800.0 { (room.width() * 0.43).clamp(220.0, 640.0) } else { stage_width(room.width(), true) }, PAD);
     stage_beside(v, ui, left);
     if on {
         layers_on_top(v, ui, right);
@@ -425,7 +478,7 @@ fn stage_beside(v: &mut View, ui: &mut egui::Ui, rect: Rect) {
     let top = Rect::from_min_size(inner.min + Vec2::new(12.0, 8.0), Vec2::new(inner.width() - 20.0, head - 8.0));
     at(ui, top, down(), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        ui.label(RichText::new("Stage preview").font(theme::bold(t.text_size)));
+        ui.label(RichText::new(if inner.width() < 240.0 { "Stage" } else { "Stage preview" }).font(theme::bold(t.text_size)));
         if let Some((word, colour, why)) = stage_state(v) {
             ui.label(RichText::new(word).font(theme::bold(t.text_size - 4.0)).color(colour)).on_hover_text(why);
         }
@@ -504,7 +557,10 @@ fn layers_alone(v: &mut View, ui: &mut egui::Ui, room: Rect) {
     ui.painter().text(egui::pos2(words.right(), words.center().y), egui::Align2::RIGHT_CENTER, "press A to turn it on", egui::FontId::proportional(t.text_size - 1.0), theme::mix(t.weak, t.text, 0.4));
     let (rest, foot) = split_down(rest, rest.height() - FOOT_H, 0.0);
     let rest = rest.with_max_y(rest.bottom() - GAP);
-    let slot_h = 76.0;
+    // (Lower rows where three would not fit: the third was cut off at 1280 × 800.)
+    let rows = v.e.comp.layers.len().clamp(1, 3) as f32;
+    let least = perform::scenes_height(1) + PAD * 2.0;
+    let slot_h = ((rest.height() - least - GAP - PAD * 2.0 - (clip_grid::grid_height(1, 0.0) - clip_grid::SLOT_GAP)) / rows - clip_grid::SLOT_GAP - 3.0).clamp(50.0, 76.0).floor();
     let scenes = scenes_share(rest.height(), clip_grid::grid_height(v.e.comp.layers.len(), slot_h) + PAD * 2.0);
     let (upper, lower) = split_down(rest, rest.height() - scenes - GAP, GAP);
     let inner = card(ui, upper);
@@ -674,8 +730,8 @@ fn mix_switch(v: &mut View, ui: &mut egui::Ui) {
     for (i, m) in AutoMix::ALL.into_iter().enumerate() {
         let half = Rect::from_min_size(all.min + Vec2::new(w * i as f32, 0.0), Vec2::new(w, all.height())).shrink(2.0);
         let sel = v.e.comp.director.mix == m;
-        let b = egui::Button::new(RichText::new(m.name()).font(theme::bold(t.text_size - 1.0)).color(if sel { t.on_accent } else { t.text }))
-            .fill(if sel { t.accent } else { Color32::TRANSPARENT })
+        let b = egui::Button::new(RichText::new(m.name()).font(theme::bold(t.text_size - 1.0)).color(if sel { theme::on().1 } else { t.text }))
+            .fill(if sel { theme::on().0 } else { Color32::TRANSPARENT })
             .stroke(egui::Stroke::NONE);
         if ui.put(half, b).on_hover_text(m.note()).clicked() {
             v.e.comp.director.mix = m;
@@ -693,8 +749,8 @@ fn auto_switch_x(right: f32, column: f32) -> f32 {
 fn auto_switch(v: &mut View, ui: &mut egui::Ui, height: f32) {
     let t = theme::current();
     let on = v.e.comp.director.on;
-    let b = egui::Button::new(RichText::new(if on { "Auto on  A" } else { "Auto off  A" }).font(theme::bold(t.text_size - 1.0)).color(if on { t.on_accent } else { t.text }))
-        .fill(if on { t.accent } else { t.raised })
+    let b = egui::Button::new(RichText::new(if on { "Auto on  A" } else { "Auto off  A" }).font(theme::bold(t.text_size - 1.0)).color(if on { theme::on().1 } else { t.text }))
+        .fill(if on { theme::on().0 } else { t.raised })
         .min_size(Vec2::new(96.0, height));
     if ui.add(b).on_hover_text("Kickline picks effects, colours and changes by itself, following the music (A)").clicked() {
         auto::toggle_auto(v);
@@ -825,7 +881,7 @@ fn auto_card(v: &mut View, ui: &mut egui::Ui, high: &Heights) {
     ui.label(RichText::new(if under { "UNDER YOUR LAYERS NOW" } else { "LIVE NOW" }).font(theme::bold(t.text_size - 3.0)).color(t.accent));
     headline(v, ui, high.name);
     let (slot, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), high.next), egui::Sense::hover());
-    at(ui, slot, down(), |ui| next_line(v, ui, t.text_size - 1.0, high.next < 30.0));
+    at(ui, slot, down(), |ui| next_line(v, ui, t.text_size, high.next < 30.0));
     three_buttons(v, ui, high.buttons, true);
     // (With moving heads on the stage, their line has the slot while there is nothing to undo.)
     if v.e.switched_off.is_some() || !crate::heads_ui::live_row(v, ui) {
@@ -841,7 +897,7 @@ fn auto_card(v: &mut View, ui: &mut egui::Ui, high: &Heights) {
     });
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Change about every").color(t.weak).size(t.text_size - 1.0));
+        ui.label(RichText::new("Change about every").color(t.weak).size(t.text_size));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| auto::bars_combo(v, ui, "play_bars"));
     });
     ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
@@ -904,6 +960,39 @@ fn words_sizes(page: f32, left: f32, gap: f32) -> (f32, f32) {
 const LINE: f32 = 1.25;
 const UNDER_WORDS: f32 = 4.0 + 30.0 + 38.0 + 32.0;
 
+/// Performance mode's colours, and Blackout as large as they are.
+fn colours_and_blackout(v: &mut View, ui: &mut egui::Ui, high: f32) {
+    let t = theme::current();
+    let dark = v.e.hand.blackout();
+    let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), high), egui::Sense::hover());
+    let (left, right) = split_across(row, row.width() - (row.width() * 0.24).clamp(110.0, 190.0) - 10.0, 10.0);
+    let mut pick = None;
+    at(ui, left, along(), |ui| {
+        let pals = &v.e.comp.palettes;
+        let n = pals.list.len().max(1) as f32;
+        let gap = 8.0;
+        // (Room for the ring round the first and the last.)
+        let size = Vec2::new(((left.width() - 6.0 + gap) / n - gap).clamp(12.0, 120.0), high - 6.0);
+        ui.spacing_mut().item_spacing.x = gap;
+        ui.add_space(3.0);
+        for (i, p) in pals.list.iter().enumerate() {
+            if crate::clips::palette_chip(ui, p, i == pals.active, size).on_hover_text(&p.name).clicked() {
+                pick = Some(i);
+            }
+        }
+    });
+    if let Some(i) = pick {
+        v.e.pick_colours(i);
+    }
+    at(ui, right, down(), |ui| {
+        let (fill, ink) = if dark { (t.err, Color32::WHITE) } else { (theme::dim(t.err, 0.25), theme::mix(t.err, Color32::WHITE, 0.4)) };
+        let word = if right.width() > 150.0 { "Blackout  B" } else { "Blackout" };
+        if ui.add_sized(right.size(), egui::Button::new(RichText::new(word).font(theme::bold(20.0)).color(ink)).fill(fill)).on_hover_text("All lights dark, instantly (B)").clicked() {
+            v.e.hand.set_blackout(!dark);
+        }
+    });
+}
+
 /// Performance mode: for a glance from two metres, mid-set. The waveform with
 /// the track's name on it, the part and what comes next, the set, three buttons.
 pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
@@ -941,6 +1030,7 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
     if wide_rig(stage::lights_shape(v)) {
         // A wide rig has the full width: the words in a band above it, the buttons in a row under it.
         egui::Panel::bottom("perform_buttons_row").frame(egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 8, bottom: 0 })).show_separator_line(false).show(ui, |ui| {
+            colours_and_blackout(v, ui, 46.0);
             perform::own_look_buttons(v, ui, false);
             let w = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).floor();
             ui.horizontal(|ui| {
@@ -957,12 +1047,13 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
         ui.painter().galley(egui::pos2(band.left(), band.center().y - g.size().y / 2.0), g, colour);
         let words = Rect::from_min_max(egui::pos2(words_x, band.center().y - 46.0), egui::pos2(band.right() - hint_w - 16.0, band.center().y + 46.0));
         at(ui, words, down(), |ui| {
-            let g = one_line(ui, &next, 46.0, 20.0);
+            let g = one_line(ui, &[(look.clone(), t.text)], 46.0, 20.0);
             let (slot, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), egui::Sense::hover());
             ui.painter().galley(egui::pos2(slot.left(), slot.center().y - g.size().y / 2.0), g, t.text);
             ui.horizontal(|ui| {
                 ui.set_height(34.0);
-                ui.label(RichText::new(look).font(theme::bold(24.0)));
+                ui.label(one_line(ui, &next, 22.0, 14.0));
+                ui.add_space(10.0);
                 status(v, ui);
             });
         });
@@ -979,6 +1070,7 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
                 egui::Panel::bottom("perform_buttons").frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
                     // (Lower in a low window: the words need the room.)
                     let k = (room.y / 620.0).clamp(0.75, 1.0);
+                    colours_and_blackout(v, ui, (46.0 * k).round());
                     perform::own_look_buttons(v, ui, k < 0.85);
                     three_buttons(v, ui, (84.0 * k).round(), false);
                     ui.add_space(6.0);
@@ -990,10 +1082,10 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
                 let (size, next_size) = words_sizes(room.y, ui.available_height(), ui.spacing().item_spacing.y);
                 let size = size.min(left / (word.chars().count() as f32 * 0.74));
                 ui.add(egui::Label::new(RichText::new(word).font(theme::bold(size)).color(colour)).extend());
-                ui.label(one_line(ui, &next, next_size, 20.0));
+                ui.label(one_line(ui, &[(look, t.text)], next_size, 20.0));
                 ui.add_space(4.0);
                 countdown(v, ui);
-                ui.add(egui::Label::new(RichText::new(look).font(theme::bold(30.0))).truncate());
+                ui.label(one_line(ui, &next, (next_size * 0.7).clamp(16.0, 26.0), 14.0));
                 ui.horizontal(|ui| status(v, ui));
             });
             ui.vertical(|ui| {
@@ -1152,5 +1244,68 @@ mod tests {
         assert_eq!(scenes_share(460.0, 900.0), one);
         assert!(scenes_share(460.0, 120.0) > 300.0);
         assert!(scenes_share(100.0, 300.0) <= 100.0);
+    }
+
+    /// From the review: "The largest line after DROP reads 'The other way
+    /// round in 13 bars'. The look's name is small. The page has no colours, no
+    /// large Blackout." For a wide rig and a tall one, in the smallest window too.
+    #[test]
+    fn performance_mode_leads_with_the_look_and_has_colours_and_blackout() {
+        for show in [crate::example_stages::dragon_show(), crate::example_stages::face_show()] {
+            for size in [None, Some(Vec2::new(1280.0, 800.0)), Some(Vec2::new(1920.0, 1080.0))] {
+                let mut k = Kickline::with(show.clone());
+                k.glass.size = size.unwrap_or(k.glass.size);
+                k.app.mode = Mode::Perform;
+                k.click("Blackout");
+                assert!(k.engine().hand.blackout(), "{size:?}");
+                k.click("Blackout");
+                assert!(!k.engine().hand.blackout());
+                let whole = k.glass.rect();
+                let words = k.words();
+                for word in ["Hold", "Skip", "Hold to build"] {
+                    let at = words.iter().find(|w| w.0 == word).unwrap_or_else(|| panic!("{size:?}: no {word}")).1;
+                    assert!(whole.contains_rect(at), "{size:?}: {word}");
+                }
+                // No line of words on another.
+                for (i, a) in words.iter().enumerate() {
+                    for b in &words[..i] {
+                        let both = a.1.shrink(3.0).intersect(b.1.shrink(3.0));
+                        assert!(!both.is_positive() || a.0.trim().is_empty() || b.0.trim().is_empty(), "{size:?}: \"{}\" on \"{}\"", a.0, b.0);
+                    }
+                }
+            }
+        }
+    }
+
+    /// "At 1280 × 800 the third row of clips is cut off."
+    #[test]
+    fn three_layers_are_whole_with_auto_off() {
+        let mut k = Kickline::with(crate::example_stages::dragon_show());
+        k.glass.size = Vec2::new(1280.0 + if crate::chrome::own() { crate::chrome::BUTTONS_W } else { 0.0 }, 800.0);
+        k.engine().set_auto(false);
+        k.click("Groove sweep");
+        for name in ["Beat pulse", "Left / right", "Palette"] {
+            assert!(k.words().iter().filter(|w| w.0.starts_with(&name[..6])).count() > 0, "{name}");
+        }
+    }
+
+    /// Ten minutes before doors: everything but the music is as it should be, and that is ready.
+    #[test]
+    fn ready_says_what_is_missing_and_no_music_yet_is_not() {
+        let p = crate::example_stages::dragon_show();
+        let mut e = crate::engine::Engine::new(p.composition, p.output);
+        let bad = |e: &crate::engine::Engine, shared| ready_lines(e, shared).into_iter().filter(|l| !l.0).map(|l| l.1).collect::<Vec<_>>();
+        e.set_auto(true);
+        assert_eq!(bad(&e, false).len(), 2, "DMX, and a music source: {:?}", bad(&e, false));
+        e.start_demo_audio();
+        e.hand.send(true);
+        assert_eq!(bad(&e, false), Vec::<String>::new());
+        assert!(!e.comp.sections.listening(), "and there is no music yet");
+        assert!(bad(&e, true)[0].contains("share an address"));
+        e.set_auto(false);
+        e.comp.layers.iter_mut().for_each(|l| l.active = None);
+        assert!(bad(&e, false)[0].contains("Auto is off"));
+        e.output.fixtures.clear();
+        assert!(bad(&e, false)[0].contains("No lights yet"));
     }
 }

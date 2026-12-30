@@ -98,6 +98,45 @@ pub fn thumb(g: &Generator, beat: f64, audio: &AudioBands, palette: &[Rgb; 4]) -
     }
 }
 
+/// The same, but never a black square: under what it shows now lies, dimmer,
+/// the moment it has most to show. (Between two kicks a kick effect is dark,
+/// and nothing told it from the others.)
+pub fn thumb_lit(g: &Generator, beat: f64, audio: &AudioBands, palette: &[Rgb; 4], under: f32) -> Frame {
+    let mut f = thumb(g, beat, audio, palette);
+    let still = fullest(g, palette);
+    for (now, most) in f.pixels.iter_mut().zip(&still.pixels) {
+        // (As they come out on the black under them.)
+        let up = |a: f32, b: f32| (a * now.a).max(b * most.a * under);
+        *now = lumen_core::Rgba { r: up(now.r, most.r), g: up(now.g, most.g), b: up(now.b, most.b), a: 1.0 };
+    }
+    f
+}
+
+/// The moment of a bar in which an effect has most to show, with everything in the music at its height.
+/// Worked out once for each effect as it is set, in these colours.
+fn fullest(g: &Generator, palette: &[Rgb; 4]) -> std::rc::Rc<Frame> {
+    use std::hash::{Hash, Hasher};
+    thread_local!(static KEPT: std::cell::RefCell<std::collections::HashMap<u64, std::rc::Rc<Frame>>> = Default::default());
+    let mut h = std::hash::DefaultHasher::new();
+    format!("{g:?}{palette:?}").hash(&mut h);
+    let key = h.finish();
+    if let Some(f) = KEPT.with_borrow(|k| k.get(&key).cloned()) {
+        return f;
+    }
+    let bright = |f: &Frame| f.pixels.iter().map(|p| p.a * p.r.max(p.g).max(p.b)).sum::<f32>();
+    let loud = AudioBands { values: [1.0; 11], hits: [1; 5], raw: [1.0; 6] };
+    let best = (0..16).map(|k| thumb(g, k as f64 * 0.25 + 0.05, &loud, palette)).max_by(|a, b| bright(a).total_cmp(&bright(b))).expect("sixteen of them");
+    let best = std::rc::Rc::new(best);
+    KEPT.with_borrow_mut(|k| {
+        // (Dragging a slider makes a new one each time.)
+        if k.len() > 200 {
+            k.clear();
+        }
+        k.insert(key, best.clone());
+    });
+    best
+}
+
 fn thumb_strips(shade: &dyn Fn(StripPixel) -> lumen_core::Rgba) -> Frame {
     let mut f = Frame::transparent(32, 18);
     for (k, row) in [2usize, 6, 10, 14].into_iter().enumerate() {
@@ -270,6 +309,8 @@ pub struct State {
     pub tray: bool,
     /// What each part of the rig is doing, over the stage: open or folded away
     /// by hand. (None: open where there is empty room beside the lights.)
+    /// Whether two lights share an address, and when that was looked at.
+    pub shared: Option<(std::time::Instant, bool)>,
     pub rig_open: Option<bool>,
     /// The cues are shown in the scenes' place; the one being named (its number, the name so far, just begun).
     pub cues: bool,
@@ -280,7 +321,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> Self {
-        State { inspect: None, browsing: false, paint: Paint::Slot(0), category: 0, tray: false, cues: false, renaming: None, rig_open: None, tiles: Default::default() }
+        State { shared: None, inspect: None, browsing: false, paint: Paint::Slot(0), category: 0, tray: false, cues: false, renaming: None, rig_open: None, tiles: Default::default() }
     }
 }
 
@@ -312,14 +353,19 @@ pub fn palette_row(app: &mut View, ui: &mut egui::Ui) {
     // What the three controls after the swatches need.
     let width = |ui: &egui::Ui, s: &str| ui.painter().layout_no_wrap(s.to_string(), theme::bold(size), t.text).size().x;
     let after = width(ui, "Next ›") + width(ui, change_on_name(pals.advance_on)) + width(ui, "Edit") + 20.0 * 3.0 + 26.0 + 7.0 * 3.0;
+    // (Where not all the colours would be in sight, Next makes room for them: it is on C too.)
+    let tight = ui.available_width() - after < n * 23.0;
+    let after = if tight { after - width(ui, "Next ›") - 27.0 } else { after };
+    let gap = if tight { 5.0 } else { 7.5 };
     // (In a narrow window the swatches need the room more than their name does.)
     if ui.available_width() - after - width(ui, "Colours") > n * 23.0 {
         ui.label(word("Colours"));
     }
     let room = (ui.available_width() - after).max(60.0);
-    let chip = Vec2::new((room / n - 7.5).clamp(16.0, 44.0), 26.0);
+    let chip = Vec2::new(((room - 6.0) / n - gap).clamp(12.0, 44.0), 26.0);
     egui::ScrollArea::horizontal().id_salt("palettes").max_width(room).show(ui, |ui| {
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap - 0.5;
             // (Room for the ring round the first one.)
             ui.add_space(3.0);
             for (i, p) in pals.list.iter().enumerate() {
@@ -329,7 +375,7 @@ pub fn palette_row(app: &mut View, ui: &mut egui::Ui) {
             }
         });
     });
-    if ui.add(egui::Button::new(word("Next ›")).min_size(Vec2::new(0.0, h))).on_hover_text("Move to the next palette").clicked() {
+    if !tight && ui.add(egui::Button::new(word("Next ›")).min_size(Vec2::new(0.0, h))).on_hover_text("Move to the next palette").clicked() {
         pick = Some(pals.active + 1);
     }
     egui::ComboBox::from_id_salt("pal_change_on")
@@ -353,7 +399,7 @@ pub fn palette_row(app: &mut View, ui: &mut egui::Ui) {
     }
 }
 
-fn palette_chip(ui: &mut egui::Ui, p: &Palette, active: bool, size: Vec2) -> egui::Response {
+pub fn palette_chip(ui: &mut egui::Ui, p: &Palette, active: bool, size: Vec2) -> egui::Response {
     let t = theme::current();
     let (r, resp) = ui.allocate_exact_size(size, Sense::click());
     let w = r.width() / 4.0;
@@ -902,6 +948,30 @@ fn palette_editor(app: &mut View, ui: &mut egui::Ui) {
 mod tests {
     use super::*;
     use crate::fx_folder::testing::*;
+
+    /// From the review: "Many clip tiles are black at rest (Meteor, Kick burst,
+    /// Twinkle, Beat pulse), because each shows its live frame."
+    #[test]
+    fn no_clip_is_a_black_square_between_the_beats() {
+        let quiet = AudioBands::default();
+        let colours = lumen_core::palette::presets()[0].colors;
+        let light = |f: &Frame| f.pixels.iter().map(|p| p.a * p.r.max(p.g).max(p.b)).fold(0.0, f32::max);
+        let (mut seen, mut dark) = (0, 0);
+        for l in lumen_core::playbook::LOOKS {
+            for m in [l.wash, l.motion, l.accent].into_iter().flatten() {
+                let Some(g) = lumen_core::playbook::generator_for(&m, 0, l.section) else { continue };
+                for beat in [0.0, 0.6, 2.9] {
+                    seen += 1;
+                    dark += (light(&thumb(&g, beat, &quiet, &colours)) < 0.05) as u32;
+                    for (under, least) in [(0.7, 0.25), (0.3, 0.1)] {
+                        let now = light(&thumb_lit(&g, beat, &quiet, &colours, under));
+                        assert!(now > least, "{g:?} at {beat}: {now}");
+                    }
+                }
+            }
+        }
+        assert!(seen > 50 && dark > 10, "it was so: {dark} of {seen}");
+    }
 
     #[test]
     fn a_missing_clip_says_so() {

@@ -4,7 +4,7 @@ What each version of Kickline brought. The newest section is shown once in the a
 update, all of them are under **Setup › Updates**, and each is the text of its release.
 (Written as `- **What**: how`. Behind it, hidden, the page **Show me** goes to, and its picture.)
 
-## 0.15.6: A setup guide you can back out of, and steadier underneath
+## 0.15.6: Easier through a set, and steadier underneath
 
 - **The setup guide changes nothing until you say so**: it could send your first controller to another address, and backing out left the demo dark. Now it asks which controller the new lights are on, and Back or closing leaves everything as it was. <!-- guide -->
 - **Check your lights one after the other**: "It's right" goes on to the next, and the last page says which you haven't tested. DMX goes on with the first test, not before.
@@ -13,6 +13,11 @@ update, all of them are under **Setup › Updates**, and each is the text of its
 - **"Marked Build-up"**: while you record a set, Kickline says which part you marked.
 - **More of your lights in the list under Setup › Output**, and the one you click on the stage comes into sight. <!-- output -->
 - **A light from the library lands on free channels**: after strips it could be on another light's.
+- **Pars and bars at their real size**: in the stage preview, the scenes and Performance mode. They were dots. <!-- live -->
+- **Performance mode**: the look's name large, with a row of colours and Blackout. <!-- live -->
+- **A Ready button on Live**: five things to look at before doors. DMX off is red while music plays. <!-- live -->
+- **Less amber on Live**: what is on has a tint, and only Hold to build is solid. <!-- live -->
+- **A larger stage beside your layers**, three layers in sight with Auto off, and clips you can tell apart between the beats. <!-- live -->
 - **It asks before the lights go down**: New show, Open and DMX off want a yes while music plays. <!-- live -->
 - **More keys**: S skips, C goes to the next colours, F is Flash-safe, T taps. Pads can have the colours, Energy and Flash-safe. <!-- controllers -->
 - **Kickline always opens on Live.** <!-- live -->

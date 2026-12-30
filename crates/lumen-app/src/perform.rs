@@ -494,7 +494,7 @@ pub fn own_look_buttons(v: &mut View, ui: &mut egui::Ui, low: bool) {
             for l in line {
                 let playing = if on { live.as_deref() == Some(&l.engine_id()) } else { stage_look_in_layers(&v.e.comp, l, false) };
                 let flash = v.e.comp.director.flash_safe && l.strobe();
-                let (fill, ink) = if playing { (t.accent, t.on_accent) } else { (t.raised, t.text) };
+                let (fill, ink) = if playing { theme::on() } else { (t.raised, t.text) };
                 let r = ui.add_enabled_ui(!flash, |ui| util::two_line_button(ui, size, &l.name, l.section.name(), text, fill, ink)).inner;
                 let r = r.on_hover_text("Play it now").on_disabled_hover_text("It strobes, and Flash-safe is on.");
                 if r.clicked() {
@@ -555,7 +555,7 @@ pub fn tile(p: &egui::Painter, rect: egui::Rect, w: &Words, rig: (f32, &[Vec<(f3
     let left = pic.right() + 8.0;
     let wide = rect.right() - left - 6.0;
     let title = p.layout(w.title.clone(), theme::bold(t.text_size - 2.5), t.text, wide);
-    let mut job = egui::text::LayoutJob::simple(w.line.clone(), egui::FontId::proportional(t.text_size - 4.5), t.weak, wide);
+    let mut job = egui::text::LayoutJob::simple(w.line.clone(), egui::FontId::proportional(t.text_size - 4.0), t.weak, wide);
     // Marked or not, the words stay inside the tile.
     let marked = w.mark.is_some() || w.more;
     job.wrap.max_rows = if marked || title.rows.len() > 1 { 2 } else { 3 };

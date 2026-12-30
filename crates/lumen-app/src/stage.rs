@@ -192,7 +192,8 @@ fn lights_box(o: &AdvancedOutput) -> [f32; 4] {
     let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
     for fx in &o.fixtures {
         let Some(ty) = o.types.get(fx.type_id) else { continue };
-        for (u, v) in fx.pixel_positions(aspect, ty) {
+        let few = ty.columns * ty.rows <= 16;
+        for (u, v) in fx.pixel_positions(aspect, ty).into_iter().chain(few.then(|| fx.corners(aspect)).into_iter().flatten()) {
             for (k, x) in [u * aspect, v].into_iter().enumerate() {
                 (lo[k], hi[k]) = (lo[k].min(x), hi[k].max(x));
             }
@@ -229,7 +230,7 @@ pub fn paint_mini(p: &egui::Painter, rect: Rect, shape: f32, places: &[Vec<(f32,
     let room = rect.shrink(2.0);
     let w = room.width().min(room.height() * shape);
     let r = Rect::from_center_size(room.center(), Vec2::new(w, w / shape));
-    let dot = (r.width().max(r.height()) / 48.0).clamp(1.2, 3.0);
+    let dot = if places.iter().map(Vec::len).sum::<usize>() <= 24 { r.width() / 9.0 } else { (r.width().max(r.height()) / 48.0).clamp(1.2, 3.0) };
     let off = theme::current().raised;
     let mut mesh = egui::Mesh::default();
     for (fi, places) in places.iter().enumerate() {
@@ -272,6 +273,34 @@ pub fn dots(p: &egui::Painter, rect: Rect) {
     p.add(mesh);
 }
 
+/// How large one lamp of a light is on a stage drawn in `whole`: a par fills
+/// its box. (Strips and panels, with their many, stay dots.)
+fn lens(fx: &Fixture, ty: &FixtureType, whole: Rect) -> f32 {
+    let (across, down) = (ty.columns.max(1), ty.rows.max(1));
+    if across * down > 16 {
+        return 0.0;
+    }
+    (whole.width() * fx.w / across as f32).min(whole.height() * fx.h / down as f32) * 0.46
+}
+
+/// A lamp large enough to have a housing, a lens and a glow.
+fn big_lamp(p: &egui::Painter, at: egui::Pos2, r: f32, c: [u8; 3]) {
+    let t = theme::current();
+    let col = Color32::from_rgb(c[0], c[1], c[2]);
+    if c != [0, 0, 0] {
+        for k in [1.9, 1.6, 1.3] {
+            p.circle_filled(at, r * k, col.gamma_multiply(0.10));
+        }
+    }
+    p.circle_filled(at, r, theme::mix(t.raised, t.weak, 0.25));
+    // (Brighter towards the middle, in steps too small to see.)
+    let (edge, much) = (lamp(c, t.raised), c.iter().copied().max().unwrap_or(0) as f32 / 255.0);
+    for k in 0..12 {
+        let x = k as f32 / 11.0;
+        p.circle_filled(at, r * (0.9 - 0.75 * x), theme::mix(edge, Color32::WHITE, 0.45 * much * x * x));
+    }
+}
+
 fn paint_part_of(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2, part: [f32; 4], outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
     let t = theme::current();
     let aspect = v.e.output.aspect.max(0.1);
@@ -287,10 +316,15 @@ fn paint_part_of(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec
     for (fi, fx) in v.e.output.fixtures.iter().enumerate() {
         let Some(ty) = v.e.output.types.get(fx.type_id) else { continue };
         let lit = lights.get(fi);
+        let lamp_r = lens(fx, ty, r).max(dot);
         for (i, (u, vv)) in fx.pixel_positions(aspect, ty).into_iter().enumerate() {
             let c = lit.and_then(|l| l.get(i)).copied().unwrap_or([0, 0, 0]);
             let col = Color32::from_rgb(c[0], c[1], c[2]);
             let p = util::to_screen(r, u, vv);
+            if lamp_r > dot {
+                big_lamp(&painter, p, lamp_r, c);
+                continue;
+            }
             if c != [0, 0, 0] {
                 painter.circle_filled(p, dot * 1.9, col.gamma_multiply(0.25));
             }
@@ -864,6 +898,27 @@ pub fn example_show() -> project::Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// From the review: "With four RGB pars, each light is a dot a few pixels
+    /// wide in a preview 890 pixels wide."
+    #[test]
+    fn a_par_fills_its_box_and_a_strip_stays_dots() {
+        let whole = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(890.0, 500.0));
+        let light = |w: f32, h: f32| Fixture { w, h, ..AdvancedOutput::demo().fixtures[0].clone() };
+        let par = FixtureType::new("Par", 1, 1, "RGB");
+        assert!(lens(&light(0.1, 0.18), &par, whole) > 35.0, "a par");
+        let bar = FixtureType::new("Bar", 8, 1, "RGB");
+        let r = lens(&light(0.4, 0.09), &bar, whole);
+        assert!(r > 15.0 && r * 2.0 < 890.0 * 0.4 / 8.0 + 1.0, "a bar's lamps lie side by side: {r}");
+        assert_eq!(lens(&light(0.4, 0.09), &FixtureType::new("Strip", 60, 1, "RGB"), whole), 0.0);
+        // And the picture has room for all of it.
+        let mut o = AdvancedOutput::demo();
+        o.types = vec![par];
+        o.fixtures = vec![Fixture { type_id: 0, x: 0.1, y: 0.5, ..light(0.2, 0.3) }, Fixture { type_id: 0, x: 0.9, y: 0.5, ..light(0.2, 0.3) }];
+        let b = lights_box(&o);
+        assert!(b[0] <= 0.0 && b[2] >= 1.0, "{b:?}");
+    }
+
 
     /// In the softer theme a light that was off was drawn dark grey, and one
     /// nearly off black: the dragon's eyes were two holes in the stage.

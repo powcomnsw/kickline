@@ -2,7 +2,7 @@
 //! level, and its clips in columns. A clip is played with a click and dragged
 //! to another slot; a layer is dragged up or down by the dots before its name.
 
-use crate::clips::{paint_thumb, thumb, Inspect};
+use crate::clips::{paint_thumb, thumb_lit, Inspect};
 use crate::fx_library_ui::{trouble_with, Trouble};
 use crate::util::{drop_menu, triangle, Point};
 use crate::{theme, View};
@@ -16,7 +16,7 @@ use lumen_core::{fx, AudioBands, Clip, Generator, Launch, Layer};
 /// The column with each layer's name, lights and level.
 const NAME_W: f32 = 172.0;
 /// Between the slots, and between the rows.
-const SLOT_GAP: f32 = 6.0;
+pub const SLOT_GAP: f32 = 6.0;
 /// The buttons over the columns.
 const HEAD_H: f32 = 30.0;
 /// The button after them that adds one.
@@ -78,7 +78,7 @@ fn paint_clip(p: &egui::Painter, rect: Rect, c: &Clip, how: Shown, now: Now) {
     let foot = 24.0;
     let pic = Rect::from_min_max(rect.min + Vec2::splat(5.0), egui::pos2(rect.right() - 5.0, rect.bottom() - foot));
     p.rect_filled(pic, 3.0, Color32::BLACK);
-    paint_thumb(p, pic, &thumb(&c.now(now.at), now.beat, now.audio, now.colours));
+    paint_thumb(p, pic, &thumb_lit(&c.now(now.at), now.beat, now.audio, now.colours, if how.playing { 0.3 } else { 0.7 }));
     let y = rect.bottom() - foot / 2.0;
     let mut x = rect.left() + 6.0;
     if how.playing {

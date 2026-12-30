@@ -81,7 +81,7 @@ Press **P** for a page you can read from two metres away.
 ![Performance mode](images/perform.png)
 
 It shows the part of the song, the look, when the next one comes, the tempo and your
-lights, with **Hold**, **Skip** and **Hold to build** as big buttons. **P** or **Esc**
+lights, with the colours, **Blackout**, **Hold**, **Skip** and **Hold to build** as big buttons. **P** or **Esc**
 takes you back.
 
 The looks made for this stage (**Looks › This stage**) have a button each, up to six:
@@ -94,6 +94,13 @@ With more than six, set the ones you want here to **More** on the Looks page.
 this set, with the drops marked. Hover over it to see each look, its colours, and why it
 came: the part changed, its bars were up, you pressed Skip.
 
+## Before doors: Ready
+
+**Ready** on the Live page (or **Not ready**, in orange) opens five lines: your lights, their
+addresses, DMX, the music source, and Auto. What needs you says so. No music yet is fine.
+
+While music plays, **DMX off** is red, and switching DMX off, **New show** and **Open** ask first.
+
 ## Quick controls
 
 | | |
@@ -101,9 +108,11 @@ came: the part changed, its bars were up, you pressed Skip.
 | **Blackout** | **B**, or the Blackout button. Press again to bring the lights back. It ends a light test and a sweep too |
 | **Master** | The Master slider in the top bar dims everything |
 | **Hold the look** | **H** keeps Auto on what it's showing |
-| **Next look** | **Skip** in Auto's column, or a pad |
+| **Next look** | **S**, **Skip** in Auto's column, or a pad |
 | **Never this look again** | **Never use** in Auto's column, or a pad. **Undo** beside it brings the look back |
-| **Tap tempo** | **Tap** on the Live page, on the beat, while nothing else sets the tempo |
+| **Next colours** | **C**, or a pad. Each palette can have a pad of its own |
+| **Flash-safe** | **F**, or a pad |
+| **Tap tempo** | **T**, or **Tap** on the Live page, on the beat, while nothing else sets the tempo |
 | **Performance mode** | **P** |
 | **Just the lights** | **W** for Watch |
 
@@ -121,15 +130,15 @@ Go to **Setup › Controllers**.
 2. Next to a control (Master, Left fader, Blackout, Hold to drop, Play column 1…), click **Learn**.
 3. Move the knob or hit the pad you want to use. Done.
 
-Good ones for pads: **Hold Auto's look**, **Skip to another look** and **Never use
-this look**. (A pad that is hit twice in a row by accident counts once for *Never use*.)
+Good ones for pads: **Hold Auto's look**, **Skip to another look**, **Colours 1** to **8** and **Never use
+this look**. **Energy** goes well on a knob. (A pad that is hit twice in a row by accident counts once for *Never use*.)
 
 **OSC** (TouchOSC and similar apps on a phone or tablet):
 
 1. Tick **Listen on port** and set the port your app sends to.
 2. These addresses work with no setup: `/kickline/master`, `/left`, `/centre`,
    `/right`, `/crossfade`, `/blackout`, `/drop`, `/tap`, `/auto`, `/hold`, `/skip`,
-   `/never`, `/column/1`…, `/cue/next`, `/cue/1`…
+   `/never`, `/energy`, `/flash-safe`, `/colours/next`, `/colours/1`…, `/column/1`…, `/cue/next`, `/cue/1`…
 3. Tick **Send fader positions to** and enter your tablet's address so its
    faders move when Kickline's do.
 

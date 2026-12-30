@@ -28,9 +28,9 @@ pub fn choice<T: Copy + PartialEq>(ui: &mut egui::Ui, now: T, all: &[(T, &str, &
         let r = ui.interact(part, ui.scope_id().with(("choice", word)), Sense::click());
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, word));
         if on || r.hovered() {
-            ui.painter().rect_filled(part, t.radius, if on { t.accent } else { t.hover });
+            ui.painter().rect_filled(part, t.radius, if on { theme::on().0 } else { t.hover });
         }
-        ui.painter().text(part.center(), Align2::CENTER_CENTER, word, theme::bold(size), if on { t.on_accent } else { t.text });
+        ui.painter().text(part.center(), Align2::CENTER_CENTER, word, theme::bold(size), if on { theme::on().1 } else { t.text });
         if r.on_hover_text(why).clicked() && !on {
             clicked = Some(what);
         }

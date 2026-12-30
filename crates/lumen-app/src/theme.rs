@@ -243,6 +243,13 @@ pub fn dim(c: Color32, k: f32) -> Color32 {
     Color32::from_rgb((c.r() as f32 * k) as u8, (c.g() as f32 * k) as u8, (c.b() as f32 * k) as u8)
 }
 
+/// What is switched on, or picked: its fill and its ink. (Solid is for the one
+/// thing to go for.)
+pub fn on() -> (Color32, Color32) {
+    let t = current();
+    (mix(t.raised, t.accent, 0.2), mix(t.accent, Color32::WHITE, 0.12))
+}
+
 /// Blend toward the background (for tinted fills).
 pub fn mix(a: Color32, b: Color32, k: f32) -> Color32 {
     let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * k) as u8;

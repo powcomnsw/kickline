@@ -37,10 +37,10 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 - [x] It asks before New show, Open and DMX off while music plays
 - [x] Keys for Skip, next colours, Flash-safe and Tap; pads for the colours, Energy and Flash-safe; the list under Setup › Controllers
 - [x] Always opens on Live, and plainer words under Setup › Output
-- [ ] Pars and bars drawn at their real size
-- [ ] Performance mode with the look's name large, colours and Blackout
-- [ ] A larger stage beside your layers, less amber on Live, DMX off that can't be missed
-- [ ] A ready check on Live
+- [x] Pars and bars drawn at their real size
+- [x] Performance mode with the look's name large, colours and Blackout
+- [x] A larger stage beside your layers, less amber on Live, DMX off that can't be missed
+- [x] A ready check on Live
 - [ ] The Setup pages in the same cards as Music and Auto mode
 
 **Put right along the way** (the first test found most of them)
