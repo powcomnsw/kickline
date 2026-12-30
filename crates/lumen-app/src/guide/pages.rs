@@ -48,6 +48,9 @@ pub(super) fn top(ctx: &egui::Context) -> f32 {
     ((ctx.content_rect().height() - 560.0) / 2.0).max(12.0)
 }
 
+/// The least that is over the buttons.
+const LOW: f32 = 410.0;
+
 /// What is on a page. In a low window that scrolls; the buttons under it stay.
 /// `under`: how high whatever comes between it and them is.
 fn body<R>(ui: &mut egui::Ui, under: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -55,7 +58,11 @@ fn body<R>(ui: &mut egui::Ui, under: f32, add: impl FnOnce(&mut egui::Ui) -> R) 
     let high = (ui.ctx().content_rect().bottom() - ui.cursor().top() - under - 72.0).max(120.0);
     // (When there is a bar it is beside what is on the page, not over it.)
     ui.spacing_mut().scroll.floating_allocated_width = 10.0;
-    egui::ScrollArea::vertical().id_salt("guide_body").max_height(high).auto_shrink([false, true]).show(ui, add).inner
+    let top = ui.cursor().top();
+    let done = egui::ScrollArea::vertical().id_salt("guide_body").max_height(high).auto_shrink([false, true]).show(ui, add).inner;
+    // (As high on every page, where there is room: Next and Back stay put.)
+    ui.add_space(((LOW - under).min(high) - (ui.cursor().top() - top)).max(0.0));
+    done
 }
 
 #[derive(PartialEq)]

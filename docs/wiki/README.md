@@ -267,7 +267,7 @@ reaches every page.
 | # | Part | What it's for |
 |:-:|---|---|
 | 1 | **Setup pages** | Your lights (output, fixture library, moving heads, DMX values), the music, Auto, controllers, diagnostics and updates. **Theme** is at the bottom |
-| 2 | **Controllers and fixtures** | **Find nodes** searches the network. Below it, every light and the universes it uses |
+| 2 | **Controllers and fixtures** | **Find controllers** searches the network. Below it, every light and the universes it uses |
 | 3 | **Canvas** | Where each light sits. Drag to move, corner to resize, round handle to rotate |
 | 4 | **Settings** | For the controller or light you've selected: Art-Net, sACN, DDP or a USB adapter, universe, IP address |
 
@@ -342,7 +342,7 @@ a wash fills the panels. Click **Design**.
 |---|---|
 | **Controller** or **node** | The box your LEDs plug into (for example an H807SA) |
 | **Universe** | A bundle of 512 lighting channels, enough for 170 RGB pixels |
-| **Lumiverse** | Kickline's name for one controller and the universes it uses |
+| **Light controller** | One output: a box or adapter, and the universes it uses. (Called a lumiverse up to 0.15.5; those in your shows keep their names) |
 | **Fixture** | One light, strip or panel |
 | **Clip** | One effect sitting in a slot |
 | **Layer** | A row of clips. Layers mix on top of each other |

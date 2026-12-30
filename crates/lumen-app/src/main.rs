@@ -3,6 +3,7 @@
 
 mod advanced_output;
 mod ahead;
+mod ask;
 mod auto;
 mod backdrop;
 mod audio_panel;
@@ -26,6 +27,7 @@ mod guide;
 mod heads;
 mod heads_ui;
 mod link;
+mod keys;
 mod layout;
 mod library;
 mod listen;
@@ -165,6 +167,10 @@ pub struct LumenApp {
     pub settings_note: settings_note::Note,
     /// The part last marked while recording, and when that was.
     marked: Option<(u8, std::time::Instant)>,
+    /// What a key has just done, where nothing on the page may show it.
+    said: Option<(String, std::time::Instant)>,
+    /// What waits for a yes, because it takes the lights down.
+    asking: Option<ask::Ask>,
     /// New versions of Kickline.
     pub updates: updates::Handle,
     pub updates_page: updates_ui::State,
@@ -284,6 +290,8 @@ impl LumenApp {
             mishaps: Default::default(),
             settings_note: Default::default(),
             marked: None,
+            said: None,
+            asking: None,
             parts: None,
             stage: Default::default(),
             looks: Default::default(),
@@ -813,7 +821,7 @@ impl View<'_> {
         };
         let r = ui.add(b).on_hover_text(format!("{tip}{detail}"));
         if r.clicked() {
-            self.e.hand.send(!on);
+            ask::first(self, ask::Ask::DmxOff { on });
         }
         if r.secondary_clicked() {
             self.s.windows.diagnostics = true;
@@ -894,11 +902,8 @@ impl View<'_> {
             util::tick(ui.painter(), mid(29.0), 12.0, t.weak);
         }
         match action {
-            Some(0) => {
-                project::new_show(self);
-                self.s.guide.open();
-            }
-            Some(1) => project::open_dialog(self),
+            Some(0) => ask::first(self, ask::Ask::NewShow),
+            Some(1) => ask::first(self, ask::Ask::Open(None)),
             Some(2) => project::save_as_dialog(self),
             Some(3) => project::save_now(self),
             Some(4) => self.s.guide.open(),
@@ -912,7 +917,7 @@ impl View<'_> {
             _ => {}
         }
         if let Some(p) = open_recent {
-            project::open_path(self, p);
+            ask::first(self, ask::Ask::Open(Some(p)));
         }
     }
 
@@ -927,7 +932,7 @@ fn dmx_words(state: engine::OutputState) -> &'static str {
     match state {
         Off => "DMX off",
         Idle => "DMX no lights",
-        Live => "DMX live",
+        Live => "DMX sending",
         Partial => "DMX failing",
         Dead => "DMX dead",
     }
@@ -1035,7 +1040,8 @@ impl LumenApp {
         // Poll for nodes while output is on or the patch is open.
         let patching = v.mode == Mode::Setup && matches!(v.page, Page::Output | Page::Diagnostics);
         v.s.nodes.set_active(v.e.hand.sending() || patching || v.s.guide.wants_nodes());
-        if !ctx.egui_wants_keyboard_input() {
+        // (While something is asked, the keys are for the answer.)
+        if !ctx.egui_wants_keyboard_input() && v.asking.is_none() {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 v.s.play.inspect = None;
                 if matches!(v.s.mode, Mode::Watch | Mode::Perform) {
@@ -1060,6 +1066,7 @@ impl LumenApp {
             if ctx.input(|i| i.key_pressed(egui::Key::H) && !i.modifiers.command) {
                 v.e.set_hold(!v.e.comp.director_rt.hold);
             }
+            keys::rest(&mut v, ctx);
             // While recording, 1 to 5 mark which part of the song is playing.
             if v.e.recorder.is_some() || v.e.set_rec.is_some() {
                 use egui::Key::*;
@@ -1153,8 +1160,9 @@ impl LumenApp {
         chrome::edges(ui);
         if room {
             guide::ui(&mut v, ctx);
+            ask::ui(&mut v, ctx);
             // (The short notes have one place, and a mark is there for two seconds only.)
-            if !mark_note(&v, ctx) {
+            if !mark_note(&v, ctx) && !keys::note(&v, ctx) {
                 opened_note(&mut v, ctx);
                 settings_note::note(&mut v, ctx);
                 mishap::note(&mut v, ctx);

@@ -13,6 +13,10 @@ update, all of them are under **Setup › Updates**, and each is the text of its
 - **"Marked Build-up"**: while you record a set, Kickline says which part you marked.
 - **More of your lights in the list under Setup › Output**, and the one you click on the stage comes into sight. <!-- output -->
 - **A light from the library lands on free channels**: after strips it could be on another light's.
+- **It asks before the lights go down**: New show, Open and DMX off want a yes while music plays. <!-- live -->
+- **More keys**: S skips, C goes to the next colours, F is Flash-safe, T taps. Pads can have the colours, Energy and Flash-safe. <!-- controllers -->
+- **Kickline always opens on Live.** <!-- live -->
+- **Plainer words under Setup › Output**: Find controllers, and Test the wiring. <!-- output -->
 - **The log stays when Kickline has closed**: every look with the time and why it came, what you pressed, and the tracks. <!-- diagnostics -->
 - **Set history says why each look came**: the part changed, its bars were up, you pressed Skip. <!-- live -->
 - **Hold to build works out of a pause**: the drop came at a tenth of its brightness in shows with a brightness for each part. <!-- live -->

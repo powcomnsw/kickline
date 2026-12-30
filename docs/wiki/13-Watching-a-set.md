@@ -81,6 +81,10 @@ answers these addresses with no other setup. The status file lists them too:
 | `/kickline/hold` | anything | Hold Auto's look, or let it go |
 | `/kickline/skip` | anything | Another look now |
 | `/kickline/never` | anything | Never use this look again, and move on. **Undo** on the Live page brings it back |
+| `/kickline/energy` | 0 to 1 | Energy |
+| `/kickline/flash-safe` | anything | Flash-safe on or off |
+| `/kickline/colours/next` | anything | The next colours |
+| `/kickline/colours/1` … `/8` | anything | These colours |
 | `/kickline/auto` | anything | Auto on or off |
 | `/kickline/style/auto` | anything | Style: Auto-detect |
 | `/kickline/style/hard-dance` (and `house`, `techno`, `edm`, `trance`, `drum-and-bass`, `hip-hop`) | anything | Pick that style |

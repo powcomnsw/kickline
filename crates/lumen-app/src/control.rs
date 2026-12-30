@@ -214,6 +214,8 @@ pub fn state_of(e: &Engine) -> Vec<(String, f32)> {
         (Target::Blackout.osc_address(), e.hand.blackout() as u8 as f32),
         (Target::Auto.osc_address(), e.comp.director.on as u8 as f32),
         (Target::Hold.osc_address(), e.comp.director_rt.hold as u8 as f32),
+        (Target::Energy.osc_address(), e.comp.director.energy),
+        (Target::FlashSafe.osc_address(), e.comp.director.flash_safe as u8 as f32),
         (Target::Link.osc_address(), e.sync.link_enabled as u8 as f32),
     ]
 }
@@ -251,6 +253,7 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
                 Target::Right => e.comp.gains.right = x,
                 Target::Crossfade => e.comp.crossfade = x,
                 Target::Link => e.sync.link_enabled = x > 0.5,
+                Target::Energy => e.comp.director.energy = x,
                 _ => {}
             }
         }
@@ -267,6 +270,9 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
             Target::Hold => e.set_hold(!e.comp.director_rt.hold && e.comp.director.on),
             Target::Skip => e.skip_look(),
             Target::NeverUse => crate::looks::never_use_live(e),
+            Target::NextColours => e.next_colours(),
+            Target::Colours(c) => e.pick_colours(c as usize),
+            Target::FlashSafe => e.set_flash_safe(!e.comp.director.flash_safe),
             Target::Style(0) => e.comp.director.auto_style = true,
             Target::Style(i) => {
                 if let Some(g) = lumen_core::Genre::ALL.get(i as usize - 1) {
@@ -340,7 +346,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 ui.add(egui::TextEdit::singleline(a).desired_width(180.0));
             }
         });
-        ui.label(RichText::new("Addresses that work with no setup: /kickline/master, /left, /centre, /right, /crossfade, /blackout, /drop, /tap, /auto, /hold, /skip, /never, /column/1…, /cue/next, /cue/1…").color(t.weak).size(t.text_size - 1.0));
+        ui.label(RichText::new("Addresses that work with no setup: /kickline/master, /left, /centre, /right, /crossfade, /blackout, /drop, /tap, /auto, /hold, /skip, /never, /energy, /flash-safe, /colours/next, /colours/1…, /column/1…, /cue/next, /cue/1…").color(t.weak).size(t.text_size - 1.0));
         if let Some(e) = v.s.control.lock().ok().and_then(|c| c.error.clone()) {
             ui.colored_label(t.err, e);
         }
@@ -350,11 +356,18 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
             }
         }
         ui.add_space(12.0);
+        ui.label(RichText::new("Keys").font(theme::bold(t.text_size)));
+        crate::keys::list(ui);
+        ui.add_space(12.0);
         ui.label(RichText::new("Controls").font(theme::bold(t.text_size)));
         let cols = v.e.comp.columns;
         egui::Grid::new("controls_grid").num_columns(3).spacing([14.0, 8.0]).show(ui, |ui| {
             for tg in Target::all(cols, v.e.comp.cues.len()) {
-                let cue = if let Target::Cue(c) = tg { v.e.comp.cues.get(c as usize).map(|c| format!(": {}", c.name)) } else { None };
+                let cue = match tg {
+                    Target::Cue(c) => v.e.comp.cues.get(c as usize).map(|c| format!(": {}", c.name)),
+                    Target::Colours(c) => v.e.comp.palettes.list.get(c as usize).map(|p| format!(": {}", p.name)),
+                    _ => None,
+                };
                 ui.label(tg.name() + cue.as_deref().unwrap_or_default());
                 let learning = v.e.comp.controls.learn == Some(tg);
                 let bound = v.e.comp.controls.source_of(tg).map(|s| s.describe());

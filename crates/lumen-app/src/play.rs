@@ -343,9 +343,9 @@ fn stage_picture(v: &mut View, ui: &mut egui::Ui, rect: Rect, details: bool) {
     });
     let n = v.e.output.fixtures.len();
     let px: usize = v.e.lights.iter().map(|l| l.len()).sum();
-    let mut numbers = vec![format!("{n} fixtures"), format!("{px} pixels"), format!("{} universes", v.e.dmx.len())];
+    let mut numbers = vec![util::count(n, "fixture"), util::count(px, "pixel"), util::count(v.e.dmx.len(), "universe")];
     if v.e.heads.any() {
-        numbers.insert(2, format!("{} moving heads", v.e.output.moving_heads().len()));
+        numbers.insert(2, util::count(v.e.output.moving_heads().len(), "moving head"));
     }
     let words = if wide { numbers.join(" · ") } else { numbers.join("\n") };
     ui.painter().text(rect.left_bottom() + Vec2::new(14.0, if wide { -4.0 } else { -10.0 }), egui::Align2::LEFT_BOTTOM, words, egui::FontId::proportional(t.text_size - 3.0), t.weak);
@@ -434,7 +434,7 @@ fn stage_beside(v: &mut View, ui: &mut egui::Ui, rect: Rect) {
     if !on {
         let n = v.e.output.fixtures.len();
         let px: usize = v.e.lights.iter().map(|l| l.len()).sum();
-        let words = format!("{n} fixtures · {px} pixels · {} universes", v.e.dmx.len());
+        let words = [util::count(n, "fixture"), util::count(px, "pixel"), util::count(v.e.dmx.len(), "universe")].join(" · ");
         ui.painter().text(inner.left_bottom() + Vec2::new(12.0, -6.0), egui::Align2::LEFT_BOTTOM, words, egui::FontId::proportional(t.text_size - 4.0), t.weak);
         return;
     }
@@ -846,7 +846,9 @@ fn auto_card(v: &mut View, ui: &mut egui::Ui, high: &Heights) {
     });
     ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
         let b = egui::Button::new(RichText::new("Set history ›").font(theme::bold(t.text_size - 2.0)).color(t.accent)).frame(false);
-        egui::containers::menu::MenuButton::from_button(b).ui(ui, |ui| {
+        // (Over the word: under it is Hold to build.)
+        let word = ui.add(b);
+        egui::Popup::menu(&word).align(egui::RectAlign::TOP_END).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_min_width(360.0);
             perform::set_strip(v, ui);
         });

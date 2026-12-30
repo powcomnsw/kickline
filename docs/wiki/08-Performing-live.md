@@ -6,12 +6,12 @@ Everything you need during a set is on the **Live** page.
 
 ## Before the doors open
 
-1. Click **DMX off** in the top bar. It should turn green and say **DMX live**.
+1. Click **DMX off** in the top bar. It should turn green and say **DMX sending**.
 2. Play a track and watch the waveform and the **Stage preview** move.
 3. Press **A** if you want Kickline to drive.
 4. Click **Record** (the red dot) if you'd like to tune the lights afterwards.
 
-> **DMX live / failing / dead** – if a cable gets pulled or a
+> **DMX sending / failing / dead** – if a cable gets pulled or a
 > controller stops answering, this turns red and blinks straight away, so you
 > find out before the crowd does. Plug it back in and output **resumes by itself**.
 

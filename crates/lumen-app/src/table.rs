@@ -166,7 +166,7 @@ impl Table for Kickline {
 #[test]
 fn every_page_can_be_drawn_without_a_window() {
     let mut k = Kickline::with_the_face();
-    for (word, sees) in [("Setup", "Lumiverses"), ("Music", "Where the music comes from"), ("Diagnostics", "Kickline"), ("Looks", "Auto"), ("Design", "Stage"), ("Live", "Hold to build")] {
+    for (word, sees) in [("Setup", "Light controllers"), ("Music", "Where the music comes from"), ("Diagnostics", "Kickline"), ("Looks", "Auto"), ("Design", "Stage"), ("Live", "Hold to build")] {
         k.click(word);
         assert!(k.sees(sees), "{word}");
     }

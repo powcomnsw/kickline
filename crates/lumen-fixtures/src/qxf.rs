@@ -224,6 +224,10 @@ pub fn parse(xml: &str) -> Result<QxfFixture, String> {
 
 impl QxfFixture {
     pub fn title(&self) -> String {
+        // ("Generic RGB" by "Generic" says it itself.)
+        if self.model.split(' ').next().is_some_and(|w| w.eq_ignore_ascii_case(&self.manufacturer)) {
+            return self.model.clone();
+        }
         format!("{} {}", self.manufacturer, self.model)
     }
 

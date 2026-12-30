@@ -79,7 +79,7 @@ look on the lights.
 
 ## A look for each section
 
-With **Auto looks ON**, the lights change on the beat when the song changes section.
+With **Your layers follow the song** on, the lights change on the beat when the song changes section.
 
 - **Looks** – pick the **Colours** (palette) and **Brightness** for each section. A calm, dim Melodic; a full-power Drop.
 - **Layers in each section** – which clip each layer plays in each section, or *off*. Change them in each layer's settings (Live › click the layer's name › *In each part of the song*).

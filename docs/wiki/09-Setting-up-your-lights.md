@@ -10,7 +10,7 @@ around, or fix the details. Everything is in **Setup › Output**.
 | # | Part | |
 |---|---|---|
 | 1 | **Page list** | Every Setup page |
-| 2 | **Lumiverses and fixtures** | Your controllers, and every light in the show |
+| 2 | **Light controllers and fixtures** | Your controllers, and every light in the show |
 | 3 | **Canvas** | Where each light sits. The picture is mapped onto it |
 | 4 | **Settings** | For whatever you've selected |
 
@@ -32,8 +32,8 @@ shape them on the canvas afterwards.
 
 ## Add a controller by hand
 
-1. Click **Find nodes**. Every Art-Net controller that answers is listed; click one to set it up in one go.
-2. Not listed? Click **+ Lumiverse** and choose its **Protocol**:
+1. Click **Find controllers**. Every Art-Net controller that answers is listed; click one to set it up in one go.
+2. Not listed? Click **+ Controller** and choose its **Protocol**:
 
 | Protocol | For | Then set |
 |---|---|---|
@@ -46,7 +46,7 @@ Then, for all but USB, **Network port** is the network adapter it's plugged into
 for live shows). Leave **Refresh** on *As fast as Kickline runs*, or slow it if your pixel
 controller glitches.
 
-The dot next to each Art-Net lumiverse turns red if its controller stops answering.
+The dot next to each Art-Net controller turns red if its controller stops answering.
 
 ### A USB DMX adapter
 
@@ -85,7 +85,7 @@ take the picture with both in it.)
 
 ## Check your wiring with a universe sweep
 
-Before adding lights, select a lumiverse and click **Sweep universes**. Kickline
+Before adding lights, select a controller and click **Test the wiring**. Kickline
 lights every channel of one universe at a time (1.5 s each, or step with ◀ ▶) and
 shows which universe is on. Whatever lights up is listening to that universe.
 (On DDP it goes 170 LEDs at a time, and on a USB adapter all 512 channels light up.)
@@ -124,7 +124,7 @@ Click a light on the canvas or in the list (one you click on the canvas comes in
 - **Test this light** – red, green, blue, white, then a dot from the first pixel. Checks colour order and wiring.
 - **Edit type** – open its fixture type to change the colour order or channels.
 - **Live channels** – the values being sent to it right now.
-- **Address** – which lumiverse, universe and start address it uses (on DDP, its first LED).
+- **Address** – which controller, universe and start address it uses (on DDP, its first LED).
 - **Position & size**, **Wiring & colour** (snake, reverse, RGBW white mode).
 - **Groups** – which groups it belongs to. See [Groups](10-Groups-and-sections.md).
 

@@ -342,6 +342,25 @@ impl Engine {
         }
     }
 
+    /// The colours after these.
+    pub fn next_colours(&mut self) {
+        self.pick_colours((self.comp.palettes.active + 1) % self.comp.palettes.list.len().max(1));
+    }
+
+    /// These colours, if there are that many.
+    pub fn pick_colours(&mut self, i: usize) {
+        if let Some(p) = self.comp.palettes.list.get(i) {
+            let name = p.name.clone();
+            self.pressed("colours", &name);
+            self.comp.palettes.select(i, self.comp.beat);
+        }
+    }
+
+    pub fn set_flash_safe(&mut self, on: bool) {
+        self.pressed("flash-safe", if on { "on" } else { "off" });
+        self.comp.director.flash_safe = on;
+    }
+
     /// Hold the look, or let it go.
     pub fn set_hold(&mut self, hold: bool) {
         self.pressed(if hold { "hold" } else { "hold released" }, "");

@@ -30,6 +30,13 @@ pub enum Target {
     /// Auto: another look now, or this one never again.
     Skip,
     NeverUse,
+    /// The next colours, or these (0-based).
+    NextColours,
+    Colours(u8),
+    /// How energetic Auto is.
+    Energy,
+    /// Flash-safe on or off.
+    FlashSafe,
 }
 
 /// A style's name in an address: "Hard dance" is "hard-dance", "Drum & Bass" "drum-and-bass".
@@ -50,7 +57,9 @@ fn slug(name: &str) -> String {
 impl Target {
     /// Everything that can be bound, in the order the list shows it.
     pub fn all(columns: usize, cues: usize) -> Vec<Target> {
-        let mut v = vec![Target::Master, Target::Left, Target::Centre, Target::Right, Target::Crossfade, Target::Blackout, Target::Drop, Target::Tap, Target::Auto, Target::Hold, Target::Skip, Target::NeverUse, Target::Link];
+        let mut v = vec![Target::Master, Target::Left, Target::Centre, Target::Right, Target::Crossfade, Target::Blackout, Target::Drop, Target::Tap, Target::Auto, Target::Hold, Target::Skip, Target::NeverUse, Target::Energy, Target::FlashSafe, Target::NextColours];
+        v.extend((0..8).map(Target::Colours));
+        v.push(Target::Link);
         v.extend((0..columns.min(16)).map(|c| Target::Column(c as u8)));
         v.push(Target::NextCue);
         v.extend((0..cues.min(16)).map(|c| Target::Cue(c as u8)));
@@ -60,7 +69,7 @@ impl Target {
 
     /// A fader or knob (a value) rather than a button.
     pub fn is_continuous(self) -> bool {
-        matches!(self, Target::Master | Target::Left | Target::Centre | Target::Right | Target::Crossfade | Target::Link)
+        matches!(self, Target::Master | Target::Left | Target::Centre | Target::Right | Target::Crossfade | Target::Link | Target::Energy)
     }
 
     pub fn name(self) -> String {
@@ -80,6 +89,10 @@ impl Target {
             Target::Hold => "Hold Auto's look".into(),
             Target::Skip => "Skip to another look".into(),
             Target::NeverUse => "Never use this look".into(),
+            Target::NextColours => "Next colours".into(),
+            Target::Colours(c) => format!("Colours {}", c + 1),
+            Target::Energy => "Energy".into(),
+            Target::FlashSafe => "Flash-safe on/off".into(),
             Target::Link => "Link on/off".into(),
             Target::Style(0) => "Style: Auto-detect".into(),
             Target::Style(i) => format!("Style: {}", crate::director::Genre::ALL.get(i as usize - 1).map_or("?", |g| g.name())),
@@ -104,6 +117,10 @@ impl Target {
             Target::Hold => "/kickline/hold".into(),
             Target::Skip => "/kickline/skip".into(),
             Target::NeverUse => "/kickline/never".into(),
+            Target::NextColours => "/kickline/colours/next".into(),
+            Target::Colours(c) => format!("/kickline/colours/{}", c + 1),
+            Target::Energy => "/kickline/energy".into(),
+            Target::FlashSafe => "/kickline/flash-safe".into(),
             Target::Link => "/kickline/link".into(),
             Target::Style(0) => "/kickline/style/auto".into(),
             Target::Style(i) => format!("/kickline/style/{}", crate::director::Genre::ALL.get(i as usize - 1).map_or("unknown".to_string(), |g| slug(g.name()))),

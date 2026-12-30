@@ -429,7 +429,7 @@ fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
         "Size",
         Status::Info,
         format!(
-            "{} layers, {} fixtures ({} pixels), {} types, {} lumiverses, {} universes in use",
+            "{} layers, {} fixtures ({} pixels), {} types, {} controllers, {} universes in use",
             app.e.comp.layers.len(),
             o.fixtures.len(),
             pixels,
@@ -468,7 +468,7 @@ fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
                 Status::Fail,
                 broken.join(", "),
             )
-            .hint("Pick a type and lumiverse for them in Setup › Output."),
+            .hint("Pick a type and controller for them in Setup › Output."),
         );
     }
     let off: Vec<&str> = o
@@ -487,7 +487,7 @@ fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
         if l.protocol.has_target() && l.target.trim().parse::<Ipv4Addr>().is_err() {
             v.push(check(
                 "Project",
-                format!("Lumiverse \"{}\"", l.name),
+                format!("Controller \"{}\"", l.name),
                 Status::Fail,
                 format!("target \"{}\" isn't an IP address", l.target),
             ));
@@ -495,7 +495,7 @@ fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
         if !l.enabled {
             v.push(check(
                 "Project",
-                format!("Lumiverse \"{}\"", l.name),
+                format!("Controller \"{}\"", l.name),
                 Status::Info,
                 "disabled",
             ));
@@ -503,7 +503,7 @@ fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
         if !o.fixtures.iter().any(|f| f.lumiverse == i) {
             v.push(check(
                 "Project",
-                format!("Lumiverse \"{}\"", l.name),
+                format!("Controller \"{}\"", l.name),
                 Status::Info,
                 "no fixtures on it",
             ));
@@ -525,7 +525,7 @@ fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
                         ),
                     )
                     .hint(format!(
-                        "They overwrite each other. Change one universe (lumiverse {} or {}).",
+                        "They overwrite each other. Change one universe (controller {} or {}).",
                         i + 1,
                         j + 1
                     )),

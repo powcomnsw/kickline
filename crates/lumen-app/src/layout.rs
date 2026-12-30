@@ -167,11 +167,11 @@ pub fn remember(storage: &mut dyn eframe::Storage, mode: crate::places::Mode, pa
     eframe::set_value(storage, WHERE_KEY, &(mode, page));
 }
 
-/// The page to open on: last time's, or the usual start. (Never straight
-/// into the full-screen lights, which hide every control.)
+/// Where to open: always on Live, whatever was open last (it was Diagnostics
+/// once, ten minutes before doors). Setup opens on the page it was left on.
 pub fn recall(storage: &dyn eframe::Storage) -> (crate::places::Mode, crate::places::Page) {
-    let (mode, page) = eframe::get_value(storage, WHERE_KEY).unwrap_or((crate::places::Mode::Play, crate::places::Page::Output));
-    (if mode == crate::places::Mode::Watch { crate::places::Mode::Play } else { mode }, page)
+    let (_, page): (crate::places::Mode, _) = eframe::get_value(storage, WHERE_KEY).unwrap_or((crate::places::Mode::Play, crate::places::Page::Output));
+    (crate::places::Mode::Play, page)
 }
 
 const FULL_KEY: &str = "heard_full";
@@ -337,7 +337,7 @@ mod where_tests {
         let mut s = Mem::default();
         assert_eq!(recall(&s), (Mode::Play, Page::Output), "a first launch starts where it always did");
         remember(&mut s, Mode::Setup, Page::Stage);
-        assert_eq!(recall(&s), (Mode::Setup, Page::Stage));
+        assert_eq!(recall(&s), (Mode::Play, Page::Stage), "Live first, and Setup is where it was");
         // Quitting from the full-screen lights doesn't start there next time.
         remember(&mut s, Mode::Watch, Page::Music);
         assert_eq!(recall(&s), (Mode::Play, Page::Music));

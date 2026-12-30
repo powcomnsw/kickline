@@ -102,7 +102,7 @@ fn handles(fx: &Fixture, aspect: f32, rect: Rect) -> (Pos2, Pos2) {
     (resize, rotate)
 }
 
-/// The "Find nodes" list: every node that answered, with one-click setup.
+/// The "Find controllers" list: every node that answered, with one-click setup.
 fn nodes_list(o: &mut AdvancedOutput, st: &mut State, nodes: &[SeenNode], watcher: &lumen_output::NodeWatcher, ui: &mut egui::Ui) {
     let t = crate::theme::current();
     egui::Frame::new().fill(t.panel).stroke(crate::theme::edge()).corner_radius(t.radius).inner_margin(8).show(ui, |ui| {
@@ -132,7 +132,7 @@ fn nodes_list(o: &mut AdvancedOutput, st: &mut State, nodes: &[SeenNode], watche
             ui.weak(format!("{} · {unis}{port}{ago}", n.node.ip));
             ui.horizontal(|ui| {
                 let first = n.node.universes.first().copied();
-                if ui.small_button(format!("Use for {lv_name}")).on_hover_text("Send this lumiverse straight to this node, on its first universe and network port").clicked() {
+                if ui.small_button(format!("Use for {lv_name}")).on_hover_text("Send straight to this controller, on its first universe and network port").clicked() {
                     if let Some(l) = o.lumiverses.get_mut(target_lv) {
                         l.protocol = Protocol::ArtNet;
                         l.target = n.node.ip.to_string();
@@ -144,7 +144,7 @@ fn nodes_list(o: &mut AdvancedOutput, st: &mut State, nodes: &[SeenNode], watche
                         }
                     }
                 }
-                if ui.small_button("New lumiverse").clicked() {
+                if ui.small_button("Add it as a new one").clicked() {
                     let mut l = Lumiverse::new(n.name(), first.unwrap_or(0));
                     l.target = n.node.ip.to_string();
                     l.interface = n.port.clone();
@@ -175,7 +175,20 @@ pub fn in_the_dark(hand: &mut ByHand, ui: &mut egui::Ui) -> bool {
     hand.blackout()
 }
 
-/// "Sweep universes": light each universe in turn, no fixtures needed. (Of a
+/// Where a light's name goes on the canvas: over its first corner, else inside
+/// it, under it or over its other end, wherever it is on no other name. One
+/// with no room anywhere is left out (the list has it), but for the one picked.
+fn place_for_name(taken: &[Rect], corners: &[Pos2], size: Vec2, picked: bool) -> Option<Pos2> {
+    let first = *corners.first()?;
+    let low = corners.iter().fold(first.y, |y, p| y.max(p.y));
+    let far = corners.iter().fold(first.x, |x, p| x.max(p.x));
+    let above = first + Vec2::new(2.0, -14.0);
+    let places = [above, first + Vec2::new(3.0, 2.0), Pos2::new(first.x + 2.0, low + 2.0), Pos2::new(far - size.x, first.y - 14.0)];
+    let free = |at: &Pos2| taken.iter().all(|t| !t.intersects(Rect::from_min_size(*at, size)));
+    places.into_iter().find(free).or(picked.then_some(above))
+}
+
+/// "Test the wiring": light each universe in turn, no fixtures needed. (Of a
 /// DDP controller 170 LEDs at a time, and of a USB adapter all it has.)
 fn sweep_panel(o: &AdvancedOutput, lv: usize, hand: &mut ByHand, count: &mut u16, ui: &mut egui::Ui) {
     let t = crate::theme::current();
@@ -184,9 +197,9 @@ fn sweep_panel(o: &AdvancedOutput, lv: usize, hand: &mut ByHand, count: &mut u16
         *count = 4;
     }
     let (name, count_now) = match l.protocol {
-        Protocol::Ddp => ("Sweep the LEDs", (*count).max(o.universes_used(lv).last().map_or(0, |u| u + 1))),
-        Protocol::Usb => ("Sweep the channels", 1),
-        _ => ("Sweep universes", *count),
+        Protocol::Ddp => ("Test the wiring", (*count).max(o.universes_used(lv).last().map_or(0, |u| u + 1))),
+        Protocol::Usb => ("Test the wiring", 1),
+        _ => ("Test the wiring", *count),
     };
     let mine = hand.sweep().is_some_and(|s| s.lumiverse == lv);
     ui.add_space(4.0);
@@ -195,7 +208,7 @@ fn sweep_panel(o: &AdvancedOutput, lv: usize, hand: &mut ByHand, count: &mut u16
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(!dark, egui::Button::new(name))
-                .on_hover_text("Check the cable, controller and lights before adding fixtures: a short chase runs across one universe at a time, moving on every 1.5 s. Whatever flickers is listening to that universe. Everything else on this lumiverse is dark while it runs.")
+                .on_hover_text("Check the cable, controller and lights before adding fixtures: a short chase runs across one universe at a time, moving on every 1.5 s. Whatever flickers is listening to that universe. Everything else on this controller is dark while it runs.")
                 .clicked()
             {
                 hand.start_sweep(crate::engine::Sweep::new(lv, count_now));
@@ -284,8 +297,8 @@ fn lumiverse_panel(
     let statuses: Vec<NodeStatus> = (0..o.lumiverses.len()).map(|i| node_status(o, i, nodes)).collect();
     if list {
     ui.horizontal(|ui| {
-        ui.heading("Lumiverses").on_hover_text("A lumiverse is one output: where the data goes (a controller's IP, a USB adapter), how (Art-Net, sACN, DDP or USB) and from which universe. Most rigs need one per controller.");
-        if ui.add(egui::Button::new("Find nodes").selected(st.find_nodes)).on_hover_text("List the Art-Net nodes on your network").clicked() {
+        ui.heading("Light controllers").on_hover_text("One output each: where the data goes (a controller's IP, a USB adapter), how (Art-Net, sACN, DDP or USB) and from which universe. Most rigs need one per controller.");
+        if ui.add(egui::Button::new("Find controllers").selected(st.find_nodes)).on_hover_text("Lists the Art-Net controllers that answer on your network").clicked() {
             st.find_nodes = !st.find_nodes;
             watcher.poll_now();
         }
@@ -319,7 +332,7 @@ fn lumiverse_panel(
         o.remove_lumiverse(i);
         st.lumiverse = st.lumiverse.min(o.lumiverses.len() - 1);
     }
-    if ui.button("+ Lumiverse").clicked() {
+    if ui.button("+ Controller").clicked() {
         let next = o
             .lumiverses
             .iter()
@@ -327,16 +340,16 @@ fn lumiverse_panel(
             .max()
             .unwrap_or(0);
         o.lumiverses.push(Lumiverse::new(
-            &format!("Lumiverse {}", o.lumiverses.len() + 1),
+            &format!("Controller {}", o.lumiverses.len() + 1),
             next,
         ));
         st.lumiverse = o.lumiverses.len() - 1;
     }
-    if ui.button("+ Controller…").on_hover_text("Pick your pixel controller and how many LEDs are on each output: Kickline sets up the universes and addresses to match").clicked() {
+    if ui.button("+ Pixel controller…").on_hover_text("Pick your pixel controller and how many LEDs are on each output: Kickline sets up the universes and addresses to match").clicked() {
         // (These are the ones that go by universes.)
         let fits = |i: &usize| o.lumiverses.get(*i).is_some_and(|l| l.protocol.has_universes());
         let lv = Some(st.lumiverse).filter(fits).or_else(|| (0..o.lumiverses.len()).find(fits)).unwrap_or_else(|| {
-            o.lumiverses.push(Lumiverse::new(&format!("Lumiverse {}", o.lumiverses.len() + 1), 0));
+            o.lumiverses.push(Lumiverse::new(&format!("Controller {}", o.lumiverses.len() + 1), 0));
             o.lumiverses.len() - 1
         });
         st.controller = Some(lumen_fixtures::ControllerSetup::new(0, lv));
@@ -474,7 +487,7 @@ fn lumiverse_panel(
 fn array_form(o: &mut AdvancedOutput, st: &mut State, ui: &mut egui::Ui) {
     let t = crate::theme::current();
     if o.types.is_empty() || o.lumiverses.is_empty() {
-        ui.weak("Add a fixture type and a lumiverse first.");
+        ui.weak("Add a fixture type and a controller first.");
         return;
     }
     let universes = o.lumiverses[st.lumiverse.min(o.lumiverses.len() - 1)].protocol.has_universes();
@@ -549,7 +562,7 @@ fn array_form(o: &mut AdvancedOutput, st: &mut State, ui: &mut egui::Ui) {
             skipped.dedup();
             if !skipped.is_empty() {
                 let list = skipped.iter().map(|u| format!("U{u}")).collect::<Vec<_>>().join(", ");
-                ui.label(egui::RichText::new(format!("Skips {list}: another lumiverse already sends there.")).color(crate::theme::current().weak));
+                ui.label(egui::RichText::new(format!("Skips {list}: another controller already gets that.")).color(crate::theme::current().weak));
             }
         }
         ui.horizontal(|ui| {
@@ -1084,6 +1097,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
 
         // --- drawing
         let conflicts = output.conflicts();
+        let mut names: Vec<Rect> = Vec::new();
         for (i, fx) in output.fixtures.iter().enumerate() {
             let Some(t) = output.types.get(fx.type_id) else {
                 continue;
@@ -1132,14 +1146,11 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
                     crate::theme::current().accent,
                 );
             }
-            let label_pos = pts[0] + Vec2::new(2.0, -14.0);
-            painter.text(
-                label_pos,
-                egui::Align2::LEFT_TOP,
-                &fx.name,
-                egui::FontId::proportional(11.0),
-                col,
-            );
+            let name = painter.layout_no_wrap(fx.name.clone(), egui::FontId::proportional(11.0), col);
+            if let Some(at) = place_for_name(&names, &pts, name.size(), sel) {
+                names.push(Rect::from_min_size(at, name.size()));
+                painter.galley(at, name, col);
+            }
             if sel {
                 let (rs, rot) = handles(fx, aspect, rect);
                 painter.rect_filled(
@@ -1305,5 +1316,23 @@ mod tests {
         // sACN: not applicable.
         o.lumiverses[lv].protocol = Protocol::Sacn;
         assert_eq!(node_status(&o, lv, &[]), NodeStatus::NotArtNet);
+    }
+
+    /// From the review: "light names printed over each other on the Output
+    /// canvas". On the Dragon stage "Head" lay under "Eye left".
+    #[test]
+    fn no_two_names_lie_on_each_other() {
+        let size = Vec2::new(44.0, 13.0);
+        let corners = |x: f32, y: f32| [Pos2::new(x, y), Pos2::new(x + 60.0, y), Pos2::new(x + 60.0, y + 40.0), Pos2::new(x, y + 40.0)];
+        let mut taken: Vec<Rect> = Vec::new();
+        for k in 0..12 {
+            let at = place_for_name(&taken, &corners(100.0 + k as f32 * 3.0, 100.0 + k as f32), size, false);
+            taken.extend(at.map(|at| Rect::from_min_size(at, size)));
+        }
+        assert!(taken.len() > 2, "more than the first finds a place: {}", taken.len());
+        for (i, a) in taken.iter().enumerate() {
+            assert!(taken[..i].iter().all(|b| !a.intersects(*b)));
+        }
+        assert!(place_for_name(&taken, &corners(103.0, 101.0), size, true).is_some(), "the one picked always has its name");
     }
 }

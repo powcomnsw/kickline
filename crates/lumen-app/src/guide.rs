@@ -61,7 +61,7 @@ impl Hand {
 
     /// The output it makes, as the show's `nth`. None: something is missing still.
     fn output(&self, nth: usize) -> Option<Lumiverse> {
-        let mut l = Lumiverse { protocol: self.protocol, ..Lumiverse::new(&format!("Lumiverse {nth}"), 0) };
+        let mut l = Lumiverse { protocol: self.protocol, ..Lumiverse::new(&format!("Controller {nth}"), 0) };
         match self.protocol {
             Protocol::Usb => l.adapter = Some(self.adapter.clone()?),
             p if p.has_target() => l.target = self.address()?.to_string(),

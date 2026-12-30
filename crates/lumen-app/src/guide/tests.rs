@@ -324,6 +324,22 @@ fn the_guide_grows_downwards_only() {
     }
 }
 
+/// From the review: "The setup guide's box changes height between steps, so
+/// Next and Back move under the mouse."
+#[test]
+fn back_stays_put_from_step_to_step() {
+    let mut t = Desk::with(a_show_with_two());
+    let mut tops = Vec::new();
+    for word in ["Add lights to this show", "Next", "Add 4 strips", GO, "Skip the test"] {
+        t.click(word);
+        (0..30).for_each(|_| drop(t.look(Vec::new())));
+        let all = t.words();
+        tops.push((word, all.iter().find(|w| w.0 == "Back" || w.0 == "Finish").map(|w| w.1.top())));
+    }
+    let at: Vec<f32> = tops.iter().filter_map(|t| t.1).collect();
+    assert!(at.len() >= 4 && at.iter().all(|y| (y - at[0]).abs() < 12.0), "{tops:?}");
+}
+
 /// It said "You're ready to play. Your lights now show what the Stage preview
 /// shows" with none of them tested.
 #[test]

@@ -41,13 +41,19 @@ pub fn paint_frame(painter: &egui::Painter, r: Rect, frame: &Frame) {
     }
 }
 
-/// Three little lights that flash on kick / snare / hat.
+/// "1 universe", "3 universes".
+pub fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// Little lights that flash with what is heard, each with its name.
 pub fn hit_dots(ui: &mut egui::Ui, bands: &AudioBands) {
     for b in AudioBand::HITS {
         let v = bands.get(b);
         let (r, p) = ui.allocate_painter(Vec2::splat(14.0), egui::Sense::hover());
         p.circle_filled(r.rect.center(), 5.0, band_color(b, 0.2 + 0.8 * v));
-        r.on_hover_text(b.name());
+        let t = crate::theme::current();
+        ui.label(egui::RichText::new(b.name()).color(t.weak).size(t.text_size - 3.0));
     }
 }
 

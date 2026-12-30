@@ -324,17 +324,18 @@ pub fn section_card(v: &mut View, ui: &mut egui::Ui) {
     if !listening {
         ui.label(RichText::new("Waiting for music…").color(t.weak).size(t.text_size - 2.0));
     } else {
+        // (The figures behind it are for who wants them.)
         let r = reading;
-        ui.label(
-            RichText::new(format!("{} for {} beats · {} kicks/bar · bass {:.0}% · level {:.0}%", cur.name(), beats_in, r.kicks, r.bass * 100.0, r.level * 100.0))
-                .color(t.weak)
-                .size(t.text_size - 2.0),
-        )
-        .on_hover_text("What Kickline hears: kicks in the last bar, bass and loudness compared with the loudest part so far. In a track it knows, the parts come from the track itself, on the bar and shown ahead. In any other it goes by this alone and reacts within about a bar; the pause and the drop are caught on the beat.");
+        ui.label(RichText::new(format!("{} for {beats_in} beats", cur.name())).color(t.weak).size(t.text_size - 2.0)).on_hover_text(format!(
+            "{} kicks in the last bar, bass {:.0}% and level {:.0}% of the loudest part so far.\n\nIn a track it knows, the parts come from the track itself, on the bar and shown ahead. In any other it goes by what it hears and reacts within about a bar; the pause and the drop are caught on the beat.",
+            r.kicks,
+            r.bass * 100.0,
+            r.level * 100.0
+        ));
     }
     ui.horizontal(|ui| {
         let auto = &mut v.e.comp.looks.auto;
-        let label = if *auto { "Auto looks ON" } else { "Auto looks off" };
+        let label = if *auto { "Your layers follow the song: on" } else { "Your layers follow the song: off" };
         let b = egui::Button::new(RichText::new(label).font(theme::bold(t.text_size - 1.0)).color(if *auto { t.on_accent } else { t.weak }))
             .fill(if *auto { t.accent } else { t.raised });
         if ui.add(b).on_hover_text("Switch each layer's clip, the colours and the brightness when the song moves to a new part. Set what happens in each part in each layer's settings and in Setup › Stage.").clicked() {

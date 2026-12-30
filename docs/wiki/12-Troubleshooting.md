@@ -15,11 +15,11 @@ everything Kickline depends on and explains each problem.
 
 Work down this list:
 
-1. **Is DMX on?** The button in the top bar should be green and say **DMX live**. Click **DMX off** to switch it on.
+1. **Is DMX on?** The button in the top bar should be green and say **DMX sending**. Click **DMX off** to switch it on.
 2. **Is Master up and Blackout off?** Slide **Master** right. If **Blackout** is lit, press **B**.
-3. **Can the computer see the controller?** Go to **Setup › Output** and click **Find nodes**. If nothing appears, see *"My controller isn't found"* below.
-4. **Is the address right?** Select the lumiverse and check **Target IP** and **Universe** match the controller (for USB, the **Adapter**).
-5. **Is the wiring right?** Click **Sweep universes** and watch which lights come on. See [universe sweep](09-Setting-up-your-lights.md#check-your-wiring-with-a-universe-sweep).
+3. **Can the computer see the controller?** Go to **Setup › Output** and click **Find controllers**. If nothing appears, see *"My controller isn't found"* below.
+4. **Is the address right?** Select the controller and check **Target IP** and **Universe** match the controller (for USB, the **Adapter**).
+5. **Is the wiring right?** Click **Test the wiring** and watch which lights come on. See [universe sweep](09-Setting-up-your-lights.md#check-your-wiring-with-a-universe-sweep).
 6. **Is anything being sent?** **Setup › DMX values** shows every channel going out, live.
 
 ![Setup › DMX values](images/setup-dmx.png)
@@ -54,7 +54,7 @@ colour*). For panels wired back and forth, tick **Snake**.
 
 ## The lights light up one universe late
 
-Your controller counts universes from 1. Set the lumiverse's **Universe** one lower.
+Your controller counts universes from 1. Set the controller's **Universe** one lower.
 
 ## No music / the lights don't react
 
@@ -75,7 +75,7 @@ Open **Setup › Music** and raise **Fire early** under **Beat and timing** (sta
 
 ## Pixel strips flicker or glitch
 
-Some pixel controllers glitch when fed too fast. Select the lumiverse in
+Some pixel controllers glitch when fed too fast. Select the controller in
 Setup › Output and set **Refresh** to a cap. 30 Hz is a safe start.
 
 ## Link says "waiting for rekordbox"

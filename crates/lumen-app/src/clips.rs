@@ -500,7 +500,7 @@ fn layer_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, groups: &[Strin
     });
 
     section_label(ui, "In each part of the song");
-    ui.weak("Used when Auto looks is on (Music card).");
+    ui.weak("Used while \"Your layers follow the song\" is on (Live › Music).");
     egui::Grid::new(("looks", li)).num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
         for s in Section::ALL {
             let [r, g, b] = s.color();

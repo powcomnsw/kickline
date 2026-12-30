@@ -387,7 +387,7 @@ fn fresh_path(stem: &str) -> PathBuf {
 /// A new show: demo clips and an empty patch.
 fn blank() -> Project {
     // (The demo's kinds of light stay, for "Add" to offer.)
-    let output = AdvancedOutput { fixtures: Vec::new(), lumiverses: vec![lumen_fixtures::Lumiverse::new("Lumiverse 1", 0)], ..AdvancedOutput::demo() };
+    let output = AdvancedOutput { fixtures: Vec::new(), lumiverses: vec![lumen_fixtures::Lumiverse::new("Controller 1", 0)], ..AdvancedOutput::demo() };
     Project { composition: Composition::demo(), output }
 }
 

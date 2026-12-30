@@ -276,7 +276,7 @@ reaches every page.
 | # | Part | What it's for |
 |:-:|---|---|
 | 1 | **Setup pages** | Your lights (output, fixture library, moving heads, DMX values), the music, Auto, controllers, diagnostics and updates. **Theme** is at the bottom |
-| 2 | **Controllers and fixtures** | **Find nodes** searches the network. Below it, every light and the universes it uses |
+| 2 | **Controllers and fixtures** | **Find controllers** searches the network. Below it, every light and the universes it uses |
 | 3 | **Canvas** | Where each light sits. Drag to move, corner to resize, round handle to rotate |
 | 4 | **Settings** | For the controller or light you've selected: Art-Net, sACN, DDP or a USB adapter, universe, IP address |
 
@@ -389,7 +389,7 @@ a wash fills the panels. Click **Design**.
 </td>
 <td valign="top">
 <h3>Safe for live shows</h3>
-<p>DMX runs on its own high-priority thread at a fixed rate, even when the window is hidden. <b>Find nodes</b> lists every Art-Net controller and sets one up in a click, and its dot turns red if it stops answering mid-set. Pin each controller to a network port: pull the adapter out, plug it back in, and output <b>resumes by itself</b>. The same goes for a USB DMX adapter.</p>
+<p>DMX runs on its own high-priority thread at a fixed rate, even when the window is hidden. <b>Find controllers</b> lists every Art-Net controller and sets one up in a click, and its dot turns red if it stops answering mid-set. Pin each controller to a network port: pull the adapter out, plug it back in, and output <b>resumes by itself</b>. The same goes for a USB DMX adapter.</p>
 </td>
 </tr>
 </table>
@@ -402,7 +402,7 @@ a wash fills the panels. Click **Design**.
 <summary><b>How saving, backups and undo work</b></summary>
 
 Everything is one **show file**: the clips on every layer, palettes, your
-lumiverses (IP, universe, network port), every fixture and where it sits on the
+controllers (IP, universe, network port), every fixture and where it sits on the
 canvas, fixture types, and the audio routing.
 
 - **It saves by itself**, two seconds after any change and again when you quit.
@@ -444,15 +444,15 @@ version opens in a newer one.
 <details>
 <summary><b>Checking your hardware first</b></summary>
 
-Before adding fixtures, select a lumiverse under Setup › Output and click
-**Sweep universes**. Kickline lights every channel of one universe at a time
+Before adding fixtures, select a controller under Setup › Output and click
+**Test the wiring**. Kickline lights every channel of one universe at a time
 (a short chase across each universe, 1.5 s each, or step with ◀ ▶) and shows which universe is on,
 with its Art-Net Net:Sub-Net:Universe. Whatever lights up is listening to that
 universe. If it lights one step late, your controller counts from 1. Moving heads
 and strobes will move or flash during the sweep.
 
-**Find nodes** lists every Art-Net controller that answers, and with DMX on the top bar
-shows **DMX live** / **DMX dead** (hover for the universes going out), so a dropped
+**Find controllers** lists every Art-Net controller that answers, and with DMX on the top bar
+shows **DMX sending** / **DMX dead** (hover for the universes going out), so a dropped
 cable shows up straight away, not mid-set.
 
 </details>
@@ -504,7 +504,7 @@ Bar, Beat or a drum for automatic changes. **Edit** has **Every** (how many) and
 <details>
 <summary><b>Networking for live shows</b></summary>
 
-Set each lumiverse's **Network port** to the adapter your node is on (e.g. a USB
+Set each controller's **Network port** to the adapter your node is on (e.g. a USB
 Ethernet adapter). Kickline sends only through that port, and if it disappears it
 keeps trying and resumes by itself when it's back. Diagnostics shows the
 state of each port and how many times output recovered.
@@ -563,8 +563,8 @@ crash reports and (if you choose) your project. Nothing is uploaded.
 | Colour palettes | Clips use palette colour 1–4 or a fixed colour; 8 palettes to start, editable; change on Bar / Beat / Kick / Snare / Hi-hat every N, with a crossfade |
 | Output health | The DMX button on the top bar: live / failing / dead (red, and blinks), with the universes going out, Art-Net net/sub-net and rate on hover. Universe sweep with no fixtures needed. Live channel values for the selected fixture |
 | Smooth output | ArtSync so every universe changes on the same frame, per-controller refresh cap for pixel controllers that glitch when fed too fast |
-| Art-Net nodes | Find nodes (ArtPoll) with one-click setup; live status per lumiverse, wrong-universe warnings, alert when a node drops out |
-| Output | Art-Net, sACN, DDP (WLED, Falcon) and USB DMX adapters, each lumiverse with its own; sACN priority, and another desk merged in; drag / resize / rotate fixtures; snake and reverse wiring; universe spill; overlap warnings; array tool; RGBW white modes |
+| Art-Net nodes | Find controllers (ArtPoll) with one-click setup; live status per controller, wrong-universe warnings, alert when a node drops out |
+| Output | Art-Net, sACN, DDP (WLED, Falcon) and USB DMX adapters, each controller with its own; sACN priority, and another desk merged in; drag / resize / rotate fixtures; snake and reverse wiring; universe spill; overlap warnings; array tool; RGBW white modes |
 | Fixtures | 1,781 built-in (QLC+), search by type and channel count, pinout preview per mode, "Kickline can drive" filter, `.qxf` import, pixel-grid editor, colour order presets |
 | Audio | Live input or loopback, 5 bands + level, kick / snare / hi-hat detection that works at any volume and through loud, sidechained masters, sensitivity per drum with a live meter, per-layer routing |
 | rekordbox | Direct capture on macOS 14.2+, loopback on Windows, Ableton Link tempo and beat sync, tracks recognised by their sound (the next one during a blend too), parts read from the music file |

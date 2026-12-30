@@ -33,6 +33,16 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 - [x] Auto and the engine taken apart into small pieces with named steps: the energy, the landing of a drop, picking looks, the music style, the followed track, the change of tracks. The lights do just what they did: 233 minutes of recorded sets and 3,000 random mixes give the same, value for value (in test build 296)
 - [x] The part that drives the lights no longer depends on the pages, and a test fails when a new link the wrong way appears: 29 of the app's modules lean on each other now, 52 before (not in a build yet)
 
+**Through a DJ's eyes** (a review of ease of use and looks; not in a build yet)
+- [x] It asks before New show, Open and DMX off while music plays
+- [x] Keys for Skip, next colours, Flash-safe and Tap; pads for the colours, Energy and Flash-safe; the list under Setup › Controllers
+- [x] Always opens on Live, and plainer words under Setup › Output
+- [ ] Pars and bars drawn at their real size
+- [ ] Performance mode with the look's name large, colours and Blackout
+- [ ] A larger stage beside your layers, less amber on Live, DMX off that can't be missed
+- [ ] A ready check on Live
+- [ ] The Setup pages in the same cards as Music and Auto mode
+
 **Put right along the way** (the first test found most of them)
 - [x] Hold to build out of a pause: the drop came at a tenth of its brightness in shows with a brightness for each part (the example stages have that)
 - [x] Flash-safe holds at the end of a build-up: all the lights pulsed up to 2.4 times a beat, six times a second at 150 BPM. Once a beat now, measured on the lights of the example stages
