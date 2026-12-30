@@ -1,7 +1,7 @@
 //! The modifiers of a look, a group in a look, or a layer: one button that says
 //! which are on, and one small panel that it opens. The same in all three places.
 
-use crate::looks::choice;
+use crate::widgets::choice;
 use crate::theme;
 use eframe::egui::{self, RectAlign, RichText, Sense, Vec2};
 use lumen_core::{Mirror, Modifiers};

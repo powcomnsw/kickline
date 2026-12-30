@@ -35,13 +35,8 @@ pub struct Io {
 impl Default for Io {
     fn default() -> Self {
         let (tx, rx) = channel();
-        Io { tx, rx, midi: None, ports: Vec::new(), scanned: None, list: list_ports, listed: None, osc_in: None, osc_out: None, sent: Vec::new(), sent_at: None, error: None, last: None }
+        Io { tx, rx, midi: None, ports: Vec::new(), scanned: None, list: crate::midi_ports::list, listed: None, osc_in: None, osc_out: None, sent: Vec::new(), sent_at: None, error: None, last: None }
     }
-}
-
-pub fn list_ports() -> Vec<String> {
-    let Ok(input) = midir::MidiInput::new("Kickline scan") else { return Vec::new() };
-    input.ports().iter().filter_map(|p| input.port_name(p).ok()).collect()
 }
 
 /// How often the system is asked which controllers are plugged in.
@@ -223,22 +218,24 @@ pub fn state_of(e: &Engine) -> Vec<(String, f32)> {
     ]
 }
 
-/// How to drive Kickline from outside (for the live status file): the OSC
-/// port it listens on (None: off, turn it on under Set up → Controllers)
-/// and the addresses that work with no setup.
-pub fn describe(osc_in: Option<u16>) -> serde_json::Value {
-    let addresses: Vec<_> = Target::all(8, 8)
-        .into_iter()
-        .map(|t| {
-            let how = if t == Target::Link { "1 on, 0 off" } else if t.is_continuous() { "a value 0 to 1" } else { "any value (a press)" };
-            serde_json::json!({ "address": t.osc_address(), "does": t.name(), "send": how })
-        })
-        .collect();
-    serde_json::json!({
-        "osc_in_port": osc_in,
-        "how": "Send OSC (UDP) to this computer on osc_in_port. Presses toggle (Blackout, Auto, Hold).",
-        "addresses": addresses,
-    })
+impl crate::engine::Controls for Io {
+    fn poll(&mut self, map: &ControlMap) -> Vec<Message> {
+        Io::poll(self, map)
+    }
+
+    fn act(&mut self, e: &mut Engine, msgs: Vec<Message>) {
+        let mut tap = false;
+        for m in msgs {
+            e.comp.knobs.heard(&m);
+            for ev in e.comp.controls.handle(&m) {
+                tap |= apply(e, ev);
+            }
+        }
+        if tap {
+            e.tap(false);
+        }
+        self.send_state(e);
+    }
 }
 
 /// Do what a control asked. Returns true when it was the tap button (the
@@ -586,12 +583,12 @@ mod tests {
         assert!(e.comp.director_rt.hold);
         apply(&mut e, Event::Press(Target::Hold));
         assert!(!e.comp.director_rt.hold);
-        let d = describe(Some(9000));
+        let d = crate::engine::describe_control(Some(9000));
         assert_eq!(d["osc_in_port"], 9000);
         let list = d["addresses"].as_array().unwrap();
         for a in ["/kickline/link", "/kickline/hold", "/kickline/style/auto", "/kickline/style/hard-dance", "/kickline/blackout"] {
             assert!(list.iter().any(|x| x["address"] == a), "{a} missing");
         }
-        assert!(describe(None)["osc_in_port"].is_null());
+        assert!(crate::engine::describe_control(None)["osc_in_port"].is_null());
     }
 }

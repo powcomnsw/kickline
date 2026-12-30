@@ -7,7 +7,6 @@ use lumen_core::launch::Next;
 use lumen_core::scenes::{self, Role};
 use lumen_core::stage_look::{self, StageLook};
 use lumen_core::{playbook, Clip, Composition, Generator, Layer, Section};
-use std::collections::BTreeMap;
 
 /// How serious the state line is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,7 +92,7 @@ pub fn set_strip(v: &mut View, ui: &mut egui::Ui) {
             continue;
         }
         let r = egui::Rect::from_min_max(egui::pos2(x_of(e.t.max(from)), rect.top()), egui::pos2(x_of(end).max(x_of(e.t.max(from)) + 1.0), rect.bottom()));
-        p.rect_filled(r.shrink2(Vec2::new(0.0, 0.0)), 0.0, crate::stage::section_color(e.section));
+        p.rect_filled(r.shrink2(Vec2::new(0.0, 0.0)), 0.0, crate::theme::section_color(e.section));
         p.line_segment([r.left_top(), r.left_bottom()], egui::Stroke::new(1.0, t.panel));
         if e.drop {
             p.line_segment([egui::pos2(r.left(), rect.top()), egui::pos2(r.left(), rect.top() + 8.0)], egui::Stroke::new(2.5, Color32::WHITE));
@@ -102,7 +101,7 @@ pub fn set_strip(v: &mut View, ui: &mut egui::Ui) {
     if let Some(pos) = resp.hover_pos() {
         let at = from + ((pos.x - rect.left()) / rect.width()) as f64 * span;
         if let Some(e) = log.iter().rev().find(|e| e.t <= at) {
-            resp.on_hover_text(format!("{}  {:?}\n{}\n{}\nWhy: {}", clock(e.t), e.section, crate::looks::named(&v.e.comp, &e.look).unwrap_or_default(), e.palette, e.why));
+            resp.on_hover_text(format!("{}  {:?}\n{}\n{}\nWhy: {}", clock(e.t), e.section, crate::names::named(&v.e.comp, &e.look).unwrap_or_default(), e.palette, e.why));
         }
     }
     let drops = log.iter().filter(|e| e.drop).count();
@@ -127,20 +126,6 @@ pub fn look_title(id: &str) -> String {
 pub fn look_line(l: &playbook::Look) -> String {
     let names: Vec<_> = l.moves().map(|m| scenes::shown(m.effect)).collect();
     if names.is_empty() { "Dark".into() } else { names.join(" + ") }
-}
-
-/// The small moving pictures on the scene tiles: each look on this show's own
-/// lights, and when it was last worked out.
-#[derive(Default)]
-pub struct Tiles {
-    lights: BTreeMap<String, (f64, Vec<Vec<[u8; 3]>>)>,
-}
-
-impl Tiles {
-    /// A tile's picture as last worked out: each fixture's lights.
-    pub fn picture(&self, id: &str) -> &[Vec<[u8; 3]>] {
-        self.lights.get(id).map_or(&[][..], |x| &x.1)
-    }
 }
 
 /// Seconds one frame may spend on the tiles' pictures. The engine waits while
@@ -400,7 +385,7 @@ pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
             let ink = if on { t.on_accent } else { t.text };
             let b = egui::Button::new(RichText::new(format!("    {}", s.name())).font(theme::bold(t.text_size - 2.0)).color(ink)).fill(if on { t.accent } else { t.raised }).min_size(Vec2::new(0.0, 30.0));
             let r = ui.add(b);
-            ui.painter().circle_filled(egui::pos2(r.rect.left() + 16.0, r.rect.center().y), 4.0, if on { t.on_accent } else { stage::section_color(s) });
+            ui.painter().circle_filled(egui::pos2(r.rect.left() + 16.0, r.rect.center().y), 4.0, if on { t.on_accent } else { crate::theme::section_color(s) });
             if r.clicked() {
                 sec = s;
             }
@@ -595,7 +580,7 @@ pub fn tile(p: &egui::Painter, rect: egui::Rect, w: &Words, rig: (f32, &[Vec<(f3
         x = p.text(egui::pos2(x, y), egui::Align2::LEFT_TOP, mark, theme::bold(t.text_size - 4.0), if w.lit { t.accent } else { t.weak }).right() + 6.0;
     }
     if w.more {
-        looks::paint_often(p, egui::pos2(x + 8.0, y + 6.0), lumen_core::playbook::Often::More);
+        crate::widgets::paint_often(p, egui::pos2(x + 8.0, y + 6.0), lumen_core::playbook::Often::More);
     }
     if w.lit {
         p.rect_stroke(rect, t.radius + 1, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);

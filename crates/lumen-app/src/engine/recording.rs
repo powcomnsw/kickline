@@ -51,7 +51,7 @@ impl Engine {
         let header = serde_json::json!({
             "app_version": env!("CARGO_PKG_VERSION"),
             // Which build made this recording: two installers of one version differ.
-            "build": crate::BUILD,
+            "build": crate::version::BUILD,
             "created": crate::paths::timestamp().0,
             "source": self.audio.label(),
             "genre": self.comp.director.genre.name(),
@@ -269,7 +269,7 @@ impl Engine {
         let last = self.trace.recent(1).pop();
         serde_json::json!({
             "kickline": env!("CARGO_PKG_VERSION"),
-            "build": crate::BUILD,
+            "build": crate::version::BUILD,
             "updated_unix": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()),
             "uptime_s": self.time_s,
             "tempo": (c.tempo * 100.0).round() / 100.0,
@@ -294,7 +294,25 @@ impl Engine {
             "level": self.bands.raw[lumen_core::AudioBand::Level.index()],
             "alerts": self.monitor.active,
             "recording": self.set_rec.as_ref().map(|r| serde_json::json!({ "seconds": r.seconds().round(), "file": r.path.display().to_string(), "mark": r.mark })),
-            "control": crate::control::describe(self.comp.controls.osc_in),
+            "control": describe_control(self.comp.controls.osc_in),
         })
     }
+}
+
+/// How to drive Kickline from outside (for the live status file): the OSC
+/// port it listens on (None: off, turn it on under Set up → Controllers)
+/// and the addresses that work with no setup.
+pub fn describe_control(osc_in: Option<u16>) -> serde_json::Value {
+    let addresses: Vec<_> = lumen_core::controls::Target::all(8, 8)
+        .into_iter()
+        .map(|t| {
+            let how = if t == lumen_core::controls::Target::Link { "1 on, 0 off" } else if t.is_continuous() { "a value 0 to 1" } else { "any value (a press)" };
+            serde_json::json!({ "address": t.osc_address(), "does": t.name(), "send": how })
+        })
+        .collect();
+    serde_json::json!({
+        "osc_in_port": osc_in,
+        "how": "Send OSC (UDP) to this computer on osc_in_port. Presses toggle (Blackout, Auto, Hold).",
+        "addresses": addresses,
+    })
 }

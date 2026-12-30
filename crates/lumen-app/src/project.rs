@@ -9,7 +9,7 @@
 //! clips are playing, the current palette, master and tempo. Launching clips
 //! during a set never fills the undo list, and undo never stops the music.
 
-use crate::{guide, log, paths, View};
+use crate::{log, paths, View};
 use eframe::egui;
 use lumen_core::Composition;
 use lumen_fixtures::AdvancedOutput;
@@ -186,7 +186,7 @@ pub fn tick(v: &mut View, ctx: &egui::Context) -> Deferred {
         let undo = !redo && ctx.input_mut(|i| i.consume_shortcut(&undo));
         match &mut v.s.maker {
             // In the effect maker it takes back a choice made there, never one in the show.
-            Some(m) if v.s.mode == crate::Mode::Play => {
+            Some(m) if v.s.mode == crate::places::Mode::Play => {
                 if undo {
                     m.undo();
                 }
@@ -345,7 +345,7 @@ fn switch_to(v: &mut View, path: PathBuf, p: Project) {
     v.s.ao = Default::default();
     v.s.fe = Default::default();
     v.s.play = Default::default();
-    crate::maker_ui::another_show(v);
+    v.begin_another_show();
     v.s.session.path = path;
     let now = snapshot(v);
     v.s.session.reset(&now);
@@ -439,7 +439,7 @@ pub fn go_back(v: &mut View, left: Left) {
 /// A new show file, starting from `p`.
 pub fn new_show_from(v: &mut View, name: &str, p: Project) {
     save_now(v);
-    guide::close(v);
+    v.leave_this_show();
     let path = fresh_path(name);
     switch_to(v, path, p);
     save_now(v);
@@ -457,7 +457,7 @@ pub fn open_path(v: &mut View, path: PathBuf) {
     match read(&path) {
         Ok(p) => {
             // (The guide was about the show that was open.)
-            guide::close(v);
+            v.leave_this_show();
             switch_to(v, path, p);
             v.e.say(format!("Opened {}", v.s.session.name()));
             log::info("project", format!("opened {}", v.s.session.path.display()));

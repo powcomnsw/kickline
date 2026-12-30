@@ -103,7 +103,7 @@ impl Engine {
 
     /// Hand the analysis to the composition, now the clock is decided.
     pub(super) fn update_audio(&mut self, dt: f64) {
-        self.metrics.sample_audio(&self.audio);
+        self.metrics.sample_audio(if let AudioSource::Live(f) = &self.audio { Some(f) } else { None });
         // Fail soft: a feed that has gone silent for a while is idle, not a pause.
         let hits: u64 = self.bands.hits.iter().sum();
         if self.bands.get(lumen_core::AudioBand::Level) > 0.03 || hits != self.quiet_hits {
@@ -306,8 +306,8 @@ impl Engine {
         if a.look >= 0.5 && plays {
             a.look = 0.0;
             if let Some(s) = here.filter(|s| s.comparable.load(Ordering::Relaxed)) {
-                let like = s.level().and_then(|p| crate::listen::alike(&(a.level.iter().copied().collect(), now), &p));
-                a.unlike = if like.is_some_and(|l| l < crate::listen::SAME) { a.unlike + 1 } else { 0 };
+                let like = s.level().and_then(|p| crate::shown::alike(&(a.level.iter().copied().collect(), now), &p));
+                a.unlike = if like.is_some_and(|l| l < crate::shown::SAME) { a.unlike + 1 } else { 0 };
                 // (A second and a half of it: a jump to another place takes a moment to be heard.)
                 set |= a.unlike >= UNLIKE_IS_A_SET;
             }

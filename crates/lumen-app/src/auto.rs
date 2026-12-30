@@ -140,7 +140,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         section_box(ui, "What Auto may play", |ui| {
             ui.label("The looks and the effects Auto may play are all chosen on one page now, each with its picture.");
             if ui.button("Open Looks").clicked() {
-                v.s.page = crate::Page::Looks;
+                v.s.page = crate::places::Page::Looks;
             }
         });
         section_box(ui, "Style of music", |ui| {
@@ -276,11 +276,12 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
     });
 }
 
-/// "groove-bass-wash" as "Bass wash".
-pub fn look_title(id: &str) -> String {
-    let rest = id.split_once('-').map_or(id, |(_, r)| r).replace('-', " ");
-    let mut c = rest.chars();
-    c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
+/// Play this now, whatever it is (its id as the engine calls it, or a card's).
+pub fn try_on_the_lights(v: &mut View, id: &str) {
+    if !v.e.comp.director.on {
+        toggle_auto(v);
+    }
+    v.e.play_scene(crate::names::engine_id(id));
 }
 
 /// A label of a fixed width, text to the left.

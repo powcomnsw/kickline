@@ -275,7 +275,7 @@ pub struct State {
     pub cues: bool,
     pub renaming: Option<(u64, String, bool)>,
     /// The small moving pictures on the scene tiles.
-    pub tiles: crate::perform::Tiles,
+    pub tiles: crate::tiles::Tiles,
 }
 
 impl Default for State {

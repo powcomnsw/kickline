@@ -5,10 +5,12 @@
 //! track can be listened to there (`listen`), with the lights it gets beside it.
 
 use crate::engine::Hears;
-use crate::listen::{Listening, Now};
-use crate::looks::choice;
+use crate::listen::Listening;
+use crate::shown::Now;
+use crate::widgets::choice;
 use crate::rekordbox::{Loaded, Played};
-use crate::{stage, theme, util, Mode, Page, View};
+use crate::places::Page;
+use crate::{stage, theme, util, Mode, View};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_audio::player::Output;
 use lumen_core::choreography::BeforeDrop;
@@ -481,7 +483,7 @@ fn music(v: &mut View, ui: &mut egui::Ui, o: &mut Open, parts: &TrackParts, mine
     for (i, h) in o.drawn.iter().enumerate() {
         let at = rect.left() + i as f32;
         let bright = within.as_ref().is_none_or(|w| w.contains(&at));
-        crate::wave::column(&p, wave, at, 1.0, *h, if bright { 1.0 } else { 0.5 }, t.bg);
+        crate::widgets::column(&p, wave, at, 1.0, *h, if bright { 1.0 } else { 0.5 }, t.bg);
     }
     if o.drawn.is_empty() {
         p.text(wave.center(), Align2::CENTER_CENTER, "Getting the waveform…", FontId::proportional(t.text_size), t.weak);
@@ -492,7 +494,7 @@ fn music(v: &mut View, ui: &mut egui::Ui, o: &mut Open, parts: &TrackParts, mine
     for (bars, part) in parts.stretches() {
         let (a, b) = (parts.bar_s(bars.start), parts.bar_s(bars.end));
         let b_rect = Rect::from_min_max(Pos2::new(x(a) + 1.0, band.top()), Pos2::new((x(b) - 1.0).max(x(a) + 2.0), band.bottom()));
-        p.rect_filled(b_rect, 4.0, stage::section_color(part));
+        p.rect_filled(b_rect, 4.0, crate::theme::section_color(part));
         let g = p.layout_no_wrap(part.name().into(), theme::bold(t.text_size - 1.0), ink);
         let changed = mine.iter().any(|m| parts.bars_in(m.from_s, m.to_s).any(|i| bars.contains(&i)));
         let room = if changed { 22.0 } else { 0.0 };
@@ -738,7 +740,7 @@ fn stretch(v: &mut View, ui: &mut egui::Ui, o: &mut Open, own: &TrackParts, part
         if show.on_hover_text("Plays one of this part's looks now, until Auto's next change. Again for another").on_disabled_hover_text("There is more than one part in this stretch").clicked() {
             if let Some(id) = is.and_then(|p| look_for(v, p, o.tried)) {
                 o.tried += 1;
-                crate::looks::try_on_the_lights(v, &id);
+                crate::auto::try_on_the_lights(v, &id);
             }
         }
         let was: Vec<Section> = own.bars[bars.clone()].iter().map(|b| b.1).collect();
@@ -786,7 +788,7 @@ fn on_the_stage(v: &View, ui: &mut egui::Ui, o: &Open, now: &Now, size: Vec2) {
     let r = stage::paint_close_up(ui, v, &now.lights, size);
     if let Some(p) = now.section {
         // (On its own ground: there may be lights behind it.)
-        let g = ui.painter().layout_no_wrap(p.name().into(), theme::bold(t.text_size), stage::section_color(p));
+        let g = ui.painter().layout_no_wrap(p.name().into(), theme::bold(t.text_size), crate::theme::section_color(p));
         let tag = Rect::from_min_size(r.rect.left_top() + Vec2::splat(4.0), g.size() + Vec2::new(12.0, 6.0));
         ui.painter().rect_filled(tag, t.radius, t.panel.gamma_multiply(0.86));
         ui.painter().galley(tag.min + Vec2::new(6.0, 3.0), g, t.text);
@@ -817,7 +819,7 @@ fn in_words(v: &View, ui: &mut egui::Ui, parts: &TrackParts, bars: Range<usize>)
     for (at, part, words) in around(parts, bars, before.as_deref()) {
         ui.horizontal(|ui| {
             ui.set_min_height(28.0);
-            util::dot(ui, stage::section_color(part));
+            util::dot(ui, crate::theme::section_color(part));
             ui.allocate_ui_with_layout(Vec2::new(44.0, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_min_width(44.0);
                 ui.label(RichText::new(clock(at)).font(theme::bold(t.text_size)));

@@ -66,7 +66,7 @@ impl Engine {
     }
 
     /// What the player on the parts page would have them show, if they are to follow it.
-    fn players_lights(&self) -> Option<crate::listen::Now> {
+    fn players_lights(&self) -> Option<crate::shown::Now> {
         self.player.as_ref()?.upgrade()?.for_the_lights(Instant::now()).filter(|n| n.lights.len() == self.output.fixtures.len() && !n.dmx.is_empty())
     }
 
@@ -289,7 +289,7 @@ mod tests {
             for sweep_first in [false, true] {
                 let mut e = show();
                 let lights = e.output.fixtures.len();
-                let player = Arc::new(crate::listen::Shown::default());
+                let player = Arc::new(crate::shown::Shown::default());
                 e.player = Some(Arc::downgrade(&player));
                 let [blackout, test, sweep, follow] = [1, 2, 4, 8].map(|k| wants & k > 0);
                 let (early, late) = (Instant::now() - Duration::from_millis(900), Instant::now() - Duration::from_millis(300));
@@ -297,7 +297,7 @@ mod tests {
                 e.hand.put_test(test.then(|| FixtureTest { fixture: 0, started: if sweep_first { late } else { early } }));
                 e.hand.put_sweep(sweep.then(|| Sweep { started: if sweep_first { early } else { late }, ..Sweep::new(0, 2) }));
                 player.follow.store(follow, Ordering::Relaxed);
-                player.lights_for_test(crate::listen::Now { playing: true, lights: vec![vec![PLAYERS]; lights], dmx: [((0, 0), [77; UNIVERSE_SIZE])].into(), at: Some(Instant::now()), ..Default::default() });
+                player.lights_for_test(crate::shown::Now { playing: true, lights: vec![vec![PLAYERS]; lights], dmx: [((0, 0), [77; UNIVERSE_SIZE])].into(), at: Some(Instant::now()), ..Default::default() });
                 e.step(1.0 / 44.0, false, Instant::now());
 
                 // (A test and a sweep: the one started last.)

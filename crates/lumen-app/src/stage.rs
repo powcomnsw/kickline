@@ -2,6 +2,7 @@
 //! of a song, and stage profiles (layout + groups + looks, saved to a file
 //! and reused in other shows). Also the live song-section card.
 
+use crate::theme::section_color;
 use crate::{project, rules_ui, theme, util, View};
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Sense, Stroke, Vec2};
 use lumen_core::stage_look::StageLook;
@@ -41,11 +42,6 @@ pub fn group_color(i: usize) -> Color32 {
     const C: [u32; 8] = [0x4FA3F7, 0xF0A030, 0x7CC47A, 0xE0607E, 0xB48CF0, 0x40C8C0, 0xF0D050, 0xA0A0A0];
     let h = C[i % C.len()];
     Color32::from_rgb((h >> 16) as u8, (h >> 8) as u8, h as u8)
-}
-
-pub fn section_color(s: Section) -> Color32 {
-    let [r, g, b] = s.color();
-    Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
 }
 
 /// Draw what every fixture is being sent, pixel by pixel. Returns the
@@ -312,7 +308,7 @@ fn paint_part_of(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec
 pub fn section_card(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
     let cur = v.e.comp.sections.current();
-    let listening = v.e.comp.sections.listening() && !matches!(v.e.audio, crate::engine::AudioSource::Off);
+    let listening = v.e.comp.sections.listening() && v.e.sound_is_on();
     let (reading, beats_in) = (v.e.comp.sections.reading, v.e.comp.sections.beats_in);
     ui.horizontal(|ui| {
         for s in Section::ALL {

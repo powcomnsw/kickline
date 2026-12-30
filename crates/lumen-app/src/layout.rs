@@ -163,15 +163,15 @@ pub fn mend_saved_file(path: &std::path::Path) {
 const WHERE_KEY: &str = "where";
 
 /// Remember the page that is open, for the next launch.
-pub fn remember(storage: &mut dyn eframe::Storage, mode: crate::Mode, page: crate::Page) {
+pub fn remember(storage: &mut dyn eframe::Storage, mode: crate::places::Mode, page: crate::places::Page) {
     eframe::set_value(storage, WHERE_KEY, &(mode, page));
 }
 
 /// The page to open on: last time's, or the usual start. (Never straight
 /// into the full-screen lights, which hide every control.)
-pub fn recall(storage: &dyn eframe::Storage) -> (crate::Mode, crate::Page) {
-    let (mode, page) = eframe::get_value(storage, WHERE_KEY).unwrap_or((crate::Mode::Play, crate::Page::Output));
-    (if mode == crate::Mode::Watch { crate::Mode::Play } else { mode }, page)
+pub fn recall(storage: &dyn eframe::Storage) -> (crate::places::Mode, crate::places::Page) {
+    let (mode, page) = eframe::get_value(storage, WHERE_KEY).unwrap_or((crate::places::Mode::Play, crate::places::Page::Output));
+    (if mode == crate::places::Mode::Watch { crate::places::Mode::Play } else { mode }, page)
 }
 
 const FULL_KEY: &str = "heard_full";
@@ -312,7 +312,7 @@ mod tests {
 #[cfg(test)]
 mod where_tests {
     use super::*;
-    use crate::{Mode, Page};
+    use crate::places::{Mode, Page};
     use eframe::Storage;
 
     #[derive(Default)]

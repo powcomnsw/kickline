@@ -1,7 +1,7 @@
 //! The Rules button beside a group's role on the Design page, and the panel it
 //! opens: what Auto may do on that group of lights (`lumen_core::GroupRules`).
 
-use crate::stage::section_color;
+use crate::theme::section_color;
 use crate::theme;
 use eframe::egui::{self, Color32, Pos2, RectAlign, RichText, Sense, Vec2};
 use lumen_core::roles::RoleMap;

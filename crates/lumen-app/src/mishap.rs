@@ -6,7 +6,8 @@
 //! window goes back to Live and says so. If Live itself is what goes wrong,
 //! a plain page takes its place, tried again now and then.
 
-use crate::{chrome, theme, Mode, View};
+use crate::places::Mode;
+use crate::{chrome, theme, View};
 use eframe::egui::{self, RichText, Sense, Vec2};
 use std::time::{Duration, Instant};
 

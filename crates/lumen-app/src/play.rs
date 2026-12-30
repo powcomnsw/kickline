@@ -5,7 +5,8 @@
 //! same show read from two metres: the part, the look, three big buttons.
 
 use crate::ahead::{Coming, SOON_BARS};
-use crate::{auto, clip_grid, clips, looks, perform, stage, theme, util, wave, Mode, Page, View};
+use crate::places::Page;
+use crate::{auto, clip_grid, clips, looks, perform, stage, theme, util, wave, Mode, View};
 use eframe::egui::{self, Color32, Rect, RichText, Vec2};
 use lumen_core::director::AutoMix;
 
@@ -492,7 +493,7 @@ fn layers_alone(v: &mut View, ui: &mut egui::Ui, room: Rect) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let sec = v.e.comp.sections.current();
             let hears = v.e.comp.sections.listening() && !v.e.comp.idle;
-            pill(ui, if hears { sec.name() } else { "no music" }, if hears { stage::section_color(sec) } else { t.weak }, false, t.text_size - 2.0);
+            pill(ui, if hears { sec.name() } else { "no music" }, if hears { crate::theme::section_color(sec) } else { t.weak }, false, t.text_size - 2.0);
             ui.label(RichText::new("Kickline hears").color(t.weak).size(t.text_size - 2.0));
         });
     });
@@ -572,7 +573,7 @@ fn part_and_look(v: &View) -> Option<(Option<(String, Color32)>, String)> {
         return Some((None, title));
     }
     let sec = part_of(&title).unwrap_or(v.e.comp.sections.current());
-    Some((Some((sec.name().to_string(), stage::section_color(sec))), short_name(&title, sec.name())))
+    Some((Some((sec.name().to_string(), crate::theme::section_color(sec))), short_name(&title, sec.name())))
 }
 
 /// The part a look was made for, from its name: one for a drop can be tried
@@ -610,7 +611,7 @@ fn one_line(ui: &egui::Ui, words: &[(String, Color32)], size: f32, least: f32) -
 /// "Drop in 4 bars", the part in its colour.
 fn coming_words(c: &Coming, rest: Color32) -> Vec<(String, Color32)> {
     let (what, when) = c.words();
-    vec![(what.to_string(), c.part.map_or(rest, stage::section_color)), (format!(" {when}"), rest)]
+    vec![(what.to_string(), c.part.map_or(rest, crate::theme::section_color)), (format!(" {when}"), rest)]
 }
 
 /// The part of the song and the look, large: "Drop · Flash". On one line
@@ -619,10 +620,10 @@ fn headline(v: &View, ui: &mut egui::Ui, size: f32) {
     let t = theme::current();
     let mut words: Vec<(String, Color32)> = Vec::new();
     if v.e.comp.idle || !v.e.comp.sections.listening() {
-        words.push((looks::live(&v.e.comp).map_or(looks::SLOW_BREATHE.to_string(), |n| n.1), looks::BETWEEN));
+        words.push((looks::live(&v.e.comp).map_or(crate::names::SLOW_BREATHE.to_string(), |n| n.1), looks::BETWEEN));
     } else {
         let sec = v.e.comp.sections.current();
-        let (part, name) = part_and_look(v).unwrap_or((Some((sec.name().to_string(), stage::section_color(sec))), String::new()));
+        let (part, name) = part_and_look(v).unwrap_or((Some((sec.name().to_string(), crate::theme::section_color(sec))), String::new()));
         words.extend(part);
         words.push(if name.is_empty() { (" · nothing on".into(), t.warn) } else { (format!(" · {name}"), t.text) });
     }
@@ -686,7 +687,7 @@ fn mix_switch(v: &mut View, ui: &mut egui::Ui) {
 /// Where Auto's switch starts, by the right edge of the page and the width of
 /// Auto's column (its margin at the right and the card's own padding taken off).
 fn auto_switch_x(right: f32, column: f32) -> f32 {
-    right - (column - crate::PAGE_MARGIN as f32) + 14.0
+    right - (column - crate::places::PAGE_MARGIN as f32) + 14.0
 }
 
 fn auto_switch(v: &mut View, ui: &mut egui::Ui, height: f32) {
@@ -915,7 +916,7 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
     let hint_w = hint.size().x;
     ui.painter().galley(egui::pos2(ui.max_rect().right() - hint_w, ui.cursor().top() + 8.0), hint, t.weak);
     let room = ui.available_size();
-    let (word, colour) = if v.e.comp.idle || !listening { ("BETWEEN TRACKS".to_string(), looks::BETWEEN) } else { (sec.name().to_uppercase(), stage::section_color(sec)) };
+    let (word, colour) = if v.e.comp.idle || !listening { ("BETWEEN TRACKS".to_string(), looks::BETWEEN) } else { (sec.name().to_uppercase(), crate::theme::section_color(sec)) };
     let look = match (on, looks::live(&v.e.comp)) {
         (false, _) => "Your layers".to_string(),
         (true, None) => "Nothing on for this part".to_string(),

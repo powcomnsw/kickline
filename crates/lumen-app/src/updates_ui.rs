@@ -3,7 +3,8 @@
 
 use crate::theme;
 use crate::updates::{self, Ask, Can, Doing, How, Item, News, Shown, Trouble};
-use crate::{Mode, Page, View};
+use crate::places::Page;
+use crate::{Mode, View};
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
@@ -343,7 +344,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.label(bold("Updates", t.text_size + 6.0));
-        ui.label(RichText::new(format!("You have {}", updates::VERSION)).color(t.weak)).on_hover_text(crate::version_and_build());
+        ui.label(RichText::new(format!("You have {}", updates::VERSION)).color(t.weak)).on_hover_text(crate::version::version_and_build());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let looking = shown.doing == Doing::Looking;
             if ui.add_enabled(!looking && !v.e.comp.director.show_mode, egui::Button::new(bold("Look now", t.text_size - 1.0)).min_size(Vec2::new(100.0, 32.0))).on_disabled_hover_text(if looking { "Looking" } else { updates::SHOW_MODE }).clicked() {
@@ -448,7 +449,7 @@ fn choices(v: &mut View, ui: &mut egui::Ui, shown: &Shown) {
     ];
     let all = if can == Can::ByItself { &all[..] } else { &all[1..] };
     let now = if can != Can::ByItself && shown.how == How::Itself { How::Tell } else { shown.how };
-    let picked = ui.allocate_ui(Vec2::new(146.0 * all.len() as f32, 34.0), |ui| crate::looks::choice(ui, now, all, t.text_size - 1.0)).inner;
+    let picked = ui.allocate_ui(Vec2::new(146.0 * all.len() as f32, 34.0), |ui| crate::widgets::choice(ui, now, all, t.text_size - 1.0)).inner;
     if let Some(h) = picked {
         v.s.updates.ask(Ask::How(h));
     }

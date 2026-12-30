@@ -6,7 +6,8 @@ use crate::clips::{paint_thumb, thumb_effect, Inspect};
 use crate::engine::AudioSource;
 use crate::fx_library::{Ask, Status};
 use crate::fx_library_ui::{main_button, notice};
-use crate::{paths, stage, theme, Mode, View};
+use crate::places::Mode;
+use crate::{paths, stage, theme, View};
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::fx::maker::{new_id, Change, Colouring, Details, Join, Part, React, Recipe, Shape, SPEEDS};
 use lumen_core::fx::{check, registry, EffectFile, LibraryClip, Player, Trial};
@@ -871,7 +872,7 @@ fn save(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
             ui.horizontal_wrapped(|ui| {
                 for s in Section::ALL {
                     let on = m.suits.contains(&s);
-                    let text = RichText::new(format!("• {}", s.name())).color(if on { t.on_accent } else { stage::section_color(s) });
+                    let text = RichText::new(format!("• {}", s.name())).color(if on { t.on_accent } else { crate::theme::section_color(s) });
                     if ui.selectable_label(on, text).clicked() {
                         if on { m.suits.retain(|x| *x != s) } else { m.suits.push(s) }
                     }

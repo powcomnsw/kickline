@@ -2,7 +2,7 @@
 //! (Looks › This stage › New look for this stage, or Edit).
 
 use crate::modifiers_ui::{self, Opens};
-use crate::{looks, stage, theme, View};
+use crate::{stage, theme, View};
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::fx::registry;
 use lumen_core::stage_look::{self, Piece, StageLook};
@@ -269,7 +269,7 @@ fn picture(v: &mut View, ui: &mut egui::Ui, ed: &mut Editing) {
         let b = egui::Button::new("Try it on the lights now").min_size(Vec2::new(ui.available_width(), 30.0));
         if ui.add_enabled(!flash && !ed.look.pieces.is_empty(), b).on_hover_text(why).on_disabled_hover_text(why).clicked() {
             v.e.comp.director_rt.draft = Some(ed.look.clone());
-            looks::try_on_the_lights(v, &ed.look.engine_id());
+            crate::auto::try_on_the_lights(v, &ed.look.engine_id());
         }
     });
 }

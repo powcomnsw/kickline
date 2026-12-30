@@ -2,7 +2,7 @@
 //! opens: a wave on the beat, the drums, the sound, or a knob on a controller,
 //! between two values (`lumen_core::drive`).
 
-use crate::looks::choice;
+use crate::widgets::choice;
 use crate::theme;
 use eframe::egui::{self, Color32, Pos2, Rect, RectAlign, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::controls::ControlMap;

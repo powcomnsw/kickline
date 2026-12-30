@@ -30,19 +30,16 @@ mod layout;
 mod library;
 mod listen;
 mod log;
+mod metrics;
+mod midi_ports;
 mod looks;
 mod lumiverse_ui;
 mod my_parts;
+mod names;
+mod node_status;
 mod only_one;
 mod paths;
-/// Which build this is: "742 · parts2 · df1e037" (see build.rs).
-pub const BUILD: &str = env!("KICKLINE_BUILD");
-
-/// The version and the build, as shown: "0.14.3 (build 742 · parts2 · df1e037)".
-pub fn version_and_build() -> String {
-    format!("{} (build {BUILD})", env!("CARGO_PKG_VERSION"))
-}
-
+mod places;
 mod perform;
 mod priority;
 mod parts_ui;
@@ -51,16 +48,21 @@ mod project;
 mod mishap;
 mod mixxx;
 mod rekordbox;
+#[cfg(test)]
+mod rings;
 mod rules_ui;
 mod stage;
 mod stage_look_ui;
 #[cfg(test)]
 mod table;
 mod theme;
+mod tiles;
 mod modifiers_ui;
 mod monitor;
 mod set_recording;
 mod settings;
+mod settings_note;
+mod shown;
 #[cfg(test)]
 mod detect_study;
 mod topbar;
@@ -69,90 +71,19 @@ mod under;
 mod updates;
 mod updates_ui;
 mod util;
+mod version;
 mod wave;
+mod widgets;
 
 use eframe::egui::{self, Color32, Sense, Vec2};
 use engine::{AudioSource, Engine};
 use lumen_audio::{AppInfo, AudioInput, DeviceInfo};
 use std::ops::{Deref, DerefMut};
+use places::{Mode, Page, PAGE_MARGIN};
 use std::sync::{Arc, Mutex};
+use version::{version_and_build, BUILD};
 use std::time::Duration;
 
-
-/// Play: performing. Set up: outputs, fixtures, groups, music, diagnostics.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Mode {
-    /// Just the lights, full size.
-    Watch,
-    /// The show read from two metres: the part, the look, three big buttons.
-    Perform,
-    Play,
-    Setup,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Page {
-    Output,
-    Stage,
-    Library,
-    Heads,
-    Effects,
-    Auto,
-    Looks,
-    Music,
-    Dmx,
-    Controllers,
-    Diagnostics,
-    Updates,
-}
-
-impl Page {
-    /// What Setup lists, by what it is about. The pages with a button of their
-    /// own in the top bar (Design, Looks and Effects) aren't in it: they have the whole window.
-    const LISTED: [(&'static str, &'static [Page]); 3] = [
-        ("Your lights", &[Page::Output, Page::Library, Page::Heads, Page::Dmx]),
-        ("The music", &[Page::Music, Page::Auto]),
-        ("Controls and help", &[Page::Controllers, Page::Diagnostics, Page::Updates]),
-    ];
-
-    fn listed(self) -> bool {
-        Page::LISTED.iter().any(|(_, pages)| pages.contains(&self))
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Page::Output => "Output",
-            Page::Stage => "Stage",
-            Page::Library => "Fixture library",
-            Page::Heads => "Moving heads",
-            Page::Effects => "Effects library",
-            Page::Auto => "Auto mode",
-            Page::Looks => "Looks",
-            Page::Music => "Music",
-            Page::Dmx => "DMX values",
-            Page::Controllers => "Controllers",
-            Page::Diagnostics => "Diagnostics",
-            Page::Updates => "Updates",
-        }
-    }
-
-    fn note(self) -> &'static str {
-        match self {
-            Page::Output => "Controllers, universes and where each fixture sits",
-            Page::Stage => "Groups, looks for each part of a song, stage profiles",
-            Page::Library => "Fixture types: search thousands, or make your own",
-            Page::Heads => "Where they point, their limits, and which way they hang",
-            Page::Effects => "New effects: get them, no app update needed",
-            Page::Looks => "Everything Auto may play, each with its picture",
-            Page::Auto => "Style of music, mood, groups and colours for Auto",
-            Page::Music => "Where the music comes from, your tracks and the beat",
-            Page::Dmx => "Every channel being sent, live",
-            Page::Controllers => "MIDI controllers and OSC: faders, pads, learn",
-            Page::Diagnostics => "Network checks, log and reports",
-            Page::Updates => "New versions of Kickline, and what each one brought",
-        }
-    }
-}
 
 /// Buttons all over the app open a "window" by setting one of these; the
 /// shell turns that into the matching Set up page.
@@ -163,9 +94,6 @@ pub struct Windows {
     pub audio: bool,
     pub diagnostics: bool,
 }
-
-/// The empty edge round the Live page, and at the ends of the top bar.
-const PAGE_MARGIN: i8 = 16;
 
 /// UI-side state. The engine (composition, output, audio analysis, DMX)
 /// lives in `engine` and runs on its own thread.
@@ -234,7 +162,7 @@ pub struct LumenApp {
     /// Faults in the pages, and what is shown after one.
     pub mishaps: mishap::Mishaps,
     /// That settings can't be saved.
-    pub settings_note: settings::Note,
+    pub settings_note: settings_note::Note,
     /// The part last marked while recording, and when that was.
     marked: Option<(u8, std::time::Instant)>,
     /// New versions of Kickline.
@@ -247,6 +175,18 @@ pub struct LumenApp {
 pub struct View<'a> {
     pub e: &'a mut Engine,
     pub s: &'a mut LumenApp,
+}
+
+impl View<'_> {
+    /// Another show is about to be opened: what is about this one closes.
+    pub fn leave_this_show(&mut self) {
+        guide::close(self);
+    }
+
+    /// It is open: nothing meant for the last one carries over.
+    pub fn begin_another_show(&mut self) {
+        maker_ui::another_show(self);
+    }
 }
 
 impl Deref for View<'_> {
@@ -765,9 +705,9 @@ impl View<'_> {
             let l = &self.e.output.lumiverses[i];
             let used = self.e.output.universes_used(i);
             use lumen_output::usb::State as Usb;
-            let (dot, note) = match advanced_output::node_status(&self.e.output, i, &seen) {
-                advanced_output::NodeStatus::Online(n) => (t.ok, format!("{} answering", n)),
-                advanced_output::NodeStatus::Lost { name, .. } => (t.err, format!("{name} not answering")),
+            let (dot, note) = match node_status::node_status(&self.e.output, i, &seen) {
+                node_status::NodeStatus::Online(n) => (t.ok, format!("{} answering", n)),
+                node_status::NodeStatus::Lost { name, .. } => (t.err, format!("{name} not answering")),
                 _ if matches!(self.e.routes.get(i), Some(lumen_output::RouteState::Usb(Usb::NotThere | Usb::Refused(_)))) && l.enabled => (t.err, "adapter not connected".to_string()),
                 _ if self.e.hand.sending() && l.enabled => (t.accent, "sending".to_string()),
                 _ => (t.line, if l.enabled { "output off".to_string() } else { "disabled".to_string() }),
@@ -1216,7 +1156,7 @@ impl LumenApp {
             // (The short notes have one place, and a mark is there for two seconds only.)
             if !mark_note(&v, ctx) {
                 opened_note(&mut v, ctx);
-                settings::note(&mut v, ctx);
+                settings_note::note(&mut v, ctx);
                 mishap::note(&mut v, ctx);
             }
             updates_ui::whats_new(&mut v, ctx);
@@ -1326,7 +1266,7 @@ fn mark_note(v: &View, ctx: &egui::Context) -> bool {
     let part = lumen_core::recording::section_for_mark(mark);
     util::bottom_note(ctx, "mark_note", |ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-        ui.painter().circle_filled(r.center(), 4.0, part.map_or(t.weak, stage::section_color));
+        ui.painter().circle_filled(r.center(), 4.0, part.map_or(t.weak, crate::theme::section_color));
         ui.label(egui::RichText::new(part.map_or("Mark cleared".into(), |p| format!("Marked {}", p.name()))).font(theme::bold(t.text_size)));
     });
     true
@@ -1595,7 +1535,7 @@ fn watch_page(v: &mut View, ui: &mut egui::Ui) {
     });
     ui.horizontal(|ui| {
         let sec = v.e.comp.sections.current();
-        crate::util::dot(ui, stage::section_color(sec));
+        crate::util::dot(ui, crate::theme::section_color(sec));
         ui.label(egui::RichText::new(sec.name()).color(t.weak));
         ui.label(egui::RichText::new(format!("{:.1} BPM", v.e.comp.bpm)).color(t.weak));
         util::beat_dots(ui, &v.e.comp);

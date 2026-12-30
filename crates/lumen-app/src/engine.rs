@@ -8,7 +8,7 @@
 //!
 //! The UI locks the engine only while it builds its widgets.
 
-use crate::diagnostics::Metrics;
+use crate::metrics::Metrics;
 use crate::link::{LinkStatus, LinkSync};
 use crate::log;
 use lumen_audio::{Analyzer, AudioFeed, DemoBeat, Settings, Wake};
@@ -35,6 +35,8 @@ mod track;
 pub use by_hand::ByHand;
 pub use listening::Hears;
 use listening::Aside;
+#[cfg(test)]
+pub use recording::describe_control;
 pub use recording::Recorder;
 pub use lights::{FixtureTest, Sweep, TestStep, Who};
 pub use night::SetEvent;
@@ -100,6 +102,14 @@ const WHOLE_SOUND_EVERY_S: f64 = 0.5;
 
 /// How long the music must be silent before the lights idle (a real pause before a drop is a few seconds).
 const IDLE_AFTER_S: f64 = 12.0;
+/// What the DJ turns and presses, on a controller or over OSC (`control`).
+pub trait Controls: Send {
+    /// What came in since the last time. (May take a moment: not while the lights wait.)
+    fn poll(&mut self, map: &lumen_core::controls::ControlMap) -> Vec<lumen_core::controls::Message>;
+    /// Do it, and tell the controllers how things stand.
+    fn act(&mut self, e: &mut Engine, msgs: Vec<lumen_core::controls::Message>);
+}
+
 pub struct Engine {
     /// What Auto played, in order (the set overview).
     pub set_log: Vec<SetEvent>,
@@ -131,7 +141,7 @@ pub struct Engine {
     /// The moment this tick is for.
     tick_at: Instant,
     /// The player of the page where a track's parts are put right, while that is open (`listen`).
-    pub player: Option<std::sync::Weak<crate::listen::Shown>>,
+    pub player: Option<std::sync::Weak<crate::shown::Shown>>,
     /// What Kickline listens to, while it is only the player that is heard there.
     set_aside: Option<Aside>,
     /// Time that went by before this tick beyond the longest a tick may be: a freeze.
@@ -183,7 +193,7 @@ pub struct Engine {
     /// itself, so they keep working when the window isn't being drawn.
     pub rekordbox: Option<std::sync::Arc<std::sync::Mutex<crate::rekordbox::Status>>>,
     rekordbox_synced: f64,
-    pub controls_io: Option<std::sync::Arc<std::sync::Mutex<crate::control::Io>>>,
+    pub controls_io: Option<Arc<Mutex<dyn Controls>>>,
     /// The music source that should be playing and isn't there, by name (see `lose_audio`).
     pub missing: Option<String>,
     /// The tempo was tapped or typed since the music source last changed.
@@ -481,7 +491,7 @@ impl Engine {
         &self.status
     }
 
-    fn sound_is_on(&self) -> bool {
+    pub fn sound_is_on(&self) -> bool {
         !matches!(self.audio, AudioSource::Off)
     }
 
@@ -755,24 +765,10 @@ impl Engine {
     pub fn read_controls(&mut self) {
         let Some(io) = self.controls_io.clone() else { return };
         let map = self.comp.controls.clone();
-        let msgs = io.lock().map(|mut io| io.poll(&map)).unwrap_or_default();
-        self.apply_controls(msgs);
-        if let Ok(mut g) = io.lock() {
-            g.send_state(self);
+        if let Ok(mut io) = io.lock() {
+            let msgs = io.poll(&map);
+            io.act(self, msgs);
         };
-    }
-
-    fn apply_controls(&mut self, msgs: Vec<lumen_core::controls::Message>) {
-        let mut tap = false;
-        for m in msgs {
-            self.comp.knobs.heard(&m);
-            for ev in self.comp.controls.handle(&m) {
-                tap |= crate::control::apply(self, ev);
-            }
-        }
-        if tap {
-            self.tap(false);
-        }
     }
 
     /// Tap tempo: the tempo from the last few taps, and the beat lined up with this one.
@@ -1015,11 +1011,8 @@ fn run(engine: Arc<Mutex<Engine>>) {
         let msgs = io.as_ref().and_then(|io| io.lock().ok().map(|mut io| io.poll(&map))).unwrap_or_default();
         let polled = polled.elapsed().as_secs_f64();
         let Some(mut e) = take(&mut waited) else { return };
-        e.apply_controls(msgs);
-        if let Some(io) = &io {
-            if let Ok(mut g) = io.lock() {
-                g.send_state(&e);
-            };
+        if let Some(Ok(mut io)) = io.as_ref().map(|io| io.lock()) {
+            io.act(&mut e, msgs);
         }
         if woke {
             let since = e.last_send.elapsed();

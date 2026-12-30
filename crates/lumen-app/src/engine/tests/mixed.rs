@@ -60,7 +60,7 @@ struct Mixed {
     /// The low end is in (or it is a breakdown), and the drums counted so far.
     bass: bool,
     hits: [u64; 5],
-    player: Arc<crate::listen::Shown>,
+    player: Arc<crate::shown::Shown>,
     player_plays: bool,
     /// Something is done about once in so many seconds,
     every_s: f32,
@@ -113,7 +113,7 @@ impl Mixed {
         let mut e = Engine::new(c, o);
         // (By the clock else: the same mix would never be the same twice.)
         e.heads.picker.seed(n + 1);
-        let player = Arc::new(crate::listen::Shown::default());
+        let player = Arc::new(crate::shown::Shown::default());
         e.player = Some(Arc::downgrade(&player));
         let every_s = d.of(&[0.3, 1.0, 3.0]);
         let left_out = (0..KINDS).filter(|_| d.one_in(2)).collect();
@@ -326,7 +326,7 @@ impl Mixed {
         self.e.bands_for_test = Some(heard);
         let now = self.t0 + Duration::from_secs_f64(self.s);
         let players: Vec<Vec<[u8; 3]>> = self.e.output.fixtures.iter().map(|_| vec![[9, 0, 200]; 2]).collect();
-        self.player.lights_for_test(crate::listen::Now { playing: self.player_plays, lights: players.clone(), dmx: [((0, 0), [77; UNIVERSE_SIZE])].into(), at: Some(Instant::now()), ..Default::default() });
+        self.player.lights_for_test(crate::shown::Now { playing: self.player_plays, lights: players.clone(), dmx: [((0, 0), [77; UNIVERSE_SIZE])].into(), at: Some(Instant::now()), ..Default::default() });
         self.e.step(1.0 / HZ, false, now);
         self.s += 1.0 / HZ;
         let sum = |to: &mut u64, b: &[u8]| b.iter().for_each(|x| *to = (*to ^ *x as u64).wrapping_mul(0x0000_0100_0000_01b3));

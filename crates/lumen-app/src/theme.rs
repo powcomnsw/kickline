@@ -248,3 +248,9 @@ pub fn mix(a: Color32, b: Color32, k: f32) -> Color32 {
     let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * k) as u8;
     Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
 }
+
+/// A part of the song has one colour everywhere.
+pub fn section_color(s: lumen_core::Section) -> Color32 {
+    let [r, g, b] = s.color();
+    Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
+}

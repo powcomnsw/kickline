@@ -11,6 +11,9 @@
 use crate::ahead::{self, Coming, Sight};
 use crate::modifiers_ui::{self, Opens};
 use crate::engine::Engine;
+use crate::auto::try_on_the_lights;
+use crate::names::{engine_id, look_name, named, SLOW_BREATHE};
+use crate::widgets::{choice, paint_often};
 use crate::{auto, clips, stage, stage_look_ui, theme, View};
 use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::fx::registry;
@@ -23,7 +26,6 @@ const CARD: Vec2 = Vec2::new(168.0, 132.0);
 /// The least the large one gets: it takes whatever the cards leave.
 const DETAIL_W: f32 = 320.0;
 const GAP: f32 = 8.0;
-pub const SLOW_BREATHE: &str = "Slow breathe";
 /// Bars one calm look stays between tracks.
 const CALM_BARS: u32 = (lumen_core::director::CALM_BEATS / 4.0) as u32;
 
@@ -224,11 +226,6 @@ fn set_modifiers(d: &mut DirectorSettings, id: &str, m: Modifiers) {
     }
 }
 
-/// "Groove · Sweep": several parts have a Radar, a Bloom and a Bounce.
-pub fn look_name(l: &playbook::Look) -> String {
-    format!("{} · {}", l.section.name(), auto::look_title(l.id))
-}
-
 fn made_of(l: &playbook::Look) -> String {
     l.moves().map(|m| lumen_core::scenes::shown(m.effect)).collect::<Vec<_>>().join(" + ")
 }
@@ -257,7 +254,7 @@ fn items(v: &View) -> Vec<Item> {
     });
     let looks = playbook::LOOKS.iter().map(|l| Item {
         id: format!("look:{}", l.id),
-        title: auto::look_title(l.id),
+        title: crate::names::look_title(l.id),
         yours: false,
         own: false,
         suits: Section::ALL.map(|s| s == l.section),
@@ -298,21 +295,6 @@ pub fn live(c: &Composition) -> Option<(String, String)> {
     Some((if own_or_file { name.clone() } else { format!("look:{name}") }, named(c, name)?))
 }
 
-/// A look's name in full, from what the engine calls it.
-pub fn named(c: &Composition, name: &str) -> Option<String> {
-    if name == playbook::IDLE.id {
-        return Some(SLOW_BREATHE.to_string());
-    }
-    if let Some(l) = playbook::find(name) {
-        return Some(look_name(l));
-    }
-    if let Some(own) = name.strip_prefix(stage_look::PREFIX) {
-        return Some(c.director.stage_looks.iter().find(|l| l.id == own).map_or("New look".to_string(), |l| format!("{} · {}", l.section.name(), l.name)));
-    }
-    let file = name.strip_prefix("fx:")?;
-    Some(registry::all().iter().find(|e| e.id == file).map_or(file.to_string(), |e| e.name.clone()))
-}
-
 /// "Never use this": switched off for good, and Auto moves on at once. Undo brings it back.
 pub fn never_use_live(e: &mut Engine) {
     // (A second press straight after the first is a slip: it would take the look that has just come.)
@@ -340,52 +322,6 @@ fn frame_of(id: &str, beat: f64, audio: &lumen_core::AudioBands, pal: &[[f32; 3]
     let file = id.strip_prefix("fx:")?;
     let e = registry::ready(file)?;
     Some(clips::thumb_effect(&e, &BTreeMap::new(), Paint::Slot(1), beat, audio, pal))
-}
-
-/// How often it plays, as three bars: one for less, two as a rule, all three for more.
-pub(crate) fn paint_often(p: &egui::Painter, c: egui::Pos2, often: Often) {
-    let t = theme::current();
-    let lit = match often {
-        Often::Less => 1,
-        Often::Normal => 2,
-        Often::More => 3,
-    };
-    for k in 0..3 {
-        let x = c.x - 8.0 + k as f32 * 6.0;
-        let bar = Rect::from_min_max(egui::pos2(x, c.y + 2.0 - k as f32 * 4.0), egui::pos2(x + 4.0, c.y + 7.0));
-        p.rect_filled(bar, 1.0, if k >= lit { t.hover } else if often == Often::More { t.accent } else { t.weak });
-    }
-}
-
-/// Several halves of one switch, in one box as wide as the room. Those with
-/// long words are as wide as their words. Returns the one clicked.
-pub fn choice<T: Copy + PartialEq>(ui: &mut egui::Ui, now: T, all: &[(T, &str, &str)], size: f32) -> Option<T> {
-    let t = theme::current();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
-    ui.painter().rect_filled(rect, t.radius, t.raised);
-    ui.painter().rect_stroke(rect, t.radius, theme::edge(), StrokeKind::Inside);
-    let words: Vec<f32> = all.iter().map(|&(_, word, _)| ui.painter().layout_no_wrap(word.into(), theme::bold(size), t.text).size().x).collect();
-    let n = all.len() as f32;
-    let (total, longest) = (words.iter().sum::<f32>(), words.iter().copied().fold(0.0, f32::max));
-    let even = longest + 12.0 < rect.width() / n;
-    let mut x = rect.left();
-    let mut clicked = None;
-    for (&(what, word, why), w) in all.iter().zip(words) {
-        let wide = if even { rect.width() / n } else { w + (rect.width() - total) / n };
-        let part = Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(wide, rect.height())).shrink(2.0);
-        let on = what == now;
-        let r = ui.interact(part, ui.scope_id().with(("choice", word)), Sense::click());
-        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, word));
-        if on || r.hovered() {
-            ui.painter().rect_filled(part, t.radius, if on { t.accent } else { t.hover });
-        }
-        ui.painter().text(part.center(), Align2::CENTER_CENTER, word, theme::bold(size), if on { t.on_accent } else { t.text });
-        if r.on_hover_text(why).clicked() && !on {
-            clicked = Some(what);
-        }
-        x += wide;
-    }
-    clicked
 }
 
 /// A small on/off switch. True when clicked.
@@ -471,7 +407,7 @@ pub fn live_bar(v: &mut View, ui: &mut egui::Ui) {
                 ui.label(RichText::new("Between tracks").color(BETWEEN));
                 ui.label(RichText::new(now.as_ref().map_or(SLOW_BREATHE, |n| &n.1)).color(t.text));
             } else if let Some((id, title)) = &now {
-                crate::util::dot(ui, stage::section_color(sec));
+                crate::util::dot(ui, crate::theme::section_color(sec));
                 ui.label(RichText::new(title).font(theme::bold(t.text_size)));
                 if id.starts_with("fx:") {
                     ui.label(RichText::new("effect file, by itself").color(t.weak).size(t.text_size - 2.0));
@@ -574,11 +510,6 @@ fn numbered(items: &[Item], order: &[String], part: Section, flash_safe: bool) -
 /// Why something can't be tried on the lights just now, if it can't.
 fn not_to_try(item: &Item, flash_safe: bool) -> Option<&'static str> {
     (flash_safe && item.strobes).then_some("It strobes, and Flash-safe is on. Switch Flash-safe off to try it.")
-}
-
-/// What the engine calls a card's look or effect.
-fn engine_id(id: &str) -> &str {
-    id.strip_prefix("look:").unwrap_or(id)
 }
 
 /// The Looks page.
@@ -731,13 +662,6 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
     if let Some(own) = clicked.edit.as_deref().and_then(|id| id.strip_prefix(stage_look::PREFIX)) {
         stage_look_ui::start_editing(v, own);
     }
-}
-
-pub fn try_on_the_lights(v: &mut View, id: &str) {
-    if !v.e.comp.director.on {
-        auto::toggle_auto(v);
-    }
-    v.e.play_scene(engine_id(id));
 }
 
 /// The cards of `shown` in a grid, and the one picked (or live, or the first) large beside them.

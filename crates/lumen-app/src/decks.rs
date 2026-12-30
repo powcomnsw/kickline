@@ -429,7 +429,7 @@ struct Ports {
 
 impl Ports {
     fn keep(&mut self, tx: &Sender<Came>) {
-        let there: Vec<String> = crate::control::list_ports().into_iter().filter(|p| made_up(p)).collect();
+        let there: Vec<String> = crate::midi_ports::list().into_iter().filter(|p| made_up(p)).collect();
         self.open.retain(|(n, _)| there.contains(n));
         self.problem = None;
         for name in there {

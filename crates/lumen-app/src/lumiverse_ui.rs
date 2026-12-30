@@ -1,7 +1,7 @@
 //! One output's settings, in the column on the right of Setup › Output: how
 //! its data travels, and what that way of travelling needs to know.
 
-use crate::advanced_output::{is_broadcast, NodeStatus};
+use crate::node_status::{is_broadcast, NodeStatus};
 use crate::engine::OtherDesks;
 use crate::theme;
 use eframe::egui::{self, Color32};

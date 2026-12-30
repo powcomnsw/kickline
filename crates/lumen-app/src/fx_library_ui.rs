@@ -4,7 +4,8 @@
 use crate::engine::AudioSource;
 use crate::clips::{paint_edit, paint_thumb, thumb_effect};
 use crate::fx_library::{visible, Ask, Filter, Item, Status, Which, SHOW_MODE};
-use crate::{paths, stage, theme, Mode, Page, View};
+use crate::places::Page;
+use crate::{paths, theme, Mode, View};
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::fx::{Colour, EffectFile, Player};
 use lumen_core::{AudioBands, Frame, Paint, Section, StripPixel};
@@ -59,7 +60,7 @@ fn parts(ui: &mut egui::Ui, e: &EffectFile) {
         ui.spacing_mut().item_spacing.x = 4.0;
         for s in Section::ALL.into_iter().filter(|s| e.tags.suits(*s)) {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-            ui.painter().circle_filled(r.center(), 3.5, stage::section_color(s));
+            ui.painter().circle_filled(r.center(), 3.5, crate::theme::section_color(s));
             ui.label(RichText::new(s.name()).size(t.text_size - 3.0));
             ui.add_space(4.0);
         }

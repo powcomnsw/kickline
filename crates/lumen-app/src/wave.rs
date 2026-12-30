@@ -7,7 +7,8 @@
 //! playing above, the next one, as soon as it is heard, below it.
 
 use crate::ahead::{self, Coming, Sight};
-use crate::{stage, theme, View};
+use crate::widgets::column;
+use crate::{theme, View};
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use lumen_core::{AudioBand, Section};
 use std::collections::VecDeque;
@@ -48,10 +49,6 @@ impl History {
         self.samples.len()
     }
 }
-
-const BLUE: Color32 = Color32::from_rgb(66, 112, 226);
-const ORANGE: Color32 = Color32::from_rgb(255, 160, 62);
-const WHITE: Color32 = Color32::from_rgb(245, 240, 230);
 
 /// The end of the track, where the parts have their colours.
 const END: Color32 = Color32::from_rgb(191, 191, 191);
@@ -108,17 +105,6 @@ impl Place {
     /// A stretch of the line of parts along the bottom.
     fn part(&self, p: &egui::Painter, from: f32, to: f32, high: f32, c: Color32) {
         p.rect_filled(Rect::from_min_max(Pos2::new(from, self.floor - high), Pos2::new(to, self.floor)), 0.0, c);
-    }
-}
-
-/// One look at the music in `area`, on `ground`.
-pub fn column(p: &egui::Painter, area: Rect, x: f32, wide: f32, heights: [f32; 3], dimmed: f32, ground: Color32) {
-    let (mid, half) = (area.center().y, area.height() / 2.0);
-    for (val, col, k) in [(heights[0], BLUE, 1.0f32), (heights[1], ORANGE, 0.7), (heights[2], WHITE, 0.4)] {
-        let h = val.clamp(0.0, 1.0) * half * k;
-        if h > 0.3 {
-            p.rect_filled(Rect::from_min_max(Pos2::new(x - wide * 0.5, mid - h), Pos2::new(x + wide * 0.5, mid + h)), 0.0, theme::mix(ground, col, dimmed));
-        }
     }
 }
 
@@ -209,8 +195,8 @@ fn missing(v: &mut View, ui: &mut egui::Ui, p: &egui::Painter, at: &Place) {
     let mut place = ui.new_child(egui::UiBuilder::new().max_rect(button));
     let word = egui::RichText::new("Choose another").font(theme::bold(t.text_size - 1.0));
     if place.add_sized(button.size(), egui::Button::new(word)).clicked() {
-        v.s.mode = crate::Mode::Setup;
-        v.s.page = crate::Page::Music;
+        v.s.mode = crate::places::Mode::Setup;
+        v.s.page = crate::places::Page::Music;
     }
 }
 
@@ -234,7 +220,7 @@ fn behind(v: &View, p: &egui::Painter, at: &Place, now: f64) {
             Some((part, _, to)) if *part == s.section => *to = x,
             _ => {
                 if let Some((part, from, to)) = stretch.replace((s.section, x, x)) {
-                    at.part(p, from, to.max(x - 2.0), 5.0, stage::section_color(part));
+                    at.part(p, from, to.max(x - 2.0), 5.0, crate::theme::section_color(part));
                 }
             }
         }
@@ -248,7 +234,7 @@ fn behind(v: &View, p: &egui::Painter, at: &Place, now: f64) {
         before = Some(s);
     }
     if let Some((part, from, _)) = stretch {
-        at.part(p, from, at.now_x, 5.0, stage::section_color(part));
+        at.part(p, from, at.now_x, 5.0, crate::theme::section_color(part));
     }
 }
 
@@ -330,12 +316,12 @@ fn to_come(ui: &egui::Ui, p: &egui::Painter, at: &Place, a: &ahead::Ahead, (size
     }
     // The line of parts, and a tag where each one starts.
     let coming: Vec<Coming> = ahead::coming(&a.parts, a.pos_s, a.end_s());
-    let colour = |c: Option<Section>| c.map_or(END, stage::section_color);
+    let colour = |c: Option<Section>| c.map_or(END, crate::theme::section_color);
     let mut from = (at.now_x, a.parts.at(a.pos_s));
     for c in &coming {
         let x = x_of(c.at_s);
         if let Some(part) = from.1 {
-            at.part(p, from.0, x.min(at.rect.right() + 2.0) - 2.0, thick, stage::section_color(part));
+            at.part(p, from.0, x.min(at.rect.right() + 2.0) - 2.0, thick, crate::theme::section_color(part));
         }
         from = (x, c.part);
         if x > at.rect.right() {
@@ -408,7 +394,7 @@ fn readouts(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
 
     let sec = v.e.comp.sections.current();
     let listening = v.e.comp.sections.listening() && !matches!(v.e.audio, crate::engine::AudioSource::Off);
-    let (name, col) = if listening { (sec.name().to_uppercase(), stage::section_color(sec)) } else { (if v.e.missing.is_some() { "NO MUSIC" } else { "LISTENING" }.to_string(), t.weak) };
+    let (name, col) = if listening { (sec.name().to_uppercase(), crate::theme::section_color(sec)) } else { (if v.e.missing.is_some() { "NO MUSIC" } else { "LISTENING" }.to_string(), t.weak) };
     let sub = if listening { beats_line(v.e.comp.sections.beats_in, (!v.e.comp.sections.following_map() && !v.e.comp.quiet).then_some(v.e.comp.sections.reading.confidence)) } else { if v.e.missing.is_some() { "" } else { "waiting for music" }.to_string() };
     let left = bpm_box.right() + 10.0;
     let sec_box = Rect::from_min_size(Pos2::new(left, bpm_box.top()), Vec2::new((at.now_x - 6.0 - left).min(200.0), 62.0));

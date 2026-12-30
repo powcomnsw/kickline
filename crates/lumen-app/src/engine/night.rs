@@ -64,7 +64,7 @@ impl Engine {
             _ => "colours",
         };
         if to_log {
-            let name = crate::looks::named(&self.comp, &rt.look_name).unwrap_or_else(|| rt.look_name.clone());
+            let name = crate::names::named(&self.comp, &rt.look_name).unwrap_or_else(|| rt.look_name.clone());
             // ("Drop · Chase" says the part it is for.)
             let of_part = if name.starts_with(part.name()) { String::new() } else { format!("{}: ", part.name()) };
             log::note("look", format!("{of_part}{name}, {} ({why})", rt.palette_name));
@@ -109,7 +109,7 @@ impl Engine {
     /// look) if anything, and what was showing. Without it a burst of looks
     /// can't be told from the engine's own doing afterwards.
     pub fn pressed(&mut self, what: &str, on: &str) {
-        let name = crate::looks::named(&self.comp, on.strip_prefix("look:").unwrap_or(on)).unwrap_or_else(|| on.to_string());
+        let name = crate::names::named(&self.comp, on.strip_prefix("look:").unwrap_or(on)).unwrap_or_else(|| on.to_string());
         log::note("pressed", if on.is_empty() { what.to_string() } else { format!("{what}: {name}") });
         let (section, look) = (self.comp.sections.current().name(), &self.comp.director_rt.look_name);
         if let Some(r) = &mut self.set_rec {
@@ -170,7 +170,7 @@ mod tests {
         assert!(looks.len() >= 3 && looks.iter().any(|l| l.ends_with("(part change)")), "{looks:#?}");
         for (l, s) in looks.iter().zip(&n.seen) {
             // The names as the pages have them, and why.
-            let name = crate::looks::named(&n.e.comp, &s.1).unwrap();
+            let name = crate::names::named(&n.e.comp, &s.1).unwrap();
             let part = if name.starts_with(s.0.name()) { String::new() } else { format!("{}: ", s.0.name()) };
             assert!(l.starts_with(&format!("{part}{name}, {} (", s.2)) && l.ends_with(')') && !l.ends_with("()"), "{l} for {s:?}");
         }
@@ -245,7 +245,7 @@ mod tests {
         n.e.set_hold(true);
         let said = log::on_disk::said_here();
         assert_eq!(of(&said, "lights"), ["now with the blackout", "now with the show"]);
-        let name = crate::looks::named(&n.e.comp, "drop-chase").unwrap();
+        let name = crate::names::named(&n.e.comp, "drop-chase").unwrap();
         assert_eq!(of(&said, "pressed"), [format!("scene: {name}"), "hold".to_string()]);
     }
 }

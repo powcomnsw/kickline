@@ -17,7 +17,7 @@ pub fn own() -> bool {
 const BUTTON: Vec2 = Vec2::new(44.0, 52.0);
 /// What the three buttons take of the top bar, with a gap before them. (They
 /// go to the corner of the window, past the bar's margin.)
-pub const BUTTONS_W: f32 = 3.0 * 44.0 - crate::PAGE_MARGIN as f32 + 8.0;
+pub const BUTTONS_W: f32 = 3.0 * 44.0 - crate::places::PAGE_MARGIN as f32 + 8.0;
 
 fn is(ctx: &egui::Context, what: fn(&egui::ViewportInfo) -> Option<bool>) -> bool {
     ctx.input(|i| what(i.viewport())).unwrap_or(false)

@@ -464,7 +464,7 @@ fn the_player_on_the_parts_page_is_not_taken_for_a_set() {
     let mut e = Engine::new(Composition::demo(), AdvancedOutput::demo());
     let real = AudioFeed::manual("speakers", 48_000, None);
     e.set_audio(AudioSource::Live(real.clone()));
-    let (shown, heard) = (Arc::new(crate::listen::Shown::default()), |bpm: f32, from: usize, n: usize| {
+    let (shown, heard) = (Arc::new(crate::shown::Shown::default()), |bpm: f32, from: usize, n: usize| {
         let mut b = lumen_audio::DemoBeat::new(48_000.0, bpm);
         let mut out = vec![0.0; from + n];
         b.fill(&mut out);
@@ -515,9 +515,9 @@ fn the_player_on_the_parts_page_is_not_taken_for_a_set() {
 fn the_lights_follow_the_player_only_when_told_to() {
     let mut e = Engine::new(Composition::demo(), AdvancedOutput::demo());
     let red: Vec<Vec<[u8; 3]>> = e.output.fixtures.iter().map(|_| vec![[200, 0, 0]; 4]).collect();
-    let shown = Arc::new(crate::listen::Shown::default());
+    let shown = Arc::new(crate::shown::Shown::default());
     e.player = Some(Arc::downgrade(&shown));
-    shown.lights_for_test(crate::listen::Now { playing: true, lights: red.clone(), dmx: [((0, 0), [77; UNIVERSE_SIZE])].into(), at: Some(Instant::now()), ..Default::default() });
+    shown.lights_for_test(crate::shown::Now { playing: true, lights: red.clone(), dmx: [((0, 0), [77; UNIVERSE_SIZE])].into(), at: Some(Instant::now()), ..Default::default() });
     let mut is = |f: &dyn Fn(&mut Engine)| {
         f(&mut e);
         e.step(0.02, false, Instant::now());
@@ -529,7 +529,7 @@ fn the_lights_follow_the_player_only_when_told_to() {
     assert!(!is(&|e| e.hand.set_blackout(true)) && is(&|e| e.hand.set_blackout(false)));
     assert!(!is(&|e| e.mix.decks_play = true), "a set plays");
     assert!(is(&|e| e.mix.decks_play = false));
-    shown.lights_for_test(crate::listen::Now { playing: true, lights: red.clone(), dmx: [((0, 0), [77; UNIVERSE_SIZE])].into(), at: Instant::now().checked_sub(Duration::from_secs(3)), ..Default::default() });
+    shown.lights_for_test(crate::shown::Now { playing: true, lights: red.clone(), dmx: [((0, 0), [77; UNIVERSE_SIZE])].into(), at: Instant::now().checked_sub(Duration::from_secs(3)), ..Default::default() });
     assert!(!is(&|_| {}), "it stands still");
 }
 

@@ -3,8 +3,9 @@
 //! "Heads" line in Auto's column on Live. (The mock-ups of 28 December 2026.)
 
 use crate::heads::{put_examples, Aiming};
-use crate::looks::{choice, paint_often};
-use crate::{stage, theme, util, Mode, Page, View};
+use crate::widgets::{choice, paint_often};
+use crate::places::Page;
+use crate::{stage, theme, util, Mode, View};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::heads::{across, say, set_say, usual_aim, Aim, Eyes, Move, MoveSay, Playing, Strobes, OUT_MOST, POSITIONS, SIDE_MOST, SPEEDS};
 use lumen_core::playbook::Often;
@@ -767,7 +768,7 @@ fn move_card(v: &mut View, ui: &mut egui::Ui, m: Move, s: MoveSay, w: f32) {
     p.text(Pos2::new(left, pic.bottom() + 8.0), Align2::LEFT_TOP, m.name(), theme::bold(t.text_size), if s.on { t.text } else { t.weak });
     let (words, ink) = match s.parts.as_slice() {
         [] => ("No part picked".to_string(), t.warn),
-        [one] => (one.name().to_string(), stage::section_color(*one)),
+        [one] => (one.name().to_string(), crate::theme::section_color(*one)),
         more => (more.iter().map(|p| p.name()).collect::<Vec<_>>().join(", "), t.weak),
     };
     p.text(Pos2::new(left, pic.bottom() + 28.0), Align2::LEFT_TOP, words, FontId::proportional(t.text_size - 2.0), ink);

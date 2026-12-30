@@ -4,7 +4,8 @@
 use super::plan::{nothing_of_ones_own, Planned};
 use super::{App, Do, Goal, Guide, Kind, Lights, Step, To, Way};
 use crate::engine::TestStep;
-use crate::advanced_output::{self, NodeStatus};
+use crate::advanced_output;
+use crate::node_status::NodeStatus;
 use crate::{fixture_editor, lumiverse_ui, theme, util};
 use eframe::egui::{self, vec2, RichText};
 use lumen_fixtures::{Protocol, COLOR_ORDERS};
@@ -143,7 +144,7 @@ fn the_shows_own(g: &mut Guide, app: &App, ui: &mut egui::Ui) {
                 }
                 let n = app.show.fixtures.iter().filter(|f| f.lumiverse == i).count();
                 ui.weak(format!("{} · {}", lumiverse_ui::under_its_name(l), lights_in_words(n)));
-                match advanced_output::node_status(app.show, i, &app.found) {
+                match crate::node_status::node_status(app.show, i, &app.found) {
                     _ if !l.enabled => ui.colored_label(t.warn, "switched off in Setup"),
                     NodeStatus::Online(_) | NodeStatus::Missing { .. } => ui.colored_label(t.ok, "answering"),
                     NodeStatus::Lost { .. } => ui.colored_label(t.err, "stopped answering"),

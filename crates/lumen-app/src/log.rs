@@ -148,7 +148,7 @@ const MOST_REPORTS: u32 = 20;
 fn report_head(iso: &str, carried_on: bool, showing: &str, what: &str) -> String {
     let happened = if carried_on { "hit an error and carried on" } else { "crashed" };
     let showing = if showing.is_empty() { "nothing yet" } else { showing };
-    format!("Kickline {} {happened} at {iso}\nOS: {} {}, showing {showing}\n\n{what}", crate::version_and_build(), std::env::consts::OS, std::env::consts::ARCH)
+    format!("Kickline {} {happened} at {iso}\nOS: {} {}, showing {showing}\n\n{what}", crate::version::version_and_build(), std::env::consts::OS, std::env::consts::ARCH)
 }
 
 /// (The first of several in one second says the most: none is written over.)
@@ -237,7 +237,7 @@ mod tests {
     #[test]
     fn a_crash_report_says_the_build_and_the_page() {
         let head = report_head("2026-12-26T04:17:52Z", false, "Setup / Looks", "min > max");
-        assert!(head.contains(crate::BUILD) && head.contains("crashed at 2026") && head.contains("showing Setup / Looks"), "{head}");
+        assert!(head.contains(crate::version::BUILD) && head.contains("crashed at 2026") && head.contains("showing Setup / Looks"), "{head}");
         assert_eq!(head.lines().nth(3), Some("min > max"), "what Diagnostics shows");
         assert!(report_head("", true, "", "x").contains("carried on"));
     }
