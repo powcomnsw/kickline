@@ -31,7 +31,7 @@ On Windows, use **Ctrl** where it says **⌘**.
 | **⌘⇧Z** or **⌘Y** | Redo |
 | **⌘S** | Save now (it saves by itself anyway) |
 
-## On the Output canvas
+## On the stage in Setup › Output
 
 | Key | Does |
 |---|---|

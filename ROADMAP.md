@@ -2,10 +2,9 @@
 
 Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
-**Now:** v0.15.5, for Mac and Windows (30 December 2026).
+**Now:** v0.15.6, for Mac and Windows (30 December 2026).
 **Plans:** [Auto VJ](docs/design/auto-vj.md) · [More effects](docs/design/effects.md) (done, through the effects library)
 
-- [Coming next](#coming-next)
 - [Next](#next)
 - [Later](#later)
 - [Not planned](#not-planned)
@@ -13,52 +12,14 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 - [Done](#done)
 - [Architecture](#architecture)
 
-## Coming next
-
-**From a look at every page as a newcomer** (done, in test build 283)
-- [x] The setup guide works on a plan: nothing in the show changes before "Add these and test them", and Back or closing leaves everything as it was. Before, it wrote over the first controller, and backing out at the first launch left the demo without lights
-- [x] It asks which of the show's controllers the new lights are on, or whether it's another one
-- [x] DMX goes on with the first light test, not before; the last page says how many lights were tested, with the way back to the test
-- [x] Pars and bars are picked from the library in the guide itself, with the address to set each to
-- [x] What leads from the guide to another page closes it, and its buttons stay where they are
-- [x] Flash-safe and Lock colours always in sight, in the smallest window too
-- [x] "Marked Build-up" for a moment when a key marks a part of a recording
-- [x] The list of lights in Setup › Output is as high as the page allows, and shows the one picked on the stage
-
-**Steadier underneath** (done, in test build 283)
-- [x] A test that mixes features at random, set as the app comes: Blackout is dark, nothing strobes with Flash-safe on, your own order is kept and the lights come back, whatever else is on
-- [x] One place that decides what wins on the lights: Blackout, a light test, a sweep, the player, the show
-- [x] The log kept after Kickline is closed, with the reason for every change of look; the set history says it too
-- [x] It says so when a setting can't be saved, and what was there stays
-- [x] Auto and the engine taken apart into small pieces with named steps: the energy, the landing of a drop, picking looks, the music style, the followed track, the change of tracks. The lights do just what they did: 233 minutes of recorded sets and 3,000 random mixes give the same, value for value (in test build 296)
-- [x] The part that drives the lights no longer depends on the pages, and a test fails when a new link the wrong way appears: 29 of the app's modules lean on each other now, 52 before (not in a build yet)
-
-**Through a DJ's eyes** (a review of ease of use and looks; not in a build yet)
-- [x] It asks before New show, Open and DMX off while music plays
-- [x] Keys for Skip, next colours, Flash-safe and Tap; pads for the colours, Energy and Flash-safe; the list under Setup › Controllers
-- [x] Always opens on Live, and plainer words under Setup › Output
-- [x] Pars and bars drawn at their real size
-- [x] Performance mode with the look's name large, colours and Blackout
-- [x] A larger stage beside your layers, less amber on Live, DMX off that can't be missed
-- [x] A ready check on Live
-- [x] The Setup pages in the same cards as Music and Auto mode, with a larger stage under Output
-
-**Put right along the way** (the first test found most of them)
-- [x] Hold to build out of a pause: the drop came at a tenth of its brightness in shows with a brightness for each part (the example stages have that)
-- [x] Flash-safe holds at the end of a build-up: all the lights pulsed up to 2.4 times a beat, six times a second at 150 BPM. Once a beat now, measured on the lights of the example stages
-- [x] Flash-safe stops a strobe at once, also one that was fading out or being tried
-- [x] The calm look between tracks could hardly be seen on the example stages
-- [x] A look of the stage's own that loses its groups makes room: the stage stayed dark
-- [x] Moving heads don't flash when a light test ends
-- [x] A sweep and a light test ran over each other: the one started last goes on
-
 ## Next
 
 Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 
 **1. Prove it on the rig**
-- [ ] v0.15.5 on the Mac, with rekordbox and the lights
-- [ ] The first update from inside Kickline: from test build 262 to v0.15.5 on Windows
+- [ ] v0.15.6 on the Mac, with rekordbox and the lights
+- [ ] The first update from inside Kickline: from a test build to v0.15.6 on Windows
+- [ ] A real MIDI controller: what a pad or knob does reaches the lights another way since v0.15.6
 - [ ] The moment before the drop, drops that develop, track themes and modifiers, on the lights
 - [ ] The bass knob in a real set: a few cuts with rekordbox, to see how quickly it's noticed
 - [ ] A recorded set of an hour or more on the Mac with the lights, without touching the app
@@ -109,6 +70,48 @@ is for lights, not video screens.
 - The Windows build has had less use than the Mac one, and we haven't tested it on real lights yet.
 
 ## Done
+
+### v0.15.6: easier through a set, and steadier underneath
+
+Not played with yet on the Mac, nor tried on real lights.
+
+**The setup guide, and every page as a newcomer sees it**
+- [x] The setup guide works on a plan: nothing in the show changes before "Add these and test them", and Back or closing leaves everything as it was. Before, it wrote over the first controller, and backing out at the first launch left the demo without lights
+- [x] It asks which of the show's controllers the new lights are on, or whether it's another one
+- [x] DMX goes on with the first light test, not before; the last page says how many lights were tested, with the way back to the test
+- [x] Pars and bars are picked from the library in the guide itself, with the address to set each to
+- [x] What leads from the guide to another page closes it, and its buttons stay where they are
+- [x] Flash-safe and Lock colours always in sight, in the smallest window too
+- [x] "Marked Build-up" for a moment when a key marks a part of a recording
+- [x] The list of lights in Setup › Output is as high as the page allows, and shows the one picked on the stage
+
+**Steadier underneath**
+- [x] A test that mixes features at random, set as the app comes: Blackout is dark, nothing strobes with Flash-safe on, your own order is kept and the lights come back, whatever else is on
+- [x] One place that decides what wins on the lights: Blackout, a light test, a sweep, the player, the show
+- [x] The log kept after Kickline is closed, with the reason for every change of look; the set history says it too
+- [x] It says so when a setting can't be saved, and what was there stays
+- [x] Auto and the engine taken apart into small pieces with named steps: the energy, the landing of a drop, picking looks, the music style, the followed track, the change of tracks. The lights do just what they did: 233 minutes of recorded sets and 3,000 random mixes give the same, value for value
+- [x] The part that drives the lights no longer depends on the pages, and a test fails when a new link the wrong way appears: 29 of the app's modules lean on each other now, 52 before
+
+**Through a DJ's eyes** (a review of ease of use and looks)
+- [x] It asks before New show, Open and DMX off while music plays
+- [x] Keys for Skip, next colours, Flash-safe and Tap; pads for the colours, Energy and Flash-safe; the list under Setup › Controllers
+- [x] Always opens on Live, and plainer words under Setup › Output
+- [x] Pars and bars drawn at their real size
+- [x] Performance mode with the look's name large, colours and Blackout
+- [x] A larger stage beside your layers, less amber on Live, DMX off that can't be missed
+- [x] A ready check on Live
+- [x] The Setup pages in the same cards as Music and Auto mode, with a larger stage under Output
+- [x] The form for a pixel controller fits under the stage, with its buttons in sight
+
+**Put right along the way** (the first test found most of them)
+- [x] Hold to build out of a pause: the drop came at a tenth of its brightness in shows with a brightness for each part (the example stages have that)
+- [x] Flash-safe holds at the end of a build-up: all the lights pulsed up to 2.4 times a beat, six times a second at 150 BPM. Once a beat now, measured on the lights of the example stages
+- [x] Flash-safe stops a strobe at once, also one that was fading out or being tried
+- [x] The calm look between tracks could hardly be seen on the example stages
+- [x] A look of the stage's own that loses its groups makes room: the stage stayed dark
+- [x] Moving heads don't flash when a light test ends
+- [x] A sweep and a light test ran over each other: the one started last goes on
 
 ### v0.15.5: cues, clips on the beat, and USB DMX
 

@@ -68,7 +68,7 @@ The blue numbers on each picture match the table under it.
 | 2 | **Show and Master** | The show's name (a tick means saved; click it for New, Open and Undo). **Master** dims everything |
 | 3 | **DMX, Record, Blackout** | **DMX** must be on before real lights change, and says whether they're being reached. The **red dot** records the set: what Kickline heard and did. The **crossed-out bulb** is Blackout: every light off |
 | 4 | **The track** | The track Kickline recognises, how far in it is, and how sure it is: **By ear**, **Checking the track…** or **Following the track** |
-| 5 | **Tempo and menus** | **Link** locks to rekordbox, **Tap** sets the tempo by hand, the dots count the beat. Then **Music**, **Lights**, **Watch** and **Perform** |
+| 5 | **Tempo and menus** | **Link** locks to rekordbox, **Tap** sets the tempo by hand, the dots count the beat. **Ready** says what's still missing. Then **Music**, **Lights**, **Watch** and **Perform** |
 | 6 | **The music** | The last bars, what comes next once the track is known, the BPM, and the part of the song: **DROP** here |
 | 7 | **Stage preview** | Your rig, showing what the lights are doing. **Preview only** means DMX is off |
 | 8 | **Colours** | Click a palette and the whole show recolours |
@@ -163,7 +163,7 @@ going full power on the drop.
 ### 6. Performance mode
 
 **The show, readable from across the booth.** Press **P**: the part of the song,
-the look, your lights and three big buttons. **P** or **Esc** goes back.
+the look, your lights, the colours, Blackout and three big buttons. **P** or **Esc** goes back.
 
 ![Performance mode in a drop](images/perform.png)
 
@@ -268,8 +268,8 @@ reaches every page.
 |:-:|---|---|
 | 1 | **Setup pages** | Your lights (output, fixture library, moving heads, DMX values), the music, Auto, controllers, diagnostics and updates. **Theme** is at the bottom |
 | 2 | **Controllers and fixtures** | **Find controllers** searches the network. Below it, every light and the universes it uses |
-| 3 | **Canvas** | Where each light sits. Drag to move, corner to resize, round handle to rotate |
-| 4 | **Settings** | For the controller or light you've selected: Art-Net, sACN, DDP or a USB adapter, universe, IP address |
+| 3 | **The stage** | Where each light sits. Drag to move, corner to resize, round handle to turn |
+| 4 | **Settings** | For the light or controller you've picked: Art-Net, sACN, DDP or a USB adapter, universe, IP address |
 
 → [Setting up your lights](09-Setting-up-your-lights.md)
 
@@ -353,4 +353,4 @@ a wash fills the panels. Click **Design**.
 
 Hover over almost anything in Kickline and it tells you what it does.
 
-<sub>Pictures in this guide are from Kickline 0.15.5, using the built-in example shows.</sub>
+<sub>Pictures in this guide are from Kickline 0.15.6, using the built-in example shows.</sub>

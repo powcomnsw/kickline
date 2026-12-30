@@ -11,14 +11,14 @@ around, or fix the details. Everything is in **Setup › Output**.
 |---|---|---|
 | 1 | **Page list** | Every Setup page |
 | 2 | **Light controllers and fixtures** | Your controllers, and every light in the show |
-| 3 | **Canvas** | Where each light sits. The picture is mapped onto it |
-| 4 | **Settings** | For whatever you've selected |
+| 3 | **The stage** | Where each light sits. The picture is mapped onto it |
+| 4 | **Settings** | For the light or controller you've picked. Drag the top edge for more room |
 
 ## Add a pixel controller (H807SA and others)
 
 The quickest way to set up a pixel controller with several outputs.
 
-1. Click **+ Controller…**.
+1. Click **+ Pixel…**.
 2. Pick your **Controller** model and give it a **Name**.
 3. Choose **RGB** or **RGBW** LEDs.
 4. Under **LEDs on each output**, type how many LEDs are plugged into each output (0 for unused).
@@ -28,7 +28,7 @@ The quickest way to set up a pixel controller with several outputs.
 ![Adding a controller](images/controller.png)
 
 Each output becomes one strip in a group named after the controller. Move and
-shape them on the canvas afterwards.
+shape them on the stage afterwards.
 
 ## Add a controller by hand
 
@@ -98,7 +98,7 @@ together: the one you start last ends the other. **Blackout** ends them both.
 
 ## Place and arrange lights
 
-On the canvas:
+On the stage:
 
 | To… | Do this |
 |---|---|
@@ -108,7 +108,7 @@ On the canvas:
 | Zoom in | Pinch, or **⌘-scroll** |
 | Move around when zoomed | Scroll, or hold **Space** and drag |
 
-**Show pixel colours**, above the canvas, shows what each light gets right now: strip
+**Show pixel colours**, above the stage, shows what each light gets right now: strip
 effects, layers aimed at a group, the light test and blackout too.
 
 **Add array…** lays out several zig-zag strips at once, each on its own universe,
@@ -117,7 +117,7 @@ other.
 
 ## Settings for one light
 
-Click a light on the canvas or in the list (one you click on the canvas comes into sight in the list):
+Click a light on the stage or in the list (one you click on the stage comes into sight in the list). Its settings are under the stage:
 
 ![A selected fixture](images/output-selected.png)
 
@@ -128,7 +128,7 @@ Click a light on the canvas or in the list (one you click on the canvas comes in
 - **Position & size**, **Wiring & colour** (snake, reverse, RGBW white mode).
 - **Groups** – which groups it belongs to. See [Groups](10-Groups-and-sections.md).
 
-**Duplicate** and **Delete** sit under the fixture list.
+**Duplicate** and **Delete** sit under the list of lights.
 
 ## The fixture library
 

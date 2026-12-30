@@ -77,7 +77,7 @@ The blue numbers on each picture match the table under it.
 | 2 | **Show and Master** | The show's name (a tick means saved; click it for New, Open and Undo). **Master** dims everything |
 | 3 | **DMX, Record, Blackout** | **DMX** must be on before real lights change, and says whether they're being reached. The **red dot** records the set: what Kickline heard and did. The **crossed-out bulb** is Blackout: every light off |
 | 4 | **The track** | The track Kickline recognises, how far in it is, and how sure it is: **By ear**, **Checking the track…** or **Following the track** |
-| 5 | **Tempo and menus** | **Link** locks to rekordbox, **Tap** sets the tempo by hand, the dots count the beat. Then **Music**, **Lights**, **Watch** and **Perform** |
+| 5 | **Tempo and menus** | **Link** locks to rekordbox, **Tap** sets the tempo by hand, the dots count the beat. **Ready** says what's still missing. Then **Music**, **Lights**, **Watch** and **Perform** |
 | 6 | **The music** | The last bars, what comes next once the track is known, the BPM, and the part of the song: **DROP** here |
 | 7 | **Stage preview** | Your rig, showing what the lights are doing. **Preview only** means DMX is off |
 | 8 | **Colours** | Click a palette and the whole show recolours |
@@ -172,7 +172,7 @@ going full power on the drop.
 ### 6. Performance mode
 
 **The show, readable from across the booth.** Press **P**: the part of the song,
-the look, your lights and three big buttons. **P** or **Esc** goes back.
+the look, your lights, the colours, Blackout and three big buttons. **P** or **Esc** goes back.
 
 ![Performance mode in a drop](docs/wiki/images/perform.png)
 
@@ -277,8 +277,8 @@ reaches every page.
 |:-:|---|---|
 | 1 | **Setup pages** | Your lights (output, fixture library, moving heads, DMX values), the music, Auto, controllers, diagnostics and updates. **Theme** is at the bottom |
 | 2 | **Controllers and fixtures** | **Find controllers** searches the network. Below it, every light and the universes it uses |
-| 3 | **Canvas** | Where each light sits. Drag to move, corner to resize, round handle to rotate |
-| 4 | **Settings** | For the controller or light you've selected: Art-Net, sACN, DDP or a USB adapter, universe, IP address |
+| 3 | **The stage** | Where each light sits. Drag to move, corner to resize, round handle to turn |
+| 4 | **Settings** | For the light or controller you've picked: Art-Net, sACN, DDP or a USB adapter, universe, IP address |
 
 → [Setting up your lights](docs/wiki/09-Setting-up-your-lights.md)
 
@@ -335,7 +335,7 @@ a wash fills the panels. Click **Design**.
 <tr>
 <td valign="top">
 <h3>Pixel mapping that doesn't fight you</h3>
-<p>Drag, resize and rotate fixtures straight onto the canvas. <b>Add array</b> lays out eight zig-zag strips, each on its own universe, in one go, and skips universes another node already uses. Snake wiring, reverse, RGBW white modes and automatic universe spill are all built in.</p>
+<p>Drag, resize and rotate fixtures straight on the stage. <b>Add array</b> lays out eight zig-zag strips, each on its own universe, in one go, and skips universes another node already uses. Snake wiring, reverse, RGBW white modes and automatic universe spill are all built in.</p>
 </td>
 <td valign="top">
 <h3>Colour palettes</h3>
@@ -359,7 +359,7 @@ a wash fills the panels. Click **Design**.
 </td>
 <td valign="top">
 <h3>See the music</h3>
-<p>A waveform across the top of the Live page shows what has just played (bass in blue, mids in orange, highs in white) with the part of the song underneath, and what comes next once the track is known. <b>Performance mode</b> (<b>P</b>) shows the part, the look and your lights big enough to read from across the booth.</p>
+<p>A waveform across the top of the Live page shows what has just played (bass in blue, mids in orange, highs in white) with the part of the song underneath, and what comes next once the track is known. <b>Performance mode</b> (<b>P</b>) shows the part, the look, your lights, the colours and Blackout big enough to use from across the booth.</p>
 </td>
 </tr>
 <tr>
@@ -389,7 +389,7 @@ a wash fills the panels. Click **Design**.
 </td>
 <td valign="top">
 <h3>Safe for live shows</h3>
-<p>DMX runs on its own high-priority thread at a fixed rate, even when the window is hidden. <b>Find controllers</b> lists every Art-Net controller and sets one up in a click, and its dot turns red if it stops answering mid-set. Pin each controller to a network port: pull the adapter out, plug it back in, and output <b>resumes by itself</b>. The same goes for a USB DMX adapter.</p>
+<p>DMX runs on its own high-priority thread at a fixed rate, even when the window is hidden. <b>Find controllers</b> lists every Art-Net controller and sets one up in a click, and its dot turns red if it stops answering mid-set. Pin each controller to a network port: pull the adapter out, plug it back in, and output <b>resumes by itself</b>. The same goes for a USB DMX adapter. <b>Ready</b> on the Live page says what's still missing before doors, and nothing that takes the lights down happens in a set without a yes.</p>
 </td>
 </tr>
 </table>
@@ -403,7 +403,7 @@ a wash fills the panels. Click **Design**.
 
 Everything is one **show file**: the clips on every layer, palettes, your
 controllers (IP, universe, network port), every fixture and where it sits on the
-canvas, fixture types, and the audio routing.
+stage, fixture types, and the audio routing.
 
 - **It saves by itself**, two seconds after any change and again when you quit.
   The show name in the top bar has a tick when everything is saved and a dot
@@ -416,7 +416,7 @@ canvas, fixture types, and the audio routing.
   show menu opens the folder. A show that can't be read is never overwritten: it's
   renamed "… (couldn't open).json" and kept.
 - **The show menu** (click the show name in the top bar):
-  - **New show**: a fresh show with the demo clips and an empty patch, then the setup guide.
+  - **New show**: a fresh show with the demo clips and an empty patch, then the setup guide. While music plays it asks first.
   - **Open…**: pick another show file.
   - **Save as…**: save a copy under a new name (e.g. one per venue) and keep working in the copy.
   - **Save now** (⌘S, or Ctrl+S).

@@ -650,7 +650,7 @@ mod tests {
     fn show_me_goes_where_the_news_is() {
         use crate::table::{Kickline, Table};
         let nth = updates::news().iter().position(|n| n.version == "0.15.6").unwrap();
-        for (what, sees) in [("The setup guide", "Let's get your lights going"), ("Flash-safe and Lock colours", "Hold to build"), ("More of your lights", "Light controllers")] {
+        for (what, sees) in [("The setup guide", "Let's get your lights going"), ("A Ready button on Live", "Hold to build"), ("Setup in the same cards", "Light controllers")] {
             let mut k = Kickline::with_the_face();
             k.app.updates_page.open = Some((nth, true, false));
             let y = k.place(what).center().y;

@@ -836,127 +836,134 @@ fn controller_form(o: &mut AdvancedOutput, st: &mut State, ui: &mut egui::Ui) {
     use lumen_fixtures::{ControllerSetup, CONTROLLERS};
     let t = crate::theme::current();
     let Some(cs) = st.controller.as_mut() else { return };
-    ui.label(egui::RichText::new("Add a controller").font(crate::theme::bold(t.text_size + 4.0)));
-    ui.add_space(4.0);
-    let mut pick = None;
-    egui::Grid::new("ctrl_g").num_columns(2).spacing([10.0, 7.0]).show(ui, |ui| {
-        ui.label("Controller");
-        egui::ComboBox::from_id_salt("ctrl_kind").selected_text(cs.controller().name).show_ui(ui, |ui| {
-            for (i, c) in CONTROLLERS.iter().enumerate() {
-                if ui.selectable_label(cs.controller == i, c.name).clicked() {
-                    pick = Some(i);
+    let mut close = false;
+    // (The buttons at the top: under the form they were out of sight.)
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Add a controller").font(crate::theme::bold(t.text_size + 4.0)));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Cancel").clicked() {
+                close = true;
+            }
+            let any = cs.leds.iter().any(|&n| n > 0);
+            if ui.add_enabled(any, egui::Button::new(egui::RichText::new("Add strips").color(t.on_accent)).fill(t.accent)).on_hover_text("Each output becomes one strip in a group named after the controller. Move and shape them on the stage afterwards.").clicked() {
+                match o.add_controller(cs) {
+                    Ok(r) => {
+                        st.selected = Some(r.start);
+                        st.lumiverse = cs.lumiverse;
+                        close = true;
+                    }
+                    Err(e) => st.controller_error = Some(e),
                 }
             }
         });
-        ui.end_row();
-        ui.label("Name");
-        ui.text_edit_singleline(&mut cs.name);
-        ui.end_row();
-        ui.label("Sends on");
-        egui::ComboBox::from_id_salt("ctrl_lv").selected_text(o.lumiverses.get(cs.lumiverse).map(|l| l.name.clone()).unwrap_or_default()).show_ui(ui, |ui| {
-            for (i, l) in o.lumiverses.iter().enumerate().filter(|(_, l)| l.protocol.has_universes()) {
-                ui.selectable_value(&mut cs.lumiverse, i, &l.name);
-            }
-        });
-        ui.end_row();
-        if let Some(l) = o.lumiverses.get_mut(cs.lumiverse) {
-            ui.label("Start universe").on_hover_text("The universe the controller's output 1 listens on (its \"start universe\").");
-            ui.add(egui::DragValue::new(&mut l.universe).range(0..=32767));
-            ui.end_row();
-        }
-        ui.label("LEDs");
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut cs.rgbw, false, "RGB");
-            ui.selectable_value(&mut cs.rgbw, true, "RGBW");
-        });
-        ui.end_row();
     });
-    if let Some(i) = pick {
-        let (name, lv) = (cs.name.clone(), cs.lumiverse);
-        let old = cs.leds.clone();
-        *cs = ControllerSetup::new(i, lv);
-        for (k, n) in old.into_iter().enumerate().take(cs.leds.len()) {
-            cs.leds[k] = n;
-        }
-        if !CONTROLLERS.iter().any(|c| c.name.starts_with(name.as_str())) {
-            cs.name = name;
-        }
-    }
-    ui.label(egui::RichText::new(cs.controller().note).color(t.weak).size(t.text_size - 2.0));
-    ui.add_space(6.0);
-    ui.label(egui::RichText::new("LEDs on each output").font(crate::theme::bold(t.text_size)));
-    egui::Grid::new("ctrl_leds").num_columns(4).spacing([10.0, 5.0]).show(ui, |ui| {
-        for k in 0..cs.leds.len() {
-            ui.label(format!("Out {}", k + 1));
-            ui.add(egui::DragValue::new(&mut cs.leds[k]).range(0..=8192).speed(1.0));
-            if k % 2 == 1 {
-                ui.end_row();
-            }
-        }
-    });
-    ui.add_space(4.0);
-    let suggested = cs.suggested_universes();
-    if cs.universes_per_output < suggested {
-        cs.universes_per_output = suggested;
-    }
-    let max_u = cs.max_universes().max(1);
-    ui.horizontal(|ui| {
-        ui.label("Universes per output");
-        ui.add(egui::DragValue::new(&mut cs.universes_per_output).range(1..=max_u));
-        if cs.universes_per_output != suggested && ui.small_button(format!("Fewest ({suggested})")).clicked() {
-            cs.universes_per_output = suggested;
-        }
-    })
-    .response
-    .on_hover_text("Set the same number on the controller. Output 2 starts right after output 1's universes, and so on.");
-    ui.add_space(6.0);
-    let plan = o.controller_plan(cs);
-    egui::Grid::new("ctrl_plan").num_columns(3).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
-        ui.label(egui::RichText::new("Output").color(t.weak));
-        ui.label(egui::RichText::new("Universes").color(t.weak));
-        ui.label(egui::RichText::new("").color(t.weak));
-        ui.end_row();
-        for r in plan.iter().filter(|r| r.leds > 0) {
-            ui.label(format!("Out {} · {} LEDs", r.output, r.leds));
-            ui.label(if r.universes.0 == r.universes.1 { format!("{}", r.universes.0) } else { format!("{} – {}", r.universes.0, r.universes.1) });
-            if r.fits {
-                ui.colored_label(t.ok, "fits");
-            } else {
-                ui.colored_label(t.err, "too long");
-            }
-            ui.end_row();
-        }
-    });
-    if plan.iter().all(|r| r.leds == 0) {
-        ui.weak("Enter the LED count for each output you use.");
-    }
     if let Some(e) = &st.controller_error {
         ui.colored_label(t.err, e);
     }
-    ui.add_space(8.0);
-    let mut close = false;
-    ui.horizontal(|ui| {
-        let any = cs.leds.iter().any(|&n| n > 0);
-        if ui.add_enabled(any, egui::Button::new(egui::RichText::new("Add strips").color(t.on_accent)).fill(t.accent)).clicked() {
-            match o.add_controller(cs) {
-                Ok(r) => {
-                    st.selected = Some(r.start);
-                    st.lumiverse = cs.lumiverse;
-                    close = true;
+    ui.add_space(4.0);
+    let across = if ui.available_width() < 640.0 { 2 } else { 3 };
+    crate::widgets::even_columns(ui, across, 20.0, |cols| {
+        let ui = &mut cols[0];
+        let mut pick = None;
+        egui::Grid::new("ctrl_g").num_columns(2).spacing([10.0, 7.0]).show(ui, |ui| {
+            ui.label("Controller");
+            egui::ComboBox::from_id_salt("ctrl_kind").selected_text(cs.controller().name).show_ui(ui, |ui| {
+                for (i, c) in CONTROLLERS.iter().enumerate() {
+                    if ui.selectable_label(cs.controller == i, c.name).clicked() {
+                        pick = Some(i);
+                    }
                 }
-                Err(e) => st.controller_error = Some(e),
+            });
+            ui.end_row();
+            ui.label("Name");
+            ui.text_edit_singleline(&mut cs.name);
+            ui.end_row();
+            ui.label("Sends on");
+            egui::ComboBox::from_id_salt("ctrl_lv").selected_text(o.lumiverses.get(cs.lumiverse).map(|l| l.name.clone()).unwrap_or_default()).show_ui(ui, |ui| {
+                for (i, l) in o.lumiverses.iter().enumerate().filter(|(_, l)| l.protocol.has_universes()) {
+                    ui.selectable_value(&mut cs.lumiverse, i, &l.name);
+                }
+            });
+            ui.end_row();
+            if let Some(l) = o.lumiverses.get_mut(cs.lumiverse) {
+                ui.label("Start universe").on_hover_text("The universe the controller's output 1 listens on (its \"start universe\").");
+                ui.add(egui::DragValue::new(&mut l.universe).range(0..=32767));
+                ui.end_row();
+            }
+            ui.label("LEDs");
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut cs.rgbw, false, "RGB");
+                ui.selectable_value(&mut cs.rgbw, true, "RGBW");
+            });
+            ui.end_row();
+        });
+        if let Some(i) = pick {
+            let (name, lv) = (cs.name.clone(), cs.lumiverse);
+            let old = cs.leds.clone();
+            *cs = ControllerSetup::new(i, lv);
+            for (k, n) in old.into_iter().enumerate().take(cs.leds.len()) {
+                cs.leds[k] = n;
+            }
+            if !CONTROLLERS.iter().any(|c| c.name.starts_with(name.as_str())) {
+                cs.name = name;
             }
         }
-        if ui.button("Cancel").clicked() {
-            close = true;
+        ui.label(egui::RichText::new(cs.controller().note).color(t.weak).size(t.text_size - 2.0));
+        let ui = &mut cols[1];
+        ui.label(egui::RichText::new("LEDs on each output").font(crate::theme::bold(t.text_size)));
+        egui::Grid::new("ctrl_leds").num_columns(4).spacing([10.0, 5.0]).show(ui, |ui| {
+            for k in 0..cs.leds.len() {
+                ui.label(format!("Out {}", k + 1));
+                ui.add(egui::DragValue::new(&mut cs.leds[k]).range(0..=8192).speed(1.0));
+                if k % 2 == 1 {
+                    ui.end_row();
+                }
+            }
+        });
+        ui.add_space(4.0);
+        let suggested = cs.suggested_universes();
+        if cs.universes_per_output < suggested {
+            cs.universes_per_output = suggested;
+        }
+        let max_u = cs.max_universes().max(1);
+        ui.horizontal(|ui| {
+            ui.label("Universes per output");
+            ui.add(egui::DragValue::new(&mut cs.universes_per_output).range(1..=max_u));
+            if cs.universes_per_output != suggested && ui.small_button(format!("Fewest ({suggested})")).clicked() {
+                cs.universes_per_output = suggested;
+            }
+        })
+        .response
+        .on_hover_text("Set the same number on the controller. Output 2 starts right after output 1's universes, and so on.");
+        let ui = &mut cols[across - 1];
+        if across == 2 {
+            ui.add_space(8.0);
+        }
+        let plan = o.controller_plan(cs);
+        egui::Grid::new("ctrl_plan").num_columns(3).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
+            ui.label(egui::RichText::new("Output").color(t.weak));
+            ui.label(egui::RichText::new("Universes").color(t.weak));
+            ui.label(egui::RichText::new("").color(t.weak));
+            ui.end_row();
+            for r in plan.iter().filter(|r| r.leds > 0) {
+                ui.label(format!("Out {} · {} LEDs", r.output, r.leds));
+                ui.label(if r.universes.0 == r.universes.1 { format!("{}", r.universes.0) } else { format!("{} – {}", r.universes.0, r.universes.1) });
+                if r.fits {
+                    ui.colored_label(t.ok, "fits");
+                } else {
+                    ui.colored_label(t.err, "too long");
+                }
+                ui.end_row();
+            }
+        });
+        if plan.iter().all(|r| r.leds == 0) {
+            ui.weak("Enter the LED count for each output you use.");
         }
     });
-    ui.weak("Each output becomes one strip in a group named after the controller. Move and shape them on the canvas afterwards.");
     if close {
         st.controller = None;
     }
 }
-
 
 /// What a light shows, as it was sent. (None: a fixture put here just now has not been sent anything yet.)
 /// The canvas alone hasn't the strip effects, nor the layers aimed at a group.
@@ -1377,6 +1384,28 @@ mod tests {
             assert!(taken[..i].iter().all(|b| !a.intersects(*b)));
         }
         assert!(place_for_name(&taken, &corners(103.0, 101.0), size, true).is_some(), "the one picked always has its name");
+    }
+
+    /// The form for a pixel controller was as long as the page was high. Under
+    /// the stage there is less room, and "Add strips" was at its end.
+    #[test]
+    fn a_pixel_controller_is_added_without_scrolling() {
+        for size in [None, Some(Vec2::new(1280.0, 800.0))] {
+            let mut k = Kickline::with_the_face();
+            k.glass.size = size.unwrap_or(k.glass.size);
+            k.click("Setup");
+            let lights = k.engine().output.fixtures.len();
+            k.click("+ Pixel…");
+            for word in ["Controller", "Name", "Start universe", "LEDs on each output", "Out 1", "Out 4", "Add strips", "Cancel"] {
+                assert!(k.sees(word), "{size:?}: no {word}");
+            }
+            k.app.ao.controller.as_mut().unwrap().leds[0] = 100;
+            // (In the smallest window the universes are a little further down.)
+            assert!(size.is_none() || k.sees("Out 1 · 100 LEDs"));
+            k.click("Add strips");
+            assert_eq!(k.engine().output.fixtures.len(), lights + 1);
+            assert!(!k.sees("Add a controller"));
+        }
     }
 
     /// From the review: Setup's pages looked like an older tool; and testing a

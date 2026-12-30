@@ -19,7 +19,7 @@ On the right of the bar:
 |---|---|
 | **Show name** | A tick means saved. Click it for Undo, New, Open, Save as, the setup guide and backups. See [Saving](11-Saving.md) |
 | **Master** | How bright everything is |
-| **DMX** | Send to the real lights or not. The button says how it goes: **off**, **live**, **failing** (some of it isn't getting through), **dead** (none of it is) or **no lights** (none are set up). Right-click it for Diagnostics |
+| **DMX** | Send to the real lights or not. The button says how it goes: **off** (red while music plays), **sending**, **failing** (some of it isn't getting through), **dead** (none of it is) or **no lights** (none are set up). Right-click it for Diagnostics |
 | **Record** (the red dot) | Save what Kickline heard and did, to tune the lights later. See [Watching a set](13-Watching-a-set.md#recording-a-set) |
 | **Blackout** | All lights dark, instantly (**B**) |
 
@@ -33,7 +33,7 @@ On the right of the bar:
 | 2 | **Show and Master** | The open show, and how bright it is |
 | 3 | **DMX, Record, Blackout** | See above |
 | 4 | **The track** | What Kickline recognises, how far in it is, and a badge for [how sure it is](#the-badge-beside-the-track) |
-| 5 | **Tempo and menus** | **Link**, **Tap** and the beat. **Music ›** has the source, alerts and song sections; **Lights ›** has your controllers. **Watch** and **Perform** change the page |
+| 5 | **Tempo and menus** | **Link**, **Tap** and the beat. **Ready ›** says [what's still missing](08-Performing-live.md#before-doors-ready). **Music ›** has the source, alerts and song sections; **Lights ›** has your controllers. **Watch** and **Perform** change the page |
 | 6 | **Waveform** | What has just played (bass blue, mids orange, highs white), what comes next once the track is known, the BPM and the part of the song |
 | 7 | **Stage preview** | Your rig, exactly as the lights show it. **Preview only** means DMX is off |
 | 8 | **Colours** | Palettes. Click one to recolour the show. See [Colours](06-Colours.md) |
@@ -82,7 +82,7 @@ Pick a page from the list on the left:
 | **Music** | Audio input and drum detection. [Connect your music](03-Connect-music.md) |
 | **Controllers** | MIDI controllers and OSC. [Performing live](08-Performing-live.md#midi-and-osc-controllers) |
 | **DMX values** | Every channel being sent, live |
-| **Diagnostics** | Network checks, the log and problem reports. [Troubleshooting](12-Troubleshooting.md) |
+| **Diagnostics** | What needs you, set recording, problem reports, every check and the log. [Troubleshooting](12-Troubleshooting.md) |
 | **Updates** | New versions, and what each one brought. [New versions](01-Install.md#new-versions) |
 
 **Theme** (bottom left) switches between four dark themes made for dark venues:
@@ -91,8 +91,8 @@ Tungsten, Gel, Stage, and High contrast (pure black and yellow, with the biggest
 ## Watch and Performance mode
 
 - **Watch** (**W**) shows just the lights, as big as the window.
-- **Performance mode** (**P**) shows the part of the song, the look, your lights
-  and three big buttons, readable from across the booth.
+- **Performance mode** (**P**) shows the part of the song, the look, your lights,
+  the colours, Blackout and three big buttons, readable from across the booth.
 
 Press the same key again, or **Esc**, to go back.
 
