@@ -454,8 +454,8 @@ fn choices(v: &mut View, ui: &mut egui::Ui, shown: &Shown) {
         v.s.updates.ask(Ask::How(h));
     }
     ui.label(RichText::new(match now {
-        How::Itself => "Fetched in the background, checked, and put in when you close Kickline. Never while music plays, a set is recorded or Show mode is on.",
-        How::Tell => "Kickline looks once a day while no music plays, and says so on Live. You choose when it goes in.",
+        How::Itself => "Kickline looks when you open it and every hour. A new version is fetched in the background, checked, and put in when you close Kickline. Never while music plays, a set is recorded or Show mode is on.",
+        How::Tell => "Kickline looks when you open it and every hour, while no music plays, and says so on Live. You choose when it goes in.",
         How::Never => "Kickline only looks when you press Look now.",
     }).color(t.weak));
     match can {

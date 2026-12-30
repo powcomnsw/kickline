@@ -58,7 +58,7 @@ your lights.
 
 ## New versions
 
-Once a day, while no music plays, Kickline looks whether there is a new version. If there is,
+Each time you open it, and every hour, Kickline looks whether there is a new version, while no music plays. If there is,
 it says so on **Live**, beside the waveform, and puts a dot on **Setup**.
 
 ![Setup › Updates](images/updates.png)

@@ -44,7 +44,17 @@ impl State {
 }
 
 /// The smallest and largest zoom on the stage canvas.
-const ZOOM_RANGE: (f32, f32) = (1.0, 12.0);
+const ZOOM_RANGE: (f32, f32) = (0.5, 12.0);
+/// Where the buttons for it stop.
+const ZOOM_STOPS: [f32; 11] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0];
+
+/// The next stop after `zoom`, which a pinch may have left between two.
+fn zoom_stop(zoom: f32, larger: bool) -> Option<f32> {
+    match larger {
+        true => ZOOM_STOPS.into_iter().find(|z| *z > zoom * 1.005),
+        false => ZOOM_STOPS.into_iter().rev().find(|z| *z < zoom * 0.995),
+    }
+}
 
 /// The stage as drawn at `zoom` and `pan` inside `view` (the whole stage at
 /// zoom 1). Everything on the canvas is placed and hit-tested through this.
@@ -62,9 +72,13 @@ pub(crate) fn zoom_at(view: egui::Rect, zoom: f32, pan: Vec2, factor: f32, at: e
     (z1, clamp_pan(view, z1, pan))
 }
 
-/// The stage can't be pushed out of the view: at most its far edge reaches the view's.
+/// The stage can't be pushed out of the view: at most its far edge reaches the
+/// view's. One smaller than the view is in the middle of it.
 pub(crate) fn clamp_pan(view: egui::Rect, zoom: f32, pan: Vec2) -> Vec2 {
     let extra = view.size() * (zoom - 1.0);
+    if zoom <= 1.0 {
+        return -extra / 2.0;
+    }
     Vec2::new(pan.x.clamp(-extra.x, 0.0), pan.y.clamp(-extra.y, 0.0))
 }
 
@@ -176,16 +190,21 @@ pub fn in_the_dark(hand: &mut ByHand, ui: &mut egui::Ui) -> bool {
 }
 
 /// Where a light's name goes on the canvas: over its first corner, else inside
-/// it, under it or over its other end, wherever it is on no other name. One
-/// with no room anywhere is left out (the list has it), but for the one picked.
-fn place_for_name(taken: &[Rect], corners: &[Pos2], size: Vec2, picked: bool) -> Option<Pos2> {
+/// it if it is large enough, under it, at its other end, or beside it: wherever all of it
+/// is in `view` and on no other name. One with no room anywhere is left out
+/// (the list has it), but for the one picked.
+fn place_for_name(view: Rect, taken: &[Rect], corners: &[Pos2], size: Vec2, picked: bool) -> Option<Pos2> {
     let first = *corners.first()?;
     let low = corners.iter().fold(first.y, |y, p| y.max(p.y));
     let far = corners.iter().fold(first.x, |x, p| x.max(p.x));
-    let above = first + Vec2::new(2.0, -14.0);
-    let places = [above, first + Vec2::new(3.0, 2.0), Pos2::new(first.x + 2.0, low + 2.0), Pos2::new(far - size.x, first.y - 14.0)];
-    let free = |at: &Pos2| taken.iter().all(|t| !t.intersects(Rect::from_min_size(*at, size)));
-    places.into_iter().find(free).or(picked.then_some(above))
+    let above = first + Vec2::new(2.0, -size.y - 1.0);
+    let inside = (far - first.x > size.x + 4.0 && low - first.y > size.y + 2.0).then_some(first + Vec2::new(3.0, 2.0));
+    let others = [Pos2::new(first.x + 2.0, low + 2.0), Pos2::new(far - size.x, above.y), Pos2::new(far - size.x, low + 2.0), Pos2::new(far + 4.0, first.y), Pos2::new(first.x - size.x - 4.0, first.y)];
+    let free = |at: &Pos2| {
+        let name = Rect::from_min_size(*at, size);
+        view.contains_rect(name) && taken.iter().all(|t| !t.intersects(name))
+    };
+    [above].into_iter().chain(inside).chain(others).find(free).or(picked.then_some(above))
 }
 
 /// "Test the wiring": light each universe in turn, no fixtures needed. (Of a
@@ -1031,14 +1050,15 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.checkbox(&mut st.show_pixels, "Show pixel colours").on_hover_text("What each light gets right now: strip effects, groups, the light test and blackout included");
             ui.separator();
-            if ui.button("−").on_hover_text(format!("Zoom out (pinch, or {} and scroll)", crate::util::CMD)).clicked() {
-                zoom_by = Some(1.0 / 1.4);
+            let (out, larger) = (zoom_stop(st.zoom(), false), zoom_stop(st.zoom(), true));
+            if ui.add_enabled(out.is_some(), egui::Button::new("−")).on_hover_text(format!("Zoom out (pinch, or {} and scroll)", crate::util::CMD)).clicked() {
+                zoom_by = out.map(|z| z / st.zoom());
             }
             ui.label(format!("{:.0}%", st.zoom() * 100.0));
-            if ui.button("+").on_hover_text(format!("Zoom in (pinch, or {} and scroll)", crate::util::CMD)).clicked() {
-                zoom_by = Some(1.4);
+            if ui.add_enabled(larger.is_some(), egui::Button::new("+")).on_hover_text(format!("Zoom in (pinch, or {} and scroll)", crate::util::CMD)).clicked() {
+                zoom_by = larger.map(|z| z / st.zoom());
             }
-            if ui.add_enabled(st.zoom() > 1.0, egui::Button::new("Fit")).on_hover_text("Show the whole stage").clicked() {
+            if ui.add_enabled(st.zoom() != 1.0, egui::Button::new("Fit")).on_hover_text("The whole stage, as large as it fits").clicked() {
                 fit = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1077,6 +1097,8 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
         }
         let panning = st.zoom() > 1.0 && ui.input(|i| i.key_down(egui::Key::Space) || i.pointer.middle_down());
         let rect = zoomed(view, st.zoom(), st.pan);
+        // (Around a stage that is smaller than its room: darker than the page, and not the stage.)
+        painter.rect_filled(view, 0.0, crate::theme::current().bg);
         paint_frame(&painter, rect, frame);
         painter.rect_filled(
             rect,
@@ -1147,7 +1169,14 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
 
         // --- drawing
         let conflicts = output.conflicts();
-        let mut names: Vec<Rect> = Vec::new();
+        // (No name lies on another, nor on a light as small as a moving head.)
+        let mut names: Vec<Rect> = output
+            .fixtures
+            .iter()
+            .map(|fx| Rect::from_points(&fx.corners(aspect).map(|(u, v)| to_screen(rect, u, v))))
+            .filter(|b| b.width().max(b.height()) < 30.0)
+            .collect();
+        let mut written = Vec::new();
         for (i, fx) in output.fixtures.iter().enumerate() {
             let Some(t) = output.types.get(fx.type_id) else {
                 continue;
@@ -1197,9 +1226,10 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
                 );
             }
             let name = painter.layout_no_wrap(fx.name.clone(), egui::FontId::proportional(11.0), col);
-            if let Some(at) = place_for_name(&names, &pts, name.size(), sel) {
-                names.push(Rect::from_min_size(at, name.size()));
-                painter.galley(at, name, col);
+            if let Some(at) = place_for_name(view, &names, &pts, name.size(), sel) {
+                let place = Rect::from_min_size(at, name.size());
+                names.push(place);
+                written.push((place, name, col));
             }
             if sel {
                 let (rs, rot) = handles(fx, aspect, rect);
@@ -1212,6 +1242,11 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
                 painter.line_segment([to_screen(rect, top.0, top.1), rot], Stroke::new(1.0, col));
                 painter.circle_filled(rot, HANDLE, col);
             }
+        }
+        // (Over all the lights, on something dark: a name among pixels couldn't be read.)
+        for (place, name, col) in written {
+            painter.rect_filled(place.expand2(Vec2::new(2.0, 0.0)), 2.0, Color32::from_black_alpha(190));
+            painter.galley(place.min, name, col);
         }
 
     }));
@@ -1301,11 +1336,37 @@ mod tests {
         assert_eq!(z, 2.0);
         let after = to_canvas(zoomed(view, z, pan), at);
         assert!((before.0 - after.0).abs() < 1e-5 && (before.1 - after.1).abs() < 1e-5, "{before:?} {after:?}");
-        // Zooming out past the whole stage stops at the whole stage.
+        // The whole stage fills the view; smaller, it stops at half, in the middle.
+        assert_eq!(zoom_at(view, z, pan, 0.5, at), (1.0, Vec2::ZERO));
         let (z, pan) = zoom_at(view, z, pan, 0.1, at);
-        assert_eq!((z, pan), (1.0, Vec2::ZERO));
+        assert_eq!((z, zoomed(view, z, pan).center(), zoomed(view, z, pan).size()), (0.5, view.center(), view.size() / 2.0));
         // Panning can't push the stage out of view.
         assert_eq!(clamp_pan(view, 2.0, Vec2::new(-5000.0, 300.0)), Vec2::new(-800.0, 0.0));
+    }
+
+    /// "Why can't I zoom to less than 100 %?" The handle that turns a light is
+    /// above it: of his heads, at the top of the stage, it was out of the view.
+    #[test]
+    fn zoomed_out_a_light_at_the_edge_can_be_turned() {
+        let view = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), Vec2::new(600.0, 337.0));
+        let mut k = Kickline::with_the_face();
+        let mut head = k.engine().output.fixtures[0].clone();
+        (head.x, head.y, head.w, head.h, head.rotation) = (0.2, 0.03, 0.02, 0.035, 0.0);
+        let turn = |z: f32| handles(&head, 600.0 / 337.0, zoomed(view, z, clamp_pan(view, z, Vec2::ZERO))).1;
+        assert!(!view.contains(turn(1.0)) && view.contains(turn(0.75)));
+
+        // "What's the logic behind the increments?" Round numbers, both ways, and Fit from both sides.
+        k.glass.size = Vec2::new(1280.0, 800.0);
+        k.click("Setup");
+        let mut seen = Vec::new();
+        for button in ["+", "+", "Fit", "−", "−", "−", "Fit"] {
+            k.click(button);
+            seen.push((k.app.ao.zoom() * 100.0).round() as i32);
+        }
+        assert_eq!(seen, [125, 150, 100, 75, 50, 50, 100]);
+        // After a pinch, to the next round one; and nowhere past the ends.
+        assert_eq!((zoom_stop(1.1, true), zoom_stop(1.1, false)), (Some(1.25), Some(1.0)));
+        assert_eq!((zoom_stop(12.0, true), zoom_stop(0.5, false)), (None, None));
     }
 
     use lumen_output::ArtNode;
@@ -1376,14 +1437,59 @@ mod tests {
         let corners = |x: f32, y: f32| [Pos2::new(x, y), Pos2::new(x + 60.0, y), Pos2::new(x + 60.0, y + 40.0), Pos2::new(x, y + 40.0)];
         let mut taken: Vec<Rect> = Vec::new();
         for k in 0..12 {
-            let at = place_for_name(&taken, &corners(100.0 + k as f32 * 3.0, 100.0 + k as f32), size, false);
+            let at = place_for_name(Rect::EVERYTHING, &taken, &corners(100.0 + k as f32 * 3.0, 100.0 + k as f32), size, false);
             taken.extend(at.map(|at| Rect::from_min_size(at, size)));
         }
         assert!(taken.len() > 2, "more than the first finds a place: {}", taken.len());
         for (i, a) in taken.iter().enumerate() {
             assert!(taken[..i].iter().all(|b| !a.intersects(*b)));
         }
-        assert!(place_for_name(&taken, &corners(103.0, 101.0), size, true).is_some(), "the one picked always has its name");
+        assert!(place_for_name(Rect::EVERYTHING, &taken, &corners(103.0, 101.0), size, true).is_some(), "the one picked always has its name");
+    }
+
+    /// He saw it on the Dragon stage: the four heads hang at the top of it, and
+    /// their names were cut off by its edge.
+    #[test]
+    fn a_light_at_the_edge_of_the_stage_has_its_whole_name() {
+        for size in [None, Some(Vec2::new(1280.0, 800.0)), Some(Vec2::new(1590.0, 912.0))] {
+            let mut k = Kickline::with_the_face();
+            k.glass.size = size.unwrap_or(k.glass.size);
+            {
+                let mut e = k.engine();
+                e.output.fixtures.truncate(4);
+                // (As small as a head, in the corners.)
+                for (f, (name, x, y)) in e.output.fixtures.iter_mut().zip([("Top left", 0.01, 0.02), ("Top right", 0.99, 0.02), ("Low left", 0.01, 0.98), ("Low right", 0.99, 0.98)]) {
+                    (f.name, f.x, f.y, f.w, f.h, f.rotation) = (name.into(), x, y, 0.02, 0.035, 0.0);
+                }
+            }
+            k.click("Setup");
+            let words = k.words();
+            for name in ["Top left", "Top right", "Low left", "Low right"] {
+                assert!(words.iter().any(|(w, _)| w == name), "{size:?}: no {name}");
+            }
+        }
+    }
+
+    /// And in a smaller window the wing's name lay on the head beside it, which
+    /// had none of its own then.
+    #[test]
+    fn a_small_light_beside_a_large_one_keeps_its_name_and_is_not_covered() {
+        let mut k = Kickline::with_the_face();
+        k.glass.size = Vec2::new(1280.0, 800.0);
+        {
+            let mut e = k.engine();
+            e.output.fixtures.truncate(2);
+            for (f, (name, x, y, w, h)) in e.output.fixtures.iter_mut().zip([("The wing", 0.8, 0.5, 0.2, 0.86), ("The head", 0.75, 0.03, 0.02, 0.035)]) {
+                (f.name, f.x, f.y, f.w, f.h, f.rotation) = (name.into(), x, y, w, h, 0.0);
+            }
+        }
+        k.click("Setup");
+        let words = k.words();
+        let at = |name: &str| words.iter().find(|(w, _)| w == name).unwrap_or_else(|| panic!("no {name}")).1;
+        let (wing, head) = (at("The wing"), at("The head"));
+        assert!(!wing.intersects(head));
+        // (The head is above the wing: a name over the wing's corner would be on it.)
+        assert!(wing.top() > head.top(), "{wing:?} {head:?}");
     }
 
     /// The form for a pixel controller was as long as the page was high. Under

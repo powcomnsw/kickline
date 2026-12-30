@@ -1,6 +1,6 @@
 //! New versions of Kickline itself.
 //!
-//! Once a day, when no music plays, Kickline asks GitHub which release is the
+//! Each time it is opened, and every hour, when no music plays, Kickline asks GitHub which release is the
 //! newest. What happens then is the DJ's choice: it says so (`How::Tell`), it
 //! fetches it and puts it in when he closes Kickline (`How::Itself`), or it
 //! never looks. Nothing is fetched in Show mode, nor while music plays or a
@@ -28,9 +28,8 @@ const FILES: &str = "https://github.com/powcomnsw/kickline/releases/download/";
 /// The releases, for whoever fetches one by hand.
 pub const PAGE: &str = "https://github.com/powcomnsw/kickline/releases/latest";
 
-/// Looked at again after this long (seconds), and after trouble.
-const DAY: u64 = 20 * 3600;
-const AGAIN: u64 = 3600;
+/// Looked at again after this long (seconds), also after trouble.
+const HOUR: u64 = 3600;
 /// More than any release (bytes).
 const MOST: u64 = 300 * 1024 * 1024;
 
@@ -390,6 +389,8 @@ struct Updates {
     memory: Memory,
     doing: Doing,
     trouble: Option<Trouble>,
+    /// GitHub has answered since Kickline was opened.
+    has_looked: bool,
     /// After trouble: not before this time.
     not_before: u64,
     out: Arc<Mutex<Shown>>,
@@ -436,7 +437,7 @@ fn run(mut u: Updates, asks: Receiver<Ask>) {
 impl Updates {
     fn new(data: PathBuf, fetch: Box<dyn Fetch>, system: System, version: &str, first_start: bool) -> Updates {
         let memory: Memory = std::fs::read(data.join("updates.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let mut u = Updates { data, fetch, start: Box::new(start_installer), system, version: version.into(), memory, doing: Doing::Nothing, trouble: None, not_before: 0, out: Default::default(), may: Default::default() };
+        let mut u = Updates { data, fetch, start: Box::new(start_installer), system, version: version.into(), memory, doing: Doing::Nothing, trouble: None, has_looked: false, not_before: 0, out: Default::default(), may: Default::default() };
         if first_start && u.memory.shown.is_empty() {
             u.memory.shown = newest_news();
             u.remember();
@@ -550,7 +551,7 @@ impl Updates {
             return;
         }
         // (A clock that was put back mustn't keep it from looking.)
-        let due = self.memory.looked > now || now - self.memory.looked >= DAY;
+        let due = !self.has_looked || self.memory.looked > now || now - self.memory.looked >= HOUR;
         if due {
             self.look(now);
         }
@@ -573,6 +574,7 @@ impl Updates {
                 if is_newer(&r.version, &self.version) && self.memory.newest.as_ref().is_none_or(|n| n.version != r.version) {
                     crate::log::info("updates", format!("Kickline {} is out", r.version));
                 }
+                self.has_looked = true;
                 self.memory.looked = now;
                 self.memory.newest = Some(r);
                 self.remember();
@@ -581,7 +583,7 @@ impl Updates {
             }
             Err(e) => {
                 crate::log::warn("updates", format!("looking for a new version: {e}"));
-                (self.doing, self.trouble, self.not_before) = (was, Some(Trouble::NoAnswer), now + AGAIN);
+                (self.doing, self.trouble, self.not_before) = (was, Some(Trouble::NoAnswer), now + HOUR);
             }
         }
     }
@@ -630,7 +632,7 @@ impl Updates {
             Err(e) if e == STOPPED => {}
             Err(e) => {
                 crate::log::warn("updates", format!("fetching {}: {e}", r.version));
-                (self.trouble, self.not_before) = (Some(Trouble::NotFetched), now + AGAIN);
+                (self.trouble, self.not_before) = (Some(Trouble::NotFetched), now + HOUR);
             }
         }
     }
@@ -813,15 +815,12 @@ mod tests {
         assert_eq!((s.newer.as_ref().unwrap().version.as_str(), s.doing, s.looked, s.passed), ("0.15.10", Doing::Nothing, NOW, false));
         assert_eq!(s.newer.unwrap().news().unwrap().items[0].what, "Cues");
         assert_eq!(web.fetched.load(Ordering::Relaxed), 0);
-        // Once a day, not every time Kickline is opened.
-        kickline(&d, &web).by_itself(NOW + 3600);
-        assert_eq!(web.looked.load(Ordering::Relaxed), 1);
         assert!(seen(&kickline(&d, &web)).newer.is_some(), "and it is still known then");
         // Put away, it stays away: until there is another.
         u.asked(Ask::Pass, NOW);
         assert!(seen(&u).passed && seen(&kickline(&d, &web)).passed);
         *web.json.lock().unwrap() = Ok(release("0.16.0", SETUP));
-        u.by_itself(NOW + DAY);
+        u.by_itself(NOW + HOUR);
         assert!(!seen(&u).passed);
         // Asked for: it is fetched, and still there the next time.
         u.asked(Ask::Get, NOW);
@@ -837,6 +836,33 @@ mod tests {
         // Put in, it is gone.
         let after = Updates::new(d.clone(), Box::new(web), System::Windows, "0.16.0", false);
         assert_eq!((seen(&after).newer, seen(&after).doing, f.exists()), (None, Doing::Nothing, false));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// He had it on Automatically, opened Kickline the morning after 0.15.6 came
+    /// out, and nothing happened: it had looked the afternoon before, and only
+    /// did so every 20 hours.
+    #[test]
+    fn it_looks_each_time_it_is_opened_and_every_hour() {
+        let (d, web) = (folder("opened"), github("0.15.5"));
+        let looked = || web.looked.load(Ordering::Relaxed);
+        let mut u = kickline(&d, &web);
+        u.asked(Ask::How(How::Itself), NOW);
+        u.by_itself(NOW);
+        assert_eq!(looked(), 1);
+        // Another comes out, and Kickline is opened again a few minutes later.
+        *web.json.lock().unwrap() = Ok(release("0.15.6", SETUP));
+        let mut u = kickline(&d, &web);
+        u.by_itself(NOW + 300);
+        assert_eq!((looked(), seen(&u).newer.unwrap().version.as_str()), (2, "0.15.6"));
+        assert!(matches!(seen(&u).doing, Doing::Here(f) if f.ends_with("Kickline-0.15.6-Setup.exe")), "and it is fetched");
+        // Left open, it looks every hour, not every time it could.
+        for s in (320..3900).step_by(20) {
+            u.by_itself(NOW + s);
+        }
+        assert_eq!(looked(), 2);
+        u.by_itself(NOW + 3900);
+        assert_eq!(looked(), 3);
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -862,7 +888,7 @@ mod tests {
         assert_eq!(counts(), (1, 1));
         assert!(matches!(seen(&u).doing, Doing::Here(_)), "fetched by itself");
         u.asked(Ask::How(How::Never), NOW);
-        u.by_itself(NOW + 10 * DAY);
+        u.by_itself(NOW + 10 * HOUR);
         assert_eq!(counts(), (1, 1));
         // Nor does one that he asked for go on once a set has begun.
         let (d, mut web) = (folder("asked"), github("0.15.5"));
@@ -926,14 +952,14 @@ mod tests {
         u.by_itself(NOW);
         assert_eq!((seen(&u).doing, seen(&u).trouble), (Doing::Nothing, Some(Trouble::TakenAway)));
         for k in 1..60 {
-            u.by_itself(NOW + k * AGAIN);
+            u.by_itself(NOW + k * HOUR);
         }
         let mut u = kickline(&d, &web);
         assert_eq!(seen(&u).trouble, Some(Trouble::TakenAway), "said again the next time");
-        u.by_itself(NOW + 9 * DAY);
+        u.by_itself(NOW + 9 * HOUR);
         assert_eq!((web.fetched.load(Ordering::Relaxed), seen(&u).trouble), (1, Some(Trouble::TakenAway)));
         // He asks for it himself (and has told the scanner to let it be), or there is another.
-        u.asked(Ask::Get, NOW + 9 * DAY);
+        u.asked(Ask::Get, NOW + 9 * HOUR);
         assert!(matches!(seen(&u).doing, Doing::Here(_)) && seen(&u).trouble.is_none());
         assert_eq!(seen(&kickline(&d, &web)).trouble, None);
         let _ = std::fs::remove_dir_all(d);
@@ -957,7 +983,7 @@ mod tests {
         assert_eq!(e.words("0.15.5"), "Windows didn't start 0.15.5. It says: \"The file contains a virus.\"");
         // By itself it isn't fetched and started again every time Kickline is closed.
         let mut u = kickline(&d, &web);
-        u.by_itself(NOW + 3 * DAY);
+        u.by_itself(NOW + 3 * HOUR);
         assert_eq!((seen(&u).doing, seen(&u).trouble, web.fetched.load(Ordering::Relaxed)), (Doing::Nothing, trouble, 1));
         // There is another: that one is fetched, and it starts.
         *web.json.lock().unwrap() = Ok(release("0.15.6", SETUP));
@@ -967,17 +993,17 @@ mod tests {
             s.lock().unwrap().push((f.to_path_buf(), open_after));
             Ok(())
         });
-        u.by_itself(NOW + 5 * DAY);
+        u.by_itself(NOW + 5 * HOUR);
         let (done, is_done) = std::sync::mpsc::channel();
-        u.asked(Ask::Start { open_after: false, done: Some(done) }, NOW + 5 * DAY);
+        u.asked(Ask::Start { open_after: false, done: Some(done) }, NOW + 5 * HOUR);
         let new = f.with_file_name("Kickline-0.15.6-Setup.exe");
-        assert_eq!((seen(&u).doing, seen(&u).trouble, is_done.try_recv()), (Doing::Started(NOW + 5 * DAY), None, Ok(())));
+        assert_eq!((seen(&u).doing, seen(&u).trouble, is_done.try_recv()), (Doing::Started(NOW + 5 * HOUR), None, Ok(())));
         assert_eq!(*started.lock().unwrap(), [(new.clone(), false)]);
         // Kickline stayed open after all (a set began): its installer gives up, and it is ready for another time.
         u.may.quiet.store(false, Ordering::Relaxed);
-        u.by_itself(NOW + 5 * DAY + 20);
-        assert_eq!(seen(&u).doing, Doing::Started(NOW + 5 * DAY), "it is still waiting");
-        u.by_itself(NOW + 5 * DAY + 70);
+        u.by_itself(NOW + 5 * HOUR + 20);
+        assert_eq!(seen(&u).doing, Doing::Started(NOW + 5 * HOUR), "it is still waiting");
+        u.by_itself(NOW + 5 * HOUR + 70);
         assert_eq!(seen(&u).doing, Doing::Here(new.clone()));
         // Changed on the disk since: it is never started.
         std::fs::write(&new, b"something else").unwrap();
@@ -1030,7 +1056,7 @@ mod tests {
         }
         assert_eq!((web.looked.load(Ordering::Relaxed), seen(&u).trouble), (1, Some(Trouble::NoAnswer)));
         *web.json.lock().unwrap() = Ok(release("0.15.5", SETUP));
-        u.by_itself(NOW + AGAIN);
+        u.by_itself(NOW + HOUR);
         assert!(seen(&u).newer.is_some() && seen(&u).trouble.is_none());
         let _ = std::fs::remove_dir_all(d);
     }

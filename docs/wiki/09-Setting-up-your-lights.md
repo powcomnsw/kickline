@@ -105,7 +105,7 @@ On the stage:
 | Move a light | Drag it |
 | Resize | Drag the corner handle |
 | Rotate | Drag the round handle |
-| Zoom in | Pinch, or **⌘-scroll** |
+| Zoom | **−** and **+**, pinch, or **⌘-scroll**. Below 100 % there is room around the stage, so you can reach the round handle of a light at its edge |
 | Move around when zoomed | Scroll, or hold **Space** and drag |
 
 **Show pixel colours**, above the stage, shows what each light gets right now: strip

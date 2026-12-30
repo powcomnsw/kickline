@@ -18,7 +18,7 @@ Biggest benefit first. The ones marked *proposed* wait for the DJ's yes.
 
 **1. Prove it on the rig**
 - [ ] v0.15.6 on the Mac, with rekordbox and the lights
-- [ ] The first update from inside Kickline: from a test build to v0.15.6 on Windows
+- [x] The first update from inside Kickline: from a test build to v0.15.6 on Windows
 - [ ] A real MIDI controller: what a pad or knob does reaches the lights another way since v0.15.6
 - [ ] The moment before the drop, drops that develop, track themes and modifiers, on the lights
 - [ ] The bass knob in a real set: a few cuts with rekordbox, to see how quickly it's noticed

@@ -35,7 +35,7 @@ On Windows, use **Ctrl** where it says **⌘**.
 
 | Key | Does |
 |---|---|
-| Pinch, or **⌘-scroll** | Zoom into the stage |
+| Pinch, or **⌘-scroll** | Zoom in and out |
 | Scroll, or hold **Space** and drag | Move around when zoomed |
 
 ## While recording a set
