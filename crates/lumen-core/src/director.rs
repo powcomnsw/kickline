@@ -14,7 +14,6 @@
 use crate::fx::{registry, EffectFile, LibraryClip};
 use crate::generator::Generator;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use crate::audio::AudioBands;
 use crate::composition::{Clip, Layer};
 use crate::blend::BlendMode;
@@ -33,11 +32,13 @@ mod order;
 mod pick;
 mod rules;
 mod track;
+mod turns;
 
 use energy::{way_up, Energy};
 use landing::Landing;
 use pick::{Dice, Picks, Wanted};
 use track::{Track, COLOURS_BEATS};
+use turns::{may_file, may_own, FileTurns, StageTurns};
 pub use order::OwnOrder;
 use order::Turn;
 pub use rules::{ByGroup, GroupRules, There};
@@ -461,10 +462,6 @@ fn drop_support(size: Option<f32>) -> f32 {
 /// bars before the part, a look's worth of four being the least worth seeing.)
 const PART_SOON_BARS: f32 = 4.0;
 
-/// The stage's own looks have one turn in this many in their part of the song:
-/// often enough to be this stage's, seldom enough to stay special.
-const STAGE_ONE_IN: u32 = 3;
-
 /// Beats a groove or a breakdown lasts before its look shows.
 const CALM_SETTLE_BEATS: u32 = 2;
 /// Beats within which going back to the part before brings its look back
@@ -522,16 +519,8 @@ pub struct Director {
     /// The calm look that last had its turn between tracks, and the beat it (or one being tried) came on.
     calm_last: String,
     calm_at: f64,
-    /// Changes so far that an effect file could have stood in for, by role.
-    turns: [u32; 3],
-    /// The effect file the next look applied is: it plays by itself.
-    alone: Option<Arc<EffectFile>>,
-    /// Which effect file plays by itself next, part by part.
-    alone_next: [usize; 5],
-    /// The next look applied is this one of the stage's own.
-    of_stage: Option<StageLook>,
-    /// Looks each part has had, and those of the stage's own among them.
-    stage_turns: [(u32, usize); 5],
+    file_turns: FileTurns,
+    stage_turns: StageTurns,
     /// The last each part had, for the DJ's own order.
     had: [Option<String>; 5],
     /// How far each group with rules is on in this part of the song.
@@ -542,12 +531,6 @@ pub struct Director {
     showing: Option<StageLook>,
     /// One of the stage's own that is being made: tried before it is saved.
     pub draft: Option<StageLook>,
-    /// A look is being shown by hand: no effect files in it.
-    as_written: bool,
-    /// Whose turn is next, by role.
-    next: [usize; 3],
-    /// What stood in lately: (part, look, an effect id for each slot).
-    stood: Vec<(Section, &'static str, Vec<Option<String>>)>,
 }
 
 impl Default for Director {
@@ -581,11 +564,8 @@ impl Default for Director {
             idle: false,
             calm_last: String::new(),
             calm_at: 0.0,
-            turns: [0; 3],
-            alone: None,
-            alone_next: [0; 5],
-            of_stage: None,
-            stage_turns: Default::default(),
+            file_turns: FileTurns::default(),
+            stage_turns: StageTurns::default(),
             had: Default::default(),
             group_on: BTreeMap::new(),
             rights: Vec::new(),
@@ -594,9 +574,6 @@ impl Default for Director {
             skip: false,
             next_in_bars: None,
             another_next: false,
-            as_written: false,
-            next: [0; 3],
-            stood: Vec::new(),
         }
     }
 }
@@ -624,6 +601,23 @@ fn strobes(l: &Layer) -> bool {
             Generator::Library(f) => registry::ready(&f.id).is_some_and(|e| e.tags.strobe),
             g => scenes::tags_for(&scenes::name(g)).strobe,
         })
+}
+
+/// How something is put on.
+#[derive(Clone, Copy)]
+struct How {
+    /// Now, not melting over.
+    at_once: bool,
+    /// It was on a moment ago: what stood in for its effects is back too.
+    back: bool,
+    /// Just as it is: no effect files in it.
+    as_written: bool,
+}
+
+impl How {
+    /// So that what was asked for is what is seen.
+    const BY_HAND: How = How { at_once: true, back: false, as_written: true };
+    const MELTING: How = How { at_once: false, back: false, as_written: false };
 }
 
 impl Director {
@@ -749,103 +743,6 @@ impl Director {
             .map_or(m, |sc| playbook::Move { effect: sc.name.as_str(), ..m })
     }
 
-    /// May Auto play this effect file at all just now?
-    fn file_ok(s: &DirectorSettings, e: &EffectFile) -> bool {
-        s.library_effects.contains(&e.id) && !(s.flash_safe && e.tags.strobe)
-    }
-
-    /// Is there anything on this stage it can be made out on?
-    fn reads(&self, e: &EffectFile, inp: &Input) -> bool {
-        let shape = |sl: &Slot| sl.group.as_ref().and_then(|g| inp.shapes.iter().find(|(n, _)| n == g)).map_or(crate::shape::Shape::Mixed, |x| x.1);
-        self.slots.iter().any(|sl| sl.role == e.tags.role && e.fits(shape(sl)))
-    }
-
-    /// The effect file to play by itself in this part, when no built-in look
-    /// may: the ticked ones that suit the part and read on the stage take
-    /// turns. (Wherever the files are ticked, "Auto plays what is on" has to hold.)
-    fn file_alone(&mut self, s: &DirectorSettings, inp: &Input) -> Option<Arc<EffectFile>> {
-        let fits: Vec<Arc<EffectFile>> = s
-            .library_effects
-            .iter()
-            .filter_map(|id| registry::ready(id))
-            .filter(|e| Self::file_ok(s, e) && e.tags.suits(inp.section) && self.reads(e, inp))
-            .collect();
-        if fits.is_empty() {
-            return None;
-        }
-        let n = &mut self.alone_next[inp.section.index()];
-        *n += 1;
-        Some(fits[(*n - 1) % fits.len()].clone())
-    }
-
-    /// The effect files standing in for the look's own effects, slot by slot.
-    /// The ones ticked take turns, one change in `ONE_IN` of each role, and one
-    /// role at a time, so they never pile up and slow the lights. No
-    /// random numbers are used, so without any ticked nothing changes at all.
-    fn stand_ins(&mut self, s: &DirectorSettings, look: &'static Look, inp: &Input, back: bool) -> Vec<Option<Arc<EffectFile>>> {
-        const ONE_IN: u32 = 3;
-        let mut out = vec![None; self.slots.len()];
-        if self.of_stage.is_some() {
-            return out;
-        }
-        let shape_of = |sl: &Slot| sl.group.as_ref().and_then(|g| inp.shapes.iter().find(|(n, _)| n == g)).map_or(crate::shape::Shape::Mixed, |x| x.1);
-        // An effect file playing by itself: on every slot of its role it reads on
-        // (or, chosen by hand where it reads on none, on all of them: it was asked for).
-        if let Some(e) = self.alone.take() {
-            let none_fit = !self.slots.iter().any(|sl| sl.role == e.tags.role && e.fits(shape_of(sl)));
-            for (o, sl) in out.iter_mut().zip(&self.slots) {
-                if sl.role == e.tags.role && (none_fit || e.fits(shape_of(sl))) {
-                    *o = Some(e.clone());
-                }
-            }
-            return out;
-        }
-        // (In an order of the DJ's own they have turns of their own.)
-        if s.library_effects.is_empty() || inp.idle || self.as_written || s.own_order[inp.section.index()].on {
-            return out;
-        }
-        let ready: Vec<Arc<EffectFile>> = s.library_effects.iter().filter_map(|id| registry::ready(id)).filter(|e| Self::file_ok(s, e)).collect();
-        // Going back to a look brings back what stood in for it.
-        if let Some((_, _, ids)) = self.stood.iter().rev().find(|x| back && x.0 == inp.section && x.1 == look.id) {
-            for (o, id) in out.iter_mut().zip(ids) {
-                *o = id.as_ref().and_then(|id| ready.iter().find(|e| e.id == *id)).cloned();
-            }
-            return out;
-        }
-        let mut standing = false;
-        for (r, (role, has)) in [(Role::Wash, look.wash.is_some()), (Role::Motion, look.motion.is_some()), (Role::Accent, look.accent.is_some())].into_iter().enumerate() {
-            if !has {
-                continue;
-            }
-            let shape = |sl: &Slot| sl.group.as_ref().and_then(|g| inp.shapes.iter().find(|(n, _)| n == g)).map_or(crate::shape::Shape::Mixed, |x| x.1);
-            // For each slot of this role, which of them would do.
-            let fits: Vec<&Arc<EffectFile>> = ready
-                .iter()
-                .filter(|e| e.tags.role == role && e.tags.suits(inp.section))
-                .filter(|e| self.slots.iter().any(|sl| sl.role == role && e.fits(shape(sl))))
-                .collect();
-            if fits.is_empty() {
-                continue;
-            }
-            self.turns[r] += 1;
-            if self.turns[r] < ONE_IN || standing {
-                continue;
-            }
-            self.turns[r] = 0;
-            standing = true;
-            let from = self.next[r];
-            self.next[r] += 1;
-            for (o, sl) in out.iter_mut().zip(&self.slots).filter(|(_, sl)| sl.role == role) {
-                *o = (0..fits.len()).map(|k| fits[(from + k) % fits.len()]).find(|e| e.fits(shape(sl))).cloned();
-            }
-        }
-        self.stood.push((inp.section, look.id, out.iter().map(|e| e.as_ref().map(|e| e.id.clone())).collect()));
-        if self.stood.len() > 4 {
-            self.stood.remove(0);
-        }
-        out
-    }
-
     /// Speed an effect up for a build-up. With flash-safe on, what goes on and
     /// off over all its lights at once does so once a beat at most, and an
     /// effect file is only as fast as it was checked at. (What runs along the
@@ -862,12 +759,19 @@ impl Director {
         f.min(most)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn apply_look(&mut self, s: &DirectorSettings, look: &'static Look, inp: &Input, auto: &mut [Layer], instant: bool, back: bool, beat: f64) {
-        let stand_ins = self.stand_ins(s, look, inp, back);
-        let of_stage = self.of_stage.take();
+    /// Put this on: each slot gets its part of it, crossfading from what it was
+    /// playing (one that has none in it fades out).
+    fn put_on(&mut self, s: &DirectorSettings, what: Turn, how: How, inp: &Input, auto: &mut [Layer], beat: f64) {
+        let name = what.id();
+        let look = if let Turn::Look(l) = &what { l } else { &playbook::FILE_ONLY[inp.section.index()] };
+        let stand_ins = match &what {
+            Turn::Look(l) if !how.as_written => self.file_turns.stand_in(s, l, &self.slots, inp, how.back),
+            Turn::File(e) => turns::by_itself(&self.slots, e, inp),
+            _ => vec![None; self.slots.len()],
+        };
+        let of_stage = if let Turn::Own(l) = what { Some(l) } else { None };
         self.look = Some(look);
-        self.look_name = look.id.to_string();
+        self.look_name = name;
         self.picked += 1;
         self.tried = false;
         self.bars_in_look = 0;
@@ -879,8 +783,7 @@ impl Director {
                 Role::Motion => look.motion,
                 Role::Accent => look.accent,
             };
-            let shape = self.slots[si].group.as_ref().and_then(|g| inp.shapes.iter().find(|(n, _)| n == g)).map(|(_, sh)| *sh);
-            let mv = match (role, shape) {
+            let mv = match (role, turns::shape_of(&self.slots[si], inp)) {
                 (Role::Motion, Some(sh)) => mv.map(|m| Self::fit_shape(s, m, sh, inp.section)),
                 _ => mv,
             };
@@ -939,8 +842,11 @@ impl Director {
             }
             sl.cur = new;
             sl.fade = 0.0;
-            sl.fade_beats = if instant { AT_ONCE_BEATS } else { role_fade(role) };
+            sl.fade_beats = if how.at_once { AT_ONCE_BEATS } else { role_fade(role) };
             sl.last_pick = beat;
+        }
+        if of_stage.is_some() {
+            self.showing = of_stage;
         }
     }
 
@@ -978,20 +884,16 @@ impl Director {
     /// the next change Auto would make anyway. False when it can't be shown:
     /// it isn't there, or it strobes and Flash-safe is on.
     fn try_now(&mut self, s: &DirectorSettings, id: &str, inp: &Input, auto: &mut [Layer], beat: f64) -> bool {
-        if let Some(file) = id.strip_prefix("fx:") {
-            let Some(e) = registry::ready(file).filter(|e| !(s.flash_safe && e.tags.strobe)) else { return false };
-            self.apply_file(s, e, inp, auto, true, beat);
+        let what = if let Some(file) = id.strip_prefix("fx:") {
+            registry::ready(file).filter(|e| !(s.flash_safe && e.tags.strobe)).map(Turn::File)
         } else if let Some(own) = id.strip_prefix(stage_look::PREFIX) {
             let draft = self.draft.take().filter(|l| l.id == own);
-            let Some(l) = draft.or_else(|| s.stage_looks.iter().find(|l| l.id == own).cloned()).filter(|l| l.fits(inp.groups) && !(s.flash_safe && l.strobe())) else { return false };
-            self.apply_stage(s, l, inp, auto, true, beat);
+            draft.or_else(|| s.stage_looks.iter().find(|l| l.id == own).cloned()).filter(|l| l.fits(inp.groups) && !(s.flash_safe && l.strobe())).map(Turn::Own)
         } else {
-            let Some(l) = playbook::find_any(id).filter(|l| !(s.flash_safe && l.strobe())) else { return false };
-            // Just as it is, so the look that was asked for is the one seen.
-            self.as_written = true;
-            self.apply_look(s, l, inp, auto, true, false, beat);
-            self.as_written = false;
-        }
+            playbook::find_any(id).filter(|l| !(s.flash_safe && l.strobe())).map(Turn::Look)
+        };
+        let Some(what) = what else { return false };
+        self.put_on(s, what, How::BY_HAND, inp, auto, beat);
         self.why = "asked for by hand";
         self.tried = true;
         self.shown = Some(inp.section);
@@ -1009,72 +911,9 @@ impl Director {
         self.tried = false;
     }
 
-    /// Put an effect file on the slots by itself.
-    fn apply_file(&mut self, s: &DirectorSettings, e: Arc<EffectFile>, inp: &Input, auto: &mut [Layer], instant: bool, beat: f64) {
-        let name = format!("fx:{}", e.id);
-        self.alone = Some(e);
-        self.apply_look(s, &playbook::FILE_ONLY[inp.section.index()], inp, auto, instant, false, beat);
-        self.look_name = name;
-    }
-
     /// The effect file or the stage's own look playing by itself just now, by name.
     fn by_itself(&self) -> Option<&str> {
         Some(self.look_name.as_str()).filter(|n| n.starts_with("fx:") || n.starts_with(stage_look::PREFIX))
-    }
-
-    /// Put one of the stage's own looks on: each group's piece on its own
-    /// slot, and nothing over the whole stage.
-    fn apply_stage(&mut self, s: &DirectorSettings, l: StageLook, inp: &Input, auto: &mut [Layer], instant: bool, beat: f64) {
-        let name = l.engine_id();
-        self.showing = Some(l.clone());
-        self.of_stage = Some(l);
-        self.apply_look(s, &playbook::FILE_ONLY[inp.section.index()], inp, auto, instant, false, beat);
-        self.look_name = name;
-    }
-
-    /// May Auto play this one of the stage's own just now?
-    fn stage_ok(s: &DirectorSettings, l: &StageLook, inp: &Input) -> bool {
-        l.on && l.fits(inp.groups) && !(s.flash_safe && l.strobe())
-    }
-
-    /// The stage's own look to play in this part, when it is its turn: the
-    /// first, and then one in `STAGE_ONE_IN`. `last_resort`: nothing else may play.
-    /// (No random numbers, so a stage without any plays just what it did.)
-    fn stage_due(&mut self, s: &DirectorSettings, inp: &Input, last_resort: bool) -> Option<StageLook> {
-        let mut fits: Vec<&StageLook> = s.stage_looks.iter().filter(|l| l.section == inp.section && Self::stage_ok(s, l, inp)).collect();
-        if !inp.steady && !last_resort {
-            fits.retain(|l| !l.needs_beat());
-        }
-        // (When nothing else may play, one that is for other drops still does.)
-        if inp.section == Section::Drop && !(last_resort && fits.iter().all(|l| !l.drops.suit(inp.drop))) {
-            fits.retain(|l| l.drops.suit(inp.drop));
-        }
-        if fits.is_empty() {
-            return None;
-        }
-        // One to play more has a second turn, after all the others have had
-        // theirs; with only such ones, they have every other turn of the part.
-        let is = |often: Often| fits.iter().filter(|l| l.often() == often).copied().collect::<Vec<_>>();
-        let (more, less) = (is(Often::More), is(Often::Less));
-        let all_more = more.len() == fits.len();
-        let mut turns: Vec<Option<&StageLook>> = fits.iter().copied().map(Some).collect();
-        if !all_more {
-            turns.extend(more.iter().copied().map(Some));
-        }
-        // One to play less gives every other of its turns to Kickline's looks.
-        if !less.is_empty() && !last_resort {
-            let again: Vec<_> = turns.iter().map(|t| t.filter(|l| l.often() != Often::Less)).collect();
-            turns.extend(again);
-        }
-        let (had, own) = &mut self.stage_turns[inp.section.index()];
-        if !last_resort {
-            *had += 1;
-            if (*had - 1) % if all_more { 2 } else { STAGE_ONE_IN } != 0 {
-                return None;
-            }
-        }
-        *own += 1;
-        turns[(*own - 1) % turns.len()].cloned()
     }
 
     /// What may play between tracks just now, in turn. Never empty.
@@ -1103,10 +942,8 @@ impl Director {
         // On from the one that had the last turn; the first when that isn't on any more.
         let i = list.iter().position(|id| *id == self.calm_last).map_or(0, |i| (i + 1) % list.len());
         let id = list[i];
-        match id.strip_prefix("fx:").and_then(registry::ready) {
-            Some(e) => self.apply_file(s, e, inp, auto, false, beat),
-            None => self.apply_look(s, playbook::find_any(id).unwrap_or(&playbook::IDLE), inp, auto, false, false, beat),
-        }
+        let what = id.strip_prefix("fx:").and_then(registry::ready).map_or_else(|| Turn::Look(playbook::find_any(id).unwrap_or(&playbook::IDLE)), Turn::File);
+        self.put_on(s, what, How::MELTING, inp, auto, beat);
         self.why = if starting { "between tracks" } else if gone { "switched off" } else { "its bars were up" };
         if !starting {
             for sl in &mut self.slots {
@@ -1156,8 +993,6 @@ impl Director {
             look: None,
             shown: None,
             left: None,
-            alone: None,
-            of_stage: None,
             draft: None,
             preview: None,
             landing: Landing::from(beat),
@@ -1237,14 +1072,10 @@ impl Director {
     /// The groups have changed and the layers are new: what was showing goes on them, and stays its time.
     fn put_back(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut [Layer], beat: f64) {
         let (tried, bars, picked) = (self.tried, self.bars_in_look, self.picked);
-        if let Some(e) = self.look_name.strip_prefix("fx:").and_then(registry::ready) {
-            self.apply_file(s, e, inp, auto, true, beat);
-        } else if let Some(l) = self.showing.clone().filter(|l| l.engine_id() == self.look_name) {
-            self.apply_stage(s, l, inp, auto, true, beat);
-        } else if let Some(l) = self.look {
-            self.as_written = true;
-            self.apply_look(s, l, inp, auto, true, false, beat);
-            self.as_written = false;
+        let file = self.look_name.strip_prefix("fx:").and_then(registry::ready).map(Turn::File);
+        let own = || self.showing.clone().filter(|l| l.engine_id() == self.look_name).map(Turn::Own);
+        if let Some(what) = file.or_else(own).or(self.look.map(Turn::Look)) {
+            self.put_on(s, what, How::BY_HAND, inp, auto, beat);
         }
         (self.tried, self.bars_in_look, self.picked) = (tried, bars, picked);
     }
@@ -1258,24 +1089,22 @@ impl Director {
         if let Some(own) = what.strip_prefix(stage_look::PREFIX) {
             return Some(Self::picture_of(s, s.stage_looks.iter().find(|l| l.id == own)?, inp, since));
         }
-        let (mut d, mut auto) = (Director::default(), Vec::new());
-        d.set_up(s, inp, &mut auto);
-        match what.strip_prefix("fx:") {
-            Some(file) => d.apply_file(s, registry::ready(file)?, inp, &mut auto, true, since),
-            None => {
-                d.as_written = true;
-                d.apply_look(s, playbook::find_any(what)?, inp, &mut auto, true, false, since);
-            }
-        }
-        d.settled(s, inp, &mut auto);
-        Some(auto)
+        let what = match what.strip_prefix("fx:") {
+            Some(file) => Turn::File(registry::ready(file)?),
+            None => Turn::Look(playbook::find_any(what)?),
+        };
+        Some(Self::picture_with(s, what, inp, since))
     }
 
     /// The same for one of the stage's own looks, saved or still being made.
     pub fn picture_of(s: &DirectorSettings, look: &StageLook, inp: &Input, since: f64) -> Vec<Layer> {
+        Self::picture_with(s, Turn::Own(look.clone()), inp, since)
+    }
+
+    fn picture_with(s: &DirectorSettings, what: Turn, inp: &Input, since: f64) -> Vec<Layer> {
         let (mut d, mut auto) = (Director::default(), Vec::new());
         d.set_up(s, inp, &mut auto);
-        d.apply_stage(s, look.clone(), inp, &mut auto, true, since);
+        d.put_on(s, what, How::BY_HAND, inp, &mut auto, since);
         d.settled(s, inp, &mut auto);
         auto
     }
@@ -1367,8 +1196,8 @@ impl Director {
         // (Nor is one of the stage's own kept that was switched off, deleted, or lost its groups. The files in it were chosen in it.)
         let own = self.look_name.strip_prefix(stage_look::PREFIX);
         let trying = self.showing.as_ref().filter(|_| self.tried && own.is_some());
-        let own_gone = own.is_some_and(|id| trying.map_or_else(|| !s.stage_looks.iter().any(|l| l.id == id && Self::stage_ok(s, l, inp)), |l| !l.fits(inp.groups)));
-        let may = |e: &EffectFile| if self.tried || own.is_some() { !(s.flash_safe && e.tags.strobe) } else { Self::file_ok(s, e) };
+        let own_gone = own.is_some_and(|id| trying.map_or_else(|| !s.stage_looks.iter().any(|l| l.id == id && may_own(s, l, inp)), |l| !l.fits(inp.groups)));
+        let may = |e: &EffectFile| if self.tried || own.is_some() { !(s.flash_safe && e.tags.strobe) } else { may_file(s, e) };
         let gone = self.slots.iter().any(|sl| matches!(&sl.base, Some(Generator::Library(c)) if registry::ready(&c.id).is_none_or(|e| !may(&e))));
         let flashes = self.tried && s.flash_safe && (self.look.is_some_and(|l| l.strobe()) || trying.is_some_and(StageLook::strobe));
         let gone = gone || own_gone;
@@ -1453,8 +1282,8 @@ impl Director {
             };
             self.held_over = false;
             let back_name = back.as_ref().and_then(|l| l.2.clone()).unwrap_or_default();
-            let back_file = back_name.strip_prefix("fx:").and_then(registry::ready).filter(|e| Self::file_ok(s, e));
-            let back_own = back_name.strip_prefix(stage_look::PREFIX).and_then(|id| s.stage_looks.iter().find(|l| l.id == id)).filter(|l| Self::stage_ok(s, l, inp)).cloned();
+            let back_file = back_name.strip_prefix("fx:").and_then(registry::ready).filter(|e| may_file(s, e));
+            let back_own = back_name.strip_prefix(stage_look::PREFIX).and_then(|id| s.stage_looks.iter().find(|l| l.id == id)).filter(|l| may_own(s, l, inp)).cloned();
             let back = back.filter(|l| l.2.is_none()).map(|l| l.1);
             if let (Some(part), Some(old)) = (self.shown.filter(|p| *p != inp.section), self.look) {
                 // (Not one that was only being tried: that isn't the part's own look.)
@@ -1469,17 +1298,15 @@ impl Director {
             let turn = back_file.map(Turn::File).or(back_own.map(Turn::Own)).or(back.map(Turn::Look));
             let turn = turn
                 .or_else(|| self.next_in_order(s, inp))
-                .or_else(|| self.stage_due(s, inp, false).map(Turn::Own))
+                .or_else(|| self.stage_turns.due(s, inp, false).map(Turn::Own))
                 .or_else(|| self.picks.look(s, &wanted, &mut self.dice).map(Turn::Look))
-                .or_else(|| self.stage_due(s, inp, true).map(Turn::Own))
-                .or_else(|| self.file_alone(s, inp).map(Turn::File));
+                .or_else(|| self.stage_turns.due(s, inp, true).map(Turn::Own))
+                .or_else(|| self.file_turns.alone(s, &self.slots, inp).map(Turn::File));
             look_changed = turn.is_some() && (part_due || opens);
             match turn {
-                Some(Turn::Look(l)) => self.apply_look(s, l, inp, auto, quick, was_there, beat),
-                Some(Turn::Own(l)) => self.apply_stage(s, l, inp, auto, quick, beat),
-                Some(Turn::File(e)) => self.apply_file(s, e, inp, auto, quick, beat),
+                Some(what) => self.put_on(s, what, How { at_once: quick, back: was_there, as_written: false }, inp, auto, beat),
                 // Nothing at all is allowed for it: idle calmly, as when the music stops.
-                None if self.look.is_none_or(|l| l.id != playbook::IDLE.id) => self.apply_look(s, &playbook::IDLE, inp, auto, false, false, beat),
+                None if self.look.is_none_or(|l| l.id != playbook::IDLE.id) => self.put_on(s, Turn::Look(&playbook::IDLE), How::MELTING, inp, auto, beat),
                 None => self.bars_in_look = 0,
             }
             self.shown = Some(inp.section);

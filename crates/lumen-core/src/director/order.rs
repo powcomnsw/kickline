@@ -1,6 +1,7 @@
 //! Looks in an order of the DJ's own: in a part of the song Auto plays them
 //! one after another and then round again, in place of dealing them mixed up.
 
+use super::turns::{may_file, may_own, reads};
 use super::{Director, DirectorSettings, Input};
 use crate::fx::{registry, EffectFile};
 use crate::playbook::{self, Drops, Look};
@@ -34,7 +35,7 @@ pub(super) enum Turn {
 
 impl Turn {
     /// As the engine calls it.
-    fn id(&self) -> String {
+    pub(super) fn id(&self) -> String {
         match self {
             Turn::Look(l) => l.id.to_string(),
             Turn::Own(l) => l.engine_id(),
@@ -97,10 +98,10 @@ impl Director {
         let drop = |d: Drops| !strict || inp.section != Section::Drop || d.suit(inp.drop);
         if let Some(own) = what.strip_prefix(stage_look::PREFIX) {
             let l = s.stage_looks.iter().find(|l| l.id == own)?;
-            return (Self::stage_ok(s, l, inp) && (steady || !l.needs_beat()) && drop(l.drops)).then(|| Turn::Own(l.clone()));
+            return (may_own(s, l, inp) && (steady || !l.needs_beat()) && drop(l.drops)).then(|| Turn::Own(l.clone()));
         }
         if let Some(file) = what.strip_prefix("fx:") {
-            return registry::ready(file).filter(|e| Self::file_ok(s, e) && self.reads(e, inp)).map(Turn::File);
+            return registry::ready(file).filter(|e| may_file(s, e) && reads(&self.slots, e, inp)).map(Turn::File);
         }
         let l = playbook::find(what)?;
         (self.look_ok(s, l, steady) && drop(s.drops(l))).then_some(Turn::Look(l))
