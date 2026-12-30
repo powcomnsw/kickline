@@ -110,9 +110,9 @@ pub fn plain_page(v: &mut View, ui: &mut egui::Ui) {
                 v.s.mishaps.try_again(Instant::now());
             }
             ui.add_space(6.0);
-            let word = if v.e.blackout { "Lights back on" } else { "Blackout" };
+            let word = if v.e.hand.blackout() { "Lights back on" } else { "Blackout" };
             if ui.add(egui::Button::new(word).min_size(Vec2::new(150.0, 32.0))).clicked() {
-                v.e.blackout = !v.e.blackout;
+                v.e.hand.set_blackout(!v.e.hand.blackout());
             }
         });
     });

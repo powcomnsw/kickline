@@ -10,7 +10,7 @@ mod plan;
 #[cfg(test)]
 mod tests;
 
-use crate::engine::FixtureTest;
+use crate::engine::ByHand;
 use crate::{fixture_editor, project, View};
 use eframe::egui;
 use lumen_fixtures::{AdvancedOutput, Lumiverse, Protocol, UsbAdapter};
@@ -198,11 +198,11 @@ impl Guide {
 
     /// Back from the light test: the show and DMX as they were, and the list
     /// of what was to be added. Hands back the show that was left for a new one.
-    fn take_back(&mut self, show: &mut AdvancedOutput, dmx: &mut bool) -> Option<project::Left> {
+    fn take_back(&mut self, show: &mut AdvancedOutput, hand: &mut ByHand) -> Option<project::Left> {
         let a = self.added.take()?;
         self.step = Step::Lights;
         if a.switched_on {
-            *dmx = false;
+            hand.send(false);
         }
         if *show != a.after {
             // Something was changed by hand since. Then they stay in, and what is added next goes beside them.
@@ -242,9 +242,9 @@ impl Guide {
 
     /// Closed. What was added stays in the show; the light test doesn't stay
     /// on, nor does DMX if it was only on for that.
-    fn close(&mut self, dmx: &mut bool) {
+    fn close(&mut self, hand: &mut ByHand) {
         if self.step == Step::Test && self.added.as_ref().is_some_and(|a| a.switched_on) {
-            *dmx = false;
+            hand.send(false);
         }
         *self = Guide::default();
     }
@@ -261,9 +261,7 @@ struct App<'a> {
     found: Vec<SeenNode>,
     plugged: &'a lumen_output::usb::Plugged,
     library: &'a mut fixture_editor::State,
-    test: &'a mut Option<FixtureTest>,
-    dmx: &'a mut bool,
-    blackout: &'a mut bool,
+    hand: &'a mut ByHand,
 }
 
 impl App<'_> {
@@ -313,7 +311,7 @@ pub fn ui(v: &mut View, ctx: &egui::Context) {
         return;
     }
     let (e, s) = (&mut *v.e, &mut *v.s);
-    let mut app = App { show: &e.output, name: s.session.name(), selected: s.ao.lumiverse, found: s.nodes.nodes(), plugged: &s.ao.plugged, library: &mut s.fe, test: &mut e.test, dmx: &mut e.output_enabled, blackout: &mut e.blackout };
+    let mut app = App { show: &e.output, name: s.session.name(), selected: s.ao.lumiverse, found: s.nodes.nodes(), plugged: &s.ao.plugged, library: &mut s.fe, hand: &mut e.hand };
     match window(&mut s.guide, &mut app, ctx) {
         None => {}
         Some(Do::Add) => {
@@ -323,7 +321,7 @@ pub fn ui(v: &mut View, ctx: &egui::Context) {
             another_patch(v, output.unwrap_or(0));
         }
         Some(Do::TakeBack) => {
-            if let Some(left) = v.s.guide.take_back(&mut v.e.output, &mut v.e.output_enabled) {
+            if let Some(left) = v.s.guide.take_back(&mut v.e.output, &mut v.e.hand) {
                 project::go_back(v, left);
             }
             another_patch(v, 0);
@@ -346,13 +344,14 @@ pub fn ui(v: &mut View, ctx: &egui::Context) {
 /// Closes it, if it is open.
 pub fn close(v: &mut View) {
     if v.s.guide.is_open {
-        v.s.guide.close(&mut v.e.output_enabled);
-        v.e.test = None;
+        v.s.guide.close(&mut v.e.hand);
+        v.e.hand.stop_test();
     }
 }
 
 /// What was selected or tested in Setup may be another light now, or none.
 fn another_patch(v: &mut View, output: usize) {
     (v.s.ao.selected, v.s.ao.lumiverse) = (None, output);
-    (v.e.test, v.e.sweep) = (None, None);
+    v.e.hand.stop_test();
+    v.e.hand.stop_sweep();
 }

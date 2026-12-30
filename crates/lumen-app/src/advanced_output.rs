@@ -1,6 +1,7 @@
 //! Advanced Output window: lumiverses on the left, the composition with
 //! fixtures drawn on it in the middle, the selected fixture's settings below.
 
+use crate::engine::ByHand;
 use crate::util::{paint_frame, to_canvas, to_color, to_screen};
 use crate::View;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
@@ -233,21 +234,21 @@ pub fn artnet_address(u: u16) -> String {
 
 /// Blackout ends every test, and none starts while it is on: said where they
 /// are started, with the way out beside it. True while it is on.
-pub fn in_the_dark(blackout: &mut bool, ui: &mut egui::Ui) -> bool {
-    if *blackout {
+pub fn in_the_dark(hand: &mut ByHand, ui: &mut egui::Ui) -> bool {
+    if hand.blackout() {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(crate::theme::current().warn, "Blackout is on, so nothing can be tested.");
             if ui.small_button("Lights back on").clicked() {
-                *blackout = false;
+                hand.set_blackout(false);
             }
         });
     }
-    *blackout
+    hand.blackout()
 }
 
 /// "Sweep universes": light each universe in turn, no fixtures needed. (Of a
 /// DDP controller 170 LEDs at a time, and of a USB adapter all it has.)
-fn sweep_panel(o: &AdvancedOutput, lv: usize, sweep: &mut Option<crate::engine::Sweep>, out_on: &mut bool, blackout: &mut bool, count: &mut u16, ui: &mut egui::Ui) {
+fn sweep_panel(o: &AdvancedOutput, lv: usize, hand: &mut ByHand, count: &mut u16, ui: &mut egui::Ui) {
     let t = crate::theme::current();
     let Some(l) = o.lumiverses.get(lv) else { return };
     if *count == 0 {
@@ -258,18 +259,17 @@ fn sweep_panel(o: &AdvancedOutput, lv: usize, sweep: &mut Option<crate::engine::
         Protocol::Usb => ("Sweep the channels", 1),
         _ => ("Sweep universes", *count),
     };
-    let mine = sweep.as_ref().is_some_and(|s| s.lumiverse == lv);
+    let mine = hand.sweep().is_some_and(|s| s.lumiverse == lv);
     ui.add_space(4.0);
     if !mine {
-        let dark = in_the_dark(blackout, ui);
+        let dark = in_the_dark(hand, ui);
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(!dark, egui::Button::new(name))
                 .on_hover_text("Check the cable, controller and lights before adding fixtures: a short chase runs across one universe at a time, moving on every 1.5 s. Whatever flickers is listening to that universe. Everything else on this lumiverse is dark while it runs.")
                 .clicked()
             {
-                *sweep = Some(crate::engine::Sweep::new(lv, count_now));
-                *out_on = true;
+                hand.start_sweep(crate::engine::Sweep::new(lv, count_now));
             }
             if l.protocol.has_universes() {
                 ui.label("first");
@@ -280,7 +280,7 @@ fn sweep_panel(o: &AdvancedOutput, lv: usize, sweep: &mut Option<crate::engine::
         return;
     }
     let mut stop = false;
-    let sw = sweep.as_mut().expect("mine");
+    let sw = hand.sweep_mut().expect("mine");
     let cur = sw.current();
     let u = l.first() + cur;
     let what = o.universe_name(lv, u);
@@ -330,7 +330,7 @@ fn sweep_panel(o: &AdvancedOutput, lv: usize, sweep: &mut Option<crate::engine::
         }
     });
     if stop {
-        *sweep = None;
+        hand.stop_sweep();
     }
 }
 
@@ -342,9 +342,7 @@ fn lumiverse_panel(
     ears: &lumen_output::hear::Ears,
     nodes: &[SeenNode],
     watcher: &lumen_output::NodeWatcher,
-    sweep: &mut Option<crate::engine::Sweep>,
-    out_on: &mut bool,
-    blackout: &mut bool,
+    hand: &mut ByHand,
     ui: &mut egui::Ui,
     list: bool,
     settings: bool,
@@ -425,10 +423,10 @@ fn lumiverse_panel(
             route: routes.get(lv),
             adapters: if l.protocol == Protocol::Usb { st.plugged.list() } else { None },
             heard: l.merge.then(|| crate::engine::heard_on(ears, o, lv)),
-            on: *out_on,
+            on: hand.sending(),
         };
         crate::lumiverse_ui::settings(o, lv, &around, ui);
-        sweep_panel(o, lv, sweep, out_on, blackout, &mut st.sweep_count, ui);
+        sweep_panel(o, lv, hand, &mut st.sweep_count, ui);
     }
     if !list {
         return;
@@ -684,25 +682,22 @@ fn live_channels(o: &AdvancedOutput, dmx: &std::collections::BTreeMap<(usize, u1
 }
 
 /// "Test this light": solo one fixture and walk through colours and wiring.
-pub fn test_row(test: &mut Option<crate::engine::FixtureTest>, output_on: &mut bool, dark: bool, fixture: usize, ui: &mut egui::Ui) {
+pub fn test_row(hand: &mut ByHand, dark: bool, fixture: usize, ui: &mut egui::Ui) {
     let t = crate::theme::current();
-    let mine = test.is_some_and(|x| x.fixture == fixture);
-    if !mine {
+    let Some(x) = hand.test().filter(|x| x.fixture == fixture) else {
         if ui
             .add_enabled(!dark, egui::Button::new("Test this light"))
             .on_hover_text("Lights only this fixture: red, green, blue, white, then a dot running from its first pixel. Everything else goes dark until you stop.")
             .clicked()
         {
-            *test = Some(crate::engine::FixtureTest::new(fixture));
-            *output_on = true;
+            hand.test_light(fixture);
         }
         return;
-    }
-    let x = test.expect("mine");
+    };
     egui::Frame::new().fill(t.raised).corner_radius(t.radius).inner_margin(8).show(ui, |ui| {
         ui.horizontal(|ui| {
             if ui.add(egui::Button::new(egui::RichText::new("Stop test").color(t.on_accent)).fill(t.accent)).clicked() {
-                *test = None;
+                hand.stop_test();
             }
             ui.label(egui::RichText::new(format!("The light should be {}", x.step().expect())).font(crate::theme::bold(t.text_size)));
         });
@@ -715,9 +710,7 @@ pub fn test_row(test: &mut Option<crate::engine::FixtureTest>, output_on: &mut b
 fn fixture_inspector(
     o: &mut AdvancedOutput,
     idx: usize,
-    test: &mut Option<crate::engine::FixtureTest>,
-    out_on: &mut bool,
-    blackout: &mut bool,
+    hand: &mut ByHand,
     dmx: &std::collections::BTreeMap<(usize, u16), [u8; lumen_fixtures::UNIVERSE_SIZE]>,
     ui: &mut egui::Ui,
 ) -> bool {
@@ -730,18 +723,15 @@ fn fixture_inspector(
     ui.add(egui::TextEdit::singleline(&mut o.fixtures[idx].name).font(crate::theme::bold(t.text_size + 4.0)).frame(egui::Frame::NONE));
     ui.weak(format!("{type_name} · {lv_name} · {range}"));
     ui.add_space(6.0);
-    let dark = in_the_dark(blackout, ui);
+    let dark = in_the_dark(hand, ui);
     ui.horizontal(|ui| {
-        test_row(test, out_on, dark, idx, ui);
-        if test.is_none_or(|x| x.fixture != idx) && ui.button("Edit type").on_hover_text("Open this fixture's type in the Fixture library").clicked() {
+        test_row(hand, dark, idx, ui);
+        if hand.test().is_none_or(|x| x.fixture != idx) && ui.button("Edit type").on_hover_text("Open this fixture's type in the Fixture library").clicked() {
             edit = true;
         }
     });
-    if test.is_some_and(|x| x.fixture == idx) {
-        // test_row shows the instructions under the stop button when running
-    }
     ui.add_space(6.0);
-    live_channels(o, dmx, *out_on, idx, ui);
+    live_channels(o, dmx, hand.sending(), idx, ui);
     ui.add_space(4.0);
     let (base, protocol) = o.lumiverses.get(o.fixtures[idx].lumiverse).map_or((0, Protocol::ArtNet), |l| (l.first(), l.protocol));
     let past = o.past_the_adapter(o.fixtures[idx].lumiverse).contains(&idx);
@@ -995,7 +985,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
     let (output, frame, lights, st, routes, dmx) = (&mut e.output, &e.frame, &e.lights, &mut s.ao, &e.routes, &e.dmx);
     let ears = &e.ears;
     let (windows, fe, layout) = (&mut s.windows, &mut s.fe, &mut s.layout);
-    let (test, out_on, sweep, blackout) = (&mut e.test, &mut e.output_enabled, &mut e.sweep, &mut e.blackout);
+    let hand = &mut e.hand;
     let watcher = s.nodes.clone();
     let nodes = watcher.nodes();
     let mut edit_type = None;
@@ -1004,7 +994,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
         .default_size(layout.width("ao_left", 290.0))
         .resizable(true)
         .show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| lumiverse_panel(output, st, routes, ears, &nodes, &watcher, sweep, out_on, blackout, ui, true, false));
+            egui::ScrollArea::vertical().show(ui, |ui| lumiverse_panel(output, st, routes, ears, &nodes, &watcher, hand, ui, true, false));
         });
     layout.seen("ao_left", r.response.rect.width());
 
@@ -1016,7 +1006,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
             egui::ScrollArea::vertical().id_salt("ao_insp").show(ui, |ui| match st.selected.filter(|&i| i < output.fixtures.len()) {
                 _ if st.controller.is_some() => controller_form(output, st, ui),
                 Some(i) => {
-                    if fixture_inspector(output, i, test, out_on, blackout, dmx, ui) {
+                    if fixture_inspector(output, i, hand, dmx, ui) {
                         edit_type = Some(output.fixtures[i].type_id);
                     }
                     ui.add_space(8.0);
@@ -1032,7 +1022,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
                         ui.weak(crate::lumiverse_ui::under_its_name(l));
                         ui.add_space(6.0);
                     }
-                    lumiverse_panel(output, st, routes, ears, &nodes, &watcher, sweep, out_on, blackout, ui, false, true);
+                    lumiverse_panel(output, st, routes, ears, &nodes, &watcher, hand, ui, false, true);
                     ui.add_space(8.0);
                     ui.weak("Click a fixture on the canvas or in the list to edit it.");
                 }

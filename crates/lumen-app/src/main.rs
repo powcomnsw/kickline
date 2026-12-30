@@ -594,9 +594,9 @@ impl View<'_> {
                 if chrome::own() {
                     ui.add_space(chrome::BUTTONS_W);
                 }
-                let bo = self.e.blackout;
+                let bo = self.e.hand.blackout();
                 if top_icon(ui, if bo { Some("Blackout") } else { None }, if bo { t.err } else { theme::dim(t.err, 0.25) }, |p, c| paint_dark_bulb(p, c, if bo { Color32::WHITE } else { theme::mix(t.err, Color32::WHITE, 0.25) })).on_hover_text("Blackout: all lights dark, instantly (B)").clicked() {
-                    self.e.blackout = !bo;
+                    self.e.hand.set_blackout(!bo);
                 }
                 // Record set, always in reach.
                 let rec = self.e.set_rec.as_ref().map(|r| r.seconds());
@@ -611,9 +611,9 @@ impl View<'_> {
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
                 }
                 self.dmx_button(ui);
-                if let Some(sw) = self.e.sweep {
+                if let Some(sw) = self.e.hand.sweep() {
                     if ui.small_button("Stop sweep").clicked() {
-                        self.e.sweep = None;
+                        self.e.hand.stop_sweep();
                     }
                     let base = self.e.output.lumiverses.get(sw.lumiverse).map_or(0, |l| l.first());
                     ui.colored_label(t.warn, format!("Sweep U{}", base + sw.current()));
@@ -644,12 +644,12 @@ impl View<'_> {
             needed += (button(page, t.text_size - 0.5)).max(if i == 0 { 77.0 } else { 58.0 } + gap);
         }
         needed += 2.0 * (44.0 + gap);
-        for word in [self.e.blackout.then_some("Blackout"), self.e.set_rec.is_some().then_some("000:00")].into_iter().flatten() {
+        for word in [self.e.hand.blackout().then_some("Blackout"), self.e.set_rec.is_some().then_some("000:00")].into_iter().flatten() {
             needed += text(word, t.text_size - 1.0) + 4.0;
         }
-        needed += button(dmx_words(self.e.health.state(self.e.output_enabled)), t.text_size - 1.0);
+        needed += button(dmx_words(self.e.health.state(self.e.hand.sending())), t.text_size - 1.0);
         needed += 4.0 + text("100%", t.text_size - 2.0) + gap + SLIDER_W.1 + gap;
-        if self.e.sweep.is_some() {
+        if self.e.hand.sweep().is_some() {
             needed += text("Sweep U00000", t.text_size) + gap + button("Stop sweep", t.text_size);
         }
         topbar::fit(
@@ -751,12 +751,12 @@ impl View<'_> {
 
     pub(crate) fn lights_card(&mut self, ui: &mut egui::Ui) {
         let t = theme::current();
-        if let Some(tst) = self.e.test {
+        if let Some(tst) = self.e.hand.test() {
             let name = self.e.output.fixtures.get(tst.fixture).map(|f| f.name.clone()).unwrap_or_default();
             ui.horizontal(|ui| {
                 ui.colored_label(t.warn, format!("Testing {name}"));
                 if ui.small_button("Stop test").clicked() {
-                    self.e.test = None;
+                    self.e.hand.stop_test();
                 }
             });
         }
@@ -769,7 +769,7 @@ impl View<'_> {
                 advanced_output::NodeStatus::Online(n) => (t.ok, format!("{} answering", n)),
                 advanced_output::NodeStatus::Lost { name, .. } => (t.err, format!("{name} not answering")),
                 _ if matches!(self.e.routes.get(i), Some(lumen_output::RouteState::Usb(Usb::NotThere | Usb::Refused(_)))) && l.enabled => (t.err, "adapter not connected".to_string()),
-                _ if self.e.output_enabled && l.enabled => (t.accent, "sending".to_string()),
+                _ if self.e.hand.sending() && l.enabled => (t.accent, "sending".to_string()),
                 _ => (t.line, if l.enabled { "output off".to_string() } else { "disabled".to_string() }),
             };
             ui.horizontal(|ui| {
@@ -846,7 +846,7 @@ impl View<'_> {
     fn dmx_button(&mut self, ui: &mut egui::Ui) {
         use engine::OutputState::*;
         let t = theme::current();
-        let on = self.e.output_enabled;
+        let on = self.e.hand.sending();
         let state = self.e.health.state(on);
         let blink = (ui.input(|i| i.time) * 2.0).fract() < 0.6;
         let (fill, fg) = match state {
@@ -873,7 +873,7 @@ impl View<'_> {
         };
         let r = ui.add(b).on_hover_text(format!("{tip}{detail}"));
         if r.clicked() {
-            self.e.output_enabled = !on;
+            self.e.hand.send(!on);
         }
         if r.secondary_clicked() {
             self.s.windows.diagnostics = true;
@@ -1094,7 +1094,7 @@ impl LumenApp {
         maker_ui::keep_up(&mut v);
         // Poll for nodes while output is on or the patch is open.
         let patching = v.mode == Mode::Setup && matches!(v.page, Page::Output | Page::Diagnostics);
-        v.s.nodes.set_active(v.e.output_enabled || patching || v.s.guide.wants_nodes());
+        v.s.nodes.set_active(v.e.hand.sending() || patching || v.s.guide.wants_nodes());
         if !ctx.egui_wants_keyboard_input() {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 v.s.play.inspect = None;
@@ -1109,7 +1109,7 @@ impl LumenApp {
                 v.s.mode = if v.s.mode == Mode::Watch { Mode::Play } else { Mode::Watch };
             }
             if ctx.input(|i| i.key_pressed(egui::Key::B) && !i.modifiers.command) {
-                v.e.blackout = !v.e.blackout;
+                v.e.hand.set_blackout(!v.e.hand.blackout());
             }
             if ctx.input(|i| i.key_pressed(egui::Key::A) && !i.modifiers.command) {
                 auto::toggle_auto(&mut v);
@@ -1434,7 +1434,7 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
                 }
             }
         } else if arg == "--dmx-out" {
-            v.e.output_enabled = true;
+            v.e.hand.send(true);
         } else if arg == "--link" {
             v.e.sync.link_enabled = true;
         } else if let Some(ip) = arg.strip_prefix("--target=") {
@@ -1559,7 +1559,7 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
         } else if arg == "--whats-new" {
             v.s.updates_page.show_news();
         } else if arg == "--blackout" {
-            v.e.blackout = true;
+            v.e.hand.set_blackout(true);
         } else if arg == "--example-heads" {
             heads::put_examples(&mut v.e.output);
         } else if arg == "--test-crash" {
@@ -1603,9 +1603,9 @@ fn watch_page(v: &mut View, ui: &mut egui::Ui) {
             let look = looks::live(&v.e.comp).map_or("waiting".to_string(), |l| l.1);
             ui.label(egui::RichText::new(format!("Auto · {look}")).color(t.weak));
         }
-        if v.e.blackout {
+        if v.e.hand.blackout() {
             ui.colored_label(t.err, "BLACKOUT");
-        } else if !v.e.output_enabled {
+        } else if !v.e.hand.sending() {
             ui.colored_label(t.warn, "DMX off: only this screen shows the lights");
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

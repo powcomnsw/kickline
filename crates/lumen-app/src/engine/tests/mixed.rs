@@ -156,7 +156,7 @@ impl Mixed {
             }
             3 | 4 => {
                 control::apply(&mut self.e, Event::Press(Target::Blackout));
-                self.say(format!("Blackout {}", self.e.blackout));
+                self.say(format!("Blackout {}", self.e.hand.blackout()));
             }
             5 => {
                 let t = self.d.of(&[Target::Master, Target::Left, Target::Centre, Target::Right, Target::Crossfade]);
@@ -165,13 +165,13 @@ impl Mixed {
                 self.say(format!("{t:?} {x}"));
             }
             6 | 7 => {
-                self.e.test = (!self.d.one_in(3) && fixtures > 0).then(|| FixtureTest::new(self.d.below(fixtures)));
-                self.say(format!("light test {:?}", self.e.test.map(|t| t.fixture)));
+                self.e.hand.put_test((!self.d.one_in(3) && fixtures > 0).then(|| FixtureTest::new(self.d.below(fixtures))));
+                self.say(format!("light test {:?}", self.e.hand.test().map(|t| t.fixture)));
             }
             8 => {
                 let (lv, n) = (self.d.below(self.e.output.lumiverses.len()), 1 + self.d.below(4) as u16);
-                self.e.sweep = (!self.d.one_in(3)).then(|| Sweep::new(lv, n));
-                self.say(format!("sweep {:?}", self.e.sweep.as_ref().map(|s| (s.lumiverse, s.count))));
+                self.e.hand.put_sweep((!self.d.one_in(3)).then(|| Sweep::new(lv, n)));
+                self.say(format!("sweep {:?}", self.e.hand.sweep().as_ref().map(|s| (s.lumiverse, s.count))));
             }
             9 => {
                 self.e.heads.aiming = self.d.one_in(2).then(|| Aiming { aims: vec![None; fixtures], only: None });
@@ -331,7 +331,7 @@ impl Mixed {
         self.s += 1.0 / HZ;
         let sum = |to: &mut u64, b: &[u8]| b.iter().for_each(|x| *to = (*to ^ *x as u64).wrapping_mul(0x0000_0100_0000_01b3));
         // (A sweep goes by the real clock: never twice the same.)
-        let swept = self.e.sweep.map(|s| s.lumiverse);
+        let swept = self.e.hand.sweep().map(|s| s.lumiverse);
         for ((l, u), data) in self.e.dmx.iter().filter(|((l, _), _)| Some(*l) != swept) {
             sum(&mut self.sent[0], &[*l as u8, *u as u8]);
             sum(&mut self.sent[0], data);
@@ -352,30 +352,30 @@ impl Mixed {
         let brightest = |i: usize| e.lights[i].iter().flatten().copied().max().unwrap_or(0);
         let follows = e.lights == players && e.dmx.len() == 1;
         // Blackout is dark, whatever else is on, and ends what is being tested.
-        if e.blackout {
+        if e.hand.blackout() {
             if let Some(i) = (0..fixtures).find(|&i| brightest(i) > 0) {
                 return Err(format!("light {i} shines at {} in a blackout", brightest(i)));
             }
             if let Some(i) = (0..fixtures).find(|&i| !follows && self.light_of(i).iter().any(|x| *x > 0)) {
                 return Err(format!("light {i} is sent {:?} in a blackout", self.light_of(i)));
             }
-            if follows || e.test.is_some() || e.sweep.is_some() {
+            if follows || e.hand.test().is_some() || e.hand.sweep().is_some() {
                 return Err("something is still being tested in a blackout".into());
             }
         }
         // A light being tested has the stage for itself.
-        if let Some(t) = e.test.filter(|t| t.fixture < fixtures) {
+        if let Some(t) = e.hand.test().filter(|t| t.fixture < fixtures) {
             if let Some(i) = (0..fixtures).find(|&i| i != t.fixture && brightest(i) > 0) {
                 return Err(format!("light {i} shines while {} is tested", t.fixture));
             }
         }
         // The player has them only when nobody plays, and nothing is tested.
-        if follows && (e.test.is_some() || e.mix.decks_play) {
+        if follows && (e.hand.test().is_some() || e.mix.decks_play) {
             return Err("the player has the lights over something that comes first".into());
         }
         // With the master down it is dark. (But for what is tested or aimed. And
         // the heads go by the other lights, a frame later.)
-        let by_hand = e.test.is_some() || e.sweep.is_some() || e.heads.aiming.is_some() || follows;
+        let by_hand = e.hand.test().is_some() || e.hand.sweep().is_some() || e.heads.aiming.is_some() || follows;
         self.down = if e.comp.master == 0.0 && !by_hand { self.down + 1 } else { 0 };
         if self.down > 1 {
             if let Some(i) = (0..fixtures).find(|&i| brightest(i) > 0) {
@@ -383,7 +383,7 @@ impl Mixed {
             }
         }
         // Flash-safe: no head strobes.
-        if e.comp.director.flash_safe && !follows && e.sweep.is_none() {
+        if e.comp.director.flash_safe && !follows && e.hand.sweep().is_none() {
             for f in e.output.fixtures.iter().filter(|f| e.output.types[f.type_id].slots.is_some()) {
                 let u = e.dmx.get(&(f.lumiverse, e.output.lumiverses[f.lumiverse].first()));
                 if u.is_some_and(|u| u[f.address as usize - 1 + HEAD_STROBE] > 0) {
@@ -407,7 +407,7 @@ impl Mixed {
         let c = &e.comp;
         let part = c.sections.current();
         let g = c.gains;
-        let ought = c.director.on && c.director.mix == AutoMix::Alone && !e.blackout && !by_hand && c.master >= 0.5 && g.left.min(g.centre).min(g.right) >= 0.5 && c.director_rt.look_name != "pause-dark" && (c.idle || self.music && part != Section::Pause && (self.bass || part != Section::Drop));
+        let ought = c.director.on && c.director.mix == AutoMix::Alone && !e.hand.blackout() && !by_hand && c.master >= 0.5 && g.left.min(g.centre).min(g.right) >= 0.5 && c.director_rt.look_name != "pause-dark" && (c.idle || self.music && part != Section::Pause && (self.bass || part != Section::Drop));
         let most = (0..fixtures).map(brightest).max().unwrap_or(0);
         self.lit_since = if ought { Some(self.lit_since.map_or((self.s, most), |(since, m)| (since, m.max(most)))) } else { None };
         // (Slow breathe, the calmest there is, is down for a moment every eight beats.)
@@ -455,10 +455,11 @@ impl Mixed {
     fn back_to_the_show(&mut self) -> Result<(), String> {
         self.say("--- and back to the show");
         let moment = 3.5 / HZ;
-        self.e.blackout = true;
+        self.e.hand.set_blackout(true);
         self.wait(moment)?;
-        self.e.blackout = false;
-        (self.e.test, self.e.sweep, self.e.heads.aiming) = (None, None, None);
+        self.e.hand.set_blackout(false);
+        self.e.hand.put(None, None);
+        self.e.heads.aiming = None;
         self.player.follow.store(false, Ordering::Relaxed);
         self.e.mix.decks_play = false;
         self.e.comp.master = 0.0;

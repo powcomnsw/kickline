@@ -41,9 +41,9 @@ impl Engine {
     /// (`player`: it would have the lights show something.)
     fn wants_the_lights(&self, who: Who, player: bool) -> bool {
         match who {
-            Who::Blackout => self.blackout,
-            Who::Test => self.test.is_some(),
-            Who::Sweep => self.sweep.is_some(),
+            Who::Blackout => self.hand.blackout(),
+            Who::Test => self.hand.test().is_some(),
+            Who::Sweep => self.hand.sweep().is_some(),
             Who::Player => self.set_playing().is_none() && player,
             Who::Show => true,
         }
@@ -52,16 +52,7 @@ impl Engine {
     /// Who has the lights now. What can't go on beside it ends, and doesn't
     /// come back by itself afterwards.
     fn settle_the_lights(&mut self, player: bool) -> Who {
-        self.test = self.test.filter(|t| t.fixture < self.output.fixtures.len());
-        self.sweep = self.sweep.filter(|s| s.lumiverse < self.output.lumiverses.len());
-        // Of a test and a sweep the one started last goes on.
-        if let (Some(t), Some(s)) = (self.test, self.sweep) {
-            if t.started >= s.started { self.sweep = None } else { self.test = None }
-        }
-        // Blackout ends them both.
-        if self.blackout {
-            (self.test, self.sweep) = (None, None);
-        }
+        self.hand.settle(self.output.fixtures.len(), self.output.lumiverses.len());
         let who = Who::ORDER.into_iter().find(|w| self.wants_the_lights(*w, player)).unwrap_or_default();
         if std::mem::replace(&mut self.with, who) != who {
             log::info("lights", format!("now with the {}", who.name()));
@@ -91,7 +82,7 @@ impl Engine {
         if who == Who::Blackout {
             self.glow.clear();
         }
-        let test = self.test;
+        let test = self.hand.test();
         let instead = |p: &StripPixel| match who {
             Who::Blackout => Some(Rgba::BLACK),
             Who::Test => test.map(|t| t.shows(p)),
@@ -103,7 +94,7 @@ impl Engine {
         match who {
             Who::Blackout | Who::Test | Who::Show => {}
             Who::Sweep => {
-                if let Some(s) = self.sweep {
+                if let Some(s) = self.hand.sweep() {
                     s.onto(&self.output, &mut self.dmx, &mut self.lights);
                 }
             }
@@ -302,9 +293,9 @@ mod tests {
                 e.player = Some(Arc::downgrade(&player));
                 let [blackout, test, sweep, follow] = [1, 2, 4, 8].map(|k| wants & k > 0);
                 let (early, late) = (Instant::now() - Duration::from_millis(900), Instant::now() - Duration::from_millis(300));
-                e.blackout = blackout;
-                e.test = test.then(|| FixtureTest { fixture: 0, started: if sweep_first { late } else { early } });
-                e.sweep = sweep.then(|| Sweep { started: if sweep_first { early } else { late }, ..Sweep::new(0, 2) });
+                e.hand.set_blackout(blackout);
+                e.hand.put_test(test.then(|| FixtureTest { fixture: 0, started: if sweep_first { late } else { early } }));
+                e.hand.put_sweep(sweep.then(|| Sweep { started: if sweep_first { early } else { late }, ..Sweep::new(0, 2) }));
                 player.follow.store(follow, Ordering::Relaxed);
                 player.lights_for_test(crate::listen::Now { playing: true, lights: vec![vec![PLAYERS]; lights], dmx: [((0, 0), [77; UNIVERSE_SIZE])].into(), at: Some(Instant::now()), ..Default::default() });
                 e.step(1.0 / 44.0, false, Instant::now());
@@ -315,7 +306,7 @@ mod tests {
                 let who = Who::ORDER[wanted.iter().position(|w| *w).unwrap()];
                 let what = format!("{who:?} of {wants:04b}, the sweep first {sweep_first}");
                 assert_eq!(e.who_has_the_lights(), who, "{what}");
-                assert_eq!((e.test.is_some(), e.sweep.is_some()), (test && !blackout, sweep && !blackout), "{what}: what goes on beside it");
+                assert_eq!((e.hand.test().is_some(), e.hand.sweep().is_some()), (test && !blackout, sweep && !blackout), "{what}: what goes on beside it");
                 for (i, (colour, sent)) in seen(&e).into_iter().enumerate() {
                     let want = match who {
                         Who::Blackout => ([0; 3], false),
@@ -329,7 +320,7 @@ mod tests {
                 }
                 // Blackout is over: the show, or the player. What was tested doesn't start again.
                 if blackout {
-                    e.blackout = false;
+                    e.hand.set_blackout(false);
                     e.step(1.0 / 44.0, false, Instant::now());
                     assert_eq!(e.who_has_the_lights(), if follow { Who::Player } else { Who::Show }, "{what}, and then not");
                 }
@@ -341,14 +332,14 @@ mod tests {
     #[test]
     fn a_test_of_what_is_not_there_any_more_is_over() {
         let mut e = show();
-        e.test = Some(FixtureTest::new(e.output.fixtures.len() - 1));
+        e.hand.put_test(Some(FixtureTest::new(e.output.fixtures.len() - 1)));
         e.step(1.0 / 44.0, false, Instant::now());
         assert_eq!(e.who_has_the_lights(), Who::Test);
         e.output.fixtures.pop();
         e.step(1.0 / 44.0, false, Instant::now());
-        assert!(e.test.is_none() && e.who_has_the_lights() == Who::Show);
-        e.sweep = Some(Sweep::new(e.output.lumiverses.len(), 1));
+        assert!(e.hand.test().is_none() && e.who_has_the_lights() == Who::Show);
+        e.hand.put_sweep(Some(Sweep::new(e.output.lumiverses.len(), 1)));
         e.step(1.0 / 44.0, false, Instant::now());
-        assert!(e.sweep.is_none() && e.who_has_the_lights() == Who::Show);
+        assert!(e.hand.sweep().is_none() && e.who_has_the_lights() == Who::Show);
     }
 }

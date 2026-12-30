@@ -63,7 +63,7 @@ impl Engine {
     /// Send the frame that has just been made (`dmx`) to every output.
     pub(super) fn send_out(&mut self) {
         self.listen_for_desks();
-        if !self.output_enabled {
+        if !self.hand.sending() {
             if self.sender.take().is_some() {
                 log::info("dmx", "output off");
             }
@@ -82,7 +82,7 @@ impl Engine {
                 Err(e) => {
                     self.status = format!("Socket error: {e}");
                     log::error("dmx", format!("couldn't open UDP socket: {e}"));
-                    self.output_enabled = false;
+                    self.hand.send(false);
                     return;
                 }
             },
@@ -136,7 +136,7 @@ impl Engine {
                 };
                 done(lv, 0, l, res);
             } else {
-                let sweeping = self.sweep.is_some_and(|s| s.lumiverse == lv);
+                let sweeping = self.hand.sweep().is_some_and(|s| s.lumiverse == lv);
                 let (each, leds) = self.output.ddp_leds(lv, &self.dmx, sweeping);
                 if !leds.is_empty() {
                     done(lv, 0, l, address(l).and_then(|ip| sender.send_ddp(ip, each, &leds, l.interface.as_deref())));
@@ -210,12 +210,12 @@ mod tests {
         o.fixtures.truncate(2);
         (o.lumiverses[0].protocol, o.lumiverses[0].target) = (protocol, "127.0.0.1".into());
         let mut e = Engine::new(Composition::new(64, 36, 1), o);
-        e.test = Some(FixtureTest::new(0));
+        e.hand.put_test(Some(FixtureTest::new(0)));
         e
     }
 
     fn frame(e: &mut Engine) {
-        e.test = Some(FixtureTest::new(0));
+        e.hand.put_test(Some(FixtureTest::new(0)));
         e.step(1.0 / 44.0, false, Instant::now());
     }
 
@@ -233,29 +233,29 @@ mod tests {
     #[test]
     fn blackout_ends_a_light_test_and_a_sweep() {
         type Start = fn(&mut Engine);
-        let test: Start = |e| e.test = Some(FixtureTest::new(0));
-        let sweep: Start = |e| e.sweep = Some(Sweep::new(0, 2));
-        let all: Start = |e| e.sweep = Some(Sweep { all: true, ..Sweep::new(0, 2) });
+        let test: Start = |e| e.hand.put_test(Some(FixtureTest::new(0)));
+        let sweep: Start = |e| e.hand.put_sweep(Some(Sweep::new(0, 2)));
+        let all: Start = |e| e.hand.put_sweep(Some(Sweep { all: true, ..Sweep::new(0, 2) }));
         let step = |e: &mut Engine| e.step(1.0 / 44.0, false, Instant::now());
         let lit = |e: &Engine| e.dmx.values().flatten().any(|v| *v > 0) || e.lights.iter().flatten().flatten().any(|v| *v > 0);
         for start in [test, sweep, all] {
             let mut e = first_strip_red(Protocol::ArtNet);
-            e.test = None;
+            e.hand.stop_test();
             // (Nothing plays: any light there is comes from the test.)
             step(&mut e);
             assert!(!lit(&e));
             start(&mut e);
             step(&mut e);
             assert!(lit(&e));
-            e.blackout = true;
+            e.hand.set_blackout(true);
             step(&mut e);
             assert!(!lit(&e), "blacked out while it ran");
             start(&mut e);
             step(&mut e);
             assert!(!lit(&e), "started in the blackout");
-            e.blackout = false;
+            e.hand.set_blackout(false);
             step(&mut e);
-            assert!(!lit(&e) && e.test.is_none() && e.sweep.is_none(), "it doesn't come back with the lights");
+            assert!(!lit(&e) && e.hand.test().is_none() && e.hand.sweep().is_none(), "it doesn't come back with the lights");
         }
     }
 
@@ -269,7 +269,7 @@ mod tests {
         e.output.lumiverses[0].universe = 7;
         frame(&mut e);
         assert_eq!(e.health.universes, [], "not while it is off");
-        e.output_enabled = true;
+        e.hand.send(true);
         frame(&mut e);
         let mut buf = [0u8; 2000];
         let (n, _) = wled.recv_from(&mut buf).unwrap();
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn a_missing_usb_adapter_is_said_by_name() {
         let mut e = first_strip_red(Protocol::Usb);
-        e.output_enabled = true;
+        e.hand.send(true);
         frame(&mut e);
         assert_eq!(e.health.last_error.as_ref().map(|x| x.1.as_str()), Some("Strips: no USB adapter chosen"));
         e.output.lumiverses[0].adapter = Some(lumen_fixtures::UsbAdapter { id: "0403:6001:NOPE".into(), name: "DMX USB PRO NOPE".into() });
@@ -312,7 +312,7 @@ mod tests {
         assert!(!e.ears.listening(), "it is sACN's own");
         e.output.lumiverses[0].protocol = Protocol::Sacn;
         frame(&mut e);
-        assert!(e.ears.listening() && !e.output_enabled);
+        assert!(e.ears.listening() && !e.hand.sending());
         e.output.lumiverses[0].enabled = false;
         frame(&mut e);
         let start = Instant::now();
@@ -341,7 +341,7 @@ mod tests {
         let mut e = first_strip_red(Protocol::Sacn);
         let l = &mut e.output.lumiverses[0];
         (l.universe, l.interface, l.merge, l.priority) = (40, Some(lo), true, 110);
-        e.output_enabled = true;
+        e.hand.send(true);
         let mut levels = [0u8; 512];
         (levels[1], levels[400]) = (90, 200);
         let from_us = |e: &mut Engine, priority: u8, n: u8| {
@@ -368,9 +368,9 @@ mod tests {
         assert_eq!(heard_on(&e.ears, &e.output, 0), OtherDesks { desks: vec![("grandMA3".into(), 110)], ..Default::default() });
         assert_eq!(from_us(&mut e, 90, n.wrapping_add(1)), (110, [255, 90, 200]), "lower than ours: still in it");
         assert_eq!(from_us(&mut e, 90, n.wrapping_add(2)), (110, [255, 90, 200]));
-        e.blackout = true;
+        e.hand.set_blackout(true);
         assert_eq!(from_us(&mut e, 90, n.wrapping_add(3)), (110, [0, 90, 200]), "Blackout is for Kickline's own light, a test's too");
-        e.blackout = false;
+        e.hand.set_blackout(false);
         assert_eq!(from_us(&mut e, 150, n.wrapping_add(4)), (110, [0, 90, 200]), "higher: it has taken over");
     }
 }

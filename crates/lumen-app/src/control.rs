@@ -216,7 +216,7 @@ pub fn state_of(e: &Engine) -> Vec<(String, f32)> {
         (Target::Centre.osc_address(), e.comp.gains.centre),
         (Target::Right.osc_address(), e.comp.gains.right),
         (Target::Crossfade.osc_address(), e.comp.crossfade),
-        (Target::Blackout.osc_address(), e.blackout as u8 as f32),
+        (Target::Blackout.osc_address(), e.hand.blackout() as u8 as f32),
         (Target::Auto.osc_address(), e.comp.director.on as u8 as f32),
         (Target::Hold.osc_address(), e.comp.director_rt.hold as u8 as f32),
         (Target::Link.osc_address(), e.sync.link_enabled as u8 as f32),
@@ -258,7 +258,7 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
             }
         }
         Event::Press(t) => match t {
-            Target::Blackout => e.blackout = !e.blackout,
+            Target::Blackout => e.hand.set_blackout(!e.hand.blackout()),
             Target::Auto => {
                 e.set_auto(!e.comp.director.on);
             }
@@ -426,9 +426,9 @@ mod tests {
         send(&mut e, &mut map, Message::Cc { channel: 0, number: 2, value: 127 });
         assert_eq!(e.comp.gains.left, 1.0);
         send(&mut e, &mut map, Message::NoteOn { channel: 0, number: 36, velocity: 100 });
-        assert!(e.blackout);
+        assert!(e.hand.blackout());
         send(&mut e, &mut map, Message::NoteOff { channel: 0, number: 36 });
-        assert!(e.blackout, "releasing a toggle does nothing");
+        assert!(e.hand.blackout(), "releasing a toggle does nothing");
         send(&mut e, &mut map, Message::NoteOn { channel: 0, number: 37, velocity: 100 });
         assert_eq!(e.comp.sections.current(), Section::BuildUp);
         send(&mut e, &mut map, Message::NoteOff { channel: 0, number: 37 });
@@ -519,7 +519,7 @@ mod tests {
     fn the_state_a_remote_sees_follows_the_faders() {
         let mut e = engine();
         e.comp.gains.centre = 0.25;
-        e.blackout = true;
+        e.hand.set_blackout(true);
         let s = state_of(&e);
         assert!(s.contains(&("/kickline/centre".to_string(), 0.25)));
         assert!(s.contains(&("/kickline/blackout".to_string(), 1.0)));

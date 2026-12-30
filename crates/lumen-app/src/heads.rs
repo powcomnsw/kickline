@@ -339,7 +339,7 @@ mod tests {
         assert!(lit > 100, "lit in {lit} of 264 frames");
         let first = e.output.fixtures.len() - EXAMPLES;
         assert!(e.heads.now.get(first).is_some() && e.heads.now.get(0).is_none());
-        e.blackout = true;
+        e.hand.set_blackout(true);
         run(&mut e, 2);
         let d = &e.dmx[&(lv, uni)];
         assert!((0..EXAMPLES).all(|i| d[CHANNELS * i + 4] == 0) && d[0] != 0, "dark, and still pointed");
@@ -372,10 +372,10 @@ mod tests {
         let want = Aim::new(10.0, 20.0).direction();
         assert!((0..3).all(|k| (d[k] - want[k]).abs() < 0.01));
         // (Blackout comes first, as with every other test of a light.)
-        e.blackout = true;
+        e.hand.set_blackout(true);
         run(&mut e, 2);
         assert!((0..EXAMPLES).all(|i| sent(&e, i, 4) == 0), "dark while they are aimed");
-        e.blackout = false;
+        e.hand.set_blackout(false);
         run(&mut e, 2);
         assert!(sent(&e, 1, 4) > 0);
         e.heads.aiming = None;
@@ -391,10 +391,10 @@ mod tests {
         e.comp.master = 0.0;
         run(&mut e, 44);
         for tested in 0..e.output.fixtures.len() - EXAMPLES {
-            e.test = Some(crate::engine::FixtureTest::new(tested));
+            e.hand.put_test(Some(crate::engine::FixtureTest::new(tested)));
             run(&mut e, 3);
             assert!(e.lights[tested].iter().flatten().any(|v| *v > 0));
-            e.test = None;
+            e.hand.stop_test();
             run(&mut e, 1);
             assert!(e.lights.iter().flatten().flatten().all(|v| *v == 0), "after {tested}: {:?}", (0..EXAMPLES).map(|i| sent(&e, i, 4)).collect::<Vec<_>>());
         }
@@ -500,7 +500,7 @@ mod tests {
         let lit: Vec<bool> = (0..44).map(|_| { run(&mut e, 1); sent(&e, 0, 4) > 0 }).collect();
         let flashes = lit.windows(2).filter(|w| !w[0] && w[1]).count();
         assert!((9..=11).contains(&flashes), "{flashes} in a second: {lit:?}");
-        e.blackout = true;
+        e.hand.set_blackout(true);
         run(&mut e, 2);
         assert_eq!((sent(&e, 0, 9), sent(&e, 0, 4)), (0, 0));
     }

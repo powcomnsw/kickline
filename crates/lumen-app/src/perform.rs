@@ -20,13 +20,13 @@ pub enum Level {
 /// What is wrong (or right) with the show, in words.
 pub fn state(v: &View) -> (Level, String) {
     let e = &*v.e;
-    if e.blackout {
+    if e.hand.blackout() {
         return (Level::Warn, "Lights are blacked out. Press B or the Blackout button to bring them back.".into());
     }
     if e.output.fixtures.is_empty() {
         return (Level::Bad, "No lights set up yet. Add fixtures in Setup › Output.".into());
     }
-    match e.health.state(e.output_enabled) {
+    match e.health.state(e.hand.sending()) {
         engine::OutputState::Off => return (Level::Warn, "DMX output is off. Press DMX ON in the top bar to send to the lights.".into()),
         engine::OutputState::Dead => return (Level::Bad, "DMX is on but nothing is reaching the lights. Check the interface and cable (Setup › Output).".into()),
         engine::OutputState::Partial => return (Level::Warn, "Some universes are not getting through. Check the cables and addresses (Setup › Output).".into()),

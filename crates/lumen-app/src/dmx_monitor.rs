@@ -33,7 +33,7 @@ pub fn ui(view: &mut View, ui: &mut egui::Ui) {
                     ui.selectable_value(&mut st.key, Some(*k), name(*k));
                 }
             });
-        ui.weak(if app.output_enabled {
+        ui.weak(if app.hand.sending() {
             "live, sending"
         } else {
             "preview, DMX out is off"

@@ -610,7 +610,7 @@ fn positions_and_limits(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &
                 }
             }
         });
-        let says = match (s.aiming, v.e.output_enabled) {
+        let says = match (s.aiming, v.e.hand.sending()) {
             (true, true) => "White, and following this page until you leave it.",
             (true, false) => "DMX is off: nothing moves but the picture.",
             _ => "They play the show until you aim one.",

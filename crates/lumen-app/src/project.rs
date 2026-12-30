@@ -247,7 +247,7 @@ pub fn undo_step(v: &mut View) {
     apply(v, prev);
     v.s.session.dirty_since.get_or_insert_with(Instant::now);
     v.e.pressed("undo", "");
-    v.e.status = "Undone".into();
+    v.e.say("Undone".into());
 }
 
 pub fn redo_step(v: &mut View) {
@@ -260,7 +260,7 @@ pub fn redo_step(v: &mut View) {
     apply(v, next);
     v.s.session.dirty_since.get_or_insert_with(Instant::now);
     v.e.pressed("redo", "");
-    v.e.status = "Redone".into();
+    v.e.say("Redone".into());
 }
 
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
@@ -397,8 +397,8 @@ pub fn new_show(v: &mut View) {
     let path = fresh_path("Untitled show");
     switch_to(v, path, blank());
     save_now(v);
-    v.e.status = format!("New show: {}", v.s.session.name());
-    log::info("project", v.e.status.clone());
+    v.e.say(format!("New show: {}", v.s.session.name()));
+    log::info("project", v.e.status().to_string());
 }
 
 /// The show that was open before a new one, with what could be undone in it.
@@ -432,8 +432,8 @@ pub fn go_back(v: &mut View, left: Left) {
             log::warn("project", format!("couldn't remove the unused {}: {e}", made.display()));
         }
     }
-    v.e.status = format!("Back to {}", v.s.session.name());
-    log::info("project", v.e.status.clone());
+    v.e.say(format!("Back to {}", v.s.session.name()));
+    log::info("project", v.e.status().to_string());
 }
 
 /// A new show file, starting from `p`.
@@ -443,8 +443,8 @@ pub fn new_show_from(v: &mut View, name: &str, p: Project) {
     let path = fresh_path(name);
     switch_to(v, path, p);
     save_now(v);
-    v.e.status = format!("New show: {}", v.s.session.name());
-    log::info("project", v.e.status.clone());
+    v.e.say(format!("New show: {}", v.s.session.name()));
+    log::info("project", v.e.status().to_string());
 }
 
 pub fn open_dialog(v: &mut View) {
@@ -459,12 +459,12 @@ pub fn open_path(v: &mut View, path: PathBuf) {
             // (The guide was about the show that was open.)
             guide::close(v);
             switch_to(v, path, p);
-            v.e.status = format!("Opened {}", v.s.session.name());
+            v.e.say(format!("Opened {}", v.s.session.name()));
             log::info("project", format!("opened {}", v.s.session.path.display()));
         }
         Err(e) => {
-            v.e.status = format!("Couldn't open {}: {e}", path.display());
-            log::error("project", v.e.status.clone());
+            v.e.say(format!("Couldn't open {}: {e}", path.display()));
+            log::error("project", v.e.status().to_string());
         }
     }
 }
@@ -478,7 +478,7 @@ pub fn save_as_dialog(v: &mut View) {
     }
     v.s.session.path = path;
     save_now(v);
-    v.e.status = format!("Saved as {}", v.s.session.name());
+    v.e.say(format!("Saved as {}", v.s.session.name()));
 }
 
 /// What to open at launch: the last show, else the default file, else the demo.

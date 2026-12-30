@@ -859,7 +859,7 @@ fn perf_checks(app: &View) -> Vec<Check> {
             }
         }
     }
-    if app.e.output_enabled {
+    if app.e.hand.sending() {
         let now = app.e.uptime_s();
         let recent = app.e.trace.errors_in_last(now, 60.0);
         v.push(if recent == 0 {
@@ -1086,7 +1086,7 @@ fn auto_check(app: &View) -> Check {
     let d = &app.e.comp.director;
     if !d.on {
         let playing = app.e.comp.layers.iter().filter(|l| !l.bypass && l.active.is_some()).count();
-        let st = if playing == 0 && app.e.output_enabled { Status::Warn } else { Status::Info };
+        let st = if playing == 0 && app.e.hand.sending() { Status::Warn } else { Status::Info };
         let c = check("Auto", "Auto", st, format!("off; {playing} of your layers playing"));
         return if st == Status::Warn { c.hint("Nothing is playing: start a clip or turn Auto on.") } else { c };
     }
@@ -1537,8 +1537,8 @@ fn report_settings(app: &View) -> serde_json::Value {
             "note": c.note,
         },
         "output": {
-            "on": app.e.output_enabled,
-            "blackout": app.e.blackout,
+            "on": app.e.hand.sending(),
+            "blackout": app.e.hand.blackout(),
             "ports": app.e.output.lumiverses.iter().enumerate().map(|(i, l)| serde_json::json!({
                 "name": l.name,
                 "protocol": l.protocol.name(),
@@ -1653,7 +1653,7 @@ fn in_columns(ui: &mut egui::Ui, wide: [f32; 2], mut add: impl FnMut(&mut egui::
 
 fn ready_ui(app: &mut View, ui: &mut egui::Ui) {
     let t = crate::theme::current();
-    let v = verdict(&app.diag.checks, app.e.output_enabled, !matches!(app.e.audio, crate::engine::AudioSource::Off), app.e.comp.director.on);
+    let v = verdict(&app.diag.checks, app.e.hand.sending(), !matches!(app.e.audio, crate::engine::AudioSource::Off), app.e.comp.director.on);
     ui.add_space(4.0);
     ui.horizontal_top(|ui| {
         let (colour, word) = if v.ready { (t.ok, "Ready to play") } else { (t.err, "Not ready") };

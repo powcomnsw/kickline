@@ -237,9 +237,9 @@ mod tests {
         n.e.set_auto(true);
         n.play(1.0);
         let _ = log::on_disk::said_here();
-        n.e.blackout = true;
+        n.e.hand.set_blackout(true);
         n.play(0.1);
-        n.e.blackout = false;
+        n.e.hand.set_blackout(false);
         n.play(0.1);
         n.e.play_scene("drop-chase");
         n.e.set_hold(true);

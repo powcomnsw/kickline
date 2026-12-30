@@ -21,6 +21,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod by_hand;
 mod heard;
 mod lights;
 mod mix;
@@ -28,6 +29,7 @@ mod night;
 mod sending;
 mod style;
 mod track;
+pub use by_hand::ByHand;
 pub use lights::{FixtureTest, Sweep, TestStep, Who};
 pub use night::SetEvent;
 pub use sending::{heard_on, what_is_sent, OtherDesks};
@@ -152,8 +154,9 @@ pub struct Engine {
     pub sender_stats: Option<SendStats>,
     /// Network port state per lumiverse (same order), while sending.
     pub routes: Vec<lumen_output::RouteState>,
-    pub output_enabled: bool,
-    pub status: String,
+    /// Blackout, sending, a light test, a sweep.
+    pub hand: ByHand,
+    status: String,
     pub audio: AudioSource,
     pub audio_settings: Settings,
     pub bands: AudioBands,
@@ -183,19 +186,12 @@ pub struct Engine {
     pub heads: crate::heads::Heads,
     last_hit_seen: Option<Instant>,
     pub shutdown: bool,
-    /// Fixture test in progress: everything else dark, this fixture cycles
-    /// red, green, blue, white, then a dot running from its first pixel.
-    pub test: Option<FixtureTest>,
     /// Is output actually working, right now? (for the status bar)
     pub health: OutputHealth,
-    /// Universe sweep in progress (no fixtures needed).
-    pub sweep: Option<Sweep>,
     /// Per drum (kick, snare, hi-hat): latest rise and the rise needed for a hit (dB).
     pub onset: [(f32, f32); 3],
     /// When each lumiverse last sent, for its refresh-rate cap.
     last_sent: std::collections::HashMap<usize, Instant>,
-    /// Every light dark. (Who has the lights is decided in `lights`.)
-    pub blackout: bool,
     /// Who had the lights in the last frame.
     with: Who,
     /// The colour each fixture's pixels were sent, in wiring order (for the
@@ -312,7 +308,7 @@ impl Engine {
             tick_s: 0.0,
             impacts: 0,
             lately: Default::default(),
-            output_enabled: false,
+            hand: ByHand::default(),
             status: "DMX output off".into(),
             audio: AudioSource::Off,
             audio_settings: Settings::default(),
@@ -334,12 +330,9 @@ impl Engine {
             heads: crate::heads::Heads::begin(),
             last_hit_seen: None,
             shutdown: false,
-            test: None,
             onset: [(0.0, 0.0); 3],
-            sweep: None,
             health: Default::default(),
             last_sent: Default::default(),
-            blackout: false,
             with: Who::default(),
             lights: Vec::new(),
             ticks: 0,
@@ -629,7 +622,7 @@ impl Engine {
         if !self.comp.director.show_mode {
             return false;
         }
-        self.output_enabled = true;
+        self.hand.send(true);
         self.comp.director.on = true;
         matches!(self.audio, AudioSource::Off)
     }
@@ -696,6 +689,15 @@ impl Engine {
         }
         self.note_hit_latency(sent_at, woke_by_hit);
         self.listen_to_the_sound(real);
+    }
+
+    /// A word on what was just done, until the next is sent.
+    pub fn say(&mut self, what: String) {
+        self.status = what;
+    }
+
+    pub fn status(&self) -> &str {
+        &self.status
     }
 
     fn sound_is_on(&self) -> bool {
@@ -1057,7 +1059,7 @@ impl Engine {
                 _ if l.protocol == lumen_fixtures::Protocol::Usb => sending::adapter_now(l, self.routes.get(i)),
                 (Some(lumen_output::RouteState::Up(n)), _) => n.name.clone(),
                 (Some(lumen_output::RouteState::Waiting(n)), _) => format!("{n} not connected"),
-                (_, Some(n)) if !self.output_enabled => format!("{n} (output off)"),
+                (_, Some(n)) if !self.hand.sending() => format!("{n} (output off)"),
                 _ => "auto".to_string(),
             })
             .collect();
@@ -1085,7 +1087,7 @@ impl Engine {
             auto: d.on,
             look: self.comp.director_rt.look_name.clone(),
             mine_muted: d.on && d.mix == lumen_core::AutoMix::Alone && mine_playing,
-            output_on: self.output_enabled,
+            output_on: self.hand.sending(),
             packets,
             errors,
             last_error: last_error.filter(|_| errors > 0),
@@ -1198,8 +1200,8 @@ impl Engine {
             "track": self.track.name,
             "lock": self.track.lock.as_ref().map(|l| serde_json::json!({ "level": l.level(), "track": l.track.label, "score": l.fit.score, "pitch": l.pitch, "by_sound": l.by_sound, "place_ok": self.track.place_ok, "part_by_track": self.track.part.map(|p| p.name()), "parts": self.parts_note() })),
             "output": {
-                "on": self.output_enabled,
-                "blackout": self.blackout,
+                "on": self.hand.sending(),
+                "blackout": self.hand.blackout(),
                 "lights_with": self.with.name(),
                 "errors_last_s": last.as_ref().map_or(0, |s| s.errors),
                 "ports": last.as_ref().map(|s| s.ports.clone()).unwrap_or_default(),
@@ -2318,7 +2320,7 @@ mod tests {
         assert!(!is(&|_| {}), "not asked to");
         shown.follow.store(true, Ordering::Relaxed);
         assert!(is(&|_| {}));
-        assert!(!is(&|e| e.blackout = true) && is(&|e| e.blackout = false));
+        assert!(!is(&|e| e.hand.set_blackout(true)) && is(&|e| e.hand.set_blackout(false)));
         assert!(!is(&|e| e.mix.decks_play = true), "a set plays");
         assert!(is(&|e| e.mix.decks_play = false));
         shown.lights_for_test(crate::listen::Now { playing: true, lights: red.clone(), dmx: [((0, 0), [77; UNIVERSE_SIZE])].into(), at: Instant::now().checked_sub(Duration::from_secs(3)), ..Default::default() });
@@ -2399,10 +2401,10 @@ mod tests {
     #[test]
     fn show_mode_turns_output_and_auto_on_and_asks_for_the_music() {
         let mut e = Engine::new(Composition::new(32, 16, 6), AdvancedOutput::demo());
-        assert!(!e.keep_show_going() && !e.output_enabled && !e.comp.director.on, "off means hands off");
+        assert!(!e.keep_show_going() && !e.hand.sending() && !e.comp.director.on, "off means hands off");
         e.comp.director.show_mode = true;
         assert!(e.keep_show_going(), "no music source yet");
-        assert!(e.output_enabled && e.comp.director.on);
+        assert!(e.hand.sending() && e.comp.director.on);
         e.start_demo_audio();
         assert!(!e.keep_show_going(), "music is playing");
         // An old show file has no show mode.
@@ -3616,7 +3618,7 @@ mod hearing_tests {
         }
         assert_eq!(st["track"], "Some track");
         // Unplug the lights adapter (as the report's first minutes): an alert, its evidence saved.
-        e.output_enabled = true;
+        e.hand.send(true);
         e.force_port_down_for_test = true;
         for _ in 0..(44 * 3) {
             e.step(1.0 / 44.0, false, t0);

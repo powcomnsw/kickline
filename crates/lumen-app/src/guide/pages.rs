@@ -3,7 +3,7 @@
 
 use super::plan::{nothing_of_ones_own, Planned};
 use super::{App, Do, Goal, Guide, Kind, Lights, Step, To, Way};
-use crate::engine::{FixtureTest, TestStep};
+use crate::engine::TestStep;
 use crate::advanced_output::{self, NodeStatus};
 use crate::{fixture_editor, lumiverse_ui, theme, util};
 use eframe::egui::{self, vec2, RichText};
@@ -459,11 +459,11 @@ fn test(g: &mut Guide, app: &mut App, ui: &mut egui::Ui) -> Option<Do> {
         return None;
     };
     // (Switched off by hand in the meantime: then it isn't the guide's to switch off.)
-    a.switched_on &= *app.dmx;
-    let was_on = *app.dmx;
-    let dark = advanced_output::in_the_dark(app.blackout, ui);
+    a.switched_on &= app.hand.sending();
+    let was_on = app.hand.sending();
+    let dark = advanced_output::in_the_dark(app.hand, ui);
     let which = |i: usize| app.show.fixtures.get(i).map_or(String::new(), |f| format!("{} · {}", f.name, app.show.range_label(f)));
-    let running = app.test.filter(|x| a.lights.contains(&x.fixture));
+    let running = app.hand.test().filter(|x| a.lights.contains(&x.fixture));
     let to_do = a.lights.clone().zip(&a.right).find(|(_, right)| !**right).map(|(i, _)| i);
     // (Both are for the end of the page: what is drawn under the box goes by the test there was.)
     let (mut said_right, mut start) = (None, None);
@@ -495,7 +495,7 @@ fn test(g: &mut Guide, app: &mut App, ui: &mut egui::Ui) -> Option<Do> {
                     said_right = Some(x.fixture);
                 }
                 if ui.button("Stop test").clicked() {
-                    *app.test = None;
+                    app.hand.stop_test();
                 }
             } else if let Some(i) = to_do {
                 if ui.add_enabled(!dark, button("Start the test", true)).clicked() {
@@ -516,7 +516,7 @@ fn test(g: &mut Guide, app: &mut App, ui: &mut egui::Ui) -> Option<Do> {
                     if running.is_some_and(|x| x.fixture == i) {
                         ui.colored_label(t.accent, "Testing");
                     } else {
-                        advanced_output::test_row(app.test, app.dmx, dark, i, ui);
+                        advanced_output::test_row(app.hand, dark, i, ui);
                     }
                     if *right {
                         let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
@@ -534,11 +534,11 @@ fn test(g: &mut Guide, app: &mut App, ui: &mut egui::Ui) -> Option<Do> {
     ui.add_space(6.0);
     ui.weak("Nothing lights up? Go back and look at the controller's address and universe. Setup › Diagnostics looks for trouble with the network.");
     if let Some(i) = start {
-        (*app.test, *app.dmx) = (Some(FixtureTest::new(i)), true);
+        app.hand.test_light(i);
     }
-    a.switched_on |= *app.dmx && !was_on;
+    a.switched_on |= app.hand.sending() && !was_on;
     if let Some(i) = said_right {
-        *app.test = g.right(i).map(FixtureTest::new);
+        app.hand.go_on_to(g.right(i));
     }
     let (right, all) = g.seen();
     let next = match (right, all - right) {
@@ -547,7 +547,10 @@ fn test(g: &mut Guide, app: &mut App, ui: &mut egui::Ui) -> Option<Do> {
         (_, n) => format!("Skip the other {n}"),
     };
     match foot(ui, &next, 172.0, true, right == all) {
-        Some(Foot::Next) => (*app.test, g.step) = (None, Step::Done),
+        Some(Foot::Next) => {
+            app.hand.stop_test();
+            g.step = Step::Done;
+        }
         Some(Foot::Back) => return Some(Do::TakeBack),
         None => {}
     }
@@ -575,11 +578,11 @@ fn done(g: &mut Guide, app: &mut App, ui: &mut egui::Ui) -> Option<Do> {
     heading(ui, 4, &title);
     let mut todo = None;
     body(ui, 0.0, |ui| {
-        if !*app.dmx {
+        if !app.hand.sending() {
             ui.horizontal(|ui| {
                 ui.label("DMX is off: nothing goes to your lights yet.");
                 if ui.button("Switch DMX on").clicked() {
-                    *app.dmx = true;
+                    app.hand.send(true);
                     // (This time it was asked for.)
                     if let Some(a) = &mut g.added {
                         a.switched_on = false;

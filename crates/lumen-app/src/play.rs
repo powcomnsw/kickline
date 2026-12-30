@@ -287,9 +287,9 @@ fn stage_mix(v: &mut View, ui: &mut egui::Ui, roomy: bool) {
 /// What the stage says about itself: only when something keeps the lights dark.
 fn stage_state(v: &View) -> Option<(&'static str, Color32, &'static str)> {
     let t = theme::current();
-    if v.e.blackout {
+    if v.e.hand.blackout() {
         Some(("Blackout", t.err, "All lights are dark. Press B to bring them back."))
-    } else if !v.e.output_enabled {
+    } else if !v.e.hand.sending() {
         Some(("Preview only", t.accent, "DMX is off: only this screen shows the lights"))
     } else {
         None
@@ -792,9 +792,9 @@ fn what_auto_may_do(v: &mut View, ui: &mut egui::Ui) {
 fn auto_card(v: &mut View, ui: &mut egui::Ui, high: &Heights) {
     let t = theme::current();
     // (DMX off is said twice already: the top bar, and "Preview only" on the stage.)
-    let only_preview = !v.e.blackout && !v.e.output.fixtures.is_empty() && v.e.health.state(v.e.output_enabled) == crate::engine::OutputState::Off;
+    let only_preview = !v.e.hand.blackout() && !v.e.output.fixtures.is_empty() && v.e.health.state(v.e.hand.sending()) == crate::engine::OutputState::Off;
     // (Nor is a missing music source: that is where the music would be, on the waveform.)
-    let no_source = v.e.missing.is_some() && !v.e.blackout && !v.e.output.fixtures.is_empty();
+    let no_source = v.e.missing.is_some() && !v.e.hand.blackout() && !v.e.output.fixtures.is_empty();
     if perform::state(v).0 != perform::Level::Ok && !only_preview && !no_source {
         perform::state_line(v, ui);
     }
@@ -1001,7 +1001,7 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
             });
         });
     }
-    if v.e.blackout {
+    if v.e.hand.blackout() {
         ui.colored_label(t.err, "BLACKOUT");
     }
 }

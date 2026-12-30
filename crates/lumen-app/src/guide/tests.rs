@@ -15,9 +15,7 @@ struct Desk {
     glass: Glass,
     guide: Guide,
     show: AdvancedOutput,
-    dmx: bool,
-    blackout: bool,
-    test: Option<FixtureTest>,
+    hand: ByHand,
     library: fixture_editor::State,
     plugged: lumen_output::usb::Plugged,
     found: Vec<SeenNode>,
@@ -32,7 +30,7 @@ fn node(name: &str, ip: [u8; 4], universe: u16) -> SeenNode {
 
 impl Desk {
     fn with(show: AdvancedOutput) -> Desk {
-        Desk { glass: Glass::smallest(), guide: Guide::starting(true), show, dmx: false, blackout: false, test: None, library: Default::default(), plugged: Default::default(), found: Vec::new(), left: None }
+        Desk { glass: Glass::smallest(), guide: Guide::starting(true), show, hand: ByHand::default(), library: Default::default(), plugged: Default::default(), found: Vec::new(), left: None }
     }
 
     /// Clicks its X. (That has no word: it is at the right end of the title.)
@@ -66,11 +64,11 @@ impl Table for Desk {
     }
 
     fn look(&mut self, events: Vec<Event>) -> Words {
-        let Desk { glass, guide, show, dmx, blackout, test, library, plugged, found, .. } = self;
+        let Desk { glass, guide, show, hand, library, plugged, found, .. } = self;
         let mut todo = None;
         let words = glass.draw(events, |ui| {
             if guide.is_open {
-                let mut app = App { show, name: "Face show".into(), selected: 0, found: found.clone(), plugged, library, test, dmx, blackout };
+                let mut app = App { show, name: "Face show".into(), selected: 0, found: found.clone(), plugged, library, hand };
                 todo = window(guide, &mut app, ui.ctx()).or(todo.take());
             }
         });
@@ -80,12 +78,12 @@ impl Table for Desk {
                 self.guide.add(&mut self.show, None);
             }
             Some(Do::TakeBack) => {
-                self.guide.take_back(&mut self.show, &mut self.dmx);
-                self.test = None;
+                self.guide.take_back(&mut self.show, &mut self.hand);
+                self.hand.stop_test();
             }
             Some(Do::Leave(to)) => {
-                self.guide.close(&mut self.dmx);
-                self.test = None;
+                self.guide.close(&mut self.hand);
+                self.hand.stop_test();
                 self.left = Some(to);
             }
         }
@@ -111,7 +109,7 @@ fn until_the_lights_are_added_the_show_and_dmx_are_as_they_were() {
                     t.write("like 2.0.0.10", "2.0.0.10");
                 }
                 assert_eq!(t.show, show, "after \"{word}\"");
-                assert!(!t.dmx, "after \"{word}\"");
+                assert!(!t.hand.sending(), "after \"{word}\"");
             }
             if out == "Back" {
                 while t.sees("Back") {
@@ -123,7 +121,7 @@ fn until_the_lights_are_added_the_show_and_dmx_are_as_they_were() {
             }
             assert!(!t.guide.is_open, "{steps} steps in, by {out}");
             assert_eq!(t.show, show);
-            assert!(!t.dmx);
+            assert!(!t.hand.sending());
         }
     }
 }
@@ -173,7 +171,7 @@ fn backing_out_at_the_first_launch_leaves_the_demo_as_it_came() {
     t.click("Back");
     t.click("Just look around");
     assert_eq!(t.show, AdvancedOutput::demo());
-    assert!(!t.dmx);
+    assert!(!t.hand.sending());
 }
 
 /// Someone who looked around first and changed nothing gets the same again.
@@ -264,28 +262,28 @@ fn dmx_goes_on_with_the_first_test_and_off_again_when_it_is_left() {
             t.click(word);
         }
         assert_eq!(t.guide.step, Step::Test);
-        assert!(!t.dmx, "adding them sends nothing");
+        assert!(!t.hand.sending(), "adding them sends nothing");
         assert!(t.sees("switches DMX on"), "and it says what will");
         t.click("Test this light");
-        assert!(t.dmx);
-        assert_eq!(t.test.map(|x| x.fixture), Some(7), "the first of the new ones");
+        assert!(t.hand.sending());
+        assert_eq!(t.hand.test().map(|x| x.fixture), Some(7), "the first of the new ones");
         assert!(!t.sees("switches DMX on"));
         t
     };
     let mut t = to_the_test();
     t.click("Back");
-    assert!(!t.dmx && t.test.is_none() && t.show == a_show_with_two());
+    assert!(!t.hand.sending() && t.hand.test().is_none() && t.show == a_show_with_two());
     let mut t = to_the_test();
     t.shut();
-    assert!(!t.dmx && t.test.is_none() && !t.guide.is_open);
+    assert!(!t.hand.sending() && t.hand.test().is_none() && !t.guide.is_open);
     assert_eq!(t.show.fixtures.len(), 11, "added is added: closing it doesn't take them out");
     // On before the guide: then it isn't the guide's to switch off.
     let mut t = Desk::with(a_show_with_two());
-    t.dmx = true;
+    t.hand.send(true);
     for word in ["Add lights to this show", "Next", "Add 4 strips", GO, "Test this light", "Back"] {
         t.click(word);
     }
-    assert!(t.dmx);
+    assert!(t.hand.sending());
 }
 
 /// Seen in the running app: the box with "It's right" was under the light it
@@ -301,16 +299,16 @@ fn one_light_after_the_other_is_right_without_moving_the_mouse() {
     let at = t.place("Start the test").center();
     t.click_at(at);
     for n in 7..11 {
-        assert_eq!(t.test.map(|x| x.fixture), Some(n));
+        assert_eq!(t.hand.test().map(|x| x.fixture), Some(n));
         assert!(t.sees(&format!("Strip {} · U{} 1-450", n - 6, n - 1)) && t.sees("It should be all RED"));
         assert_eq!(t.place("Back"), foot);
         t.click_at(at);
     }
-    assert_eq!((t.test.is_none(), t.guide.seen()), (true, (4, 4)));
+    assert_eq!((t.hand.test().is_none(), t.guide.seen()), (true, (4, 4)));
     assert!(t.sees("All 4 lights are right"));
     assert_eq!(t.place("Back"), foot);
     t.click_at(at);
-    assert!(t.test.is_none(), "and one click too many does nothing");
+    assert!(t.hand.test().is_none(), "and one click too many does nothing");
 }
 
 /// Its title and X are in one place, whatever is on the page. (And for one
@@ -342,18 +340,18 @@ fn the_last_page_says_what_was_tested_and_what_was_not() {
     assert_eq!(t.guide.step, Step::Test);
     t.click("Test this light");
     t.click("It's right");
-    assert_eq!(t.test.map(|x| x.fixture), Some(8), "it goes on to the next one");
+    assert_eq!(t.hand.test().map(|x| x.fixture), Some(8), "it goes on to the next one");
     t.click("It's right");
     t.click("Stop test");
     t.click("Skip the other 2");
     assert!(t.sees("4 lights added, 2 of them tested") && !t.sees("ready to play"));
-    assert!(t.test.is_none());
-    assert!(t.dmx && !t.sees("DMX is off"));
+    assert!(t.hand.test().is_none());
+    assert!(t.hand.sending() && !t.sees("DMX is off"));
     t.click("Test the other 2");
     t.test_light("Strip 3");
     t.click("It's right");
     t.click("It's right");
-    assert!(t.test.is_none(), "that was the last");
+    assert!(t.hand.test().is_none(), "that was the last");
     t.click("Next");
     assert!(t.sees("You're ready to play") && !t.sees("Test the"));
     assert_eq!(t.show.fixtures.len(), 11);
@@ -455,7 +453,7 @@ fn back_does_not_take_out_what_was_changed_by_hand_since() {
     let now = t.show.clone();
     t.click("Back");
     assert_eq!(t.show, now);
-    assert!(!t.dmx);
+    assert!(!t.hand.sending());
     assert!(t.guide.plan.lights.is_empty(), "they are in the show: not to be added a second time");
     assert_eq!(t.guide.plan.on, Some(On::Has(1)), "and more go beside them");
 }
@@ -605,10 +603,10 @@ fn opening_another_show_closes_the_guide() {
     let other = crate::paths::projects_dir().join("Another show.json");
     let engine = k.app.engine.clone();
     let mut e = engine.lock().unwrap();
-    assert!(e.output_enabled && e.test.is_some());
+    assert!(e.hand.sending() && e.hand.test().is_some());
     let mut v = View { e: &mut e, s: &mut k.app };
     project::new_show_from(&mut v, "Another show", crate::example_stages::dragon_show());
-    assert!(!v.s.guide.is_open && v.e.test.is_none() && !v.e.output_enabled);
+    assert!(!v.s.guide.is_open && v.e.hand.test().is_none() && !v.e.hand.sending());
     drop(e);
     let _ = std::fs::remove_file(other);
 }
