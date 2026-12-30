@@ -167,12 +167,18 @@ impl Default for NodeWatcher {
 }
 
 impl NodeWatcher {
-    pub fn start() -> Self {
-        let w = NodeWatcher {
+    /// One that never looks: it knows of the nodes it is told of (`record`).
+    /// For tests, which have no business on the network.
+    pub fn idle() -> Self {
+        NodeWatcher {
             inner: Arc::default(),
             active: Arc::new(AtomicBool::new(false)),
             poll_now: Arc::new(AtomicBool::new(false)),
-        };
+        }
+    }
+
+    pub fn start() -> Self {
+        let w = NodeWatcher::idle();
         let t = w.clone();
         let _ = std::thread::Builder::new().name("artpoll".into()).spawn(move || t.run());
         w

@@ -182,12 +182,17 @@ fn find(g: &mut Guide, app: &App, ui: &mut egui::Ui) {
                 });
             }
             for n in others {
-                let unis = n.node.universes.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(", ");
+                let list = n.node.universes.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(", ");
+                let universes = match n.node.universes.len() {
+                    0 => "no universes reported".to_string(),
+                    1 => format!("universe {list}"),
+                    _ => format!("universes {list}"),
+                };
                 ui.horizontal(|ui| {
                     if ui.radio(g.way == Way::Found(Some(n.node.ip)), strong(n.name())).clicked() {
                         g.way = Way::Found(Some(n.node.ip));
                     }
-                    ui.weak(format!("{} · universe {}", n.node.ip, if unis.is_empty() { "?" } else { &unis }));
+                    ui.weak(format!("{} · {universes}", n.node.ip));
                     if !n.online() {
                         ui.colored_label(t.err, "stopped answering");
                     }

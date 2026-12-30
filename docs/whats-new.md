@@ -4,8 +4,15 @@ What each version of Kickline brought. The newest section is shown once in the a
 update, all of them are under **Setup › Updates**, and each is the text of its release.
 (Written as `- **What**: how`. Behind it, hidden, the page **Show me** goes to, and its picture.)
 
-## 0.15.6: Steadier underneath
+## 0.15.6: A setup guide you can back out of, and steadier underneath
 
+- **The setup guide changes nothing until you say so**: it could send your first controller to another address, and backing out left the demo dark. Now it asks which controller the new lights are on, and Back or closing leaves everything as it was. <!-- output -->
+- **Check your lights one after the other**: "It's right" goes on to the next, and the last page says which you haven't tested. DMX goes on with the first test, not before.
+- **Pars and bars in the setup guide**: search the library there, and see the address to set each light to.
+- **Flash-safe and Lock colours are always in sight**, in a small window too. <!-- live -->
+- **"Marked Build-up"**: while you record a set, Kickline says which part you marked.
+- **More of your lights in the list under Setup › Output**, and the one you click on the stage comes into sight. <!-- output -->
+- **A light from the library lands on free channels**: after strips it could be on another light's.
 - **The log stays when Kickline has closed**: every look with the time and why it came, what you pressed, and the tracks. <!-- diagnostics -->
 - **Set history says why each look came**: the part changed, its bars were up, you pressed Skip. <!-- live -->
 - **Hold to build works out of a pause**: the drop came at a tenth of its brightness in shows with a brightness for each part. <!-- live -->

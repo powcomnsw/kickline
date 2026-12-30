@@ -117,7 +117,7 @@ other.
 
 ## Settings for one light
 
-Click a light on the canvas or in the list:
+Click a light on the canvas or in the list (one you click on the canvas comes into sight in the list):
 
 ![A selected fixture](images/output-selected.png)
 

@@ -130,7 +130,7 @@ impl Kickline {
         // (A file of its own: tests run side by side.)
         static NTH: AtomicUsize = AtomicUsize::new(1);
         let nowhere = crate::paths::projects_dir().join(format!("On the table {}.json", NTH.fetch_add(1, Ordering::Relaxed)));
-        let behind = Behind { rekordbox: Default::default(), control: Default::default(), fx: fx_library::Handle::to_nobody(), updates: updates::Handle::to_nobody() };
+        let behind = Behind { nodes: lumen_output::NodeWatcher::idle(), rekordbox: Default::default(), control: Default::default(), fx: fx_library::Handle::to_nobody(), updates: updates::Handle::to_nobody() };
         let app = LumenApp::over(engine, project::Session::new(nowhere, true), guide::Guide::starting(false), behind);
         Kickline { glass: Glass::smallest(), app }
     }

@@ -43,6 +43,8 @@ On Windows, use **Ctrl** where it says **⌘**.
 | **5** | Drop |
 | **0** | None |
 
+Kickline says for a moment what you've marked. The part it hears, and the lights, stay as they were.
+
 Single-letter shortcuts don't fire while you're typing in a box.
 
 ---

@@ -294,7 +294,7 @@ impl LumenApp {
             diag: diagnostics::State::new(gpu),
             wanted: audio_panel::Wanted::from_last_time(),
             music_saved,
-            ..LumenApp::over(engine, project::Session::new(path, first_run), guide::Guide::starting(first_run), Behind { rekordbox: rekordbox_status, control: control_io, fx, updates })
+            ..LumenApp::over(engine, project::Session::new(path, first_run), guide::Guide::starting(first_run), Behind { nodes: lumen_output::NodeWatcher::start(), rekordbox: rekordbox_status, control: control_io, fx, updates })
         }
     }
 
@@ -328,7 +328,7 @@ impl LumenApp {
             ao: Default::default(),
             fe: Default::default(),
             dmx_view: Default::default(),
-            nodes: lumen_output::NodeWatcher::start(),
+            nodes: behind.nodes,
             session,
             guide,
             mode: Mode::Play,
@@ -360,6 +360,7 @@ impl LumenApp {
 
 /// What goes on behind the window, each in a thread of its own.
 struct Behind {
+    nodes: lumen_output::NodeWatcher,
     rekordbox: Arc<Mutex<rekordbox::Status>>,
     control: Arc<Mutex<control::Io>>,
     fx: fx_library::Handle,

@@ -9,8 +9,18 @@ check each one, then play. About five minutes.
 USB Ethernet adapter, or a USB DMX adapter), switch it on, and connect your
 lights to it.
 
+**Nothing in your show changes until you click "Add these and test them".** Until then you
+can go back or close the guide at any time, and everything is as it was.
+
 > The guide opens by itself the first time. To open it again, click the **show
 > name** in the top bar and choose **Setup guide…**.
+
+**With a show open** the first page gives you two ways:
+
+| Choose | What it does |
+|---|---|
+| **Start a new show** | Your lights go in a show of their own. The one that is open stays as it is |
+| **Add lights to this show** | The guide first asks which of the show's controllers they are on, or whether it's another one |
 
 ---
 
@@ -21,9 +31,13 @@ then **Next**.
 
 ![Step 1: find your controller](images/guide-step1-controller.png)
 
-**Not showing up?** After a few seconds Kickline shows **Not showing up?** with
-this computer's network addresses. The computer and the controller must be on the same
-network. Many controllers come set to an address starting `2.` or `192.168.`. On a Mac:
+**Adding lights to a show?** Its own controllers are at the top, each with its address and how
+many lights it has. The settings of the one you pick stay as they are. For one that isn't there yet,
+choose **Another controller**.
+
+**Not showing up?** Click **Not showing up?** for this computer's network addresses. The
+computer and the controller must be on the same network. Many controllers come set to an
+address starting `2.` or `192.168.`. On a Mac:
 
 1. Open **System Settings › Network ›** your Ethernet adapter **› Details › TCP/IP**.
 2. Set **Configure IPv4** to **Manually**.
@@ -33,8 +47,8 @@ network. Many controllers come set to an address starting `2.` or `192.168.`. On
 **On Windows:** Settings › Network & internet › Ethernet › IP assignment › **Edit**,
 choose **Manual**, switch on IPv4 and use the same address and mask.
 
-**Still not there, or something else?** Tick **My controller isn't listed, or it's a USB
-adapter: set it up by hand**, and choose how it's reached:
+**Still not there, or something else?** Choose **My controller isn't listed, or it's a USB
+adapter: set it up by hand**, and how it's reached:
 
 | Choose | Then |
 |---|---|
@@ -48,7 +62,8 @@ Then click **Next**.
 
 ## Step 2 – What lights do you have?
 
-Pick the kind of light, fill in the boxes, then click **Add**.
+Pick the kind of light, fill in the boxes, then click **Add**. The new lights are listed
+underneath, with the universes they'll use. **×** takes one off the list again.
 
 ![Step 2: add your lights](images/guide-step2-lights.png)
 
@@ -66,46 +81,58 @@ Pick the kind of light, fill in the boxes, then click **Add**.
 **Pixel panel / matrix**: enter the pixels across and down, the colour order,
 and tick **Snake** if the rows go back and forth.
 
-**Pars, bars, other lights**: opens the fixture library with 1,781 lights.
-See [Setting up your lights](09-Setting-up-your-lights.md#the-fixture-library).
+**Pars, bars, other lights**: search the fixture library (1,781 lights) right there, pick
+yours, choose the mode it's set to, and say how many. The list then says which **address** to
+set each of them to. More on [the fixture library](09-Setting-up-your-lights.md#the-fixture-library).
 
-The green line shows what's in your show so far. Add more of another kind if
-you need to, then click **Next: test them**.
+![Pars from the library, with the address each has to be set to](images/guide-step2-pars.png)
+
+Add more of another kind if you need to, then click **Add these and test them**. Now they
+are in your show: the first time they take the place of the demo's lights.
 
 ---
 
 ## Step 3 – Check each light
 
-Press **Test this light** next to each one and look at the real light.
-Everything else goes dark while you test.
+Press **Start the test** and look at the real light. Everything else goes dark while you test.
+If **DMX** is off, this switches it on.
 
 ![Step 3: test each light](images/guide-step3-test.png)
 
 The test runs **red, green, blue, white**, then a **dot running from the first
-pixel**. Kickline tells you what you should see ("The light should be all BLUE").
+pixel**. Kickline tells you what you should see ("It should be all BLUE"). Is it right? Press
+**It's right**, and it goes on to the next light.
 
 | You see | Fix |
 |---|---|
-| The wrong colour | The colour order is wrong. Change it (for example RGB → GRB) in the fixture type |
-| The dot runs the wrong way | Turn on **Reverse** for that fixture in Setup › Output |
-| Nothing at all | Check the controller's IP and universe in Setup › Output, and Setup › Diagnostics for network problems |
+| The wrong colour | The colour order is wrong. Click **Back**, take the lights off the list with **×**, and add them with another order (for example RGB instead of GRB) |
+| The dot runs the wrong way | Turn on **Reverse** for that light in Setup › Output |
+| Nothing at all | Click **Back** and look at the controller's address and universe. Setup › Diagnostics looks for network problems |
+| Something else, on a par or bar | See that the light is set to the address shown, and to the mode you picked |
 
-Press **Stop test**, then **Next**.
+**Back** takes the new lights out of your show again, and switches DMX off if the test had
+switched it on. No lights here right now? **Skip the test**: every light has the same test in
+**Setup › Output**, any time.
 
 ---
 
 ## Step 4 – You're ready to play
 
+The last page says how many of your lights you've checked, with the way back to the test for
+the others. Kickline can't see your lights; only you can.
+
 ![Step 4: ready](images/guide-step4-ready.png)
 
-Your lights now show the same picture as the **Stage preview** on the Live page.
+Once DMX is on, your lights show the same picture as the **Stage preview** on the Live page.
 Things to try:
 
 - **Click a clip** to launch it. Each row is a layer; layers mix on top of each other.
 - **Click a palette** under the clips to recolour everything.
 - **Press A** to let Auto run the lights.
-- **Feed it music** so the lights react to the kick, snare and bass. Click
-  **Connect music (rekordbox)** to go straight there.
+- **Feed it music** so the lights react to the kick, snare and bass. **Connect music** goes
+  straight there.
+- **Arrange lights on the canvas** opens Setup › Output, to put each light where it is on
+  your stage.
 
 Click **Finish**. Your show saves by itself, and **⌘Z** (Ctrl+Z on Windows) undoes anything.
 

@@ -27,12 +27,12 @@ Press **A**, or click **Auto off** on the Live page. It turns yellow and says **
 | 4 | **Skip** | Move on to another look for this part now |
 | 4 | **Never use** | Switch this look off for good. Auto moves on at once, and **Undo** appears under the buttons |
 | 5 | **Energy** | How energetic Auto is overall |
-| 5 | **Flash-safe** | Never pick strobing effects, and in a build-up nothing pulses over all the lights more than once a beat |
-| 5 | **Lock colours** | Keep the palette you picked instead of letting Auto change it |
 | 5 | **Change about every** | How many bars a look stays in a long part |
 | 6 | **Set history ›** | A timeline of what Auto has played, with the drops marked |
 | 7 | **What each part of the rig is doing** | The wash, the accent, each group's motion and the palette |
-| 8 | **Hold to build** | Hold it for a build-up of your own, let go for the drop |
+| 8 | **Flash-safe** | Never pick strobing effects, and in a build-up nothing pulses over all the lights more than once a beat |
+| 8 | **Lock colours** | Keep the palette you picked instead of letting Auto change it |
+| 9 | **Hold to build** | Hold it for a build-up of your own, let go for the drop |
 
 ### When looks change
 

@@ -93,10 +93,11 @@ going full power on the drop.
 | 2 | **Auto only / With my layers** | Auto by itself, or underneath clips you play yourself |
 | 3 | **Live now** | The part of the song, the look that's on, and when the next one comes |
 | 4 | **Hold, Skip, Never use** | Keep this look, move on now, or switch it off for good |
-| 5 | **How it behaves** | **Energy**, **Flash-safe**, **Lock colours**, and how often looks change |
+| 5 | **How it behaves** | **Energy**, and how often looks change |
 | 6 | **Set history** | A coloured timeline of what Auto has played |
 | 7 | **What each part of the rig is doing** | Opens a list of the effect on every group |
-| 8 | **Hold to build** | Your own build and drop, whenever you want one |
+| 8 | **Flash-safe, Lock colours** | No strobes from Auto, and no colours but the ones you picked. Always in sight, in a small window too |
+| 9 | **Hold to build** | Your own build and drop, whenever you want one |
 
 → [Auto mode](07-Auto-mode.md)
 

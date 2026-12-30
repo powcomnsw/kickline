@@ -562,6 +562,23 @@ fn a_new_show_is_made_when_its_lights_are_added_and_not_before() {
     assert_eq!((&k.app.session.path, made.exists()), (&mine, true));
 }
 
+/// Found, picked, and where it says it is: the usual way.
+#[test]
+fn a_controller_that_answers_is_picked_by_itself_and_used_as_it_is() {
+    let mut k = Kickline::with(project::Project { composition: lumen_core::Composition::demo(), output: AdvancedOutput::demo() });
+    k.app.guide.open();
+    k.click("Set up my lights");
+    assert!(k.sees("Looking for Art-Net controllers"));
+    let port = lumen_output::NetIface { name: "en7".into(), ip: [2, 0, 0, 100].into(), netmask: [255, 0, 0, 0].into(), broadcast: [2, 255, 255, 255].into(), index: None };
+    k.app.nodes.record(node("Pixel controller", [2, 0, 0, 10], 4).node, &[port]);
+    assert!(k.sees("Pixel controller") && k.sees("2.0.0.10 · universe 4"));
+    for word in ["Next", "Add 4 strips", GO] {
+        k.click(word);
+    }
+    let l = k.engine().output.lumiverses.clone();
+    assert_eq!((l.len(), l[0].name.as_str(), l[0].target.as_str(), l[0].universe, l[0].interface.as_deref()), (1, "Pixel controller", "2.0.0.10", 4, Some("en7")));
+}
+
 /// "Connect music leaves the source selector accessible in one click." It
 /// opened the Music page behind the guide.
 #[test]
