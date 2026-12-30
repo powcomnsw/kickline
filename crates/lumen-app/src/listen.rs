@@ -191,8 +191,8 @@ impl Worker {
         lights.sync.link_enabled = false;
         lights.audio_settings = settings;
         lights.comp.director.on = true;
-        lights.rekordbox_track = track.label.clone();
-        lights.track_bpm = Some(track.bpm() as f64);
+        lights.track.name = track.label.clone();
+        lights.track.bpm = Some(track.bpm() as f64);
         let feed = AudioFeed::manual("the player", ear.rate, None);
         lights.set_audio(AudioSource::Live(feed.clone()));
         let offset_s = track.map.get().and_then(|m| m.as_ref().ok()).map_or(0.0, |m| m.offset_s as f64);
@@ -364,7 +364,7 @@ impl Worker {
 
     fn step(&mut self, dt: f64, file_s: f64, now: Instant) {
         self.lights.comp.master = f32::from_bits(self.shown.master.load(Ordering::Relaxed));
-        self.lights.track_lock = Some(Lock {
+        self.lights.track.lock = Some(Lock {
             track: self.track.clone(),
             end_s: (file_s - self.offset_s) as f32,
             at: now,

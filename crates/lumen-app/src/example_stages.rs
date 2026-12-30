@@ -534,7 +534,7 @@ mod tests {
                         lock = l;
                     }
                 }
-                e.track_lock = lock.clone();
+                e.track.lock = lock.clone();
             }
         }
         let l = lock.expect("never matched");
@@ -556,8 +556,8 @@ mod tests {
             e.comp.bpm = bpm;
             e.comp.director.genre = Genre::House;
             e.comp.director.auto_style = auto;
-            e.rekordbox_track = "Some track".into();
-            e.track_genre = tag.into();
+            e.track.name = "Some track".into();
+            e.track.genre = tag.into();
             e.start_demo_audio();
             let t0 = Instant::now();
             for _ in 0..(44 * seconds) {
@@ -579,7 +579,7 @@ mod tests {
         e.comp.bpm = 160.0;
         e.comp.director.genre = Genre::HardDance;
         e.comp.director.auto_style = true;
-        e.rekordbox_track = "Vertile & The Saints - Awake Me (Official Intents Festival 2026 Anthem)".into();
+        e.track.name = "Vertile & The Saints - Awake Me (Official Intents Festival 2026 Anthem)".into();
         e.start_demo_audio();
         let t0 = Instant::now();
         for k in 0..(44 * 90) {

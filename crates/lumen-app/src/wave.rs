@@ -296,7 +296,7 @@ fn ahead(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place, kind: Kind) {
     let Some((next, b)) = v.e.next_sight(std::time::Instant::now()) else {
         to_come(ui, p, at, &a, if big { (18.0, 28.0) } else { (14.0, 22.0) }, 8.0);
         // (Ready on the other deck, and not to be heard yet: its name is all.)
-        if let Some(next) = &v.e.next_waits {
+        if let Some(next) = &v.e.mix.next_waits {
             name(next, at.area.bottom(), None);
         }
         return;
@@ -367,7 +367,7 @@ fn name(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
     let t = theme::current();
     p.rect_filled(Rect::from_min_max(at.rect.min, Pos2::new(at.now_x - 1.0, at.rect.bottom() - LINE_ROOM)), t.radius + 2, t.panel.gamma_multiply(0.8));
     let (track, time) = v.e.now_playing(std::time::Instant::now()).map(|l| crate::play::track_and_time(&l)).unwrap_or(("No track recognised".into(), String::new()));
-    let heard = v.e.track_lock.is_some();
+    let heard = v.e.track.lock.is_some();
     let time = p.layout_no_wrap(time, egui::FontId::proportional(20.0), theme::mix(t.weak, t.text, 0.5));
     // (The time keeps its room: a long title is cut short.)
     let room = at.now_x - at.rect.left() - 28.0 - if time.size().x > 0.0 { time.size().x + 10.0 } else { 0.0 };

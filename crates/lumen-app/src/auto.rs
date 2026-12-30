@@ -104,9 +104,9 @@ pub fn trust(v: &View) -> (&'static str, Color32, bool) {
     let t = theme::current();
     if v.e.comp.idle || !v.e.comp.sections.listening() {
         ("Between tracks", Color32::from_rgb(70, 200, 190), false)
-    } else if v.e.part_by_track.is_some() {
+    } else if v.e.track.part.is_some() {
         ("Following the track", t.ok, true)
-    } else if v.e.track_lock.as_ref().is_some_and(|l| l.place_known) {
+    } else if v.e.track.lock.as_ref().is_some_and(|l| l.place_known) {
         ("Checking the track…", t.ok, false)
     } else {
         ("By ear", t.text, false)

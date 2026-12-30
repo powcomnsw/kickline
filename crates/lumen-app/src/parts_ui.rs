@@ -128,7 +128,7 @@ fn refused(v: &View, o: &Output) -> Option<String> {
 
 /// The track the lights follow, if its parts can be put right.
 fn playing(v: &View) -> Option<Loaded> {
-    v.e.track_lock.as_ref().filter(|l| l.place_known).map(|l| l.track.clone()).filter(|t| t.parts.own().is_some())
+    v.e.track.lock.as_ref().filter(|l| l.place_known).map(|l| l.track.clone()).filter(|t| t.parts.own().is_some())
 }
 
 /// Open the track that is playing.
@@ -517,10 +517,10 @@ fn music(v: &mut View, ui: &mut egui::Ui, o: &mut Open, parts: &TrackParts, mine
             p.rect(grip, 5.0, t.raised, Stroke::new(2.0, Color32::WHITE), StrokeKind::Inside);
         }
     }
-    let pos = v.e.track_lock.as_ref().filter(|l| l.place_known && l.track.content_id == o.track.content_id).map(|l| l.pos_s(std::time::Instant::now(), 0.0) as f64);
+    let pos = v.e.track.lock.as_ref().filter(|l| l.place_known && l.track.content_id == o.track.content_id).map(|l| l.pos_s(std::time::Instant::now(), 0.0) as f64);
     if let Some(s) = pos.filter(|s| *s < long) {
         p.rect_filled(Rect::from_min_max(Pos2::new(x(s) - 1.0, wave.top()), Pos2::new(x(s) + 1.0, band.bottom())), 0.0, t.weak);
-        let by = if v.e.track_lock.as_ref().is_some_and(|l| l.from_deck) { "Mixxx" } else { "your set" };
+        let by = if v.e.track.lock.as_ref().is_some_and(|l| l.from_deck) { "Mixxx" } else { "your set" };
         let g = p.layout_no_wrap(format!("{by} {}", clock(s)), theme::bold(t.text_size - 3.0), t.text);
         let left = if x(s) + g.size().x + 16.0 > rect.right() { x(s) - g.size().x - 14.0 } else { x(s) + 5.0 };
         let tag = Rect::from_min_size(Pos2::new(left, wave.top() + 2.0), g.size() + Vec2::new(10.0, 2.0));
@@ -554,7 +554,7 @@ fn keep_listening(v: &mut View, o: &mut Open, parts: &TrackParts) -> Now {
         if let Some(out) = o.how.output().cloned() {
             let show = crate::project::Project { composition: v.e.comp.clone(), output: v.e.output.clone() };
             // (The playing track where it is, another where its parts begin.)
-            let at = v.e.track_lock.as_ref().filter(|l| l.place_known && l.track.content_id == o.track.content_id).map(|l| l.pos_s(Instant::now(), 0.0) as f64);
+            let at = v.e.track.lock.as_ref().filter(|l| l.place_known && l.track.content_id == o.track.content_id).map(|l| l.pos_s(Instant::now(), 0.0) as f64);
             o.listening = Listening::new(&o.track, show, v.e, out.id, o.how.volume, at.unwrap_or(parts.bar_s(0)));
             o.told = None;
         }

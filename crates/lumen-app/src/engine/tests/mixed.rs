@@ -235,8 +235,8 @@ impl Mixed {
                 self.say(format!("the player plays {}, on the lights {}", self.player_plays, self.player.follow.load(Ordering::Relaxed)));
             }
             20 => {
-                self.e.decks_play = !self.e.decks_play;
-                self.say(format!("Mixxx plays {}", self.e.decks_play));
+                self.e.mix.decks_play = !self.e.mix.decks_play;
+                self.say(format!("Mixxx plays {}", self.e.mix.decks_play));
             }
             21 => {
                 self.e.comp.director.flash_safe = !self.e.comp.director.flash_safe;
@@ -370,7 +370,7 @@ impl Mixed {
             }
         }
         // The player has them only when nobody plays, and nothing is tested.
-        if follows && (e.test.is_some() || e.decks_play) {
+        if follows && (e.test.is_some() || e.mix.decks_play) {
             return Err("the player has the lights over something that comes first".into());
         }
         // With the master down it is dark. (But for what is tested or aimed. And
@@ -460,7 +460,7 @@ impl Mixed {
         self.e.blackout = false;
         (self.e.test, self.e.sweep, self.e.heads.aiming) = (None, None, None);
         self.player.follow.store(false, Ordering::Relaxed);
-        self.e.decks_play = false;
+        self.e.mix.decks_play = false;
         self.e.comp.master = 0.0;
         self.wait(moment)?;
         let g = &mut self.e.comp.gains;

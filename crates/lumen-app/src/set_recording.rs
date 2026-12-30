@@ -545,7 +545,7 @@ pub(crate) mod tests {
             if let Some(l) = &mut rb.lock().unwrap().lock {
                 l.place_known = known;
             }
-            e.track_lock.as_mut().unwrap().place_known = known;
+            e.track.lock.as_mut().unwrap().place_known = known;
         };
         let path = temp("bars");
         e.start_set_recording(path.clone()).unwrap();
@@ -555,7 +555,7 @@ pub(crate) mod tests {
         let fit = lumen_core::tracklock::Fit { end_s, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
         let lock = crate::rekordbox::Lock { track, end_s, at: t0, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: t0, by_sound: false, from_deck: false, kicks: Default::default() };
         rb.lock().unwrap().lock = Some(lock.clone());
-        e.track_lock = Some(lock);
+        e.track.lock = Some(lock);
         e.step(1.0 / 44.0, false, t0);
         let bar = e.comp.sections.track().expect("the detector knows the bar");
         assert_eq!(bar.bar, 16);
@@ -650,7 +650,7 @@ pub(crate) mod tests {
             let fit = lumen_core::tracklock::Fit { end_s: pos as f32, score: 0.9, rival_beat: 0.1, rival_bar: 0.1, rival_place: 0.1 };
             let lock = crate::rekordbox::Lock { track: track.clone(), end_s: pos as f32, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: false, from_deck: false, kicks: Default::default() };
             rb.lock().unwrap().lock = Some(lock.clone());
-            e.track_lock = Some(lock);
+            e.track.lock = Some(lock);
             let full = !held_back(pos / bar_s);
             let mut a = lumen_core::AudioBands::default();
             a.raw[B::Sub.index()] = if full { 0.1 } else { 0.012 };

@@ -109,7 +109,7 @@ fn pill(ui: &mut egui::Ui, word: &str, colour: Color32, filled: bool, size: f32)
 fn badge(v: &View, ui: &mut egui::Ui, size: f32) {
     let (word, colour, filled) = auto::trust(v);
     let r = pill(ui, word, colour, filled, size);
-    if let Some(l) = &v.e.track_lock {
+    if let Some(l) = &v.e.track.lock {
         r.on_hover_text(format!("{}\nIts music file: {}", l.track.label, l.track.map_status()));
     }
 }
@@ -129,7 +129,7 @@ pub fn track_row(v: &mut View, ui: &mut egui::Ui) {
         let buttons = TRACK_BUTTONS_W + if manual { 90.0 } else { 0.0 };
         match v.e.now_playing(std::time::Instant::now()) {
             Some(line) => {
-                let heard = v.e.track_lock.is_some();
+                let heard = v.e.track.lock.is_some();
                 let (track, time) = track_and_time(&line);
                 // (The time and the badge keep their room: a long title is cut short.)
                 let room = (ui.available_width() - buttons - 250.0).max(120.0);

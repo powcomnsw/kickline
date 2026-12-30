@@ -82,11 +82,11 @@ impl Engine {
 
     fn note_the_music(&mut self) {
         let n = &mut self.noted;
-        if n.track != self.rekordbox_track {
-            n.track = self.rekordbox_track.clone();
-            log::note("track", format!("{} shows {}", self.track_shown_by, if n.track.is_empty() { "none" } else { &n.track }));
+        if n.track != self.track.name {
+            n.track = self.track.name.clone();
+            log::note("track", format!("{} shows {}", self.track.shown_by, if n.track.is_empty() { "none" } else { &n.track }));
         }
-        let lock = self.track_lock.as_ref();
+        let lock = self.track.lock.as_ref();
         let of = |l: &crate::rekordbox::Lock| (l.level(), l.by_sound, l.from_deck);
         if n.lock.as_ref().map(|k| (k.0.as_str(), (k.1, k.2, k.3))) != lock.map(|l| (l.track.content_id.as_str(), of(l))) {
             n.lock = lock.map(|l| (l.track.content_id.clone(), l.level(), l.by_sound, l.from_deck));
@@ -223,9 +223,9 @@ mod tests {
         let said = log::on_disk::said_here();
         assert!(of(&said, "beat").iter().any(|l| l.starts_with("from the sound, ")), "{said:?}");
         assert_eq!(of(&said, "track"), [""; 0]);
-        (n.e.rekordbox_track, n.e.track_shown_by) = ("Some track".into(), "Mixxx");
+        (n.e.track.name, n.e.track.shown_by) = ("Some track".into(), "Mixxx");
         n.play(1.0);
-        n.e.rekordbox_track.clear();
+        n.e.track.name.clear();
         n.play(1.0);
         assert_eq!(of(&log::on_disk::said_here(), "track"), ["Mixxx shows Some track", "Mixxx shows none"]);
     }

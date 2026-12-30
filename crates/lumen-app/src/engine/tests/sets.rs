@@ -45,11 +45,11 @@ fn sum(to: &mut u64, b: &[u8]) {
 /// Everything the engine made up its mind about.
 fn decided(e: &Engine) -> String {
     let (c, k, d) = (&e.comp, &e.clock_out, &e.comp.director_rt);
-    let mut o = format!("{:?} {:?} {:?} {:?} {} {:?}", c.sections.current(), e.part_by_track, c.part_ahead, c.drop_ahead, e.place_ok, c.director.genre);
+    let mut o = format!("{:?} {:?} {:?} {:?} {} {:?}", c.sections.current(), e.track.part, c.part_ahead, c.drop_ahead, e.track.place_ok, c.director.genre);
     write!(o, " {:?} {:?} {:?} {:?} {:?} {:?} {}", e.style.why, c.track_id, c.other_track, c.bass_out, c.idle, c.sure_drop, e.impacts).unwrap();
     write!(o, " {} {} {:?} {} {} {}", d.look_name, d.palette_name, d.why(), d.picked, d.turn(), d.energy()).unwrap();
     write!(o, " {} {} {:?} {:?} {} {:?} {}", k.tempo, k.analysis_beat, k.bar_pos, k.source, k.steady, k.note, c.beat).unwrap();
-    write!(o, " {:?} {:?} {} {:?} {:?} {}", e.next_waits, e.parts_note(), e.rekordbox_track, e.track_bpm, e.link_status.is_some(), e.set_log.len()).unwrap();
+    write!(o, " {:?} {:?} {} {:?} {:?} {}", e.mix.next_waits, e.parts_note(), e.track.name, e.track.bpm, e.link_status.is_some(), e.set_log.len()).unwrap();
     if let Some(b) = &c.beside {
         write!(o, " {} {}", b.director.look_name, b.share).unwrap();
     }
