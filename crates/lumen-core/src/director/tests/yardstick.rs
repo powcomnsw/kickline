@@ -8,7 +8,7 @@
 
 use super::mixed::{Mixed, GROUPS};
 use super::*;
-use crate::modifiers::Mirror;
+use crate::modifiers::{Mirror, Modifiers};
 use crate::roles::StageRole;
 use crate::shape::Shape;
 use std::fmt::Write;
