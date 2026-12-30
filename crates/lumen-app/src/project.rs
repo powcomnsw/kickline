@@ -9,7 +9,7 @@
 //! clips are playing, the current palette, master and tempo. Launching clips
 //! during a set never fills the undo list, and undo never stops the music.
 
-use crate::{log, paths, View};
+use crate::{guide, log, paths, View};
 use eframe::egui;
 use lumen_core::Composition;
 use lumen_fixtures::AdvancedOutput;
@@ -64,8 +64,6 @@ pub struct Session {
     last_backup: Option<Instant>,
     /// Say which show was opened until this moment (set at launch).
     pub opened_note_until: Option<Instant>,
-    /// True when no project existed at launch (first run): show the guide.
-    pub first_run: bool,
     /// Counts undo, redo, open and save, so autosave work taken earlier in a
     /// frame is dropped if one of them happened before it was finished.
     epoch: u64,
@@ -84,7 +82,6 @@ impl Session {
             save_error: None,
             last_backup: None,
             opened_note_until: (!first_run).then(|| Instant::now() + Duration::from_secs(6)),
-            first_run,
             epoch: 0,
         }
     }
@@ -387,24 +384,62 @@ fn fresh_path(stem: &str) -> PathBuf {
     p
 }
 
-/// New show: demo clips, an empty patch, saved under a new name.
+/// A new show: demo clips and an empty patch.
+fn blank() -> Project {
+    // (The demo's kinds of light stay, for "Add" to offer.)
+    let output = AdvancedOutput { fixtures: Vec::new(), lumiverses: vec![lumen_fixtures::Lumiverse::new("Lumiverse 1", 0)], ..AdvancedOutput::demo() };
+    Project { composition: Composition::demo(), output }
+}
+
+/// New show, saved under a new name.
 pub fn new_show(v: &mut View) {
     save_now(v);
-    // Keep the demo's fixture types so "Add" works, but start with no fixtures.
-    let mut output = AdvancedOutput::demo();
-    output.fixtures.clear();
-    output.lumiverses = vec![lumen_fixtures::Lumiverse::new("Lumiverse 1", 0)];
-    let p = Project { composition: Composition::demo(), output };
     let path = fresh_path("Untitled show");
-    switch_to(v, path, p);
+    switch_to(v, path, blank());
     save_now(v);
     v.e.status = format!("New show: {}", v.s.session.name());
+    log::info("project", v.e.status.clone());
+}
+
+/// The show that was open before a new one, with what could be undone in it.
+pub struct Left {
+    path: PathBuf,
+    show: Project,
+    undo: Vec<Project>,
+    redo: Vec<Project>,
+    /// The new one as it was made. (No two blank shows are the same: each
+    /// layer and clip has a number of its own.)
+    made: String,
+}
+
+/// `new_show`, for someone who may want to go back on it.
+pub fn new_show_and_the_way_back(v: &mut View) -> Left {
+    let (path, show) = (v.s.session.path.clone(), snapshot(v));
+    let (undo, redo) = (std::mem::take(&mut v.s.session.undo), std::mem::take(&mut v.s.session.redo));
+    new_show(v);
+    Left { path, show, undo, redo, made: key(&snapshot(v)) }
+}
+
+/// Back to the show that was left, as it was. The new one's file goes, if
+/// nothing was done in it.
+pub fn go_back(v: &mut View, left: Left) {
+    let (made, unused) = (v.s.session.path.clone(), key(&snapshot(v)) == left.made);
+    save_now(v);
+    switch_to(v, left.path, left.show);
+    (v.s.session.undo, v.s.session.redo) = (left.undo, left.redo);
+    if unused && made != v.s.session.path {
+        if let Err(e) = std::fs::remove_file(&made) {
+            log::warn("project", format!("couldn't remove the unused {}: {e}", made.display()));
+        }
+    }
+    v.e.status = format!("Back to {}", v.s.session.name());
     log::info("project", v.e.status.clone());
 }
 
 /// A new show file, starting from `p`.
 pub fn new_show_from(v: &mut View, name: &str, p: Project) {
     save_now(v);
+    guide::close(v);
     let path = fresh_path(name);
     switch_to(v, path, p);
     save_now(v);
@@ -421,6 +456,8 @@ pub fn open_path(v: &mut View, path: PathBuf) {
     save_now(v);
     match read(&path) {
         Ok(p) => {
+            // (The guide was about the show that was open.)
+            guide::close(v);
             switch_to(v, path, p);
             v.e.status = format!("Opened {}", v.s.session.name());
             log::info("project", format!("opened {}", v.s.session.path.display()));

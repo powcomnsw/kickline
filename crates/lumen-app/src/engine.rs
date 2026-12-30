@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 mod lights;
 mod night;
 mod sending;
-pub use lights::{FixtureTest, Sweep, Who};
+pub use lights::{FixtureTest, Sweep, TestStep, Who};
 pub use night::SetEvent;
 pub use sending::{heard_on, what_is_sent, OtherDesks};
 

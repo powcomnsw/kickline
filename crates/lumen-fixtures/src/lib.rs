@@ -763,7 +763,7 @@ impl Backdrop {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AdvancedOutput {
     /// Composition width / height. Keep in sync with the composition.
     #[serde(default = "default_aspect")]
@@ -1175,17 +1175,6 @@ impl AdvancedOutput {
         (fx.universe_offset, fx.address) = ((at / room).min(u16::MAX as usize) as u16, (at % room) as u16 + 1);
     }
 
-    /// First free address after the last fixture on a lumiverse.
-    pub fn next_free_address(&self, lumiverse: usize) -> u16 {
-        let mut end = 0usize;
-        for fx in self.fixtures.iter().filter(|f| f.lumiverse == lumiverse) {
-            for s in self.layout(fx) {
-                end = end.max(s.universe_offset as usize * UNIVERSE_SIZE + s.start + s.len);
-            }
-        }
-        (end % UNIVERSE_SIZE + 1) as u16
-    }
-
     /// Where a fixture's last channel ends: (universe offset, 0-based channel after it).
     fn end_of(&self, fx: &Fixture) -> Option<(u16, usize)> {
         self.layout(fx).last().map(|s| (s.universe_offset, s.start + s.len))
@@ -1471,7 +1460,7 @@ impl AdvancedOutput {
         let addressing = if universes { spec.addressing } else { Addressing::Continue };
         let (mut uni, mut addr) = match addressing {
             Addressing::Continue => self.next_free_slot(spec.lumiverse),
-            Addressing::UniversePerFixture => (self.next_free_universe(spec.lumiverse), 1),
+            Addressing::UniversePerFixture | Addressing::NewLine => (self.next_free_universe(spec.lumiverse), 1),
         };
         for i in 0..n {
             let k = (i as f32 + 0.5) / n as f32;
@@ -1516,9 +1505,9 @@ impl AdvancedOutput {
             self.fixtures.push(fx);
             if let Some((u, ch)) = end {
                 match addressing {
-                    Addressing::Continue if ch >= UNIVERSE_SIZE => (uni, addr) = (u + 1, 1),
-                    Addressing::Continue => (uni, addr) = (u, ch as u16 + 1),
                     Addressing::UniversePerFixture => (uni, addr) = (u + 1, 1),
+                    _ if ch >= UNIVERSE_SIZE => (uni, addr) = (u + 1, 1),
+                    _ => (uni, addr) = (u, ch as u16 + 1),
                 }
             }
         }
@@ -1588,6 +1577,8 @@ pub enum Addressing {
     Continue,
     /// Each fixture starts at channel 1 of its own universe, as most pixel controllers expect.
     UniversePerFixture,
+    /// One line of DMX, as pars are plugged in: they follow on from each other, and the first starts a universe that nothing is on.
+    NewLine,
 }
 
 /// A pixel controller Kickline knows how to address.
@@ -1829,7 +1820,7 @@ mod tests {
         assert_eq!(o.conflicts(), vec![(0, 1)]);
         o.fixtures[1].address = 5;
         assert!(o.conflicts().is_empty());
-        assert_eq!(o.next_free_address(0), 9);
+        assert_eq!(o.next_free_slot(0), (0, 9));
     }
 
     #[test]
@@ -2103,6 +2094,25 @@ mod tests {
         // vertical strip covers the area's height: top pixel near y0
         let (_, top) = o.fixtures[0].pixel_positions(1.0, &o.types[0])[0];
         assert!(top < 0.15, "{top}");
+    }
+
+    /// Pars are plugged into each other, not into the last of the pixel
+    /// controller's outputs: they can't go on in that strip's universe.
+    #[test]
+    fn an_array_on_a_line_of_its_own_starts_where_nothing_is() {
+        let mut o = strips(150);
+        o.types.push(FixtureType::new("Par", 1, 1, "RGBW"));
+        let pars = |n| ArraySpec { type_id: 1, ..spec(n, Addressing::NewLine, ArrayDirection::Columns, false) };
+        let labels = |o: &AdvancedOutput, r: std::ops::Range<usize>| o.fixtures[r].iter().map(|f| o.range_label(f)).collect::<Vec<_>>();
+        let first = o.add_array(&pars(2));
+        assert_eq!(labels(&o, first), ["U10 1-4", "U10 5-8"], "nothing is on it yet");
+        o.add_array(&spec(2, Addressing::UniversePerFixture, ArrayDirection::Rows, false));
+        let r = o.add_array(&pars(3));
+        assert_eq!(labels(&o, r), ["U13 1-4", "U13 5-8", "U13 9-12"]);
+        // More than one universe holds: they go on in the next.
+        let r = o.add_array(&pars(130));
+        assert_eq!(labels(&o, r.end - 3..r.end), ["U14 509-512", "U15 1-4", "U15 5-8"]);
+        assert!(o.conflicts().is_empty());
     }
 
     #[test]

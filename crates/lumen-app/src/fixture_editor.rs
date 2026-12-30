@@ -323,10 +323,12 @@ fn lib_row(ui: &mut egui::Ui, lib: &Library, i: usize, selected: bool, query: &s
         if let Some(m) = &e.meta {
             ui.horizontal(|ui| {
                 let counts = e.channel_counts().iter().map(|c| c.to_string()).collect::<Vec<_>>().join(" / ");
-                ui.label(RichText::new(format!("{} · {counts} ch", m.kind_label())).color(t.weak).size(t.text_size - 2.0));
+                ui.add(egui::Label::new(RichText::new(format!("{} · {counts} ch", m.kind_label())).color(t.weak).size(t.text_size - 2.0)).truncate());
                 let mode = lib.preferred_mode(i, query).unwrap_or(0);
-                if let Some(md) = m.modes.get(mode) {
-                    pinout(ui, &md.pins, 32);
+                // (In a narrow list only as many of its channels as there is room for.)
+                let room = ((ui.available_width() - 12.0) / 7.0) as usize;
+                if let Some(md) = m.modes.get(mode).filter(|_| room >= 8) {
+                    pinout(ui, &md.pins, room.min(32));
                 }
                 if !m.drivable() {
                     ui.label(RichText::new("not driven yet").color(t.warn).size(t.text_size - 3.0));
@@ -341,17 +343,107 @@ fn lib_row(ui: &mut egui::Ui, lib: &Library, i: usize, selected: bool, query: &s
     resp
 }
 
+/// The box to search the library with.
+fn search_line(st: &mut State, ui: &mut egui::Ui, wide: f32) {
+    let total = st.library().entries.len();
+    ui.add(egui::TextEdit::singleline(&mut st.query).hint_text(format!("Search {total} fixtures: brand, model, type or channels")).desired_width(wide))
+        .on_hover_text("Try \"16 channel moving head\", \"par 7ch\", \"pixel bar\" or \"chauvet slimpar\".");
+}
+
+/// What the search finds, to pick one from.
+fn hits(st: &mut State, ui: &mut egui::Ui, drivable_only: bool, high: f32) {
+    let q = st.query.clone();
+    let hits = st.library().search_filtered(&q, 300, drivable_only);
+    egui::ScrollArea::vertical().id_salt("libhits").max_height(high).show(ui, |ui| {
+        let mut pick = None;
+        {
+            let lib = st.library.as_ref().unwrap();
+            for &i in &hits {
+                if lib_row(ui, lib, i, st.entry == Some(i), &q).clicked() {
+                    pick = Some(i);
+                }
+            }
+        }
+        if let Some(i) = pick {
+            st.select_entry(i);
+            // Searching "16 ch" opens the 16-channel mode.
+            if let Some(m) = st.library.as_ref().and_then(|l| l.preferred_mode(i, &q)) {
+                st.mode = m;
+            }
+        }
+        if hits.is_empty() {
+            ui.weak("Nothing found.");
+        } else if hits.len() == 300 {
+            ui.weak("Showing the first 300; type more to narrow it down.");
+        }
+    });
+}
+
+/// The one that is picked, and the mode it is set to. Returns it in that
+/// mode, and whether Kickline can light it. `counts`: how many of its channels do what.
+fn picked(st: &mut State, ui: &mut egui::Ui, counts: bool) -> Option<(FixtureType, bool)> {
+    let f = match &st.opened {
+        None => {
+            ui.weak("Pick a fixture on the left.");
+            return None;
+        }
+        Some(Err(e)) => {
+            ui.colored_label(crate::theme::current().err, format!("Can't read this fixture: {e}"));
+            return None;
+        }
+        Some(Ok(f)) => f,
+    };
+    ui.heading(f.title());
+    ui.weak(&f.kind);
+    st.mode = st.mode.min(f.modes.len() - 1);
+    let label = |m: usize| format!("{} ({} ch)", f.modes[m].name, f.modes[m].channels.len());
+    egui::ComboBox::from_id_salt("qxfmode").width(ui.available_width().min(260.0)).truncate().selected_text(label(st.mode)).show_ui(ui, |ui| {
+        for m in 0..f.modes.len() {
+            ui.selectable_value(&mut st.mode, m, label(m));
+        }
+    });
+    let src = st.library.as_ref().map(|l| l.source_label(st.entry.unwrap_or(0))).unwrap_or_default();
+    match f.to_type(st.mode, &src) {
+        Ok(t) => {
+            if let Some(md) = st.entry.and_then(|i| st.library.as_ref()?.entries.get(i)?.meta.as_ref()?.modes.get(st.mode)) {
+                pinout(ui, &md.pins, (ui.available_width() / 7.0).clamp(16.0, 64.0) as usize);
+            }
+            let driven = f.driven_channels(st.mode);
+            if counts {
+                ui.label(format!("{} pixel(s), {} of {} channels follow the image", t.pixel_count(), driven, t.footprint()));
+            }
+            let lit = driven > 0 || t.goes_dark();
+            if !lit {
+                ui.colored_label(crate::theme::current().warn, "No colour or dimmer channels in this mode: Kickline can't light it.");
+            }
+            Some((t, lit))
+        }
+        Err(e) => {
+            ui.colored_label(crate::theme::current().err, e);
+            None
+        }
+    }
+}
+
+/// The library for the setup guide: the light that is picked, if Kickline can
+/// light it.
+pub fn pick(st: &mut State, ui: &mut egui::Ui, high: f32) -> Option<FixtureType> {
+    search_line(st, ui, ui.available_width() - 8.0);
+    let mut found = None;
+    ui.columns(2, |cols| {
+        // (As high whatever the search finds, so that nothing moves while it is typed.)
+        cols[0].set_min_height(high);
+        hits(st, &mut cols[0], true, high);
+        found = picked(st, &mut cols[1], false);
+    });
+    found.filter(|(_, lit)| *lit).map(|(t, _)| t)
+}
+
 /// The library browser. Returns a type to add, and whether to also place it.
 fn browser(st: &mut State, ui: &mut egui::Ui) -> Option<(FixtureType, bool)> {
     let mut result = None;
-    let total = st.library().entries.len();
     ui.horizontal(|ui| {
-        ui.add(
-            egui::TextEdit::singleline(&mut st.query)
-                .hint_text(format!("Search {total} fixtures: brand, model, type or channels"))
-                .desired_width(320.0),
-        )
-        .on_hover_text("Try \"16 channel moving head\", \"par 7ch\", \"pixel bar\" or \"chauvet slimpar\".");
+        search_line(st, ui, 320.0);
         ui.checkbox(&mut st.drivable_only, "Only lights Kickline can drive")
             .on_hover_text("Hide fixtures with no colour or dimmer channels (smoke machines, lasers, pan/tilt-only…).");
         if ui.button("Rescan folders").clicked() {
@@ -360,101 +452,38 @@ fn browser(st: &mut State, ui: &mut egui::Ui) -> Option<(FixtureType, bool)> {
             st.opened = None;
         }
     });
-    let q = st.query.clone();
     let drivable_only = st.drivable_only;
-    let hits = st.library().search_filtered(&q, 300, drivable_only);
     ui.columns(2, |cols| {
-        let ui = &mut cols[0];
-        egui::ScrollArea::vertical().id_salt("libhits").max_height(420.0).show(ui, |ui| {
-            let mut pick = None;
-            {
-                let lib = st.library.as_ref().unwrap();
-                for &i in &hits {
-                    if lib_row(ui, lib, i, st.entry == Some(i), &q).clicked() {
-                        pick = Some(i);
+        hits(st, &mut cols[0], drivable_only, 420.0);
+        let ui = &mut cols[1];
+        let Some((t, _)) = picked(st, ui, true) else { return };
+        egui::ScrollArea::vertical().id_salt("modech").max_height(330.0).show(ui, |ui| {
+            egui::Grid::new("modech_g").num_columns(3).striped(true).spacing([10.0, 2.0]).show(ui, |ui| {
+                for (i, s) in t.slots.as_ref().unwrap().iter().enumerate() {
+                    ui.monospace(format!("{:>3}", i + 1));
+                    ui.label(&s.name);
+                    let (what, lit) = describe_slot(s, t.moves());
+                    let what = match s.pixel {
+                        Some(p) if t.pixel_count() > 1 => format!("{what} · pixel {}", p + 1),
+                        _ => what,
+                    };
+                    if lit {
+                        ui.colored_label(crate::theme::current().ok, what);
+                    } else {
+                        ui.weak(what);
                     }
+                    ui.end_row();
                 }
+            });
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("+ Add to fixture types").clicked() {
+                result = Some((t.clone(), false));
             }
-            if let Some(i) = pick {
-                st.select_entry(i);
-                // Searching "16 ch" opens the 16-channel mode.
-                if let Some(m) = st.library.as_ref().and_then(|l| l.preferred_mode(i, &q)) {
-                    st.mode = m;
-                }
-            }
-            if hits.is_empty() {
-                ui.weak("Nothing found.");
-            } else if hits.len() == 300 {
-                ui.weak("Showing the first 300; type more to narrow it down.");
+            if ui.button("+ Add and place in Output").clicked() {
+                result = Some((t, true));
             }
         });
-
-        let ui = &mut cols[1];
-        match &st.opened {
-            None => {
-                ui.weak("Pick a fixture on the left.");
-            }
-            Some(Err(e)) => {
-                ui.colored_label(crate::theme::current().err, format!("Can't read this fixture: {e}"));
-            }
-            Some(Ok(f)) => {
-                ui.heading(f.title());
-                ui.weak(&f.kind);
-                st.mode = st.mode.min(f.modes.len() - 1);
-                let label = |m: usize| format!("{} ({} ch)", f.modes[m].name, f.modes[m].channels.len());
-                egui::ComboBox::from_id_salt("qxfmode").width(260.0).selected_text(label(st.mode)).show_ui(ui, |ui| {
-                    for m in 0..f.modes.len() {
-                        ui.selectable_value(&mut st.mode, m, label(m));
-                    }
-                });
-                let src = st.library.as_ref().map(|l| l.source_label(st.entry.unwrap_or(0))).unwrap_or_default();
-                match f.to_type(st.mode, &src) {
-                    Ok(t) => {
-                        if let Some(md) = st.entry.and_then(|i| st.library.as_ref()?.entries.get(i)?.meta.as_ref()?.modes.get(st.mode)) {
-                            pinout(ui, &md.pins, 64);
-                        }
-                        let driven = f.driven_channels(st.mode);
-                        ui.label(format!("{} pixel(s), {} of {} channels follow the image", t.pixel_count(), driven, t.footprint()));
-                        if driven == 0 && !t.goes_dark() {
-                            ui.colored_label(
-                                crate::theme::current().warn,
-                                "No colour or dimmer channels in this mode: Kickline can't light it.",
-                            );
-                        }
-                        egui::ScrollArea::vertical().id_salt("modech").max_height(330.0).show(ui, |ui| {
-                            egui::Grid::new("modech_g").num_columns(3).striped(true).spacing([10.0, 2.0]).show(ui, |ui| {
-                                for (i, s) in t.slots.as_ref().unwrap().iter().enumerate() {
-                                    ui.monospace(format!("{:>3}", i + 1));
-                                    ui.label(&s.name);
-                                    let (what, lit) = describe_slot(s, t.moves());
-                                    let what = match s.pixel {
-                                        Some(p) if t.pixel_count() > 1 => format!("{what} · pixel {}", p + 1),
-                                        _ => what,
-                                    };
-                                    if lit {
-                                        ui.colored_label(crate::theme::current().ok, what);
-                                    } else {
-                                        ui.weak(what);
-                                    }
-                                    ui.end_row();
-                                }
-                            });
-                        });
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button("+ Add to fixture types").clicked() {
-                                result = Some((t.clone(), false));
-                            }
-                            if ui.button("+ Add and place in Output").clicked() {
-                                result = Some((t, true));
-                            }
-                        });
-                    }
-                    Err(e) => {
-                        ui.colored_label(crate::theme::current().err, e);
-                    }
-                }
-            }
-        }
     });
     ui.separator();
     ui.horizontal_wrapped(|ui| {
@@ -468,6 +497,36 @@ fn browser(st: &mut State, ui: &mut egui::Ui) -> Option<(FixtureType, bool)> {
          Built-in fixtures come from the QLC+ project (Apache-2.0).",
     );
     result
+}
+
+/// Puts one light of this kind on the stage, and says where it is on the wire.
+fn place_in_output(o: &mut lumen_fixtures::AdvancedOutput, lumiverse: usize, kind: usize) -> String {
+    let t = &o.types[kind];
+    let strip = t.rows <= 1 && t.columns > 1;
+    let (universe_offset, address) = o.next_free_slot(lumiverse);
+    o.fixtures.push(Fixture {
+        name: t.name.clone(),
+        type_id: kind,
+        lumiverse,
+        address,
+        x: 0.5,
+        y: 0.5,
+        w: if strip { 0.5 } else { 0.12 },
+        h: if strip { 0.05 } else { 0.16 },
+        rotation: 0.0,
+        snake: false,
+        reverse: false,
+        universe_offset,
+        path_order: 0,
+        path_reverse: false,
+        head: Default::default(),
+        white: Default::default(),
+        groups: Vec::new(),
+    });
+    let (new, l) = (o.fixtures.last().expect("just added"), &o.lumiverses[lumiverse]);
+    let at = o.layout(new).first().map_or((0, address), |s| (l.first() + s.universe_offset, s.start as u16 + 1));
+    let universe = if l.protocol.has_universes() { format!("universe {}, ", at.0) } else { String::new() };
+    format!("{universe}address {} on {}", at.1, l.name)
 }
 
 pub fn ui(app: &mut View, ui: &mut egui::Ui) {
@@ -525,34 +584,13 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
         if st.browsing {
             if let Some((t, place)) = browser(st, ui) {
                 let name = t.name.clone();
-                let strip = t.rows <= 1 && t.columns > 1;
                 o.types.push(t);
                 st.selected = o.types.len() - 1;
                 st.browsing = false;
                 if place && !o.lumiverses.is_empty() {
-                    let lv = lumiverse.min(o.lumiverses.len() - 1);
-                    let address = o.next_free_address(lv);
-                    o.fixtures.push(Fixture {
-                        name: name.clone(),
-                        type_id: st.selected,
-                        lumiverse: lv,
-                        address,
-                        x: 0.5,
-                        y: 0.5,
-                        w: if strip { 0.5 } else { 0.12 },
-                        h: if strip { 0.05 } else { 0.16 },
-                        rotation: 0.0,
-                        snake: false,
-                        reverse: false,
-                        universe_offset: 0,
-                        path_order: 0,
-                        path_reverse: false,
-                        head: Default::default(),
-                        white: Default::default(),
-                        groups: Vec::new(),
-                    });
+                    let at = place_in_output(o, lumiverse.min(o.lumiverses.len() - 1), st.selected);
                     open_output = true;
-                    st.message = Some(format!("Added \"{name}\" and placed it at address {address} on {}.", o.lumiverses[lv].name));
+                    st.message = Some(format!("Added \"{name}\" and placed it at {at}."));
                 } else {
                     st.message = Some(format!("Added \"{name}\". Place it in Setup › Output."));
                 }
@@ -576,6 +614,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lumen_fixtures::{Addressing, AdvancedOutput, ArrayDirection, ArraySpec, Lumiverse};
 
     /// Dropping a .qxf copies it into the Fixtures folder and opens it in the library.
     #[test]
@@ -602,5 +641,25 @@ mod tests {
         assert!(st.message.as_ref().unwrap().contains("Couldn't import"));
         std::fs::remove_file(paths::fixtures_dir().join(bad.file_name().unwrap())).ok();
         std::fs::remove_file(bad).ok();
+    }
+
+    /// "+ Add and place in Output" knew the next free address, but not in which
+    /// universe that is: after four strips the par was on the first one's.
+    #[test]
+    fn a_light_from_the_library_lands_where_nothing_is() {
+        let mut o = AdvancedOutput { lumiverses: vec![Lumiverse::new("Strips", 5)], ..Default::default() };
+        o.types = vec![FixtureType::new("Strip", 168, 1, "RGB"), FixtureType::new("Par", 1, 1, "RGBW")];
+        assert_eq!(place_in_output(&mut o, 0, 1), "universe 5, address 1 on Strips");
+        assert_eq!(place_in_output(&mut o, 0, 1), "universe 5, address 5 on Strips");
+        o.fixtures.clear();
+        o.add_array(&ArraySpec { name: "Strip".into(), type_id: 0, lumiverse: 0, count: 4, direction: ArrayDirection::Rows, area: (0.1, 0.1, 0.9, 0.9), zigzag: false, addressing: Addressing::UniversePerFixture, thickness: 0.03 });
+        assert_eq!(place_in_output(&mut o, 0, 1), "universe 8, address 505 on Strips");
+        assert_eq!(place_in_output(&mut o, 0, 1), "universe 8, address 509 on Strips");
+        assert_eq!(place_in_output(&mut o, 0, 1), "universe 9, address 1 on Strips");
+        assert!(o.conflicts().is_empty(), "{:?}", o.conflicts());
+        // A USB adapter has no universes to speak of.
+        o.lumiverses[0].protocol = lumen_fixtures::Protocol::Usb;
+        o.fixtures.clear();
+        assert_eq!(place_in_output(&mut o, 0, 1), "address 1 on Strips");
     }
 }

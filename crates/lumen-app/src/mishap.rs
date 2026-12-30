@@ -75,7 +75,7 @@ pub fn back_to_live(v: &mut View, now: Instant) {
     crate::maker_ui::put_aside(v);
     v.s.parts = None;
     v.s.play.inspect = None;
-    v.s.guide.is_open = false;
+    crate::guide::close(v);
     v.s.mode = Mode::Play;
 }
 
