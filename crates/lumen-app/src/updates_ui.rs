@@ -45,11 +45,21 @@ impl State {
     }
 }
 
-/// The page a word in `docs/whats-new.md` stands for.
-fn page_of(word: &str) -> Option<(Mode, Page)> {
-    let setup = |p| Some((Mode::Setup, p));
+/// Where "Show me" goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum To {
+    Live,
+    Setup(Page),
+    /// The setup guide, over the page that is open.
+    Guide,
+}
+
+/// Where a word in `docs/whats-new.md` leads.
+fn page_of(word: &str) -> Option<To> {
+    let setup = |p| Some(To::Setup(p));
     match word {
-        "live" => Some((Mode::Play, Page::Output)),
+        "live" => Some(To::Live),
+        "guide" => Some(To::Guide),
         "design" => setup(Page::Stage),
         "looks" => setup(Page::Looks),
         "effects" => setup(Page::Effects),
@@ -494,7 +504,7 @@ pub fn whats_new(v: &mut View, ctx: &egui::Context) {
         ui.allocate_rect(window, Sense::click()).clicked()
     });
     close |= shade.inner;
-    let mut go: Option<(Mode, Page, bool)> = None;
+    let mut go: Option<(To, bool)> = None;
     let mut more = false;
     egui::Area::new(egui::Id::unique("whats_new")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
         egui::Frame::new().fill(t.panel).stroke(theme::edge()).corner_radius(12).inner_margin(egui::Margin::symmetric(26, 22)).show(ui, |ui| {
@@ -508,7 +518,7 @@ pub fn whats_new(v: &mut View, ctx: &egui::Context) {
                 ui.spacing_mut().item_spacing.y = 14.0;
                 for i in n.items.iter().filter(|i| !some || i.picture.is_some()) {
                     if let Some(to) = row(&mut v.s.updates_page.pictures, ui, i) {
-                        go = Some((to.0, to.1, i.picture.as_deref() == Some("cues")));
+                        go = Some((to, i.picture.as_deref() == Some("cues")));
                     }
                 }
             });
@@ -527,10 +537,11 @@ pub fn whats_new(v: &mut View, ctx: &egui::Context) {
     if more {
         v.s.updates_page.open = Some((k, true, by_itself));
     }
-    if let Some((mode, page, cues)) = go {
-        v.s.mode = mode;
-        if mode == Mode::Setup {
-            v.s.page = page;
+    if let Some((to, cues)) = go {
+        match to {
+            To::Live => v.s.mode = Mode::Play,
+            To::Setup(page) => (v.s.mode, v.s.page) = (Mode::Setup, page),
+            To::Guide => v.s.guide.open(),
         }
         v.s.play.cues |= cues;
     }
@@ -540,7 +551,7 @@ pub fn whats_new(v: &mut View, ctx: &egui::Context) {
 }
 
 /// One thing that is new. The page to go to: "Show me" was pressed.
-fn row(pictures: &mut BTreeMap<String, egui::TextureHandle>, ui: &mut egui::Ui, i: &Item) -> Option<(Mode, Page)> {
+fn row(pictures: &mut BTreeMap<String, egui::TextureHandle>, ui: &mut egui::Ui, i: &Item) -> Option<To> {
     const PICTURE: Vec2 = Vec2::new(150.0, 84.0);
     let t = theme::current();
     let mut to = None;
@@ -631,6 +642,21 @@ mod tests {
             assert!(i.picture.as_deref().is_none_or(|p| picture(p).is_some_and(|b| image::load_from_memory(b).is_ok())), "{i:?}");
         }
         assert_eq!(updates::news().iter().find(|n| n.version == "0.15.5").unwrap().items.iter().filter(|i| i.picture.is_some()).count(), 4);
+    }
+
+    /// Beside the setup guide it opens that, and not the page it is about.
+    #[test]
+    fn show_me_goes_where_the_news_is() {
+        use crate::table::{Kickline, Table};
+        let nth = updates::news().iter().position(|n| n.version == "0.15.6").unwrap();
+        for (what, sees) in [("The setup guide", "Let's get your lights going"), ("Flash-safe and Lock colours", "Hold to build"), ("More of your lights", "Lumiverses")] {
+            let mut k = Kickline::with_the_face();
+            k.app.updates_page.open = Some((nth, true, false));
+            let y = k.place(what).center().y;
+            let at = k.words().into_iter().filter(|w| w.0 == "Show me").map(|w| w.1.center()).min_by(|a, b| (a.y - y).abs().total_cmp(&(b.y - y).abs()));
+            k.click_at(at.unwrap());
+            assert!(k.sees(sees) && !k.sees("Got it"), "{what}");
+        }
     }
 
     #[test]

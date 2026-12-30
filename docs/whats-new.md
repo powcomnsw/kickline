@@ -6,7 +6,7 @@ update, all of them are under **Setup › Updates**, and each is the text of its
 
 ## 0.15.6: A setup guide you can back out of, and steadier underneath
 
-- **The setup guide changes nothing until you say so**: it could send your first controller to another address, and backing out left the demo dark. Now it asks which controller the new lights are on, and Back or closing leaves everything as it was. <!-- output -->
+- **The setup guide changes nothing until you say so**: it could send your first controller to another address, and backing out left the demo dark. Now it asks which controller the new lights are on, and Back or closing leaves everything as it was. <!-- guide -->
 - **Check your lights one after the other**: "It's right" goes on to the next, and the last page says which you haven't tested. DMX goes on with the first test, not before.
 - **Pars and bars in the setup guide**: search the library there, and see the address to set each light to.
 - **Flash-safe and Lock colours are always in sight**, in a small window too. <!-- live -->
