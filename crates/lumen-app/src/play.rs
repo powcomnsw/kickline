@@ -560,7 +560,7 @@ fn layers_alone(v: &mut View, ui: &mut egui::Ui, room: Rect) {
     // (Lower rows where three would not fit: the third was cut off at 1280 × 800.)
     let rows = v.e.comp.layers.len().clamp(1, 3) as f32;
     let least = perform::scenes_height(1) + PAD * 2.0;
-    let slot_h = ((rest.height() - least - GAP - PAD * 2.0 - (clip_grid::grid_height(1, 0.0) - clip_grid::SLOT_GAP)) / rows - clip_grid::SLOT_GAP - 3.0).clamp(50.0, 76.0).floor();
+    let slot_h = ((rest.height() - least - GAP - PAD * 2.0 - (clip_grid::grid_height(1, 0.0) - clip_grid::SLOT_GAP)) / rows - clip_grid::SLOT_GAP).clamp(50.0, 76.0).floor();
     let scenes = scenes_share(rest.height(), clip_grid::grid_height(v.e.comp.layers.len(), slot_h) + PAD * 2.0);
     let (upper, lower) = split_down(rest, rest.height() - scenes - GAP, GAP);
     let inner = card(ui, upper);
@@ -1261,7 +1261,8 @@ mod tests {
                 k.click("Blackout");
                 assert!(!k.engine().hand.blackout());
                 let whole = k.glass.rect();
-                let words = k.words();
+                // (Notes come and go over the foot, and other tests bring some on.)
+                let words: Vec<_> = k.words().into_iter().filter(|w| !w.0.contains("can't save") && !w.0.contains("back to what they were")).collect();
                 for word in ["Hold", "Skip", "Hold to build"] {
                     let at = words.iter().find(|w| w.0 == word).unwrap_or_else(|| panic!("{size:?}: no {word}")).1;
                     assert!(whole.contains_rect(at), "{size:?}: {word}");

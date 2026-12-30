@@ -15,6 +15,8 @@ use lumen_core::{fx, AudioBands, Clip, Generator, Launch, Layer};
 
 /// The column with each layer's name, lights and level.
 const NAME_W: f32 = 172.0;
+/// What the lines round the tiles add: the last row was cut off by as much.
+const EDGES: f32 = 9.0;
 /// Between the slots, and between the rows.
 pub const SLOT_GAP: f32 = 6.0;
 /// The buttons over the columns.
@@ -30,7 +32,7 @@ pub fn slot_width(room: f32, columns: usize) -> f32 {
 
 /// The height the grid would like: the buttons over it, and a row a layer.
 pub fn grid_height(layers: usize, slot_h: f32) -> f32 {
-    HEAD_H + layers.max(1) as f32 * (slot_h + SLOT_GAP)
+    HEAD_H + EDGES + layers.max(1) as f32 * (slot_h + SLOT_GAP)
 }
 
 /// What is being dragged.
