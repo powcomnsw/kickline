@@ -563,7 +563,7 @@ mod tests {
             for _ in 0..(44 * seconds) {
                 e.step(1.0 / 44.0, false, t0);
             }
-            (e.comp.director.genre, e.style_why.clone())
+            (e.comp.director.genre, e.style.why.clone())
         };
         // A kick on every beat at 156: hard dance, from listening.
         let (g, why) = run(156.0, "", true, 90);
@@ -584,9 +584,9 @@ mod tests {
         let t0 = Instant::now();
         for k in 0..(44 * 90) {
             e.step(1.0 / 44.0, false, t0);
-            assert_eq!(e.comp.director.genre, Genre::HardDance, "{} s in: {:?}", k / 44, e.style_why);
+            assert_eq!(e.comp.director.genre, Genre::HardDance, "{} s in: {:?}", k / 44, e.style.why);
         }
-        assert!(e.style_why.as_ref().is_some_and(|w| w.contains("BPM")), "decided by what is heard: {:?}", e.style_why);
+        assert!(e.style.why.as_ref().is_some_and(|w| w.contains("BPM")), "decided by what is heard: {:?}", e.style.why);
         // Auto-detect off: the style stays as chosen.
         assert_eq!(run(156.0, "Drum & Bass", false, 30).0, Genre::House);
     }

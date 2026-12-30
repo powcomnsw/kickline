@@ -41,7 +41,7 @@ pub fn genre_combo(v: &mut View, ui: &mut egui::Ui, width: f32) {
     let name = v.e.comp.director.genre.name();
     tighter(ui);
     let label = RichText::new(name).font(theme::bold(style_size(ui, name, width, t.text_size)));
-    let why = v.e.style_why.clone();
+    let why = v.e.style.why.clone();
     let d = &mut v.e.comp.director;
     let auto_style = d.auto_style;
     egui::ComboBox::from_id_salt("auto_genre").selected_text(label).width(width).truncate().show_ui(ui, |ui| {
@@ -151,7 +151,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 if ui.selectable_label(auto, RichText::new("Auto-detect").font(theme::bold(t.text_size))).clicked() {
                     v.e.comp.director.auto_style = true;
                 }
-                let now = match (&v.e.style_why, auto) {
+                let now = match (&v.e.style.why, auto) {
                     (Some(w), true) => format!("now {} ({w})", v.e.comp.director.genre.name()),
                     _ => "for each track: rekordbox's genre tag, else the tempo and how often the kick lands".to_string(),
                 };

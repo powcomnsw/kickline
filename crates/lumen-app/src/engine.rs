@@ -21,22 +21,17 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod heard;
 mod lights;
 mod night;
 mod sending;
+mod style;
 pub use lights::{FixtureTest, Sweep, TestStep, Who};
 pub use night::SetEvent;
 pub use sending::{heard_on, what_is_sent, OtherDesks};
+use style::{Known, StyleWatch};
 
 /// Where the audio analysis comes from.
-/// A track as far as its style goes: its name, tempo and genre tag.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Heard {
-    label: String,
-    bpm: Option<f64>,
-    genre: String,
-}
-
 pub enum AudioSource {
     Off,
     /// Built-in drum machine, for trying things out without music.
@@ -224,18 +219,10 @@ pub struct Engine {
     pub track_bpm: Option<f64>,
     /// That track's genre tag in rekordbox (empty if none).
     pub track_genre: String,
-    /// Style auto-detect: what's been heard of this track, and what was decided and why.
-    style_ev: lumen_core::style::Evidence,
-    /// The track the evidence is about, and the track the style was set for.
-    style_listening: Option<String>,
-    style_decided: Option<String>,
+    /// The music style found by itself.
+    pub style: StyleWatch,
     /// The track last known by its sound, and the one rekordbox had logged then.
-    heard_track: Option<(Heard, String)>,
-    /// The track whose tempo the style has been held against.
-    style_held_against: Option<String>,
-    style_settled: lumen_core::style::Settled,
-    style_seen: (f64, u64),
-    pub style_why: Option<String>,
+    known: Option<(Known, String)>,
     /// Kickline watching itself: alerts, and the live status file (None: not written).
     pub monitor: crate::monitor::Monitor,
     pub status_path: Option<std::path::PathBuf>,
@@ -291,19 +278,8 @@ pub struct Engine {
     pub track_lock: Option<crate::rekordbox::Lock>,
     /// Which rule recognised the track by its sound, and whether it is sure yet: its id, for a recording's events.
     named_by: Option<(String, &'static str, bool)>,
-    /// Loudness at `tracklock::RATE` for the last 20 s, for matching against the track.
-    heard_env: std::collections::VecDeque<f32>,
-    heard_bin: (f64, f32, u32),
-    /// The bass alongside (sub + bass bands), slot for slot with `heard_env`.
-    heard_bass: std::collections::VecDeque<f32>,
-    heard_bass_sum: f32,
-    heard_at: Option<Instant>,
-    /// Samples ever added to `heard_env`.
-    heard_total: usize,
-    /// The last 20 s as sound-print rows, for recognising the track by its sound.
-    heard_sound: lumen_audio::soundprint::Listening,
-    /// Seconds since the newest of those rows.
-    heard_sound_age: f64,
+    /// What was heard lately, for telling which track plays and where in it.
+    lately: heard::Lately,
     /// When the whole sound was last asked for its beat.
     whole_sound_at: f64,
     /// How far back the newest kick or snare was timed when the beat tracker took it (ms).
@@ -348,14 +324,8 @@ impl Engine {
             track_shown_by: "rekordbox",
             track_bpm: None,
             track_genre: String::new(),
-            style_ev: Default::default(),
-            style_listening: None,
-            style_decided: None,
-            heard_track: None,
-            style_held_against: None,
-            style_settled: Default::default(),
-            style_seen: (0.0, 0),
-            style_why: None,
+            style: StyleWatch::default(),
+            known: None,
             monitor: Default::default(),
             status_path: None,
             set_rec: None,
@@ -390,14 +360,7 @@ impl Engine {
             impacts: 0,
             track_lock: None,
             named_by: None,
-            heard_env: std::collections::VecDeque::new(),
-            heard_bin: (0.0, 0.0, 0),
-            heard_bass: std::collections::VecDeque::new(),
-            heard_bass_sum: 0.0,
-            heard_at: None,
-            heard_total: 0,
-            heard_sound: Default::default(),
-            heard_sound_age: 0.0,
+            lately: Default::default(),
             output_enabled: false,
             status: "DMX output off".into(),
             audio: AudioSource::Off,
@@ -669,7 +632,7 @@ impl Engine {
         }
         r.event("before", &rt.waits_for_a_drop().to_string(), serde_json::json!({ "dark": rt.waits_for_a_drop() }));
         let d = &self.comp.director;
-        r.event("style", &format!("{}|{}", d.genre.name(), d.auto_style), serde_json::json!({ "style": d.genre.name(), "auto_detect": d.auto_style, "why": self.style_why }));
+        r.event("style", &format!("{}|{}", d.genre.name(), d.auto_style), serde_json::json!({ "style": d.genre.name(), "auto_detect": d.auto_style, "why": self.style.why }));
     }
 
     pub fn start_demo_audio(&mut self) {
@@ -831,7 +794,7 @@ impl Engine {
             bar_len: self.tracker.beats_per_bar.clamp(2, 12) as f64,
         });
         // What was heard, for matching against rekordbox's waveform.
-        self.listen_for_match(real, now);
+        self.lately.loudness(&self.bands.raw, real, now);
         self.sync_rekordbox();
         // The place in the playing track, when rekordbox's waveform matched (Link still comes first).
         // Always handed over: Link still comes first, but the matched track's tempo
@@ -942,97 +905,34 @@ impl Engine {
     }
 
     /// The track known by its sound just now, if any is, for the style to go by.
-    fn heard_track(&mut self, known: Option<Heard>) {
-        if let Some(k) = known {
-            self.heard_track = Some((k, self.rekordbox_track.clone()));
+    fn know(&mut self, track: Option<Known>) {
+        if let Some(k) = track {
+            self.known = Some((k, self.rekordbox_track.clone()));
         }
     }
 
     /// The track that is playing: the one last known by its sound, until
     /// rekordbox logs another with nothing recognised since. (It logs a track
     /// about a minute after it starts.)
-    fn track_playing(&self) -> Heard {
-        match &self.heard_track {
+    fn track_playing(&self) -> Known {
+        match &self.known {
             Some((k, logged)) if *logged == self.rekordbox_track => k.clone(),
-            _ => Heard { label: self.rekordbox_track.clone(), bpm: self.track_bpm, genre: self.track_genre.clone() },
+            _ => Known { label: self.rekordbox_track.clone(), bpm: self.track_bpm, genre: self.track_genre.clone() },
         }
     }
 
-    /// Style auto-detect: listen to each track's grooves and drops (and read
-    /// its genre tag), and set the style once per track, when the clues have
-    /// agreed on it for a while. With no track from rekordbox, look again
-    /// every 64 bars.
+    /// The style found by itself, where the DJ wants that.
     fn watch_style(&mut self) {
-        use lumen_core::{style, Section};
         if !self.comp.director.auto_style {
-            self.style_why = None;
-            self.style_settled = Default::default();
-            return;
+            return self.style.rest();
         }
-        let Heard { label: track, bpm: track_bpm, genre: track_genre } = self.track_playing();
-        if self.style_listening.as_deref() != Some(track.as_str()) {
-            self.style_ev = style::Evidence {
-                tag: (!track_genre.is_empty()).then_some(track_genre),
-                title: (!track.is_empty()).then(|| track.clone()),
-                ..Default::default()
-            };
-            self.style_listening = Some(track.clone());
-        }
-        let (last_beat, last_kicks) = self.style_seen;
-        let (beat, kicks) = (self.clock_out.analysis_beat, self.bands.hits[0]);
-        self.style_seen = (beat, kicks);
-        let step = beat - last_beat;
-        // (A tempo that can't be the logged track's says nothing of its style: it is
-        // the next track already, or a stretch where this one slows down.)
-        let own = style::own_tempo(self.clock_out.tempo, track_bpm);
-        if own && (0.0..1.0).contains(&step) && self.clock_out.steady && matches!(self.comp.sections.current(), Section::Groove | Section::Drop) {
-            self.style_ev.beats += step as f32;
-            let new_kicks = kicks.saturating_sub(last_kicks);
-            self.style_ev.kicks += new_kicks as f32;
-            if new_kicks > 0 {
-                // Where in the beat the kick played (it was heard a moment ago).
-                let at = beat - self.hit_age_s() * self.clock_out.tempo / 60.0;
-                let frac = at.rem_euclid(1.0);
-                let from_beat = frac.min(1.0 - frac);
-                if from_beat < 0.2 {
-                    self.style_ev.on_beat += 1.0;
-                } else if (frac - 0.5).abs() < 0.2 {
-                    self.style_ev.off_beat += 1.0;
-                }
-            }
-        }
-        self.style_ev.tempo = self.clock_out.tempo;
-        // A track that has just started, and is never played in the style that is on.
-        if own && track_bpm.is_some() && self.clock_out.steady && self.style_held_against.as_deref() != Some(track.as_str()) {
-            self.style_held_against = Some(track.clone());
-            if let Some((g, why)) = style::at_once(self.comp.director.genre, &self.style_ev) {
-                log::info("auto", format!("style: {} ({why})", g.name()));
-                self.comp.director.genre = g;
-                self.style_why = Some(why);
-                self.style_settled = Default::default();
-            }
-        }
-        // Once per track; without a track from rekordbox, every 64 bars.
-        let again = track.is_empty() && self.style_ev.beats >= 256.0;
-        if self.style_decided.as_deref() == Some(track.as_str()) && !again {
-            return;
-        }
-        // The DJ's own genre tag is taken at its word; anything worked out has to hold for a while.
-        let tagged = self.style_ev.tag.as_deref().is_some_and(|t| style::from_tag(t).is_some());
-        let Some((g, why)) = style::guess_from(self.comp.director.genre, &self.style_ev).filter(|_| own || tagged) else { return };
-        let beats = if (0.0..1.0).contains(&step) && self.clock_out.steady { step as f32 } else { 0.0 };
-        if !tagged && !self.style_settled.hear(self.comp.director.genre, g, beats) {
-            return;
-        }
-        if self.comp.director.genre != g {
-            log::info("auto", format!("style: {} ({why})", g.name()));
-        }
-        self.comp.director.genre = g;
-        self.style_why = Some(why);
-        self.style_decided = Some(track);
-        self.style_settled = Default::default();
-        if again {
-            self.style_ev = style::Evidence::default();
+        let track = self.track_playing();
+        let mut style = std::mem::take(&mut self.style);
+        let now = style::Now { clock: &self.clock_out, part: self.comp.sections.current(), kicks: self.bands.hits[0], kick_age_s: &|| self.hit_age_s() };
+        let to = style.watch(self.comp.director.genre, track, &now);
+        self.style = style;
+        if let Some(genre) = to {
+            self.comp.director.genre = genre;
         }
     }
 
@@ -1045,110 +945,28 @@ impl Engine {
         }
     }
 
-    /// Keep the sound itself for recognising the track by it: a picture of
-    /// the spectrum at the sound print's pace. Called once the tick's output
-    /// has gone, and worked out without holding up the audio thread, so a
-    /// kick reaches the lights no later for it (measured: half a millisecond
-    /// later when this was done before sending).
+    /// Keep the sound itself (`Lately::sound`), once the tick's output has gone.
     fn listen_to_the_sound(&mut self, dt: f64) {
-        let every = 1.0 / lumen_audio::soundprint::RATE as f64;
-        self.heard_sound_age += dt;
-        if self.heard_sound_age < every {
-            return;
-        }
-        // One picture as a rule. After a freeze, all those of the time that
-        // went by: the place in the track is counted in them.
-        let due = (self.heard_sound_age / every) as usize;
-        self.heard_sound_age -= due as f64 * every;
-        let due = due.min(MOST_CAUGHT_UP);
-        let back_s = (due - 1) as f64 * every;
-        let kept = match &self.audio {
-            AudioSource::Demo { analyzer, .. } => Some(analyzer.sound_since(back_s as f32)),
-            AudioSource::Live(feed) => feed.analyzer.lock().ok().map(|a| a.sound_since(back_s as f32)),
+        self.lately.sound(dt, |back_s| match &self.audio {
+            AudioSource::Demo { analyzer, .. } => Some(analyzer.sound_since(back_s)),
+            AudioSource::Live(feed) => feed.analyzer.lock().ok().map(|a| a.sound_since(back_s)),
             AudioSource::Off => None,
-        };
-        let Some((samples, fs)) = kept else { return };
-        let one = lumen_audio::SPECTRUM_WINDOW;
-        let mut last = (usize::MAX, [0; lumen_audio::SPECTRUM_BANDS]);
-        for k in (0..due).rev() {
-            // (Longer ago than is kept: the oldest there is stands in.)
-            let end = samples.len().saturating_sub((k as f64 * every * fs as f64) as usize).max(one);
-            if end != last.0 {
-                last = (end, lumen_audio::spectrum::spectrum_of(&samples[end - one..end], fs));
-            }
-            self.heard_sound.push(&last.1);
-        }
-    }
-
-    /// Keep the loudness at the matching rate for the last 20 s.
-    fn listen_for_match(&mut self, dt: f64, now: Instant) {
-        use lumen_core::AudioBand;
-        let level = self.bands.raw[AudioBand::Level.index()];
-        let bass = self.bands.raw[AudioBand::Sub.index()] + self.bands.raw[AudioBand::Bass.index()];
-        let step = 1.0 / lumen_core::tracklock::RATE as f64;
-        let (t, sum, n) = &mut self.heard_bin;
-        // (Asleep for an hour, it need not be made up for.)
-        *t += dt.min(30.0);
-        *sum += level;
-        self.heard_bass_sum += bass;
-        *n += 1;
-        while *t >= step {
-            *t -= step;
-            // No tick landed in this slot (ticks are 44 a second, slots 50):
-            // repeat the last, since a silent slot reads as a fake kick.
-            let (v, b) = if *n > 0 {
-                (*sum / *n as f32, self.heard_bass_sum / *n as f32)
-            } else {
-                (self.heard_env.back().copied().unwrap_or(level), self.heard_bass.back().copied().unwrap_or(bass))
-            };
-            self.heard_env.push_back(v);
-            self.heard_bass.push_back(b);
-            self.heard_total += 1;
-            (*sum, *n) = (0.0, 0);
-            self.heard_bass_sum = 0.0;
-        }
-        let keep = (20.0 * lumen_core::tracklock::RATE) as usize;
-        while self.heard_env.len() > keep {
-            self.heard_env.pop_front();
-        }
-        while self.heard_bass.len() > keep {
-            self.heard_bass.pop_front();
-        }
-        self.heard_at = Some(now);
+        });
     }
 
     #[cfg(test)]
     pub(crate) fn heard_total_for_test(&self) -> usize {
-        self.heard_total
+        self.lately.total
     }
 
     #[cfg(test)]
     pub(crate) fn heard_env_for_test(&self) -> Vec<f32> {
-        self.heard_env.iter().copied().collect()
+        self.lately.levels_for_test()
     }
 
     /// What was heard, as the matcher wants it (None until there's enough).
     pub fn heard(&self) -> Option<crate::rekordbox::Heard> {
-        if self.heard_env.len() < (12.0 * lumen_core::tracklock::RATE) as usize {
-            return None;
-        }
-        let env: Vec<f32> = self.heard_env.iter().copied().collect();
-        let bass: Vec<f32> = self.heard_bass.iter().copied().collect();
-        // (The newest slot is still filling: what is handed over ends where the last full one did.)
-        let filling = self.heard_bin.0.clamp(0.0, 0.1);
-        Some(crate::rekordbox::Heard {
-            curve: lumen_core::tracklock::onsets(&env),
-            bass: lumen_core::tracklock::onsets(&bass),
-            level_env: env,
-            bass_env: bass,
-            at: self.heard_at?.checked_sub(Duration::from_secs_f64(filling))?,
-            tempo: self.clock_out.tempo,
-            tracker_tempo: self.tracker_seen.0,
-            beat_clear: self.tracker_seen.1,
-            sound: self.heard_sound.clone(),
-            sound_age_s: (self.heard_sound_age - filling) as f32,
-            mixed: false,
-        })
+        self.lately.for_the_matcher(self.clock_out.tempo, self.tracker_seen)
     }
 
     /// Four times a second: hand what was heard to rekordbox's matcher and
@@ -1186,10 +1004,10 @@ impl Engine {
         self.other = rb.deck_other.clone();
         let by_deck = rb.lock.as_ref().filter(|l| l.from_deck).map(|l| l.track.content_id.clone());
         let known = by_deck.clone().or_else(|| rb.sound.as_ref().filter(|r| r.sure()).map(|r| r.id.clone())).and_then(|id| {
-            let of = |p: &crate::rekordbox::Played| Heard { label: p.label(), bpm: Some(p.bpm as f64).filter(|b| *b > 20.0), genre: p.genre.clone() };
+            let of = |p: &crate::rekordbox::Played| Known { label: p.label(), bpm: Some(p.bpm as f64).filter(|b| *b > 20.0), genre: p.genre.clone() };
             rb.recent.iter().find(|p| p.content_id == id).map(of).or_else(|| rb.library.lock().ok()?.tracks.get(&id).map(of))
         });
-        self.heard_track(known);
+        self.know(known);
         self.named_by = by_deck.map(|id| (id, "mixxx", true)).or_else(|| rb.sound.as_ref().map(|r| (r.id.clone(), r.how.name(), r.sure())));
         if let Some(r) = &mut self.set_rec {
             // What the sound says is playing (to check later against what rekordbox logged), and the library.
@@ -1526,7 +1344,7 @@ impl Engine {
             "section": self.comp.sections.current().name(),
             "look": self.comp.director_rt.look_name,
             "palette": self.comp.director_rt.palette_name,
-            "style": { "now": d.genre.name(), "auto_detect": d.auto_style, "why": self.style_why },
+            "style": { "now": d.genre.name(), "auto_detect": d.auto_style, "why": self.style.why },
             "auto": { "on": d.on, "mix": d.mix.name(), "hold": self.comp.director_rt.hold, "energy": d.energy },
             "link": { "enabled": self.sync.link_enabled, "peers": self.link_status.as_ref().map_or(0, |l| l.peers), "following": self.clock.following_link() },
             "track": self.rekordbox_track,
@@ -1769,8 +1587,7 @@ impl Engine {
 
     /// How loud it was lately, `tracklock::RATE` a second, and up to when.
     pub fn level_lately(&self) -> Option<(Vec<f32>, Instant)> {
-        let n = self.heard_env.len().min((6.0 * lumen_core::tracklock::RATE) as usize);
-        Some((self.heard_env.iter().skip(self.heard_env.len() - n).copied().collect(), self.heard_at?))
+        self.lately.level_lately()
     }
 
     /// Hand the analysis to the composition, now the clock is decided.
@@ -1987,10 +1804,6 @@ pub fn universe_ranges(mut u: Vec<u16>) -> String {
 
 /// Minimum gap between packets when a hit triggers an early send.
 const MIN_GAP: Duration = Duration::from_millis(4);
-
-/// Pictures of the sound made up for after a freeze, at most: half a minute's,
-/// more than is ever compared with a track. (After an hour's sleep the place is gone anyway.)
-const MOST_CAUGHT_UP: usize = 30 * lumen_audio::soundprint::RATE as usize;
 
 /// The longest step the show takes at once: after a freeze it goes on from
 /// where it was, rather than jump.
@@ -2214,7 +2027,7 @@ mod tests {
                 while let Some(ev) = events.next_if(|ev| ev["t"].as_f64().unwrap_or(0.0) <= g("t")) {
                     if ev["e"] == "sound" {
                         let known = ev["track"].as_str().filter(|_| ev["sure"] == true);
-                        e.heard_track(known.map(|t| Heard { label: t.into(), bpm: bpm_of(t), genre: String::new() }));
+                        e.know(known.map(|t| Known { label: t.into(), bpm: bpm_of(t), genre: String::new() }));
                         continue;
                     }
                     e.rekordbox_track = ev["title"].as_str().unwrap_or("").into();
@@ -2227,7 +2040,7 @@ mod tests {
                     e.comp.sections.force(part, 64);
                 }
                 e.watch_style();
-                let now = (e.comp.director.genre, e.style_why.clone());
+                let now = (e.comp.director.genre, e.style.why.clone());
                 if said.as_ref() != Some(&now) {
                     println!("  {:7.1} s at {:3.0} BPM: {} ({}) | {}", g("t"), g("tempo"), now.0.name(), now.1.as_deref().unwrap_or("nothing yet"), e.rekordbox_track);
                     said = Some(now);
@@ -3943,11 +3756,11 @@ mod hearing_tests {
         listen(&mut e, 136.0, 8.0);
         assert_eq!(e.comp.director.genre, Genre::Trance);
         // The next one is recognised; rekordbox still names the last.
-        e.heard_track(Some(Heard { label: "TNT - 2005 (Official Hardstyle Video)".into(), bpm: Some(160.0), genre: String::new() }));
+        e.know(Some(Known { label: "TNT - 2005 (Official Hardstyle Video)".into(), bpm: Some(160.0), genre: String::new() }));
         listen(&mut e, 160.0, 4.0);
         assert_eq!(e.comp.director.genre, Genre::HardDance);
         // Its place lost for a moment (a jump, a blend): still that track.
-        e.heard_track(None);
+        e.know(None);
         listen(&mut e, 160.0, 8.0);
         assert_eq!(e.comp.director.genre, Genre::HardDance);
         // A stretch where it slows down is no other style.
@@ -4043,7 +3856,7 @@ mod hearing_tests {
                 e.missed_s = real - dt;
                 e.step(dt, false, now);
             }
-            (e.heard_sound.clone(), e.heard_total)
+            (e.lately.sound.clone(), e.lately.total)
         };
         let (steady, steady_slots) = heard(None);
         for long in [0.3, 1.33] {
@@ -4086,10 +3899,11 @@ mod hearing_tests {
         e.bands.raw[lumen_core::AudioBand::Level.index()] = 0.5;
         let now = Instant::now();
         for _ in 0..(44 * 5) {
-            e.listen_for_match(1.0 / 44.0, now);
+            e.lately.loudness(&e.bands.raw, 1.0 / 44.0, now);
         }
-        assert!(e.heard_env.len() >= 245, "{}", e.heard_env.len());
-        let gaps = e.heard_env.iter().filter(|v| **v == 0.0).count();
+        let kept = e.heard_env_for_test();
+        assert!(kept.len() >= 245, "{}", kept.len());
+        let gaps = kept.iter().filter(|v| **v == 0.0).count();
         assert_eq!(gaps, 0, "{gaps} silent slots in a steady sound");
     }
 }

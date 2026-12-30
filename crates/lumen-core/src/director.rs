@@ -462,7 +462,7 @@ impl Director {
             left: None,
             draft: None,
             preview: None,
-            landing: Landing::from(beat),
+            landing: self.landing.beside(beat),
             new_track: None,
             mixing: false,
             tried: false,

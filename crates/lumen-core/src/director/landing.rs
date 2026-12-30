@@ -30,8 +30,13 @@ impl Default for Landing {
 
 impl Landing {
     /// Nothing under way at this beat.
-    pub fn from(beat: f64) -> Landing {
+    fn from(beat: f64) -> Landing {
         Landing { dark: 0.0, due: None, impact_until: beat - 1.0, impact_beats: 4.0, heard: false }
+    }
+
+    /// The same, for the track coming in under this one.
+    pub fn beside(&self, beat: f64) -> Landing {
+        Landing { impact_beats: self.impact_beats, ..Landing::from(beat) }
     }
 
     /// The count of beats moves on by `by`.
