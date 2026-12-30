@@ -1,7 +1,7 @@
 //! For tests: Kickline's pages without a window. What is drawn can be read,
 //! and clicked by its words, as someone in front of it would.
 
-use crate::{example_stages, fx_library, guide, project, theme, updates, Behind, Engine, LumenApp};
+use crate::{chrome, example_stages, fx_library, guide, project, theme, updates, Behind, Engine, LumenApp};
 use eframe::egui::{self, vec2, Event, Modifiers, PointerButton, Pos2, Rect, Shape, Vec2};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -16,12 +16,13 @@ pub struct Glass {
 }
 
 impl Glass {
-    /// As small as Kickline's window gets.
+    /// As small as Kickline's window gets. (On Windows it has its own three
+    /// buttons in the top bar, and is wider by them.)
     pub fn smallest() -> Glass {
         let ctx = egui::Context::default();
         theme::install_fonts(&ctx);
         theme::apply(&ctx);
-        Glass { ctx, size: vec2(1060.0, 660.0) }
+        Glass { ctx, size: vec2(1060.0 + if chrome::own() { chrome::BUTTONS_W } else { 0.0 }, 660.0) }
     }
 
     /// One picture, after `events`.
