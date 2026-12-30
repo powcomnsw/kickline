@@ -15,7 +15,7 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 
 ## Coming next
 
-**From a look at every page as a newcomer** (done, not in a build yet)
+**From a look at every page as a newcomer** (done, in test build 283)
 - [x] The setup guide works on a plan: nothing in the show changes before "Add these and test them", and Back or closing leaves everything as it was. Before, it wrote over the first controller, and backing out at the first launch left the demo without lights
 - [x] It asks which of the show's controllers the new lights are on, or whether it's another one
 - [x] DMX goes on with the first light test, not before; the last page says how many lights were tested, with the way back to the test
@@ -25,11 +25,12 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 - [x] "Marked Build-up" for a moment when a key marks a part of a recording
 - [x] The list of lights in Setup › Output is as high as the page allows, and shows the one picked on the stage
 
-**Steadier underneath** (done, not in a build yet)
+**Steadier underneath** (done, in test build 283)
 - [x] A test that mixes features at random, set as the app comes: Blackout is dark, nothing strobes with Flash-safe on, your own order is kept and the lights come back, whatever else is on
 - [x] One place that decides what wins on the lights: Blackout, a light test, a sweep, the player, the show
 - [x] The log kept after Kickline is closed, with the reason for every change of look; the set history says it too
 - [x] It says so when a setting can't be saved, and what was there stays
+- [x] Auto and the engine taken apart into small pieces with named steps: the energy, the landing of a drop, picking looks, the music style, the followed track, the change of tracks. The lights do just what they did: 233 minutes of recorded sets and 3,000 random mixes give the same, value for value (not in a build yet)
 
 **Put right along the way** (the first test found most of them)
 - [x] Hold to build out of a pause: the drop came at a tenth of its brightness in shows with a brightness for each part (the example stages have that)
