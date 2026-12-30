@@ -235,6 +235,8 @@ pub struct LumenApp {
     pub mishaps: mishap::Mishaps,
     /// That settings can't be saved.
     pub settings_note: settings::Note,
+    /// The part last marked while recording, and when that was.
+    marked: Option<(u8, std::time::Instant)>,
     /// New versions of Kickline.
     pub updates: updates::Handle,
     pub updates_page: updates_ui::State,
@@ -341,6 +343,7 @@ impl LumenApp {
             maker_kept: Vec::new(),
             mishaps: Default::default(),
             settings_note: Default::default(),
+            marked: None,
             parts: None,
             stage: Default::default(),
             looks: Default::default(),
@@ -1123,6 +1126,7 @@ impl LumenApp {
                     // (A fresh press only: a held key repeating must not fight another key.)
                     if ctx.input(|inp| fresh_press(&inp.events, k)) {
                         v.e.mark_section(i as u8);
+                        v.s.marked = Some((i as u8, std::time::Instant::now()));
                     }
                 }
             }
@@ -1208,9 +1212,12 @@ impl LumenApp {
         chrome::edges(ui);
         if room {
             guide::ui(&mut v, ctx);
-            opened_note(&mut v, ctx);
-            settings::note(&mut v, ctx);
-            mishap::note(&mut v, ctx);
+            // (The short notes have one place, and a mark is there for two seconds only.)
+            if !mark_note(&v, ctx) {
+                opened_note(&mut v, ctx);
+                settings::note(&mut v, ctx);
+                mishap::note(&mut v, ctx);
+            }
             updates_ui::whats_new(&mut v, ctx);
         }
         updates_ui::watch(&mut v, ctx);
@@ -1308,6 +1315,20 @@ fn opened_note(v: &mut View, ctx: &egui::Context) {
         util::tick(ui.painter(), r.center(), 12.0, t.ok);
         ui.label(egui::RichText::new(format!("Opened {}", v.s.session.name())).font(theme::bold(t.text_size)));
     });
+}
+
+/// While recording, for a moment: which part a key has marked. (The part that
+/// Kickline hears stays as it was, on the page and for the lights.)
+fn mark_note(v: &View, ctx: &egui::Context) -> bool {
+    let Some((mark, _)) = v.s.marked.filter(|(_, at)| at.elapsed() < Duration::from_secs(2)) else { return false };
+    let t = theme::current();
+    let part = lumen_core::recording::section_for_mark(mark);
+    util::bottom_note(ctx, "mark_note", |ui| {
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+        ui.painter().circle_filled(r.center(), 4.0, part.map_or(t.weak, stage::section_color));
+        ui.label(egui::RichText::new(part.map_or("Mark cleared".into(), |p| format!("Marked {}", p.name()))).font(theme::bold(t.text_size)));
+    });
+    true
 }
 
 fn main() -> eframe::Result {
@@ -1599,8 +1620,36 @@ fn fresh_press(events: &[egui::Event], key: egui::Key) -> bool {
 
 #[cfg(test)]
 mod key_tests {
-    use super::fresh_press;
     use super::egui::{Event, Key, Modifiers};
+    use super::table::{Kickline, Table};
+    use super::{fresh_press, Duration, Mode};
+
+    /// From the audit: "I pressed 3. The recorder stored mark 3, meaning
+    /// Build-up", and nothing said so. "Press 3 then 0 during a Drop. The two
+    /// confirmations appear without moving the top bar or changing playback."
+    #[test]
+    fn a_mark_put_while_recording_is_confirmed_for_a_moment() {
+        for mode in [Mode::Play, Mode::Watch, Mode::Perform] {
+            let mut k = Kickline::with_the_face();
+            k.app.mode = mode;
+            k.press(Key::Num3);
+            assert!(!k.sees("Marked"), "{mode:?}: nothing is being recorded");
+            k.engine().start_set_recording(super::paths::projects_dir().join(format!("marks {mode:?}.json.gz"))).unwrap();
+            // (All but the time recorded, and the place at the foot where short notes come and go.)
+            let still = |k: &mut Kickline| k.words().into_iter().filter(|w| !w.0.contains(':') && w.1.bottom() < 580.0).collect::<Vec<_>>();
+            let before = still(&mut k);
+            for (key, says, not) in [(Key::Num3, "Marked Build-up", "Mark cleared"), (Key::Num5, "Marked Drop", "Build-up marked"), (Key::Num0, "Mark cleared", "Marked")] {
+                k.press(key);
+                assert!(k.sees(says) && !k.sees(not), "{mode:?}: {says}");
+                let after = still(&mut k);
+                let moved: Vec<_> = before.iter().filter(|w| !after.contains(w)).chain(after.iter().filter(|w| !before.contains(w))).collect();
+                assert!(moved.is_empty(), "{mode:?}: nothing else moves, but {moved:?}");
+            }
+            k.app.marked.as_mut().unwrap().1 -= Duration::from_secs(3);
+            assert!(!k.sees("Mark cleared"), "and then it goes");
+            let _ = k.engine().stop_set_recording();
+        }
+    }
 
     fn key(key: Key, pressed: bool, repeat: bool) -> Event {
         Event::Key { key, physical_key: None, pressed, repeat, modifiers: Modifiers::NONE }
