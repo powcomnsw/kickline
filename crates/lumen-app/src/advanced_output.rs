@@ -22,6 +22,10 @@ pub struct State {
     /// USB adapters, looked for while one of them is being set up.
     pub plugged: lumen_output::usb::Plugged,
     find_nodes: bool,
+    /// How high all that is under the list of lights is.
+    under_list: f32,
+    /// The light that was last brought into sight in the list.
+    in_sight: Option<usize>,
     sweep_count: u16,
     /// "Add a controller" form, when open.
     pub controller: Option<lumen_fixtures::ControllerSetup>,
@@ -433,9 +437,14 @@ fn lumiverse_panel(
     ui.heading("Fixtures");
     let conflicts = o.conflicts();
     let past: Vec<usize> = (0..o.lumiverses.len()).flat_map(|lv| o.past_the_adapter(lv)).collect();
-    egui::ScrollArea::vertical()
+    // It takes the room there is, but for what is under it. (Counted from the
+    // top of the panel, which can be scrolled.)
+    let room = ui.clip_rect().height() - (ui.cursor().top() - ui.min_rect().top()) - st.under_list.max(76.0) - 12.0;
+    let picked = st.selected.filter(|_| st.selected != st.in_sight);
+    st.in_sight = st.selected;
+    let shown = egui::ScrollArea::vertical()
         .id_salt("fxlist")
-        .max_height(220.0)
+        .max_height(room.max(220.0))
         .show(ui, |ui| {
             for i in 0..o.fixtures.len() {
                 let fx = &o.fixtures[i];
@@ -446,9 +455,13 @@ fn lumiverse_panel(
                 } else if past.contains(&i) {
                     text = text.color(crate::theme::current().warn);
                 }
-                if ui.selectable_label(st.selected == Some(i), text).clicked() {
+                let row = ui.selectable_label(st.selected == Some(i), text);
+                if row.clicked() {
                     st.selected = Some(i);
                     st.lumiverse = fx.lumiverse;
+                }
+                if picked == Some(i) {
+                    row.scroll_to_me(None);
                 }
             }
         });
@@ -527,6 +540,7 @@ fn lumiverse_panel(
     if st.array_open {
         array_form(o, st, ui);
     }
+    st.under_list = ui.min_rect().bottom() - shown.inner_rect.bottom();
 }
 
 /// Lay out N strips/bars at once, wired and addressed for you.
@@ -1231,6 +1245,72 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::table::{Kickline, Table};
+
+    /// The rows of the list that can be seen, each with its light's address.
+    fn rows(k: &mut Kickline) -> Vec<String> {
+        k.words().into_iter().map(|w| w.0).filter(|w| w.contains("   U")).collect()
+    }
+
+    /// From the audit: 6 of the face's 19 lights in the list, and an empty third
+    /// of the page under it. "More than seven complete rows fit at 1280 × 800.
+    /// Add, duplicate and conflict warnings remain accessible."
+    #[test]
+    fn the_list_of_lights_takes_the_room_there_is() {
+        for (size, at_least) in [(Vec2::new(1060.0, 660.0), 8), (Vec2::new(1280.0, 800.0), 12), (Vec2::new(1920.0, 1080.0), 19)] {
+            let mut k = Kickline::with_the_face();
+            k.glass.size = size;
+            k.click("Setup");
+            let n = rows(&mut k).len();
+            assert!(n >= at_least, "{size:?}: {n} rows");
+            let under = ["+ Add", "Duplicate", "Delete", "Add array…"];
+            for word in under {
+                assert!(k.sees(word), "{size:?}: no {word}");
+            }
+            // Two on the same channels: said under the list, which makes room for it.
+            let address = k.engine().output.fixtures[0].address;
+            k.engine().output.fixtures[1].address = address;
+            for word in under.into_iter().chain(["overlapping"]) {
+                assert!(k.sees(word), "{size:?}, with a conflict: no {word}");
+            }
+            // A form under it: the list is as high as it was at least, and the page scrolls.
+            k.click("Add array…");
+            assert!(rows(&mut k).len() >= 6, "{size:?}, with the form open");
+            k.scroll_down("Fixtures", "Create");
+        }
+    }
+
+    /// "Selecting Mouth 4 reveals its row and address."
+    #[test]
+    fn the_light_picked_on_the_stage_comes_into_sight_in_the_list() {
+        let mut k = Kickline::with_the_face();
+        k.click("Setup");
+        let row = |k: &mut Kickline, name: &str| rows(k).into_iter().find(|r| r.starts_with(&format!("{name}   ")));
+        let of = |k: &Kickline, name: &str| k.engine().output.fixtures.iter().position(|f| f.name == name);
+        assert_eq!(row(&mut k, "Mouth 4"), None, "it is further down");
+        for name in ["Mouth 4", "Head 1", "Nose"] {
+            k.app.ao.selected = of(&k, name); // (As a click on the stage does.)
+            for _ in 0..60 {
+                k.look(Vec::new()); // (It glides there.)
+            }
+            assert!(row(&mut k, name).is_some(), "{name}");
+        }
+        // Once it was shown the list is anyone's to scroll: it doesn't pull back.
+        for _ in 0..40 {
+            let first = rows(&mut k)[0].clone();
+            if first.starts_with("Head 1 ") {
+                for _ in 0..60 {
+                    k.look(Vec::new());
+                }
+                assert!(rows(&mut k)[0].starts_with("Head 1 "), "and stays there");
+                return;
+            }
+            let at = k.place(&first).center();
+            let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, 60.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Default::default() };
+            k.look(vec![egui::Event::PointerMoved(at), wheel]);
+        }
+        panic!("still at {:?}, with Nose picked", rows(&mut k)[0]);
+    }
 
     #[test]
     fn zooming_keeps_the_point_under_the_pointer_still_and_the_stage_in_view() {
