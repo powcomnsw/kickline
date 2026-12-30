@@ -2171,6 +2171,7 @@ mod tests {
 
     mod flashes;
     mod mixed;
+    mod sets;
 
     /// Overloaded CI VMs (GitHub's macOS runners) can sleep 100 ms when asked
     /// for 20 ms. Rate assertions are meaningless there.

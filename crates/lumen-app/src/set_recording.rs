@@ -1088,7 +1088,7 @@ pub(crate) mod tests {
 
     /// A recorded track's parts: from Kickline's own measurements of its file
     /// where the recording has them, else from rekordbox's waveform.
-    fn parts_of(s: &SetFile, t: &serde_json::Value) -> Option<lumen_core::trackparts::TrackParts> {
+    pub(crate) fn parts_of(s: &SetFile, t: &serde_json::Value) -> Option<lumen_core::trackparts::TrackParts> {
         let nums = |v: &serde_json::Value| -> Vec<f32> { v.as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default() };
         let measured = s.trackmaps.iter().find(|m| m["content_id"] == t["content_id"]).and_then(|m| {
             let grid: Vec<(f64, u16)> = t["grid"].as_array()?.iter().filter_map(|b| Some((b[0].as_f64()? / 1000.0, b[1].as_u64()? as u16))).collect();
