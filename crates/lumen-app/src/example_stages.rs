@@ -307,7 +307,7 @@ mod tests {
             e.comp.director_rt.preview = Some(look.id.to_string());
             let mut any = vec![false; e.output.fixtures.len()];
             for k in 0..30 {
-                e.comp.director_rt.energy = 0.85;
+                e.comp.director_rt.jump_to_energy(0.85);
                 e.step(1.0 / 44.0, false, t0);
                 if k >= 12 && k % 3 == 0 {
                     for (a, l) in any.iter_mut().zip(lit(&e)) {
@@ -404,7 +404,7 @@ mod tests {
         let run = |e: &mut Engine| {
             let mut any = vec![false; e.output.fixtures.len()];
             for k in 0..90 {
-                e.comp.director_rt.energy = 0.9;
+                e.comp.director_rt.jump_to_energy(0.9);
                 e.step(1.0 / 44.0, false, t0);
                 if k > 30 && k % 5 == 0 {
                     for (a, l) in any.iter_mut().zip(lit(e)) {

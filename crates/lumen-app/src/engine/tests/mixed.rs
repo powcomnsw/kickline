@@ -111,6 +111,8 @@ impl Mixed {
         }
         c.bpm = d.of(&[90.0, 128.0, 150.0, 175.0]);
         let mut e = Engine::new(c, o);
+        // (By the clock else: the same mix would never be the same twice.)
+        e.heads.picker.seed(n + 1);
         let player = Arc::new(crate::listen::Shown::default());
         e.player = Some(Arc::downgrade(&player));
         let every_s = d.of(&[0.3, 1.0, 3.0]);
@@ -328,7 +330,9 @@ impl Mixed {
         self.e.step(1.0 / HZ, false, now);
         self.s += 1.0 / HZ;
         let sum = |to: &mut u64, b: &[u8]| b.iter().for_each(|x| *to = (*to ^ *x as u64).wrapping_mul(0x0000_0100_0000_01b3));
-        for ((l, u), data) in &self.e.dmx {
+        // (A sweep goes by the real clock: never twice the same.)
+        let swept = self.e.sweep.map(|s| s.lumiverse);
+        for ((l, u), data) in self.e.dmx.iter().filter(|((l, _), _)| Some(*l) != swept) {
             sum(&mut self.sent[0], &[*l as u8, *u as u8]);
             sum(&mut self.sent[0], data);
         }
@@ -534,7 +538,7 @@ fn seen(c: &Composition) -> (bool, Vec<(usize, usize)>) {
 #[ignore = "for work on the inside: see above"]
 fn everything_sent_in_numbers() {
     let to = std::env::var("YARDSTICK").expect("YARDSTICK=<a file to write to>");
-    let many = std::env::var("MIXES").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
+    let many = std::env::var("MIXES").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
     let mut out = String::new();
     for n in 0..many {
         let mut m = Mixed::new(n);

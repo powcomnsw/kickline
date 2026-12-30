@@ -43,7 +43,7 @@ impl Sums {
         let [chosen, bright, colours] = &mut self.0;
         write!(chosen, "{} {} {} {:?} {} {}", d.look_name, d.why, d.picked, d.next_in_bars, d.turn(), d.waits_for_a_drop()).unwrap();
         write!(colours, "{} {}", d.palette_name, pal.active).unwrap();
-        bright.bytes(&d.energy.to_bits().to_le_bytes());
+        bright.bytes(&d.energy().to_bits().to_le_bytes());
         for l in auto {
             bright.bytes(&l.opacity.to_bits().to_le_bytes());
             bright.bytes(&l.trigger_beat.to_bits().to_le_bytes());

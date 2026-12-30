@@ -15,7 +15,7 @@ use crate::fx::{registry, EffectFile, LibraryClip};
 use crate::generator::Generator;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use crate::audio::{AudioBand, AudioBands};
+use crate::audio::AudioBands;
 use crate::composition::{Clip, Layer};
 use crate::blend::BlendMode;
 use crate::choreography::{self, BeforeDrop, Theme};
@@ -27,8 +27,13 @@ use crate::sections::{GenreProfile, Section};
 use crate::stage_look::{self, StageLook};
 use serde::{Deserialize, Serialize};
 
+mod energy;
+mod landing;
 mod order;
 mod rules;
+
+use energy::{way_up, Energy};
+use landing::Landing;
 pub use order::OwnOrder;
 use order::Turn;
 pub use rules::{ByGroup, GroupRules, There};
@@ -433,11 +438,6 @@ fn without_bass(role: Role, out: f32) -> f32 {
         }
 }
 
-/// Beats in which the lights go down before a drop, and come back if there is none.
-const DARK_IN_BEATS: f32 = 0.15;
-/// Beats a drop may be late before the lights come back without it: the part
-/// the track says and the part shown change a few frames apart.
-const DROP_LATE_BEATS: f64 = 1.0;
 /// How bright the eyes are while they are all there is.
 const EYES: f32 = 0.9;
 
@@ -475,15 +475,8 @@ const BACK_BEATS: f64 = 5.0;
 pub struct Director {
     rng: u64,
     last_beat: f64,
-    /// How energetic the music is right now (0..1).
-    pub energy: f32,
-    /// Where the energy is heading (what the section calls for): effects and
-    /// palettes are chosen for this, not for the energy still catching up.
-    mood: f32,
-    /// How far a build-up has climbed (0 to 1): it sets how fast and how bright.
-    climb: f32,
-    live: f32,
-    duck: f32,
+    energy: Energy,
+    landing: Landing,
     last_section: Option<Section>,
     last_palette: f64,
     slots: Vec<Slot>,
@@ -502,12 +495,8 @@ pub struct Director {
     left: Option<(Section, &'static Look, Option<String>, f64)>,
     /// Bars since the look was picked.
     bars_in_look: u32,
-    impact_until: f64,
     /// How far out the DJ has the bass (set by the composition).
     pub bass_out: f32,
-    /// How dark it is before a drop (0 to 1), and the beat that drop is due on.
-    before: f32,
-    drop_due: Option<f64>,
     /// The track's theme, and the palette each part had in it.
     theme: Option<Theme>,
     colours: [Option<String>; 5],
@@ -517,10 +506,6 @@ pub struct Director {
     seen_drops: u32,
     /// How often the look has been changed without another taking its place.
     turn: u8,
-    /// How long that impact is in all.
-    impact_beats: f64,
-    /// A drop the sound just confirmed (see `hit`), until the next step takes it.
-    hit: bool,
     /// The next track took over: the beats its look has to come in (`new_track`).
     new_track: Option<f32>,
     mixing: bool,
@@ -579,11 +564,8 @@ impl Default for Director {
         Director {
             rng: 0x9E37_79B9_7F4A_7C15,
             last_beat: 0.0,
-            energy: 0.0,
-            mood: 0.0,
-            climb: 0.0,
-            live: 0.0,
-            duck: 1.0,
+            energy: Energy::default(),
+            landing: Landing::default(),
             last_section: None,
             last_palette: -1e9,
             slots: Vec::new(),
@@ -596,18 +578,13 @@ impl Default for Director {
             shown: None,
             left: None,
             bars_in_look: 0,
-            impact_until: -1.0,
             bass_out: 0.0,
-            before: 0.0,
-            drop_due: None,
             theme: None,
             colours: Default::default(),
             opened: [None; 5],
             themes: Vec::new(),
             seen_drops: 0,
             turn: 0,
-            impact_beats: 4.0,
-            hit: false,
             new_track: None,
             mixing: false,
             look_name: String::new(),
@@ -636,47 +613,6 @@ impl Default for Director {
             next: [0; 3],
             stood: Vec::new(),
         }
-    }
-}
-
-/// Beats a build-up climbs for when nothing says how long it is.
-const CLIMB_BEATS: f32 = 32.0;
-/// The most of a climb done in a beat, unless it would miss the drop: when the
-/// place in a track is found half way up, the lights catch up and don't jump.
-const CLIMB_A_BEAT: f32 = 0.125;
-
-/// How far through its climb a build-up is, 0 to 1: all the way up on the last
-/// beat before the drop where the track's own parts say when that comes, else
-/// after eight bars.
-/// `early`: the beats before the drop it is up by, when the lights go then.
-fn way_up(inp: &Input, early: f32) -> f32 {
-    let gone = inp.beats_in as f32;
-    match inp.part_ahead {
-        Some(bars) if inp.section == Section::BuildUp => {
-            let left = (bars * 4.0 - early).max(0.0);
-            if left <= 0.0 { 1.0 } else { gone / (gone + left) }
-        }
-        _ => (gone / CLIMB_BEATS).min(1.0),
-    }
-}
-
-/// The climb `dbeat` beats on from `was`: it follows `way_up`, never steps
-/// back, and has no jumps.
-fn climb(was: f32, inp: &Input, early: f32, dbeat: f32) -> f32 {
-    let left = inp.part_ahead.map_or(f32::INFINITY, |bars| (bars * 4.0 - early).max(0.25));
-    let most = CLIMB_A_BEAT.max((1.0 - was) / left) * dbeat;
-    way_up(inp, early).clamp(was, was + most)
-}
-
-fn base_energy(inp: &Input, climb: f32) -> f32 {
-    match inp.section {
-        Section::Groove => 0.55,
-        Section::Melodic => 0.25,
-        // (By ear it is up after four bars: the drop could come at any time from there.)
-        Section::BuildUp if inp.part_ahead.is_some() => 0.55 + 0.4 * climb,
-        Section::BuildUp => 0.55 + 0.025 * inp.beats_in.min(16) as f32,
-        Section::Pause => 0.04,
-        Section::Drop => 1.0,
     }
 }
 
@@ -816,6 +752,16 @@ impl Director {
         self.theme
     }
 
+    /// How energetic the music is right now (0..1).
+    pub fn energy(&self) -> f32 {
+        self.energy.now
+    }
+
+    /// As if it had been this energetic for a while (for pictures of a stage).
+    pub fn jump_to_energy(&mut self, now: f32) {
+        self.energy.now = now;
+    }
+
     /// How often the look showing has been changed without another taking its place.
     pub fn turn(&self) -> u8 {
         self.turn
@@ -823,7 +769,7 @@ impl Director {
 
     /// The lights are down for a drop that is due.
     pub fn waits_for_a_drop(&self) -> bool {
-        self.drop_due.is_some()
+        self.landing.waits()
     }
 
     /// What the look does next in a long drop in place of making way: the
@@ -1156,7 +1102,7 @@ impl Director {
         }
         let own: Vec<usize> = self.colours.iter().flatten().filter_map(there).filter(|i| *i != palettes.active).collect();
         let among = |i: usize| !themed || part.is_some() || own.is_empty() || own.contains(&i);
-        let e = self.mood;
+        let e = self.energy.goal;
         let weights: Vec<f32> = palettes
             .list
             .iter()
@@ -1328,7 +1274,7 @@ impl Director {
     /// A drop has just landed, confirmed by the sound: fire the one-bar impact
     /// now, whatever part is showing (unless one is already running).
     pub fn hit(&mut self) {
-        self.hit = true;
+        self.landing.heard = true;
     }
 
     /// Another track has taken over: it gets a look and colours of its own,
@@ -1359,17 +1305,14 @@ impl Director {
             of_stage: None,
             draft: None,
             preview: None,
-            impact_until: beat - 1.0,
-            before: 0.0,
-            drop_due: None,
+            landing: Landing::from(beat),
             theme: None,
             seen_drops: 0,
-            hit: false,
             new_track: None,
             mixing: false,
             tried: false,
             skip: false,
-            energy: self.energy.min(0.6),
+            energy: self.energy.no_more_than(0.6),
             ..self.clone()
         }
     }
@@ -1379,9 +1322,8 @@ impl Director {
     pub fn count_from(&mut self, by: f64) {
         self.last_beat += by;
         self.last_palette += by;
-        self.impact_until += by;
+        self.landing.count_from(by);
         self.calm_at += by;
-        self.drop_due = self.drop_due.map(|d| d + by);
         if let Some(l) = &mut self.left {
             l.3 += by;
         }
@@ -1523,7 +1465,7 @@ impl Director {
     /// Run one frame of the director.
     pub fn step(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut Vec<Layer>, palettes: &mut Palettes) {
         let beat = inp.beat;
-        let hit = std::mem::take(&mut self.hit);
+        let heard = std::mem::take(&mut self.landing.heard);
         if !s.on {
             if !auto.is_empty() || !self.slots.is_empty() {
                 self.clear(auto);
@@ -1541,7 +1483,6 @@ impl Director {
         let bar_crossed = beat >= self.last_beat && (self.last_beat / bar).floor() != (beat / bar).floor();
         self.last_beat = beat;
 
-        // Energy: the section's character, nudged by how loud it is now.
         let changed = self.last_section != Some(inp.section);
         if changed {
             self.last_section = Some(inp.section);
@@ -1556,38 +1497,11 @@ impl Director {
             self.theme = None;
         }
         self.seen_drops = inp.drops;
-        // The moment before a drop: from `before_drop_beats` ahead until it lands.
-        // (Not in a mix. One that is only noticed in the dark doesn't end it: in three
-        // sets the lights flashed up between the dark and the drop.)
-        let before = s.before_drop != BeforeDrop::Nothing && !self.hold && !inp.idle && !self.tried && (!self.mixing || self.drop_due.is_some());
-        let early = if before && inp.drop_ahead.is_some() { s.before_drop_beats.max(1) as f32 } else { 1.0 };
-        if !before || inp.section == Section::Drop {
-            self.drop_due = None;
-        } else if let Some(beats) = inp.drop_ahead {
-            self.drop_due = (beats <= s.before_drop_beats as f32).then_some(beat + beats as f64);
-        }
-        self.drop_due = self.drop_due.filter(|due| beat < due + DROP_LATE_BEATS);
-        // (A hit heard in the gap, a last kick or a fill, isn't the drop: it would use up the drop's own.)
-        let hit = hit && self.drop_due.is_none_or(|due| due - beat < 0.25);
-        self.before = match self.drop_due {
-            _ if inp.section == Section::Drop || hit => 0.0,
-            Some(_) => (self.before + dbeat as f32 / DARK_IN_BEATS).min(1.0),
-            None => (self.before - dbeat as f32 / DARK_IN_BEATS).max(0.0),
-        };
-        self.climb = climb(if changed { 0.0 } else { self.climb }, inp, early, dbeat as f32);
-        let instant = changed && matches!(inp.section, Section::Pause | Section::Drop);
-        self.live += (inp.audio.get(AudioBand::Level) - self.live) * (dbeat as f32 * 0.5).min(1.0);
-        let shift = (s.energy - 0.5) * 0.5 + s.genre.energy_shift();
-        // The pause is dark whatever the (still fading) level says.
-        let target = if inp.idle { 0.4 } else if inp.section == Section::Pause { 0.04 } else { (0.7 * base_energy(inp, self.climb) + 0.3 * self.live + shift).clamp(0.0, 1.0) };
-        self.mood = target;
-        if instant {
-            self.energy = target;
-        } else {
-            self.energy += (target - self.energy) * dbeat as f32;
-        }
-        let duck_target = if inp.user_playing { s.under_manual.clamp(0.0, 1.0) } else { 1.0 };
-        self.duck += (duck_target - self.duck) * (dbeat as f32).min(1.0);
+        // The moment before a drop. (Not in a mix, unless it has begun.)
+        let before = Landing::wanted(s) && !self.hold && !inp.idle && !self.tried && (!self.mixing || self.landing.waits());
+        let hit = self.landing.wait(s, inp, before, heard, beat, dbeat as f32);
+        // Energy: the section's character, nudged by how loud it is now.
+        self.energy.step(s, inp, changed, Landing::up_by(s, inp, before), dbeat as f32);
 
         // Which look: a new one when the section changes, and in a long section
         // on a phrase line (every 8 bars) once the look has had its time.
@@ -1735,21 +1649,18 @@ impl Director {
                 }
             }
         }
-        if changed && inp.section == Section::Drop && !inp.idle && !self.hold && self.look.is_some() && beat >= self.impact_until {
+        if changed && inp.section == Section::Drop && !inp.idle && !self.hold && self.look.is_some() {
             // A drop lands with a one-bar impact before its look settles
             // (unless its hit has already landed: by ear it comes first).
             // (The biggest takes two bars to ease.)
-            self.impact_beats = bar_beats as f64 * if inp.drop.is_some_and(|d| d >= 1.0) { 2.0 } else { 1.0 };
-            self.impact_until = beat + self.impact_beats;
+            self.landing.hit(beat, bar_beats as f64 * if inp.drop.is_some_and(|d| d >= 1.0) { 2.0 } else { 1.0 });
         }
-
-        if hit && !inp.idle && inp.section != Section::Pause && beat >= self.impact_until {
-            self.impact_beats = bar_beats as f64;
-            self.impact_until = beat + self.impact_beats;
+        if hit && !inp.idle && inp.section != Section::Pause {
+            self.landing.hit(beat, bar_beats as f64);
         }
 
         // Ramps: speed and brightness follow how far through the section we are.
-        let progress = self.climb;
+        let progress = self.energy.climb;
         for si in 0..self.slots.len() {
             let ramp = self.slots[si].ramp;
             if ramp.is_none() {
@@ -1790,14 +1701,13 @@ impl Director {
         for si in 0..self.slots.len() {
             let sl0 = &self.slots[si];
             let support = self.support_gain(s, sl0, inp);
-            let mut level = self.energy.powf(0.8) * role_gain(sl0.role) * self.duck * sl0.move_level * sl0.ramp.level_at(progress) * support;
+            let mut level = self.energy.now.powf(0.8) * role_gain(sl0.role) * self.energy.duck * sl0.move_level * sl0.ramp.level_at(progress) * support;
             level = drop_level(level, sl0.role, inp.drop);
-            if beat < self.impact_until {
+            if let Some(k) = self.landing.impact(beat) {
                 // The impact: everything hits hard, easing down over the bar.
-                let k = ((self.impact_until - beat) / self.impact_beats).clamp(0.0, 1.0) as f32;
                 level = level + (1.0 - level) * k * if sl0.role == Role::Motion { 0.4 } else { 1.0 };
             }
-            level *= without_bass(sl0.role, self.bass_out) * (1.0 - self.before);
+            level *= without_bass(sl0.role, self.bass_out) * (1.0 - self.landing.dark);
             let sl = &mut self.slots[si];
             sl.fade = (sl.fade + dbeat as f32 / sl.fade_beats.max(0.01)).min(1.0);
             let (new, old) = (si * 2 + sl.cur, si * 2 + 1 - sl.cur);
@@ -1813,7 +1723,7 @@ impl Director {
             }
         }
 
-        let eyes = if s.before_drop == BeforeDrop::Eyes { self.before * EYES * self.duck } else { 0.0 };
+        let eyes = if s.before_drop == BeforeDrop::Eyes { self.landing.dark * EYES * self.energy.duck } else { 0.0 };
         for l in &mut auto[self.slots.len() * 2..] {
             l.opacity = eyes;
             l.active = (eyes > 0.0).then_some(0);
@@ -1840,6 +1750,7 @@ impl Director {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::AudioBand;
     use crate::generator::Generator;
     use crate::palette::Paint;
 
@@ -2057,7 +1968,7 @@ mod tests {
         assert_eq!(light(&r).0, 0.0);
         (r.part_ahead, r.drop_ahead) = (None, None);
         r.play(Section::Drop, 1);
-        assert!(r.d.impact_until > r.beat, "the drop hits");
+        assert!(r.d.landing.impact_until > r.beat, "the drop hits");
     }
 
     /// Every eight bars a long drop swapped its look for one that had nothing to do with it.
@@ -2441,12 +2352,12 @@ mod tests {
     fn drop_is_brighter_than_a_breakdown_and_the_pause_is_dark() {
         let mut r = Rig::new();
         r.play(Section::Melodic, 16);
-        let calm = r.d.energy;
+        let calm = r.d.energy();
         r.play(Section::Drop, 4);
-        let loud = r.d.energy;
+        let loud = r.d.energy();
         assert!(loud > calm + 0.3, "{calm} {loud}");
         r.play(Section::Pause, 2);
-        assert!(r.d.energy < 0.25, "{}", r.d.energy);
+        assert!(r.d.energy() < 0.25, "{}", r.d.energy());
         let lit: f32 = r.auto.iter().map(|l| l.opacity).sum();
         assert!(lit < 0.6, "{lit}");
     }
@@ -2587,10 +2498,10 @@ mod tests {
         for b in 0..40 {
             self_step(&mut r, Section::Drop, b / 20);
         }
-        let ends = r.d.impact_until;
+        let ends = r.d.landing.impact_until;
         r.d.hit();
         self_step(&mut r, Section::Drop, 2);
-        assert_eq!(r.d.impact_until, ends, "an impact already running isn't stretched");
+        assert_eq!(r.d.landing.impact_until, ends, "an impact already running isn't stretched");
         // Long after it has settled, a hit lights it up again for a bar.
         for b in 0..(12 * 20) {
             self_step(&mut r, Section::Drop, 2 + b / 20);
@@ -2608,9 +2519,9 @@ mod tests {
         for b in 0..20 {
             self_step(&mut r, Section::Pause, b / 20);
         }
-        let before = r.d.impact_until;
+        let before = r.d.landing.impact_until;
         self_step(&mut r, Section::Groove, 0);
-        assert_eq!(r.d.impact_until, before);
+        assert_eq!(r.d.landing.impact_until, before);
     }
 
     /// From a set on the rig: by ear a part could come and go inside a
@@ -2628,7 +2539,7 @@ mod tests {
         assert_eq!(r.d.look_name, drop_look, "a beat of groove");
         self_step(&mut r, Section::Drop, 0);
         assert_eq!(r.d.look_name, drop_look, "and back: the same look");
-        assert!(r.d.impact_until > r.beat, "the drop coming back hits");
+        assert!(r.d.landing.impact_until > r.beat, "the drop coming back hits");
         // One that stays gets its look two beats in.
         r.play(Section::Drop, 16);
         let drop_look = r.d.look_name.clone();
@@ -2678,18 +2589,18 @@ mod tests {
         r.play(Section::Groove, 16);
         r.d.hit();
         self_step(&mut r, Section::Groove, 16);
-        let ends = r.d.impact_until;
+        let ends = r.d.landing.impact_until;
         assert!(ends > r.beat, "the hit started an impact");
         for _ in 0..20 {
             self_step(&mut r, Section::Groove, 17);
         }
         self_step(&mut r, Section::Drop, 0);
-        assert_eq!(r.d.impact_until, ends, "the impact that is running goes on to its end");
+        assert_eq!(r.d.landing.impact_until, ends, "the impact that is running goes on to its end");
         // With none running, the drop arriving is its own impact, as before.
         let mut r = Rig::new();
         r.play(Section::Groove, 16);
         self_step(&mut r, Section::Drop, 0);
-        assert!(r.d.impact_until > r.beat);
+        assert!(r.d.landing.impact_until > r.beat);
     }
 
     fn self_step(r: &mut Rig, section: Section, beats_in: u32) {
@@ -3218,7 +3129,7 @@ mod tests {
         (0..bars * 4)
             .map(|b| {
                 r.play_from(Section::BuildUp, b, 1);
-                r.d.climb
+                r.d.energy.climb
             })
             .collect()
     }
@@ -3253,11 +3164,11 @@ mod tests {
             let mut r = Rig::new();
             r.play(Section::BuildUp, 16);
             r.part_ahead = then;
-            let mut was = r.d.climb;
+            let mut was = r.d.energy.climb;
             for b in 16..23 {
                 r.play_from(Section::BuildUp, b, 1);
-                assert!((0.0..=0.13).contains(&(r.d.climb - was)), "{name}: {was:.2} to {:.2} in a beat", r.d.climb);
-                was = r.d.climb;
+                assert!((0.0..=0.13).contains(&(r.d.energy.climb - was)), "{name}: {was:.2} to {:.2} in a beat", r.d.energy.climb);
+                was = r.d.energy.climb;
             }
         }
     }
@@ -3271,9 +3182,9 @@ mod tests {
         r.play(Section::Groove, 32);
         r.part_ahead = Some(16.0);
         r.play_from(Section::BuildUp, 0, 32);
-        let half = r.d.energy;
+        let half = r.d.energy();
         r.play_from(Section::BuildUp, 32, 31);
-        assert!(r.d.energy > half + 0.08, "{half:.2} half way, {:.2} at the end", r.d.energy);
+        assert!(r.d.energy() > half + 0.08, "{half:.2} half way, {:.2} at the end", r.d.energy());
     }
 
     /// From the sets of 25 December: 14 times a look's time was up exactly one

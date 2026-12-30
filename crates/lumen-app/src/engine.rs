@@ -2830,7 +2830,7 @@ mod tests {
             worst_ms = worst_ms.max(ms);
             times.push(ms);
             assert!(e.comp.bpm.is_finite() && e.comp.beat.is_finite() && e.comp.bpm > 20.0 && e.comp.bpm < 400.0, "tempo went bad at tick {k}: {} / {}", e.comp.bpm, e.comp.beat);
-            assert!(e.comp.director_rt.energy.is_finite());
+            assert!(e.comp.director_rt.energy().is_finite());
             if k % 441 == 0 {
                 auto_len = e.comp.auto.len();
                 shapes.insert(auto_len);
