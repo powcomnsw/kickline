@@ -350,6 +350,12 @@ pub struct Handle {
 }
 
 impl Handle {
+    /// For tests: with nobody behind it.
+    #[cfg(test)]
+    pub fn to_nobody() -> Handle {
+        Handle { shown: Default::default(), may: Default::default(), ask: std::sync::mpsc::channel().0 }
+    }
+
     pub fn ask(&self, a: Ask) {
         // (What he presses has begun as soon as he presses it.)
         if let (Ask::Get | Ask::Start { .. }, Ok(mut s)) = (&a, self.shown.lock()) {

@@ -3,11 +3,17 @@
 
 use std::path::{Path, PathBuf};
 
+/// A folder this computer names. (In tests none: they have a home of their
+/// own, so that nothing they save lands in anyone's Kickline.)
+fn named(var: &str) -> Option<PathBuf> {
+    if cfg!(test) { None } else { std::env::var_os(var).map(PathBuf::from) }
+}
+
 fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
+    #[cfg(test)]
+    return tests::home();
+    #[cfg(not(test))]
+    named("HOME").or_else(|| named("USERPROFILE")).unwrap_or_else(std::env::temp_dir)
 }
 
 /// The app used to be called Lumen. Move a folder from its old name the first
@@ -29,15 +35,9 @@ pub fn data_dir() -> PathBuf {
     let d = if cfg!(target_os = "macos") {
         home().join("Library/Application Support/Kickline")
     } else if cfg!(target_os = "windows") {
-        std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(home)
-            .join("Kickline")
+        named("APPDATA").unwrap_or_else(home).join("Kickline")
     } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home().join(".local/share"))
-            .join("kickline")
+        named("XDG_DATA_HOME").unwrap_or_else(|| home().join(".local/share")).join("kickline")
     };
     migrate(&d);
     let _ = std::fs::create_dir_all(&d);
@@ -139,7 +139,7 @@ pub fn fixture_folders() -> Vec<PathBuf> {
     let qlc = if cfg!(target_os = "macos") {
         vec![home().join("Library/Application Support/QLC+/fixtures")]
     } else if cfg!(target_os = "windows") {
-        vec![home().join("QLC+/Fixtures"), std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(home).join("qlcplus/fixtures")]
+        vec![home().join("QLC+/Fixtures"), named("APPDATA").unwrap_or_else(home).join("qlcplus/fixtures")]
     } else {
         vec![home().join(".qlcplus/fixtures")]
     };
@@ -231,6 +231,32 @@ pub fn timestamp() -> (String, String) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+    use std::sync::LazyLock;
+
+    /// One for this run of the tests; those of runs long over are cleared away.
+    static HOME: LazyLock<PathBuf> = LazyLock::new(|| {
+        let ours = |n: &str| n.starts_with("kickline-tests-");
+        for old in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten().filter(|e| ours(&e.file_name().to_string_lossy())) {
+            let age = old.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+            if age.is_some_and(|a| a.as_secs() > 6 * 3600) {
+                let _ = std::fs::remove_dir_all(old.path());
+            }
+        }
+        std::env::temp_dir().join(format!("kickline-tests-{}", std::process::id()))
+    });
+
+    pub fn home() -> PathBuf {
+        HOME.clone()
+    }
+
+    #[test]
+    fn tests_have_a_home_of_their_own() {
+        for d in [super::data_dir(), super::projects_dir(), super::fixtures_dir(), super::logs_dir()] {
+            assert!(d.starts_with(home()), "{} is somebody's", d.display());
+        }
+    }
+
     #[test]
     fn timestamp_shape() {
         let (iso, file) = super::timestamp();

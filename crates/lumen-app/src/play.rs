@@ -733,26 +733,63 @@ fn undo_line(v: &mut View, ui: &mut egui::Ui, height: f32) {
     });
 }
 
-/// Auto, in one slim card: what is live, the three buttons, its settings, and
-/// Hold to build at the foot. The same whether it plays alone or under your layers.
+/// How high some of Auto's column is, by the room there is for it.
+struct Heights {
+    build: f32,
+    /// The name of what is live.
+    name: f32,
+    next: f32,
+    buttons: f32,
+}
+
+impl Heights {
+    /// In a low window all of these are lower: what is pressed during a set,
+    /// and what Auto may do, are to be in sight there too.
+    fn of(column: f32) -> Heights {
+        if column < 440.0 {
+            Heights { build: 60.0, name: 28.0, next: 20.0, buttons: 40.0 }
+        } else {
+            // (Next: two lines, which "Trying it…" takes, so the buttons stay put.)
+            Heights { build: 72.0, name: 34.0, next: 38.0, buttons: 52.0 }
+        }
+    }
+}
+
+/// Auto, in one slim card: what is live, the three buttons, its settings; at
+/// the foot what it may do, and Hold to build. The same whether it plays alone
+/// or under your layers.
 pub fn auto_column(v: &mut View, ui: &mut egui::Ui) {
     ui.style_mut().interaction.selectable_labels = false;
     let t = theme::current();
     let room = ui.available_rect_before_wrap();
     theme::card(ui.painter(), room, t.radius + 3);
     let inner = room.shrink(14.0);
-    let hold_h = 72.0;
-    // Hold to build keeps its place at the foot, whatever is above it.
-    let (above, hold) = split_down(inner, inner.height() - hold_h, 0.0);
-    at(ui, hold, down(), |ui| perform::drop_button_sized(v, ui, hold.size(), 19.0));
-    at(ui, above.with_max_y(above.bottom() - 10.0), down(), |ui| {
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| auto_card(v, ui));
+    let high = Heights::of(inner.height());
+    // Hold to build keeps its place at the foot, whatever is above it, and so
+    // does what Auto may do: neither goes out of sight in a low window.
+    let (above, build) = split_down(inner, inner.height() - high.build, 0.0);
+    at(ui, build, down(), |ui| perform::drop_button_sized(v, ui, build.size(), 19.0));
+    let (above, may) = split_down(above.with_max_y(above.bottom() - 10.0), above.height() - 10.0 - 24.0, 0.0);
+    at(ui, may, along(), |ui| what_auto_may_do(v, ui));
+    at(ui, above.with_max_y(above.bottom() - 8.0), down(), |ui| {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| auto_card(v, ui, &high));
     });
     // (The panel is as wide as what is in it says it is.)
     ui.expand_to_include_rect(room);
 }
 
-fn auto_card(v: &mut View, ui: &mut egui::Ui) {
+/// Two limits on Auto: no fast strobes, and no colours but the ones picked.
+fn what_auto_may_do(v: &mut View, ui: &mut egui::Ui) {
+    flash_safe(v, ui, "Flash-safe");
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let mut lock = !v.e.comp.director.palettes;
+        if util::tick_box(ui, &mut lock, "Lock colours").on_hover_text("Auto keeps the palette you picked instead of changing it").changed() {
+            v.e.comp.director.palettes = !lock;
+        }
+    });
+}
+
+fn auto_card(v: &mut View, ui: &mut egui::Ui, high: &Heights) {
     let t = theme::current();
     // (DMX off is said twice already: the top bar, and "Preview only" on the stage.)
     let only_preview = !v.e.blackout && !v.e.output.fixtures.is_empty() && v.e.health.state(v.e.output_enabled) == crate::engine::OutputState::Off;
@@ -785,11 +822,10 @@ fn auto_card(v: &mut View, ui: &mut egui::Ui) {
     }
     ui.add_space(8.0);
     ui.label(RichText::new(if under { "UNDER YOUR LAYERS NOW" } else { "LIVE NOW" }).font(theme::bold(t.text_size - 3.0)).color(t.accent));
-    headline(v, ui, 34.0);
-    // (Room for two lines, which "Trying it…" takes, so the buttons stay put.)
-    let (slot, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), egui::Sense::hover());
-    at(ui, slot, down(), |ui| next_line(v, ui, t.text_size - 1.0, false));
-    three_buttons(v, ui, 52.0, true);
+    headline(v, ui, high.name);
+    let (slot, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), high.next), egui::Sense::hover());
+    at(ui, slot, down(), |ui| next_line(v, ui, t.text_size - 1.0, high.next < 30.0));
+    three_buttons(v, ui, high.buttons, true);
     // (With moving heads on the stage, their line has the slot while there is nothing to undo.)
     if v.e.switched_off.is_some() || !crate::heads_ui::live_row(v, ui) {
         undo_line(v, ui, 24.0);
@@ -803,16 +839,6 @@ fn auto_card(v: &mut View, ui: &mut egui::Ui) {
         ui.label(RichText::new(format!("{:.0}%", v.e.comp.director.energy * 100.0)).font(theme::bold(t.text_size - 1.0)));
     });
     ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        flash_safe(v, ui, "Flash-safe");
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let mut lock = !v.e.comp.director.palettes;
-            if util::tick_box(ui, &mut lock, "Lock colours").on_hover_text("Auto keeps the palette you picked instead of changing it").changed() {
-                v.e.comp.director.palettes = !lock;
-            }
-        });
-    });
-    ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Change about every").color(t.weak).size(t.text_size - 1.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| auto::bars_combo(v, ui, "play_bars"));
@@ -983,6 +1009,41 @@ pub fn perform_page(v: &mut View, ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::table::{Kickline, Table};
+
+    /// From the audit: in the smallest window both were under the fold, with
+    /// nothing to say so, and in a larger one too while the music source was
+    /// missing. "Both states are visible without scrolling and the build button
+    /// stays put. Check Auto only and With my layers."
+    #[test]
+    fn flash_safe_and_the_colour_lock_are_always_in_sight() {
+        for size in [Vec2::new(1060.0, 660.0), Vec2::new(1280.0, 800.0), Vec2::new(1920.0, 1080.0)] {
+            let mut k = Kickline::with_the_face();
+            k.glass.size = size;
+            let build = k.place("Hold to build");
+            for mix in ["Auto only", "With my layers"] {
+                k.click(mix);
+                for recording in [false, true] {
+                    if recording {
+                        let file = crate::paths::projects_dir().join(format!("column {} {mix}.json.gz", size.x));
+                        k.engine().start_set_recording(file).unwrap();
+                    }
+                    let words: Vec<String> = k.words().into_iter().map(|w| w.0).collect();
+                    for word in ["Flash-safe", "Lock colours", "Skip", "Never use"] {
+                        assert!(words.iter().any(|w| w == word), "{size:?}, {mix}, recording {recording}: no {word}");
+                    }
+                    assert_eq!(k.place("Hold to build"), build, "{size:?}, {mix}");
+                    let _ = k.engine().stop_set_recording();
+                }
+                // What is changed there is changed.
+                let on = k.engine().comp.director.palettes;
+                k.click("Lock colours");
+                assert_eq!(k.engine().comp.director.palettes, !on);
+                k.click("Lock colours");
+            }
+        }
+    }
+
 
     /// With Auto off, or with Auto under your layers, the page is an
     /// instrument: the layers and scenes are in front without a click. In Auto

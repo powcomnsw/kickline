@@ -54,6 +54,8 @@ mod rekordbox;
 mod rules_ui;
 mod stage;
 mod stage_look_ui;
+#[cfg(test)]
+mod table;
 mod theme;
 mod modifiers_ui;
 mod monitor;
@@ -286,22 +288,33 @@ impl LumenApp {
             music_saved = audio_panel::restore_settings(&mut e);
         }
         LumenApp {
+            engine_thread,
+            diag: diagnostics::State::new(gpu),
+            wanted: audio_panel::Wanted::from_last_time(),
+            music_saved,
+            ..LumenApp::over(engine, project::Session::new(path, first_run), guide::Guide::starting(first_run), Behind { rekordbox: rekordbox_status, control: control_io, fx, updates })
+        }
+    }
+
+    /// The window over an engine, with nothing going on behind it.
+    fn over(engine: Arc<Mutex<Engine>>, session: project::Session, guide: guide::Guide, behind: Behind) -> Self {
+        LumenApp {
             engine,
             drawn: Default::default(),
-            engine_thread,
+            engine_thread: None,
             audio_input: None,
             audio_devices: Vec::new(),
             audio_apps: Vec::new(),
             audio_status: "No audio source".into(),
             mixxx_addon: None,
             mixxx_problem: None,
-            diag: diagnostics::State::new(gpu),
+            diag: diagnostics::State::new(String::new()),
             export_after: None,
-            wanted: audio_panel::Wanted::from_last_time(),
+            wanted: None,
             source_watch: Default::default(),
             show_kept: std::time::Instant::now(),
             window_kept: None,
-            music_saved,
+            music_saved: String::new(),
             export_probe_started: false,
             windows: Windows {
                 advanced_output: false,
@@ -314,15 +327,15 @@ impl LumenApp {
             fe: Default::default(),
             dmx_view: Default::default(),
             nodes: lumen_output::NodeWatcher::start(),
-            session: project::Session::new(path, first_run),
-            guide: guide::Guide::starting(first_run),
+            session,
+            guide,
             mode: Mode::Play,
             layout: layout::Layout::load(),
             nudge: Default::default(),
-            rekordbox: rekordbox_status,
+            rekordbox: behind.rekordbox,
             page: Page::Output,
             play: Default::default(),
-            fx,
+            fx: behind.fx,
             fx_page: Default::default(),
             maker: None,
             maker_kept: Vec::new(),
@@ -333,13 +346,21 @@ impl LumenApp {
             looks: Default::default(),
             heads: Default::default(),
             backdrop: Default::default(),
-            control: control_io,
+            control: behind.control,
             last_set: None,
             wave: Default::default(),
-            updates,
+            updates: behind.updates,
             updates_page: Default::default(),
         }
     }
+}
+
+/// What goes on behind the window, each in a thread of its own.
+struct Behind {
+    rekordbox: Arc<Mutex<rekordbox::Status>>,
+    control: Arc<Mutex<control::Io>>,
+    fx: fx_library::Handle,
+    updates: updates::Handle,
 }
 
 impl View<'_> {

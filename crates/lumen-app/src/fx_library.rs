@@ -414,6 +414,12 @@ pub struct Handle {
 }
 
 impl Handle {
+    /// For tests: with nobody behind it.
+    #[cfg(test)]
+    pub fn to_nobody() -> Handle {
+        Handle { shown: Default::default(), show_mode: Default::default(), ask: std::sync::mpsc::channel().0 }
+    }
+
     pub fn ask(&self, a: Ask) {
         let _ = self.ask.send(a);
     }

@@ -3,16 +3,16 @@
 
 use super::plan::tests::{a_show_with_two, panel, par, strips};
 use super::*;
-use crate::theme;
-use eframe::egui::{pos2, vec2, Event, Modifiers, PointerButton, Rect, Shape};
+use crate::table::{Glass, Kickline, Table, Words};
+use crate::{Mode, Page};
+use eframe::egui::{pos2, vec2, Event, Rect};
 use lumen_output::{ArtNode, SeenNode};
 use std::net::Ipv4Addr;
 use std::time::Instant;
 
 /// The guide on a table: a show, DMX and what is on the network.
-struct Table {
-    ctx: egui::Context,
-    size: egui::Vec2,
+struct Desk {
+    glass: Glass,
     guide: Guide,
     show: AdvancedOutput,
     dmx: bool,
@@ -30,34 +30,50 @@ fn node(name: &str, ip: [u8; 4], universe: u16) -> SeenNode {
     SeenNode { node, port: Some("en7".into()), last_seen: Instant::now() }
 }
 
-fn words_in(shape: &Shape, out: &mut Vec<(String, Rect)>) {
-    match shape {
-        Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),
-        Shape::Vec(v) => v.iter().for_each(|s| words_in(s, out)),
-        _ => {}
+impl Desk {
+    fn with(show: AdvancedOutput) -> Desk {
+        Desk { glass: Glass::smallest(), guide: Guide::starting(true), show, dmx: false, blackout: false, test: None, library: Default::default(), plugged: Default::default(), found: Vec::new(), left: None }
+    }
+
+    /// Clicks its X. (That has no word: it is at the right end of the title.)
+    fn shut(&mut self) {
+        let y = self.place("Setup guide").center().y;
+        let right = self.window().right();
+        for in_from_the_edge in (4..40).step_by(4) {
+            self.click_at(pos2(right - in_from_the_edge as f32, y));
+            if !self.guide.is_open {
+                return;
+            }
+        }
+        panic!("no X");
+    }
+
+    fn window(&self) -> Rect {
+        self.glass.ctx.memory(|m| m.area_rect(egui::Id::unique(ID))).expect("the guide's window")
+    }
+
+    /// Clicks "Test this light" beside the light of this name.
+    fn test_light(&mut self, name: &str) {
+        let y = self.place(name).center().y;
+        let at = self.words().into_iter().filter(|w| w.0 == "Test this light").map(|w| w.1.center()).min_by(|a, b| (a.y - y).abs().total_cmp(&(b.y - y).abs()));
+        self.click_at(at.expect("a light to test"));
     }
 }
 
-impl Table {
-    fn with(show: AdvancedOutput) -> Table {
-        let ctx = egui::Context::default();
-        theme::install_fonts(&ctx);
-        theme::apply(&ctx);
-        Table { ctx, size: vec2(1060.0, 660.0), guide: Guide::starting(true), show, dmx: false, blackout: false, test: None, library: Default::default(), plugged: Default::default(), found: Vec::new(), left: None }
+impl Table for Desk {
+    fn glass(&self) -> &Glass {
+        &self.glass
     }
 
-    /// One picture of it, after `events`: every word that can be seen, and where.
-    fn look(&mut self, events: Vec<Event>) -> Vec<(String, Rect)> {
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.size)), events, ..Default::default() };
-        let ctx = self.ctx.clone();
+    fn look(&mut self, events: Vec<Event>) -> Words {
+        let Desk { glass, guide, show, dmx, blackout, test, library, plugged, found, .. } = self;
         let mut todo = None;
-        let mut out = ctx.run_ui(input, |ui| {
-            if self.guide.is_open {
-                let mut app = App { show: &self.show, name: "Face show".into(), selected: 0, found: self.found.clone(), plugged: &self.plugged, library: &mut self.library, test: &mut self.test, dmx: &mut self.dmx, blackout: &mut self.blackout };
-                todo = window(&mut self.guide, &mut app, ui.ctx()).or(todo.take());
+        let words = glass.draw(events, |ui| {
+            if guide.is_open {
+                let mut app = App { show, name: "Face show".into(), selected: 0, found: found.clone(), plugged, library, test, dmx, blackout };
+                todo = window(guide, &mut app, ui.ctx()).or(todo.take());
             }
         });
-        out.textures_delta.clear();
         match todo {
             None => {}
             Some(Do::Add) => {
@@ -73,82 +89,7 @@ impl Table {
                 self.left = Some(to);
             }
         }
-        let mut words = Vec::new();
-        for s in &out.shapes {
-            let mut here = Vec::new();
-            words_in(&s.shape, &mut here);
-            words.extend(here.into_iter().filter(|(_, r)| s.clip_rect.intersects(*r)));
-        }
         words
-    }
-
-    /// What it shows once it has settled.
-    fn words(&mut self) -> Vec<(String, Rect)> {
-        for _ in 0..3 {
-            self.look(Vec::new());
-        }
-        self.look(Vec::new())
-    }
-
-    fn sees(&mut self, word: &str) -> bool {
-        self.words().iter().any(|(w, _)| w.contains(word))
-    }
-
-    fn place(&mut self, word: &str) -> Rect {
-        let words = self.words();
-        let exact = words.iter().find(|(w, _)| w == word).or_else(|| words.iter().find(|(w, _)| w.contains(word)));
-        exact.unwrap_or_else(|| panic!("\"{word}\" isn't there. There is: {:?}", words.iter().map(|w| w.0.as_str()).collect::<Vec<_>>())).1
-    }
-
-    fn click(&mut self, word: &str) {
-        let at = self.place(word).center();
-        assert!(Rect::from_min_size(pos2(0.0, 0.0), self.size).contains(at), "\"{word}\" is off the screen: {at:?}");
-        self.click_at(at);
-    }
-
-    fn write(&mut self, into: &str, text: &str) {
-        self.click(into);
-        self.look(vec![Event::Text(text.into())]);
-    }
-
-    fn click_at(&mut self, at: egui::Pos2) {
-        let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-        self.look(vec![Event::PointerMoved(at)]);
-        self.look(vec![button(true)]);
-        self.look(vec![button(false)]);
-    }
-
-    /// Clicks its X. (That has no word: it is at the right end of the title.)
-    fn shut(&mut self) {
-        let y = self.place("Setup guide").center().y;
-        let right = self.ctx.memory(|m| m.area_rect(egui::Id::unique(ID))).expect("the window").right();
-        for in_from_the_edge in (4..40).step_by(4) {
-            self.click_at(pos2(right - in_from_the_edge as f32, y));
-            if !self.guide.is_open {
-                return;
-            }
-        }
-        panic!("no X");
-    }
-
-    /// Turns the wheel over this word, until another one can be seen.
-    fn scroll_down(&mut self, over: &str, until: &str) {
-        let at = self.place(over).center();
-        for _ in 0..40 {
-            if self.sees(until) {
-                return;
-            }
-            let wheel = Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -40.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE };
-            self.look(vec![Event::PointerMoved(at), wheel]);
-        }
-        panic!("\"{until}\" doesn't come into sight");
-    }
-
-    /// Clicks "Test this light" beside the light of this name.
-    fn test_light(&mut self, name: &str) {
-        let y = self.place(name).center().y;
-        let at = self.words().into_iter().filter(|w| w.0 == "Test this light").map(|w| w.1.center()).min_by(|a, b| (a.y - y).abs().total_cmp(&(b.y - y).abs()));
-        self.click_at(at.expect("a light to test"));
     }
 }
 
@@ -163,7 +104,7 @@ fn until_the_lights_are_added_the_show_and_dmx_are_as_they_were() {
     let way = ["Add lights to this show", "Another controller", BY_HAND, "Next", "Add 4 strips"];
     for steps in 0..=way.len() {
         for out in ["X", "Back"] {
-            let mut t = Table::with(show.clone());
+            let mut t = Desk::with(show.clone());
             for (i, word) in way[..steps].iter().enumerate() {
                 t.click(word);
                 if i == 2 {
@@ -191,7 +132,7 @@ fn until_the_lights_are_added_the_show_and_dmx_are_as_they_were() {
 /// The first must stay untouched."
 #[test]
 fn new_lights_go_on_the_controller_that_was_chosen() {
-    let mut t = Table::with(a_show_with_two());
+    let mut t = Desk::with(a_show_with_two());
     t.click("Add lights to this show");
     assert_eq!(t.guide.way, Way::Has(0), "one of the show's own to begin with");
     assert!(t.sees("192.0.2.10") && t.sees("192.0.2.11"), "both are there to choose from");
@@ -213,7 +154,7 @@ fn new_lights_go_on_the_controller_that_was_chosen() {
 /// seven-fixture preview. Cancelling after adding strips also restores the demo."
 #[test]
 fn backing_out_at_the_first_launch_leaves_the_demo_as_it_came() {
-    let mut t = Table::with(AdvancedOutput::demo());
+    let mut t = Desk::with(AdvancedOutput::demo());
     t.found = vec![node("Dig-Quad", [2, 0, 0, 10], 0)];
     t.click("Set up my lights");
     t.click("Next");
@@ -240,17 +181,17 @@ fn backing_out_at_the_first_launch_leaves_the_demo_as_it_came() {
 /// emptied that one.)
 #[test]
 fn a_show_with_lights_of_its_own_is_never_emptied() {
-    let mut t = Table::with(a_show_with_two());
+    let mut t = Desk::with(a_show_with_two());
     assert!(!t.sees("Set up my lights"));
     assert!(t.sees("Start a new show") && t.sees("Add lights to this show"));
-    let mut t = Table::with(AdvancedOutput::demo());
+    let mut t = Desk::with(AdvancedOutput::demo());
     assert!(t.sees("Set up my lights") && !t.sees("Add lights to this show"));
 }
 
 /// The address isn't made up any more, and one that can't be right goes no further.
 #[test]
 fn by_hand_there_is_no_way_on_without_an_address() {
-    let mut t = Table::with(a_show_with_two());
+    let mut t = Desk::with(a_show_with_two());
     t.click("Add lights to this show");
     t.click("Another controller");
     t.click("Next");
@@ -281,7 +222,7 @@ fn by_hand_there_is_no_way_on_without_an_address() {
 #[test]
 fn next_and_back_stay_where_they_are_while_it_looks_for_controllers() {
     for show in [AdvancedOutput::demo(), a_show_with_two()] {
-        let mut t = Table::with(show);
+        let mut t = Desk::with(show);
         if t.sees("Set up my lights") {
             t.click("Set up my lights");
         } else {
@@ -300,7 +241,7 @@ fn next_and_back_stay_where_they_are_while_it_looks_for_controllers() {
 /// One that the show has already is among its own, not "another".
 #[test]
 fn a_controller_the_show_has_is_not_offered_as_another() {
-    let mut t = Table::with(a_show_with_two());
+    let mut t = Desk::with(a_show_with_two());
     t.found = vec![node("The left one", [192, 0, 2, 10], 5), node("New one", [192, 0, 2, 40], 3)];
     t.click("Add lights to this show");
     t.click("Another controller");
@@ -318,7 +259,7 @@ fn a_controller_the_show_has_is_not_offered_as_another() {
 #[test]
 fn dmx_goes_on_with_the_first_test_and_off_again_when_it_is_left() {
     let to_the_test = || {
-        let mut t = Table::with(a_show_with_two());
+        let mut t = Desk::with(a_show_with_two());
         for word in ["Add lights to this show", "Next", "Add 4 strips", GO] {
             t.click(word);
         }
@@ -339,7 +280,7 @@ fn dmx_goes_on_with_the_first_test_and_off_again_when_it_is_left() {
     assert!(!t.dmx && t.test.is_none() && !t.guide.is_open);
     assert_eq!(t.show.fixtures.len(), 11, "added is added: closing it doesn't take them out");
     // On before the guide: then it isn't the guide's to switch off.
-    let mut t = Table::with(a_show_with_two());
+    let mut t = Desk::with(a_show_with_two());
     t.dmx = true;
     for word in ["Add lights to this show", "Next", "Add 4 strips", GO, "Test this light", "Back"] {
         t.click(word);
@@ -352,7 +293,7 @@ fn dmx_goes_on_with_the_first_test_and_off_again_when_it_is_left() {
 /// window got lower under the mouse. The next click was on the page behind it.
 #[test]
 fn one_light_after_the_other_is_right_without_moving_the_mouse() {
-    let mut t = Table::with(a_show_with_two());
+    let mut t = Desk::with(a_show_with_two());
     for word in ["Add lights to this show", "Next", "Add 4 strips", GO] {
         t.click(word);
     }
@@ -377,7 +318,7 @@ fn one_light_after_the_other_is_right_without_moving_the_mouse() {
 /// for as long as it was open.)
 #[test]
 fn the_guide_grows_downwards_only() {
-    let mut t = Table::with(a_show_with_two());
+    let mut t = Desk::with(a_show_with_two());
     let title = t.place("Setup guide");
     for word in ["Add lights to this show", "Another controller", BY_HAND, "Left", "Next", "Add 4 strips", "Pars, bars, other lights", GO, "Start the test", "It's right", "Stop test", "Test this light", "Skip the other 3"] {
         t.click(word);
@@ -389,7 +330,7 @@ fn the_guide_grows_downwards_only() {
 /// shows" with none of them tested.
 #[test]
 fn the_last_page_says_what_was_tested_and_what_was_not() {
-    let mut t = Table::with(a_show_with_two());
+    let mut t = Desk::with(a_show_with_two());
     for word in ["Add lights to this show", "Next", "Add 4 strips", GO] {
         t.click(word);
     }
@@ -422,7 +363,7 @@ fn the_last_page_says_what_was_tested_and_what_was_not() {
 #[test]
 fn whatever_leads_elsewhere_closes_the_guide() {
     for (word, to) in [("Connect music", To::Music), ("Arrange lights on the canvas", To::Arrange), ("Finish", To::Nowhere)] {
-        let mut t = Table::with(a_show_with_two());
+        let mut t = Desk::with(a_show_with_two());
         for w in ["Add lights to this show", "Next", "Add 4 strips", GO, "Skip the test", word] {
             t.click(w);
         }
@@ -435,7 +376,7 @@ fn whatever_leads_elsewhere_closes_the_guide() {
 /// The guide lay over the library's own list, and couldn't be moved.
 #[test]
 fn pars_are_picked_in_the_guide_itself() {
-    let mut t = Table::with(a_show_with_two());
+    let mut t = Desk::with(a_show_with_two());
     for word in ["Add lights to this show", "Next", "Pars, bars, other lights"] {
         t.click(word);
     }
@@ -454,7 +395,7 @@ fn pars_are_picked_in_the_guide_itself() {
 /// They can be left out again before they are added.
 #[test]
 fn what_is_on_the_list_can_be_taken_off_it() {
-    let mut t = Table::with(a_show_with_two());
+    let mut t = Desk::with(a_show_with_two());
     for word in ["Add lights to this show", "Next", "Add 4 strips", "Pixel panel / matrix", "Add panel"] {
         t.click(word);
     }
@@ -469,8 +410,8 @@ fn what_is_on_the_list_can_be_taken_off_it() {
 /// In a small window the list goes on out of sight. What was just put on it is shown.
 #[test]
 fn what_was_just_added_can_be_seen_on_the_list() {
-    let mut t = Table::with(a_show_with_two());
-    t.size = vec2(960.0, 598.0);
+    let mut t = Desk::with(a_show_with_two());
+    t.glass.size = vec2(960.0, 598.0);
     for word in ["Add lights to this show", "Next"] {
         t.click(word);
     }
@@ -488,7 +429,7 @@ fn what_was_just_added_can_be_seen_on_the_list() {
 fn pars_never_get_onto_a_wled_controller() {
     let mut show = a_show_with_two();
     show.lumiverses[1].protocol = Protocol::Ddp;
-    let mut t = Table::with(show.clone());
+    let mut t = Desk::with(show.clone());
     t.click("Add lights to this show");
     t.click("Next");
     t.guide.plan.lights = vec![Lights::Made { what: par(7), count: 2 }, strips(1)];
@@ -506,7 +447,7 @@ fn pars_never_get_onto_a_wled_controller() {
 /// Setup can be used while the guide is open. What was done there is kept.
 #[test]
 fn back_does_not_take_out_what_was_changed_by_hand_since() {
-    let mut t = Table::with(a_show_with_two());
+    let mut t = Desk::with(a_show_with_two());
     for word in ["Add lights to this show", "Right", "Next", "Add 4 strips", GO, "Test this light"] {
         t.click(word);
     }
@@ -522,7 +463,7 @@ fn back_does_not_take_out_what_was_changed_by_hand_since() {
 /// Undo takes the new lights out behind the guide's back.
 #[test]
 fn undone_while_testing_they_can_be_added_again() {
-    let mut t = Table::with(a_show_with_two());
+    let mut t = Desk::with(a_show_with_two());
     for word in ["Add lights to this show", "Next", "Add 4 strips", GO] {
         t.click(word);
     }
@@ -541,10 +482,10 @@ fn the_buttons_are_in_reach_in_the_smallest_window() {
     for n in 0..6 {
         show.lumiverses.push(Lumiverse::new(&format!("Spare {n}"), 40 + n));
     }
-    let mut t = Table::with(show);
-    t.size = vec2(960.0, 598.0);
+    let mut t = Desk::with(show);
+    t.glass.size = vec2(960.0, 598.0);
     t.found = (1..=6).map(|n| node(&format!("Node {n}"), [10, 0, 0, n], n as u16)).collect();
-    let foot = |t: &mut Table, words: &[&str], what: &str| {
+    let foot = |t: &mut Desk, words: &[&str], what: &str| {
         for _ in 0..30 {
             t.look(Vec::new()); // (What unfolds takes a moment.)
         }
@@ -553,7 +494,7 @@ fn the_buttons_are_in_reach_in_the_smallest_window() {
         assert!(title.top() >= 0.0, "{what}: its title is cut off");
         for w in words {
             let r = all.iter().find(|x| x.0 == *w).unwrap_or_else(|| panic!("{what}: no {w}")).1;
-            assert!(r.bottom() <= t.size.y - 8.0, "{what}: {w} is at {r:?}");
+            assert!(r.bottom() <= t.glass.size.y - 8.0, "{what}: {w} is at {r:?}");
         }
     };
     foot(&mut t, &["Start a new show", "Just look around"], "the first page");
@@ -574,7 +515,7 @@ fn the_buttons_are_in_reach_in_the_smallest_window() {
     t.library.library();
     t.library.select_entry(0);
     foot(&mut t, &[GO, "Back"], "the library");
-    let wide = t.ctx.memory(|m| m.area_rect(egui::Id::unique(ID))).expect("the window").width();
+    let wide = t.window().width();
     assert!(wide < 600.0, "no list makes it wider: {wide}");
     t.guide.plan.lights = vec![strips(40)];
     t.click(GO);
@@ -582,4 +523,75 @@ fn the_buttons_are_in_reach_in_the_smallest_window() {
     foot(&mut t, &["Skip the test", "Back", "It's right", "Stop test"], "testing one of many");
     t.click("Skip the test");
     foot(&mut t, &["Finish", "Connect music", "Test them now"], "the last page");
+}
+
+// The same in all of Kickline, where there are files and other pages.
+
+/// As far as the list, with four strips on it.
+fn to_the_list(k: &mut Kickline, first: &str) {
+    k.app.guide.open();
+    k.click(first);
+    k.click(BY_HAND);
+    k.write("like 2.0.0.10", "2.0.0.10");
+    k.click("Next");
+    k.click("Add 4 strips");
+}
+
+/// The show that was open is what counts: it stays in its file as it was, and
+/// Back opens it again. The new one's file goes then, for nobody asked for it.
+#[test]
+fn a_new_show_is_made_when_its_lights_are_added_and_not_before() {
+    let mut k = Kickline::with_the_face();
+    let (mine, lights) = (k.app.session.path.clone(), k.engine().output.clone());
+    to_the_list(&mut k, "Start a new show");
+    assert_eq!((&k.app.session.path, &k.engine().output), (&mine, &lights));
+    k.click(GO);
+    let made = k.app.session.path.clone();
+    assert_ne!(made, mine);
+    assert_eq!((k.engine().output.fixtures.len(), made.exists()), (4, true));
+    let saved = |p: &std::path::Path| serde_json::from_str::<project::Project>(&std::fs::read_to_string(p).unwrap()).unwrap().output;
+    assert_eq!(saved(&mine), lights, "the show that was open is in its file");
+    k.click("Back");
+    assert_eq!((&k.app.session.path, &k.engine().output), (&mine, &lights));
+    assert!(!made.exists(), "{} was never asked for", made.display());
+    // Once something was done in it, it is somebody's, and stays.
+    k.click(GO);
+    let made = k.app.session.path.clone();
+    k.engine().comp.director.energy = 0.9;
+    k.click("Back");
+    assert_eq!((&k.app.session.path, made.exists()), (&mine, true));
+}
+
+/// "Connect music leaves the source selector accessible in one click." It
+/// opened the Music page behind the guide.
+#[test]
+fn connect_music_opens_that_page_with_nothing_over_it() {
+    let mut k = Kickline::with_the_face();
+    k.app.guide.open();
+    k.click("Add lights to this show");
+    k.click("Next");
+    k.click("Add 4 strips");
+    for word in [GO, "Skip the test", "Connect music"] {
+        k.click(word);
+    }
+    assert!(!k.app.guide.is_open && k.app.mode == Mode::Setup && k.app.page == Page::Music);
+    assert!(k.sees("Where the music comes from") && !k.sees("Setup guide"));
+}
+
+/// The guide is about the show that was open when it was begun.
+#[test]
+fn opening_another_show_closes_the_guide() {
+    let mut k = Kickline::with_the_face();
+    to_the_list(&mut k, "Start a new show");
+    k.click(GO);
+    k.click("Start the test");
+    let other = crate::paths::projects_dir().join("Another show.json");
+    let engine = k.app.engine.clone();
+    let mut e = engine.lock().unwrap();
+    assert!(e.output_enabled && e.test.is_some());
+    let mut v = View { e: &mut e, s: &mut k.app };
+    project::new_show_from(&mut v, "Another show", crate::example_stages::dragon_show());
+    assert!(!v.s.guide.is_open && v.e.test.is_none() && !v.e.output_enabled);
+    drop(e);
+    let _ = std::fs::remove_file(other);
 }
