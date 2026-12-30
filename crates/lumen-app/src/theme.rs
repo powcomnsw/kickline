@@ -237,6 +237,24 @@ pub fn card(p: &egui::Painter, rect: egui::Rect, radius: u8) {
     p.rect_stroke(rect, radius, edge(), egui::StrokeKind::Inside);
 }
 
+/// The same as a frame, for what is as high as what is in it.
+pub fn card_frame() -> egui::Frame {
+    let t = current();
+    egui::Frame::new().fill(t.panel).stroke(edge()).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10))
+}
+
+/// What is picked in a list has the tint too. (Not for a page with sliders: their bar is the same colour.)
+pub fn tinted_picks(ui: &mut egui::Ui) {
+    let (fill, ink) = on();
+    let s = &mut ui.visuals_mut().selection;
+    (s.bg_fill, s.stroke) = (fill, Stroke::new(1.0, ink));
+}
+
+/// Round a page's columns: the cards stand on the page's own ground.
+pub fn ground() -> egui::Frame {
+    egui::Frame::new().fill(current().bg).inner_margin(egui::Margin::same(6))
+}
+
 /// A colour at a fraction of its brightness, keeping hue (for dim/lit indicators).
 pub fn dim(c: Color32, k: f32) -> Color32 {
     let k = k.clamp(0.0, 1.0);

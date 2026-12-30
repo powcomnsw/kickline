@@ -539,7 +539,7 @@ the show.
 
 Open **Setup › Diagnostics**. It checks everything Kickline depends on and explains each
 problem in plain language (e.g. *"Host unreachable: allow Kickline under Local
-Network"*). Type what went wrong, click **Export report**, and send the
+Network"*). Type what went wrong, click **Save a report**, and send the
 `.json` file it saves to your Desktop. It holds the checks, the event log, any
 crash reports and (if you choose) your project. Nothing is uploaded.
 

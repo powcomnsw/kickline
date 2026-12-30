@@ -64,3 +64,46 @@ pub fn column(p: &egui::Painter, area: Rect, x: f32, wide: f32, heights: [f32; 3
         }
     }
 }
+/// Columns as wide as each other, whatever is in them, side by side.
+/// (egui's own make all of them as wide as the widest needs, past the page's edge.)
+pub fn even_columns<R>(ui: &mut egui::Ui, n: usize, gap: f32, add: impl FnOnce(&mut [egui::Ui]) -> R) -> R {
+    let room = ui.available_rect_before_wrap();
+    let wide = ((room.width() - gap * (n as f32 - 1.0)) / n as f32).max(1.0);
+    let mut cols: Vec<egui::Ui> = (0..n)
+        .map(|k| {
+            let left = room.left() + k as f32 * (wide + gap);
+            let rect = egui::Rect::from_min_max(egui::pos2(left, room.top()), egui::pos2(left + wide, room.bottom()));
+            let mut c = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+            c.shrink_clip_rect(egui::Rect::everything_right_of(left - 4.0).intersect(egui::Rect::everything_left_of(left + wide + 4.0)));
+            c
+        })
+        .collect();
+    let r = add(&mut cols);
+    let high = cols.iter().map(|c| c.min_rect().bottom() - room.top()).fold(0.0, f32::max);
+    ui.allocate_space(egui::vec2(room.width(), high));
+    r
+}
+
+/// A card with a title over what is in it: what Setup's pages are made of.
+pub fn section_box<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let t = theme::current();
+    let r = theme::card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(egui::RichText::new(title).font(theme::bold(t.text_size + 1.0)));
+        ui.add_space(4.0);
+        add(ui)
+    });
+    ui.add_space(8.0);
+    r.inner
+}
+
+/// The same, folded until it is asked for.
+pub fn folded_box(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let t = theme::current();
+    theme::card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        egui::CollapsingHeader::new(egui::RichText::new(title).font(theme::bold(t.text_size + 1.0))).show(ui, add);
+    });
+    ui.add_space(8.0);
+}
+

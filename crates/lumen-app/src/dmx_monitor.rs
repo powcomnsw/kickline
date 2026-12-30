@@ -9,6 +9,10 @@ pub struct State {
 }
 
 pub fn ui(view: &mut View, ui: &mut egui::Ui) {
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| crate::widgets::section_box(ui, "What each channel gets", |ui| values(view, ui)));
+}
+
+fn values(view: &mut View, ui: &mut egui::Ui) {
     let View { e: app, s } = view;
     let keys: Vec<(usize, u16)> = app.dmx.keys().copied().collect();
     if keys.is_empty() {
@@ -33,11 +37,7 @@ pub fn ui(view: &mut View, ui: &mut egui::Ui) {
                     ui.selectable_value(&mut st.key, Some(*k), name(*k));
                 }
             });
-        ui.weak(if app.hand.sending() {
-            "live, sending"
-        } else {
-            "preview, DMX out is off"
-        });
+        ui.weak(if app.hand.sending() { "Going to your lights now" } else { "Preview only: DMX is off" });
     });
 
     let key = st.key.unwrap();
@@ -64,7 +64,7 @@ pub fn ui(view: &mut View, ui: &mut egui::Ui) {
     }
 
     let cols = 32;
-    let cell = ((ui.available_width() - 4.0) / cols as f32).clamp(14.0, 28.0);
+    let cell = ((ui.available_width() - 4.0) / cols as f32).clamp(14.0, 40.0);
     let (resp, painter) =
         ui.allocate_painter(Vec2::new(cell * cols as f32, cell * 16.0), Sense::hover());
     let hover = resp.hover_pos();
@@ -99,7 +99,7 @@ pub fn ui(view: &mut View, ui: &mut egui::Ui) {
                 rr.center(),
                 egui::Align2::CENTER_CENTER,
                 v.to_string(),
-                egui::FontId::monospace(8.5),
+                egui::FontId::monospace((cell * 0.36).clamp(8.5, 12.0)),
                 tc,
             );
         }

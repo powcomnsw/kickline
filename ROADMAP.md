@@ -41,7 +41,7 @@ Sound-reactive DJ lighting and pixel-mapping software, in the open.
 - [x] Performance mode with the look's name large, colours and Blackout
 - [x] A larger stage beside your layers, less amber on Live, DMX off that can't be missed
 - [x] A ready check on Live
-- [ ] The Setup pages in the same cards as Music and Auto mode
+- [x] The Setup pages in the same cards as Music and Auto mode, with a larger stage under Output
 
 **Put right along the way** (the first test found most of them)
 - [x] Hold to build out of a pause: the drop came at a tenth of its brightness in shows with a brightness for each part (the example stages have that)

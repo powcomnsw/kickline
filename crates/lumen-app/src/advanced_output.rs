@@ -295,9 +295,14 @@ fn lumiverse_panel(
     }
     let t = crate::theme::current();
     let statuses: Vec<NodeStatus> = (0..o.lumiverses.len()).map(|i| node_status(o, i, nodes)).collect();
+    let outer = ui;
+    let page_top = outer.min_rect().top();
+    let mut first = crate::theme::card_frame().begin(outer);
     if list {
+    let ui = &mut first.content_ui;
+    ui.set_width(ui.available_width());
     ui.horizontal(|ui| {
-        ui.heading("Light controllers").on_hover_text("One output each: where the data goes (a controller's IP, a USB adapter), how (Art-Net, sACN, DDP or USB) and from which universe. Most rigs need one per controller.");
+        ui.label(egui::RichText::new("Light controllers").font(crate::theme::bold(t.text_size + 1.0))).on_hover_text("One output each: where the data goes (a controller's IP, a USB adapter), how (Art-Net, sACN, DDP or USB) and from which universe. Most rigs need one per controller.");
         if ui.add(egui::Button::new("Find controllers").selected(st.find_nodes)).on_hover_text("Lists the Art-Net controllers that answer on your network").clicked() {
             st.find_nodes = !st.find_nodes;
             watcher.poll_now();
@@ -332,7 +337,12 @@ fn lumiverse_panel(
         o.remove_lumiverse(i);
         st.lumiverse = st.lumiverse.min(o.lumiverses.len() - 1);
     }
-    if ui.button("+ Controller").clicked() {
+    let (mut plain, mut pixel) = (false, false);
+    ui.horizontal(|ui| {
+        plain = ui.button("+ Controller").clicked();
+        pixel = ui.button("+ Pixel…").on_hover_text("Pick your pixel controller and how many LEDs are on each output: Kickline sets up the universes and addresses to match").clicked();
+    });
+    if plain {
         let next = o
             .lumiverses
             .iter()
@@ -345,7 +355,7 @@ fn lumiverse_panel(
         ));
         st.lumiverse = o.lumiverses.len() - 1;
     }
-    if ui.button("+ Pixel controller…").on_hover_text("Pick your pixel controller and how many LEDs are on each output: Kickline sets up the universes and addresses to match").clicked() {
+    if pixel {
         // (These are the ones that go by universes.)
         let fits = |i: &usize| o.lumiverses.get(*i).is_some_and(|l| l.protocol.has_universes());
         let lv = Some(st.lumiverse).filter(fits).or_else(|| (0..o.lumiverses.len()).find(fits)).unwrap_or_else(|| {
@@ -357,6 +367,11 @@ fn lumiverse_panel(
         st.selected = None;
     }
     }
+    if list {
+        first.end(outer);
+        outer.add_space(8.0);
+    }
+    let ui = outer;
     if let Some(l) = o.lumiverses.get(st.lumiverse).filter(|_| settings) {
         let lv = st.lumiverse;
         let around = crate::lumiverse_ui::Around {
@@ -367,24 +382,31 @@ fn lumiverse_panel(
             heard: l.merge.then(|| crate::engine::heard_on(ears, o, lv)),
             on: hand.sending(),
         };
-        crate::lumiverse_ui::settings(o, lv, &around, ui);
-        sweep_panel(o, lv, hand, &mut st.sweep_count, ui);
+        crate::widgets::even_columns(ui, 2, 20.0, |cols| {
+            crate::lumiverse_ui::settings(o, lv, &around, &mut cols[0]);
+            sweep_panel(o, lv, hand, &mut st.sweep_count, &mut cols[1]);
+            cols[1].add_space(8.0);
+            cols[1].weak("Click a light on the stage or in the list to edit it.");
+        });
     }
     if !list {
         return;
     }
-    ui.add_space(8.0);
-    ui.heading("Fixtures");
+    let outer = ui;
+    let mut second = crate::theme::card_frame().begin(outer);
+    let ui = &mut second.content_ui;
+    ui.set_width(ui.available_width());
+    ui.label(egui::RichText::new("Your lights").font(crate::theme::bold(t.text_size + 1.0)));
     let conflicts = o.conflicts();
     let past: Vec<usize> = (0..o.lumiverses.len()).flat_map(|lv| o.past_the_adapter(lv)).collect();
     // It takes the room there is, but for what is under it. (Counted from the
     // top of the panel, which can be scrolled.)
-    let room = ui.clip_rect().height() - (ui.cursor().top() - ui.min_rect().top()) - st.under_list.max(76.0) - 12.0;
+    let room = ui.clip_rect().height() - (ui.cursor().top() - page_top) - st.under_list.max(76.0) - 46.0;
     let picked = st.selected.filter(|_| st.selected != st.in_sight);
     st.in_sight = st.selected;
     let shown = egui::ScrollArea::vertical()
         .id_salt("fxlist")
-        .max_height(room.max(220.0))
+        .max_height((room + 26.0).max(220.0))
         .show(ui, |ui| {
             for i in 0..o.fixtures.len() {
                 let fx = &o.fixtures[i];
@@ -481,6 +503,7 @@ fn lumiverse_panel(
         array_form(o, st, ui);
     }
     st.under_list = ui.min_rect().bottom() - shown.inner_rect.bottom();
+    second.end(outer);
 }
 
 /// Lay out N strips/bars at once, wired and addressed for you.
@@ -591,16 +614,17 @@ fn live_channels(o: &AdvancedOutput, dmx: &std::collections::BTreeMap<(usize, u1
         .default_open(true)
         .show(ui, |ui| {
             if !out_on {
-                ui.weak("DMX output is off: these are the values that would be sent.");
+                ui.weak("DMX is off: a preview.");
             }
             const SHOW: usize = 48;
-            egui::ScrollArea::vertical().max_height(190.0).id_salt("live_ch_scroll").show(ui, |ui| {
-                egui::Grid::new("live_ch_grid").num_columns(4).spacing([10.0, 2.0]).striped(true).show(ui, |ui| {
+            let bar = (ui.available_width() - 200.0).clamp(12.0, 110.0);
+            egui::ScrollArea::vertical().max_height(ui.available_height().max(120.0)).id_salt("live_ch_scroll").show(ui, |ui| {
+                egui::Grid::new("live_ch_grid").num_columns(4).min_col_width(8.0).spacing([8.0, 2.0]).striped(true).show(ui, |ui| {
                     for ch in map.iter().take(SHOW) {
                         let v = dmx.get(&(fx.lumiverse, ch.universe)).map(|u| u[ch.address as usize - 1]).unwrap_or(0);
                         ui.monospace(o.channel_name(fx.lumiverse, ch.universe, ch.address));
                         ui.label(&ch.label);
-                        let (r, _) = ui.allocate_exact_size(egui::vec2(110.0, 10.0), Sense::hover());
+                        let (r, _) = ui.allocate_exact_size(egui::vec2(bar, 10.0), Sense::hover());
                         ui.painter().rect_filled(r, 2.0, t.raised);
                         let col = match ch.func {
                             lumen_fixtures::ChannelFn::Red => Color32::from_rgb(230, 60, 60),
@@ -637,7 +661,7 @@ pub fn test_row(hand: &mut ByHand, dark: bool, fixture: usize, ui: &mut egui::Ui
         return;
     };
     egui::Frame::new().fill(t.raised).corner_radius(t.radius).inner_margin(8).show(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.add(egui::Button::new(egui::RichText::new("Stop test").color(t.on_accent)).fill(t.accent)).clicked() {
                 hand.stop_test();
             }
@@ -656,135 +680,153 @@ fn fixture_inspector(
     dmx: &std::collections::BTreeMap<(usize, u16), [u8; lumen_fixtures::UNIVERSE_SIZE]>,
     ui: &mut egui::Ui,
 ) -> bool {
+    let dark = in_the_dark(hand, ui);
     let t = crate::theme::current();
     let mut edit = false;
     let range = o.range_label(&o.fixtures[idx]);
     let type_name = o.types.get(o.fixtures[idx].type_id).map(|t| t.name.clone()).unwrap_or_default();
-    let lv_name = o.lumiverses.get(o.fixtures[idx].lumiverse).map(|l| l.name.clone()).unwrap_or_default();
     let all_groups = o.group_names();
-    ui.add(egui::TextEdit::singleline(&mut o.fixtures[idx].name).font(crate::theme::bold(t.text_size + 4.0)).frame(egui::Frame::NONE));
-    ui.weak(format!("{type_name} · {lv_name} · {range}"));
-    ui.add_space(6.0);
-    let dark = in_the_dark(hand, ui);
     ui.horizontal(|ui| {
+        let wide = ui.painter().layout_no_wrap(o.fixtures[idx].name.clone(), crate::theme::bold(t.text_size + 4.0), t.text).size().x;
+        ui.add(egui::TextEdit::singleline(&mut o.fixtures[idx].name).font(crate::theme::bold(t.text_size + 4.0)).frame(egui::Frame::NONE).desired_width(wide + 12.0));
+        // (The two buttons at the right keep their room.)
+        let room = (ui.available_width() - 230.0).max(20.0);
+        ui.allocate_ui(Vec2::new(room, 20.0), |ui| ui.add(egui::Label::new(egui::RichText::new(format!("{type_name} · {range}")).weak()).truncate()));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Edit type").on_hover_text("Open this fixture's type in the Fixture library").clicked() {
+                edit = true;
+            }
+            if hand.test().is_none_or(|x| x.fixture != idx) {
+                test_row(hand, dark, idx, ui);
+            }
+        });
+    });
+    if hand.test().is_some_and(|x| x.fixture == idx) {
         test_row(hand, dark, idx, ui);
-        if hand.test().is_none_or(|x| x.fixture != idx) && ui.button("Edit type").on_hover_text("Open this fixture's type in the Fixture library").clicked() {
-            edit = true;
-        }
-    });
-    ui.add_space(6.0);
-    live_channels(o, dmx, hand.sending(), idx, ui);
+    }
     ui.add_space(4.0);
-    let (base, protocol) = o.lumiverses.get(o.fixtures[idx].lumiverse).map_or((0, Protocol::ArtNet), |l| (l.first(), l.protocol));
-    let past = o.past_the_adapter(o.fixtures[idx].lumiverse).contains(&idx);
-    let (had_led, mut first_led) = (o.first_led(&o.fixtures[idx]), o.first_led(&o.fixtures[idx]));
-    let has_white = o.types.get(o.fixtures[idx].type_id).is_some_and(|t| {
-        t.pixel.contains(&lumen_fixtures::ChannelFn::White) || t.slots.as_ref().is_some_and(|s| s.iter().any(|x| x.func == lumen_fixtures::ChannelFn::White))
-    });
-    let types: Vec<String> = o.types.iter().map(|t| t.name.clone()).collect();
-    let lvs: Vec<String> = o.lumiverses.iter().map(|l| if l.protocol.has_universes() { format!("{} (U{})", l.name, l.universe) } else { format!("{} ({})", l.name, l.protocol.name()) }).collect();
-    let fx = &mut o.fixtures[idx];
-    egui::CollapsingHeader::new(egui::RichText::new("Address").font(crate::theme::bold(t.text_size)))
-        .id_salt("insp_addr")
-        .default_open(true)
-        .show(ui, |ui| {
-            egui::Grid::new("insp_addr_g").num_columns(2).spacing([10.0, 5.0]).show(ui, |ui| {
-                ui.label("Output").on_hover_text("Which output (controller) this light is connected to.");
-                egui::ComboBox::from_id_salt("fxlv").selected_text(lvs.get(fx.lumiverse).cloned().unwrap_or_default()).show_ui(ui, |ui| {
-                    for (i, l) in lvs.iter().enumerate() {
-                        ui.selectable_value(&mut fx.lumiverse, i, l);
-                    }
-                });
-                ui.end_row();
-                if protocol == Protocol::Ddp {
-                    ui.label("First LED").on_hover_text("Where on the controller this strip or panel starts, counted from 1. The LEDs of the one before it end just before that.");
-                    ui.add(egui::DragValue::new(&mut first_led).range(1..=1_000_000));
+    // (From the top of what is scrolled: else scrolling down made it longer, and so on for ever.)
+    let high = (ui.clip_rect().height() - (ui.cursor().top() - ui.min_rect().top()) - 4.0).max(120.0);
+    // (In a small window two: the first has what else there is under the address.)
+    let across = if ui.available_width() < 640.0 { 2 } else { 3 };
+    crate::widgets::even_columns(ui, across, 20.0, |cols| {
+        for c in cols.iter_mut() {
+            c.set_max_height(high);
+        }
+        live_channels(o, dmx, hand.sending(), idx, &mut cols[1]);
+        let ui = &mut cols[0];
+        let (base, protocol) = o.lumiverses.get(o.fixtures[idx].lumiverse).map_or((0, Protocol::ArtNet), |l| (l.first(), l.protocol));
+        let past = o.past_the_adapter(o.fixtures[idx].lumiverse).contains(&idx);
+        let (had_led, mut first_led) = (o.first_led(&o.fixtures[idx]), o.first_led(&o.fixtures[idx]));
+        let has_white = o.types.get(o.fixtures[idx].type_id).is_some_and(|t| {
+            t.pixel.contains(&lumen_fixtures::ChannelFn::White) || t.slots.as_ref().is_some_and(|s| s.iter().any(|x| x.func == lumen_fixtures::ChannelFn::White))
+        });
+        let types: Vec<String> = o.types.iter().map(|t| t.name.clone()).collect();
+        let lvs: Vec<String> = o.lumiverses.iter().map(|l| if l.protocol.has_universes() { format!("{} (U{})", l.name, l.universe) } else { format!("{} ({})", l.name, l.protocol.name()) }).collect();
+        let fx = &mut o.fixtures[idx];
+        egui::CollapsingHeader::new(egui::RichText::new("Address").font(crate::theme::bold(t.text_size)))
+            .id_salt("insp_addr")
+            .default_open(true)
+            .show(ui, |ui| {
+                egui::Grid::new("insp_addr_g").num_columns(2).spacing([10.0, 5.0]).show(ui, |ui| {
+                    ui.label("Output").on_hover_text("Which output (controller) this light is connected to.");
+                    egui::ComboBox::from_id_salt("fxlv").selected_text(lvs.get(fx.lumiverse).cloned().unwrap_or_default()).show_ui(ui, |ui| {
+                        for (i, l) in lvs.iter().enumerate() {
+                            ui.selectable_value(&mut fx.lumiverse, i, l);
+                        }
+                    });
                     ui.end_row();
-                } else {
-                    if protocol.has_universes() {
-                        ui.label("Universe").on_hover_text("A universe is 512 channels: about 170 RGB pixels, or one controller output. Kickline counts from 0; if your controller counts from 1, add one.");
-                        let mut abs = base + fx.universe_offset;
-                        if ui.add(egui::DragValue::new(&mut abs).range(base..=32767)).changed() {
-                            fx.universe_offset = abs.saturating_sub(base);
+                    if protocol == Protocol::Ddp {
+                        ui.label("First LED").on_hover_text("Where on the controller this strip or panel starts, counted from 1. The LEDs of the one before it end just before that.");
+                        ui.add(egui::DragValue::new(&mut first_led).range(1..=1_000_000));
+                        ui.end_row();
+                    } else {
+                        if protocol.has_universes() {
+                            ui.label("Universe").on_hover_text("A universe is 512 channels: about 170 RGB pixels, or one controller output. Kickline counts from 0; if your controller counts from 1, add one.");
+                            let mut abs = base + fx.universe_offset;
+                            if ui.add(egui::DragValue::new(&mut abs).range(base..=32767)).changed() {
+                                fx.universe_offset = abs.saturating_sub(base);
+                            }
+                            ui.end_row();
+                        }
+                        ui.label("Address").on_hover_text("The DMX start channel (1–512) within the universe: the first channel this light listens to.");
+                        if ui.add(egui::DragValue::new(&mut fx.address).range(1..=512)).changed() && protocol == Protocol::Usb {
+                            fx.universe_offset = 0; // An adapter has only the one.
                         }
                         ui.end_row();
                     }
-                    ui.label("Address").on_hover_text("The DMX start channel (1–512) within the universe: the first channel this light listens to.");
-                    if ui.add(egui::DragValue::new(&mut fx.address).range(1..=512)).changed() && protocol == Protocol::Usb {
-                        fx.universe_offset = 0; // An adapter has only the one.
-                    }
-                    ui.end_row();
-                }
-                ui.label("Type");
-                egui::ComboBox::from_id_salt("fxtype").selected_text(types.get(fx.type_id).cloned().unwrap_or_default()).show_ui(ui, |ui| {
-                    for (i, t) in types.iter().enumerate() {
-                        ui.selectable_value(&mut fx.type_id, i, t);
-                    }
-                });
-                ui.end_row();
-            });
-            if past {
-                ui.colored_label(t.warn, "Past channel 512, where a USB adapter ends: it gets nothing there. Give it an address that is free.");
-            }
-        });
-    egui::CollapsingHeader::new(egui::RichText::new("Position & size").font(crate::theme::bold(t.text_size)))
-        .id_salt("insp_pos")
-        .show(ui, |ui| {
-            egui::Grid::new("insp_pos_g").num_columns(4).spacing([8.0, 5.0]).show(ui, |ui| {
-                ui.label("X");
-                ui.add(egui::DragValue::new(&mut fx.x).speed(0.002).range(-0.5..=1.5).max_decimals(3));
-                ui.label("Y");
-                ui.add(egui::DragValue::new(&mut fx.y).speed(0.002).range(-0.5..=1.5).max_decimals(3));
-                ui.end_row();
-                ui.label("W");
-                ui.add(egui::DragValue::new(&mut fx.w).speed(0.002).range(0.005..=2.0).max_decimals(3));
-                ui.label("H");
-                ui.add(egui::DragValue::new(&mut fx.h).speed(0.002).range(0.005..=2.0).max_decimals(3));
-                ui.end_row();
-                ui.label("Rotation");
-                ui.add(egui::DragValue::new(&mut fx.rotation).speed(0.5).suffix("°"));
-                ui.end_row();
-            });
-        });
-    egui::CollapsingHeader::new(egui::RichText::new("Wiring & colour").font(crate::theme::bold(t.text_size)))
-        .id_salt("insp_wire")
-        .show(ui, |ui| {
-            ui.checkbox(&mut fx.snake, "Snake").on_hover_text("For panels wired back and forth: every other row runs the opposite way.");
-            ui.checkbox(&mut fx.reverse, "Reverse").on_hover_text("The data enters at the other end. Tick it if effects run the wrong way along the strip.");
-            if has_white {
-                ui.horizontal(|ui| {
-                    ui.label("White").on_hover_text("For RGBW lights: how white and pale colours are made.");
-                    egui::ComboBox::from_id_salt("fxwhite").selected_text(fx.white.name()).show_ui(ui, |ui| {
-                        for m in lumen_fixtures::WhiteMode::ALL {
-                            ui.selectable_value(&mut fx.white, m, m.name());
+                    ui.label("Type");
+                    egui::ComboBox::from_id_salt("fxtype").width((ui.available_width() - 4.0).clamp(60.0, 200.0)).truncate().selected_text(types.get(fx.type_id).cloned().unwrap_or_default()).show_ui(ui, |ui| {
+                        for (i, t) in types.iter().enumerate() {
+                            ui.selectable_value(&mut fx.type_id, i, t);
                         }
                     });
+                    ui.end_row();
                 });
-            }
-        });
-    egui::CollapsingHeader::new(egui::RichText::new(format!("Groups ({})", fx.groups.len())).font(crate::theme::bold(t.text_size)))
-        .id_salt("insp_groups")
-        .default_open(true)
-        .show(ui, |ui| {
-            if all_groups.is_empty() {
-                ui.weak("No groups yet. Make them under Design.");
-            }
-            ui.horizontal_wrapped(|ui| {
-                for g in &all_groups {
-                    let mut on = fx.groups.contains(g);
-                    if ui.toggle_value(&mut on, g).changed() {
-                        if on {
-                            fx.groups.push(g.clone());
-                        } else {
-                            fx.groups.retain(|x| x != g);
-                        }
-                    }
+                if past {
+                    ui.colored_label(t.warn, "Past channel 512, where a USB adapter ends: it gets nothing there. Give it an address that is free.");
                 }
             });
-        });
-    if first_led != had_led {
-        o.set_first_led(idx, first_led);
-    }
+        let ui = if across == 3 { &mut cols[2] } else { &mut cols[0] };
+        egui::CollapsingHeader::new(egui::RichText::new("Position & size").font(crate::theme::bold(t.text_size)))
+            .id_salt("insp_pos")
+            .show(ui, |ui| {
+                egui::Grid::new("insp_pos_g").num_columns(4).spacing([8.0, 5.0]).show(ui, |ui| {
+                    ui.label("X");
+                    ui.add(egui::DragValue::new(&mut fx.x).speed(0.002).range(-0.5..=1.5).max_decimals(3));
+                    ui.label("Y");
+                    ui.add(egui::DragValue::new(&mut fx.y).speed(0.002).range(-0.5..=1.5).max_decimals(3));
+                    ui.end_row();
+                    ui.label("W");
+                    ui.add(egui::DragValue::new(&mut fx.w).speed(0.002).range(0.005..=2.0).max_decimals(3));
+                    ui.label("H");
+                    ui.add(egui::DragValue::new(&mut fx.h).speed(0.002).range(0.005..=2.0).max_decimals(3));
+                    ui.end_row();
+                    ui.label("Rotation");
+                    ui.add(egui::DragValue::new(&mut fx.rotation).speed(0.5).suffix("°"));
+                    ui.end_row();
+                });
+            });
+        egui::CollapsingHeader::new(egui::RichText::new("Wiring & colour").font(crate::theme::bold(t.text_size)))
+            .id_salt("insp_wire")
+            .show(ui, |ui| {
+                ui.checkbox(&mut fx.snake, "Snake").on_hover_text("For panels wired back and forth: every other row runs the opposite way.");
+                ui.checkbox(&mut fx.reverse, "Reverse").on_hover_text("The data enters at the other end. Tick it if effects run the wrong way along the strip.");
+                if has_white {
+                    ui.horizontal(|ui| {
+                        ui.label("White").on_hover_text("For RGBW lights: how white and pale colours are made.");
+                        egui::ComboBox::from_id_salt("fxwhite").selected_text(fx.white.name()).show_ui(ui, |ui| {
+                            for m in lumen_fixtures::WhiteMode::ALL {
+                                ui.selectable_value(&mut fx.white, m, m.name());
+                            }
+                        });
+                    });
+                }
+            });
+        egui::CollapsingHeader::new(egui::RichText::new(format!("Groups ({})", fx.groups.len())).font(crate::theme::bold(t.text_size)))
+            .id_salt("insp_groups")
+            .default_open(true)
+            .show(ui, |ui| {
+                if all_groups.is_empty() {
+                    ui.weak("No groups yet. Make them under Design.");
+                }
+                ui.horizontal_wrapped(|ui| {
+                    for g in &all_groups {
+                        let mut on = fx.groups.contains(g);
+                        if ui.toggle_value(&mut on, g).changed() {
+                            if on {
+                                fx.groups.push(g.clone());
+                            } else {
+                                fx.groups.retain(|x| x != g);
+                            }
+                        }
+                    }
+                });
+            });
+        if first_led != had_led {
+            o.set_first_led(idx, first_led);
+        }
+    });
     edit
 }
 
@@ -923,6 +965,7 @@ fn pixel_shown(lights: &[Vec<[u8; 3]>], fixture: usize, pixel: usize) -> Option<
 }
 
 pub fn ui(app: &mut View, ui: &mut egui::Ui) {
+    crate::theme::tinted_picks(ui);
     let View { e, s } = app;
     let (output, frame, lights, st, routes, dmx) = (&mut e.output, &e.frame, &e.lights, &mut s.ao, &e.routes, &e.dmx);
     let ears = &e.ears;
@@ -933,7 +976,9 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
     let mut edit_type = None;
     let aspect = output.aspect;
     let r = egui::Panel::left("ao_left")
-        .default_size(layout.width("ao_left", 290.0))
+        .frame(crate::theme::ground())
+        .show_separator_line(false)
+        .default_size(layout.width("ao_left", 262.0))
         .resizable(true)
         .show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| lumiverse_panel(output, st, routes, ears, &nodes, &watcher, hand, ui, true, false));
@@ -941,17 +986,15 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
     layout.seen("ao_left", r.response.rect.width());
 
     // Inspector: the selected fixture, or the selected output's settings.
-    let r = egui::Panel::right("ao_inspector")
-        .default_size(layout.width("ao_inspector", 310.0))
-        .resizable(true)
-        .show(ui, |ui| {
-            egui::ScrollArea::vertical().id_salt("ao_insp").show(ui, |ui| match st.selected.filter(|&i| i < output.fixtures.len()) {
+    egui::Panel::bottom("ao_under").frame(crate::theme::ground()).show_separator_line(false).default_size(268.0).min_size(160.0).resizable(true).show(ui, |ui| {
+        crate::theme::card_frame().show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            egui::ScrollArea::vertical().id_salt("ao_insp").auto_shrink([false, false]).show(ui, |ui| match st.selected.filter(|&i| i < output.fixtures.len()) {
                 _ if st.controller.is_some() => controller_form(output, st, ui),
                 Some(i) => {
                     if fixture_inspector(output, i, hand, dmx, ui) {
                         edit_type = Some(output.fixtures[i].type_id);
                     }
-                    ui.add_space(8.0);
                     if ui.small_button("Show this output's settings").clicked() {
                         st.lumiverse = output.fixtures[i].lumiverse;
                         st.selected = None;
@@ -960,25 +1003,25 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
                 None => {
                     let t = crate::theme::current();
                     if let Some(l) = output.lumiverses.get(st.lumiverse) {
-                        ui.label(egui::RichText::new(&l.name).font(crate::theme::bold(t.text_size + 4.0)));
-                        ui.weak(crate::lumiverse_ui::under_its_name(l));
-                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(&l.name).font(crate::theme::bold(t.text_size + 4.0)));
+                            ui.weak(crate::lumiverse_ui::under_its_name(l));
+                        });
                     }
                     lumiverse_panel(output, st, routes, ears, &nodes, &watcher, hand, ui, false, true);
-                    ui.add_space(8.0);
-                    ui.weak("Click a fixture on the canvas or in the list to edit it.");
                 }
             });
         });
-    layout.seen("ao_inspector", r.response.rect.width());
+    });
 
-    egui::CentralPanel::default().show(ui, |ui| {
+    egui::CentralPanel::default().frame(crate::theme::ground()).show(ui, |ui| crate::theme::card_frame().show(ui, |ui| {
+        ui.set_min_size(ui.available_size());
         let mut zoom_by = None;
         let mut fit = false;
         // (Before the words: when those were wider than the room, the stage was
         // drawn as wide as them, and its right side went under the panel there.)
         let room = ui.available_width();
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             ui.checkbox(&mut st.show_pixels, "Show pixel colours").on_hover_text("What each light gets right now: strip effects, groups, the light test and blackout included");
             ui.separator();
             if ui.button("−").on_hover_text(format!("Zoom out (pinch, or {} and scroll)", crate::util::CMD)).clicked() {
@@ -991,16 +1034,16 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
             if ui.add_enabled(st.zoom() > 1.0, egui::Button::new("Fit")).on_hover_text("Show the whole stage").clicked() {
                 fit = true;
             }
-            if st.zoom() <= 1.0 {
-                ui.weak("Drag to move · corner handle to resize · round handle to rotate");
-            } else {
-                ui.weak("Scroll, or drag with the middle button or space held, to move around");
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // (In a small window it is cut short, not laid over the buttons.)
+                let how = if st.zoom() <= 1.0 { "Drag to move · corner to resize · round handle to turn" } else { "Scroll, or drag with space held, to move around" };
+                ui.add(egui::Label::new(egui::RichText::new(how).weak()).truncate()).on_hover_text(how);
+            });
         });
-        let avail = ui.available_size() - Vec2::new(0.0, 8.0);
+        let avail = ui.available_size() - Vec2::new(0.0, 4.0);
         let w = room.min(avail.y.max(100.0) * aspect);
-        let (resp, painter) =
-            ui.allocate_painter(Vec2::new(w, w / aspect), Sense::click_and_drag());
+        ui.add_space(2.0);
+        let (resp, painter) = ui.vertical_centered(|ui| ui.allocate_painter(Vec2::new(w, w / aspect), Sense::click_and_drag())).inner;
         let view = resp.rect;
         let painter = painter.with_clip_rect(view);
         // Zoom and pan.
@@ -1164,7 +1207,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
             }
         }
 
-    });
+    }));
     if let Some(t) = edit_type {
         windows.fixture_editor = true;
         fe.selected = t;
@@ -1206,7 +1249,7 @@ mod tests {
             // A form under it: the list is as high as it was at least, and the page scrolls.
             k.click("Add array…");
             assert!(rows(&mut k).len() >= 6, "{size:?}, with the form open");
-            k.scroll_down("Fixtures", "Create");
+            k.scroll_down("Light controllers", "Create");
         }
     }
 
@@ -1334,5 +1377,61 @@ mod tests {
             assert!(taken[..i].iter().all(|b| !a.intersects(*b)));
         }
         assert!(place_for_name(&taken, &corners(103.0, 101.0), size, true).is_some(), "the one picked always has its name");
+    }
+
+    /// From the review: Setup's pages looked like an older tool; and testing a
+    /// light made the panel at the right so wide that it covered the stage. The
+    /// stage goes across now, and what a light is set to is under it.
+    #[test]
+    fn the_stage_has_the_width_and_nothing_goes_past_the_page() {
+        for show in [crate::example_stages::dragon_show(), crate::example_stages::face_show()] {
+            for size in [None, Some(Vec2::new(1280.0, 800.0)), Some(Vec2::new(1920.0, 1080.0))] {
+                let mut k = Kickline::with(show.clone());
+                k.glass.size = size.unwrap_or(k.glass.size);
+                k.click("Setup");
+                let first = k.engine().output.fixtures[0].name.clone();
+                let whole = k.glass.rect();
+                let named: Vec<String> = k.engine().output.fixtures.iter().map(|f| f.name.clone()).collect();
+                let check = |k: &mut Kickline, what: &str| {
+                    // (Names on the stage have a test of their own.)
+                    let words: Vec<_> = k.words().into_iter().filter(|w| !named.contains(&w.0) && !w.0.trim().is_empty() && !w.0.contains("can't save") && !w.0.contains("back to what they were")).collect();
+                    for (i, a) in words.iter().enumerate() {
+                        for b in &words[..i] {
+                            assert!(!a.1.shrink(3.0).intersect(b.1.shrink(3.0)).is_positive(), "{what}, {size:?}: \"{}\" on \"{}\"", a.0, b.0);
+                        }
+                    }
+                    for (word, at) in k.words() {
+                        assert!(whole.expand(1.0).contains_rect(at), "{what}, {size:?}: \"{word}\" at {at:?}");
+                    }
+                };
+                check(&mut k, "nothing picked");
+                assert!(k.sees("Protocol") && k.sees("Test the wiring"));
+                for other in [Protocol::Sacn, Protocol::Ddp, Protocol::Usb] {
+                    let was = k.engine().output.lumiverses[0].clone();
+                    {
+                        let mut e = k.engine();
+                        let l = &mut e.output.lumiverses[0];
+                        (l.protocol, l.merge) = (other, true);
+                    }
+                    check(&mut k, other.name());
+                    assert!(k.sees("Protocol"));
+                    k.engine().output.lumiverses[0] = was;
+                }
+                k.app.ao.selected = Some(0);
+                check(&mut k, "a light picked");
+                let words: Vec<String> = k.words().into_iter().map(|w| w.0).collect();
+                assert!(k.sees("Address") && k.sees("Live channels") && k.sees(&first), "{size:?}: {words:?}");
+                // (Its name on the stage and the list stay where they are.)
+                let still = |k: &mut Kickline| k.place("Show pixel colours");
+                let before = still(&mut k);
+                k.click("Test this light");
+                assert!(k.engine().hand.test().is_some());
+                assert!(k.sees("The light should be"));
+                check(&mut k, "testing it");
+                assert_eq!(still(&mut k), before);
+                k.click("Stop test");
+                assert!(k.engine().hand.test().is_none());
+            }
+        }
     }
 }

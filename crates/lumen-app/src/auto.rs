@@ -5,6 +5,7 @@
 //! what it is showing.
 
 use crate::{theme, View};
+use crate::widgets::section_box;
 use eframe::egui::{self, Color32, RichText, Vec2};
 use lumen_core::choreography::BeforeDrop;
 use lumen_core::{playbook, scenes, AutoMix, Genre};
@@ -298,17 +299,6 @@ fn energy_bar(ui: &mut egui::Ui, range: (f32, f32)) {
     let a = r.min.x + r.width() * range.0;
     let b = r.min.x + r.width() * range.1;
     ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(a, r.min.y), egui::pos2(b.max(a + 2.0), r.max.y)), 2.0, t.accent);
-}
-
-pub(crate) fn section_box(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
-    let t = theme::current();
-    egui::Frame::new().fill(t.panel).stroke(crate::theme::edge()).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).font(theme::bold(t.text_size + 1.0)));
-        ui.add_space(4.0);
-        add(ui);
-    });
-    ui.add_space(8.0);
 }
 
 /// The look itself, small, as it is at this beat.

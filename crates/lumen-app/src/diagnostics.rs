@@ -1,5 +1,5 @@
-//! Probe + report. "Run probe" checks the system, network, audio, project and
-//! performance; "Export report" writes everything to one JSON file on the
+//! Probe + report. "Check again" checks the system, network, audio, project and
+//! performance; "Save a report" writes everything to one JSON file on the
 //! Desktop that can be sent for troubleshooting.
 
 use crate::engine::AudioSource;
@@ -1536,76 +1536,63 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
             return;
         }
     }
-    ui.horizontal(|ui| {
-        if ui
-            .add_enabled(!app.diag.running(), egui::Button::new("Run probe"))
-            .clicked()
-        {
-            run_probe(app);
-        }
-        if app.diag.running() {
-            ui.spinner();
-            ui.weak("looking for Art-Net nodes…");
-        }
-        ui.separator();
-        if ui
-            .add_enabled(!app.diag.running(), egui::Button::new("Export report"))
-            .clicked()
-        {
-            match export(app) {
-                Ok(p) => app.diag.last_export = Some(p),
-                Err(e) => log::error("diagnostics", format!("export failed: {e}")),
+    use crate::widgets::section_box;
+    let t = crate::theme::current();
+    egui::ScrollArea::vertical().id_salt("checks").auto_shrink([false, false]).show(ui, |ui| {
+        section_box(ui, "Is everything ready?", |ui| {
+            ready_ui(app, ui);
+            let wrong: Vec<Check> = app.diag.checks.iter().filter(|c| matches!(c.status, Status::Warn | Status::Fail)).cloned().collect();
+            for c in &wrong {
+                check_line(ui, c);
             }
-        }
-        if ui.button("Copy summary").clicked() {
-            ui.ctx().copy_text(summary_text(app));
-            app.diag.copied = true;
-        }
-        if app.diag.copied {
-            ui.weak("copied");
-        }
-    });
-    ready_ui(app, ui);
-    record_ui(app, ui);
-    if let Some(p) = app.diag.last_export.clone() {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(format!("Saved {}", p.display()))
-                    .color(crate::theme::current().ok),
-            );
-            if ui.small_button("Show the file").clicked() {
-                paths::reveal(&p);
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!app.diag.running(), egui::Button::new(RichText::new("Check again").font(crate::theme::bold(t.text_size)))).clicked() {
+                    run_probe(app);
+                }
+                if app.diag.running() {
+                    ui.spinner();
+                    ui.weak("looking for controllers…");
+                }
+                let (p, w, f) = app.diag.summary_counts();
+                ui.weak(format!("{p} fine, {w} to look at, {f} wrong"));
+                if !log::previous_crashes().is_empty() && ui.small_button("Clear old crash reports").clicked() {
+                    log::clear_crashes();
+                }
+            });
+        });
+        section_box(ui, "Record a set", |ui| record_ui(app, ui));
+        section_box(ui, "Something went wrong?", |ui| {
+            ui.weak("Say what happened and save a report to send. It has IP addresses, device names, the tracks that played and your show. Nothing is sent by itself.");
+            ui.add_space(4.0);
+            ui.add(egui::TextEdit::singleline(&mut app.diag.note).hint_text("e.g. pars don't light up, kick doesn't trigger…").desired_width(f32::INFINITY));
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!app.diag.running(), egui::Button::new(RichText::new("Save a report").font(crate::theme::bold(t.text_size)))).clicked() {
+                    match export(app) {
+                        Ok(p) => app.diag.last_export = Some(p),
+                        Err(e) => log::error("diagnostics", format!("export failed: {e}")),
+                    }
+                }
+                if ui.button("Copy summary").clicked() {
+                    ui.ctx().copy_text(summary_text(app));
+                    app.diag.copied = true;
+                }
+                ui.checkbox(&mut app.diag.include_project, "Include my show");
+                if app.diag.copied {
+                    ui.weak("copied");
+                }
+            });
+            if let Some(p) = app.diag.last_export.clone() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("Saved {}", p.display())).color(t.ok));
+                    if ui.small_button("Show the file").clicked() {
+                        paths::reveal(&p);
+                    }
+                });
             }
         });
-    }
-    ui.horizontal(|ui| {
-        ui.label("What happened?");
-        ui.add(
-            egui::TextEdit::singleline(&mut app.diag.note)
-                .hint_text("e.g. pars don't light up, kick doesn't trigger…")
-                .desired_width(f32::INFINITY),
-        );
-    });
-    ui.horizontal(|ui| {
-        ui.checkbox(&mut app.diag.include_project, "Include project");
-        ui.weak("The report contains IP addresses, device names, the tracks that played and your project. Nothing is sent anywhere.");
-    });
-    let (p, w, f) = app.diag.summary_counts();
-    ui.horizontal(|ui| {
-        ui.colored_label(Status::Pass.icon().1, format!("{p} pass"));
-        ui.colored_label(Status::Warn.icon().1, format!("{w} warning"));
-        ui.colored_label(Status::Fail.icon().1, format!("{f} problem"));
-        if !log::previous_crashes().is_empty()
-            && ui.small_button("Clear old crash reports").clicked()
-        {
-            log::clear_crashes();
-        }
-    });
-    ui.separator();
-
-    egui::ScrollArea::vertical()
-        .id_salt("checks")
-        .show(ui, |ui| {
+        crate::widgets::folded_box(ui, "Every check, with the details", |ui| {
             let mut cat = "";
             for c in &app.diag.checks {
                 if c.category != cat {
@@ -1613,57 +1600,59 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
                     ui.add_space(4.0);
                     ui.strong(cat);
                 }
-                let (word, colour) = c.status.icon();
-                in_columns(ui, [VERDICT_W, NAME_W], |ui, column| match column {
-                    0 => { ui.colored_label(colour, word); }
-                    1 => { ui.label(RichText::new(&c.name).strong()); }
-                    _ => {
-                        ui.label(&c.detail);
-                        if let Some(h) = c.hint.as_ref().filter(|h| !h.is_empty()) {
-                            ui.label(RichText::new(h).italics().color(Color32::from_gray(170)));
-                        }
-                    }
-                });
+                check_line(ui, c);
             }
-            ui.add_space(8.0);
-            ui.collapsing("Event log", |ui| {
-                ui.horizontal(|ui| {
-                    ui.weak("Kept in a file as well, for the last ten times Kickline ran, with each look and why it came.");
-                    if ui.small_button("Show the files").clicked() {
-                        paths::reveal(&log::on_disk::newest(&paths::logs_dir()));
-                    }
-                });
-                ui.add_space(4.0);
-                for e in log::entries().iter().rev().take(200) {
-                    let col = match e.level {
-                        Level::Info => Color32::from_gray(170),
-                        Level::Warn => Status::Warn.icon().1,
-                        Level::Error => Status::Fail.icon().1,
-                    };
-                    let rep = if e.count > 1 {
-                        format!(" ×{}", e.count)
-                    } else {
-                        String::new()
-                    };
-                    in_columns(ui, [LOG_TIME_W, LOG_SOURCE_W], |ui, column| {
-                        ui.colored_label(col, match column {
-                            0 => format!("{:.1} s", e.t),
-                            1 => e.source.to_string(),
-                            _ => format!("{}{rep}", e.message),
-                        });
-                    });
+        });
+        crate::widgets::folded_box(ui, "Event log", |ui| {
+            ui.horizontal(|ui| {
+                ui.weak("Kept in a file as well, for the last ten times Kickline ran, with each look and why it came.");
+                if ui.small_button("Show the files").clicked() {
+                    paths::reveal(&log::on_disk::newest(&paths::logs_dir()));
                 }
             });
+            ui.add_space(4.0);
+            for e in log::entries().iter().rev().take(200) {
+                let col = match e.level {
+                    Level::Info => t.weak,
+                    Level::Warn => Status::Warn.icon().1,
+                    Level::Error => Status::Fail.icon().1,
+                };
+                let rep = if e.count > 1 { format!(" ×{}", e.count) } else { String::new() };
+                in_columns(ui, [LOG_TIME_W, LOG_SOURCE_W], |ui, column| {
+                    ui.colored_label(col, match column {
+                        0 => format!("{:.1} s", e.t),
+                        1 => e.source.to_string(),
+                        _ => format!("{}{rep}", e.message),
+                    });
+                });
+            }
         });
+    });
+}
+
+fn check_line(ui: &mut egui::Ui, c: &Check) {
+    let t = crate::theme::current();
+    let (word, colour) = c.status.icon();
+    in_columns(ui, [VERDICT_W, NAME_W], |ui, column| match column {
+        0 => {
+            ui.colored_label(colour, word);
+        }
+        1 => {
+            ui.label(RichText::new(&c.name).strong());
+        }
+        _ => {
+            ui.label(&c.detail);
+            if let Some(h) = c.hint.as_ref().filter(|h| !h.is_empty()) {
+                ui.label(RichText::new(h).color(t.weak));
+            }
+        }
+    });
 }
 
 /// "Record a session": saves what Kickline heard and the clock it used, with
 /// your marks of the real section (keys 1 to 5), so a misread can be
 /// reproduced and fixed without your rig.
 fn record_ui(app: &mut View, ui: &mut egui::Ui) {
-    ui.add_space(6.0);
-    ui.separator();
-    ui.strong("Record a set");
     ui.weak("Records what Kickline hears and decides (not the music) and rekordbox's tracks, so the set can be replayed and the lights tuned. While it plays you can press 1 Groove, 2 Melodic, 3 Build-up, 4 Pause, 5 Drop when the part changes (0 for none); it helps, but isn't needed. The red dot in the top bar does the same.");
     app.set_recording_ui(ui);
 }
@@ -1729,5 +1718,24 @@ mod ready_tests {
         let v = verdict(&[], true, true, false);
         assert!(v.ready && v.fix.unwrap().contains("by hand"));
     }
-}
 
+    /// From the review: "Diagnostics shows graphics driver strings to a DJ."
+    #[test]
+    fn what_is_wrong_comes_first_and_the_rest_is_folded() {
+        use crate::table::{Kickline, Table};
+        let mut k = Kickline::with_the_face();
+        k.app.diag.ran_once = true;
+        k.app.diag.checks = vec![check("System", "Graphics", Status::Info, "a driver, and its number"), c(Status::Pass, "All well"), c(Status::Fail, "No controller")];
+        k.click("Setup");
+        k.click("Diagnostics");
+        assert!(k.sees("Is everything ready?") && k.sees("Not ready") && k.sees("No controller"));
+        assert!(!k.sees("Graphics") && !k.sees("All well"));
+        k.scroll_down("Record a set", "Event log");
+        k.click("Every check");
+        for _ in 0..30 {
+            k.look(Vec::new()); // (It unfolds in a moment.)
+        }
+        k.scroll_down("Something went wrong?", "Graphics");
+        assert!(k.sees("a driver, and its number"));
+    }
+}

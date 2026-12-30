@@ -183,7 +183,9 @@ fn preview(ui: &mut egui::Ui, t: &FixtureType) {
 }
 
 fn type_editor(ui: &mut egui::Ui, t: &mut FixtureType) {
-    egui::ScrollArea::vertical().show(ui, |ui| {
+    use crate::widgets::section_box;
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        section_box(ui, "The light", |ui| {
         egui::Grid::new("fe").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
             ui.label("Name");
             ui.text_edit_singleline(&mut t.name);
@@ -232,10 +234,10 @@ fn type_editor(ui: &mut egui::Ui, t: &mut FixtureType) {
         if t.footprint() > 512 {
             ui.weak("Larger than one universe: pixels continue on the next universe automatically.");
         }
-        ui.separator();
+        });
+        section_box(ui, "Its channels", |ui| {
         match &mut t.slots {
             Some(slots) => {
-                ui.strong("Channels");
                 ui.weak("Colour and dimmer channels follow the image. Others are held at a fixed value you can change.");
                 slot_table(ui, slots);
             }
@@ -248,9 +250,8 @@ fn type_editor(ui: &mut egui::Ui, t: &mut FixtureType) {
                 });
             }
         }
-        ui.separator();
-        ui.strong("Pixel order");
-        preview(ui, t);
+        });
+        section_box(ui, "Pixel order", |ui| preview(ui, t));
     });
 }
 
@@ -530,13 +531,13 @@ fn place_in_output(o: &mut lumen_fixtures::AdvancedOutput, lumiverse: usize, kin
 }
 
 pub fn ui(app: &mut View, ui: &mut egui::Ui) {
+    crate::theme::tinted_picks(ui);
     let View { e, s } = app;
     let o = &mut e.output;
     let lumiverse = s.ao.lumiverse;
     let st = &mut s.fe;
     let mut open_output = false;
-    egui::Panel::left("fe_left").default_size(240.0).resizable(true).show(ui, |ui| {
-        ui.heading("Fixture types");
+    egui::Panel::left("fe_left").frame(crate::theme::ground()).show_separator_line(false).default_size(300.0).resizable(true).show(ui, |ui| crate::widgets::section_box(ui, "Types in this show", |ui| {
         egui::ScrollArea::vertical().id_salt("types").max_height(400.0).show(ui, |ui| {
             for (i, t) in o.types.iter().enumerate() {
                 let used = o.fixtures.iter().filter(|f| f.type_id == i).count();
@@ -571,8 +572,8 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
                 st.selected = st.selected.saturating_sub(1);
             }
         });
-    });
-    egui::CentralPanel::default().show(ui, |ui| {
+    }));
+    egui::CentralPanel::default().frame(crate::theme::ground()).show(ui, |ui| {
         if let Some(m) = st.message.clone() {
             ui.horizontal(|ui| {
                 ui.colored_label(crate::theme::current().ok, &m);
@@ -582,7 +583,11 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
             });
         }
         if st.browsing {
-            if let Some((t, place)) = browser(st, ui) {
+            let picked = crate::theme::card_frame().show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
+                browser(st, ui)
+            }).inner;
+            if let Some((t, place)) = picked {
                 let name = t.name.clone();
                 o.types.push(t);
                 st.selected = o.types.len() - 1;

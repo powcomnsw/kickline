@@ -18,6 +18,9 @@ update, all of them are under **Setup › Updates**, and each is the text of its
 - **A Ready button on Live**: five things to look at before doors. DMX off is red while music plays. <!-- live -->
 - **Less amber on Live**: what is on has a tint, and only Hold to build is solid. <!-- live -->
 - **A larger stage beside your layers**, three layers in sight with Auto off, and clips you can tell apart between the beats. <!-- live -->
+- **Setup in the same cards as the rest**: the stage under Output is almost twice as wide, with the light you pick under it. Testing a light no longer covers it. <!-- output -->
+- **Controllers by kind**: everything a pad or knob can do in columns, and what you press shows at the top. <!-- controllers -->
+- **Diagnostics says first what needs you**: every check and the event log are folded under it. <!-- diagnostics -->
 - **It asks before the lights go down**: New show, Open and DMX off want a yes while music plays. <!-- live -->
 - **More keys**: S skips, C goes to the next colours, F is Flash-safe, T taps. Pads can have the colours, Energy and Flash-safe. <!-- controllers -->
 - **Kickline always opens on Live.** <!-- live -->

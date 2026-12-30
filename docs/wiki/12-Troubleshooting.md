@@ -125,9 +125,9 @@ Kickline has kept a report of what happened: please send it, as below.
 ## Send a problem report
 
 1. Open **Setup › Diagnostics**.
-2. Type what went wrong in **What happened?**
-3. Leave **Include project** ticked if you're happy to share your show (it contains IP addresses and device names).
-4. Click **Export report**.
+2. Under **Something went wrong?**, type what happened.
+3. Leave **Include my show** ticked if you're happy to share your show (it contains IP addresses and device names).
+4. Click **Save a report**.
 5. A file called `kickline-report-….json` appears on your **Desktop**. Attach it to a
    [new issue on GitHub](https://github.com/powcomnsw/kickline/issues/new).
 

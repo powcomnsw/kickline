@@ -137,6 +137,15 @@ pub enum Source {
 }
 
 impl Source {
+    /// The same in as few words as there is room for beside its name.
+    pub fn short(&self) -> String {
+        match self {
+            Source::Cc { channel, number } => format!("Knob {number}, ch {}", channel + 1),
+            Source::Note { channel, number } => format!("Pad {number}, ch {}", channel + 1),
+            Source::Osc(a) => a.clone(),
+        }
+    }
+
     pub fn describe(&self) -> String {
         match self {
             Source::Cc { channel, number } => format!("MIDI knob/fader {number}, channel {}", channel + 1),

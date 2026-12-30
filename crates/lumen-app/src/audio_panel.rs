@@ -1,7 +1,7 @@
 //! Setup › Music: where the music comes from, what is heard of it, the tracks
 //! it knows, and the beat. What is only for tuning is under Advanced.
 
-use crate::auto::section_box;
+use crate::widgets::section_box;
 use crate::engine::{AudioSource, Engine, SyncSettings};
 use crate::theme;
 use crate::util::band_color;

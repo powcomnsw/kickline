@@ -288,102 +288,136 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
     false
 }
 
-/// Run once a frame: read the ports, act, and answer a remote.
-/// Set up → Controllers.
+/// Setup › Controllers.
 pub fn page(v: &mut View, ui: &mut egui::Ui) {
     let t = theme::current();
+    use crate::widgets::section_box;
+    crate::theme::tinted_picks(ui);
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        ui.add_space(8.0);
-        ui.label(RichText::new("Controllers").font(theme::bold(t.text_size + 4.0)));
-        ui.label(RichText::new("Drive the faders, buttons and columns from a MIDI controller or an OSC app. Pick a control, press Learn, then move a knob or hit a pad.").color(t.weak));
-        ui.add_space(10.0);
-        // MIDI input.
-        ui.label(RichText::new("MIDI").font(theme::bold(t.text_size)));
-        let ports = v.s.control.lock().map(|c| c.ports.clone()).unwrap_or_default();
-        let current = v.e.comp.controls.midi_port.clone();
-        ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt("midi_port")
-                .width(260.0)
-                .selected_text(current.clone().unwrap_or_else(|| "No controller".into()))
-                .show_ui(ui, |ui| {
-                    if ui.selectable_label(current.is_none(), "No controller").clicked() {
-                        v.e.comp.controls.midi_port = None;
-                    }
-                    for p in &ports {
-                        if ui.selectable_label(current.as_deref() == Some(p), p).clicked() {
-                            v.e.comp.controls.midi_port = Some(p.clone());
-                        }
-                    }
-                });
-            let live = v.s.control.lock().is_ok_and(|c| c.midi.is_some());
-            match (&current, live) {
-                (Some(_), true) => ui.colored_label(t.ok, "connected"),
-                (Some(_), false) => ui.colored_label(t.warn, "not found: plug it in and it will connect"),
-                _ => ui.label(RichText::new("off").color(t.weak)),
-            };
+        section_box(ui, "MIDI controller", |ui| {
+            ui.label(RichText::new("Pads, knobs and faders. Pick yours, then press Learn beside a control and move the knob or hit the pad.").color(t.weak));
+            ui.add_space(6.0);
+            midi(v, ui);
         });
-        if ports.is_empty() {
-            ui.label(RichText::new("No MIDI inputs found.").color(t.weak));
-        }
-        ui.add_space(10.0);
-        // OSC.
-        ui.label(RichText::new("OSC").font(theme::bold(t.text_size)));
-        ui.horizontal(|ui| {
-            let mut on = v.e.comp.controls.osc_in.is_some();
-            if ui.checkbox(&mut on, "Listen on port").changed() {
-                v.e.comp.controls.osc_in = on.then_some(9000);
-            }
-            if let Some(p) = &mut v.e.comp.controls.osc_in {
-                ui.add(egui::DragValue::new(p).range(1024..=65535));
-            }
-        });
-        ui.horizontal(|ui| {
-            let mut on = v.e.comp.controls.osc_out.is_some();
-            if ui.checkbox(&mut on, "Send fader positions to").on_hover_text("So a TouchOSC or similar app follows the show. Use host:port, like 192.168.1.20:9001").changed() {
-                v.e.comp.controls.osc_out = on.then(|| "127.0.0.1:9001".to_string());
-            }
-            if let Some(a) = &mut v.e.comp.controls.osc_out {
-                ui.add(egui::TextEdit::singleline(a).desired_width(180.0));
-            }
-        });
-        ui.label(RichText::new("Addresses that work with no setup: /kickline/master, /left, /centre, /right, /crossfade, /blackout, /drop, /tap, /auto, /hold, /skip, /never, /energy, /flash-safe, /colours/next, /colours/1…, /column/1…, /cue/next, /cue/1…").color(t.weak).size(t.text_size - 1.0));
-        if let Some(e) = v.s.control.lock().ok().and_then(|c| c.error.clone()) {
-            ui.colored_label(t.err, e);
-        }
-        if let Some((m, at)) = v.s.control.lock().ok().and_then(|c| c.last.clone()) {
-            if at.elapsed() < Duration::from_secs(4) {
-                ui.label(RichText::new(format!("Heard: {m}")).color(t.weak).size(t.text_size - 1.0));
-            }
-        }
-        ui.add_space(12.0);
-        ui.label(RichText::new("Keys").font(theme::bold(t.text_size)));
-        crate::keys::list(ui);
-        ui.add_space(12.0);
-        ui.label(RichText::new("Controls").font(theme::bold(t.text_size)));
-        let cols = v.e.comp.columns;
-        egui::Grid::new("controls_grid").num_columns(3).spacing([14.0, 8.0]).show(ui, |ui| {
-            for tg in Target::all(cols, v.e.comp.cues.len()) {
-                let cue = match tg {
-                    Target::Cue(c) => v.e.comp.cues.get(c as usize).map(|c| format!(": {}", c.name)),
-                    Target::Colours(c) => v.e.comp.palettes.list.get(c as usize).map(|p| format!(": {}", p.name)),
-                    _ => None,
-                };
-                ui.label(tg.name() + cue.as_deref().unwrap_or_default());
-                let learning = v.e.comp.controls.learn == Some(tg);
-                let bound = v.e.comp.controls.source_of(tg).map(|s| s.describe());
-                ui.label(RichText::new(if learning { "Waiting for a control…".to_string() } else { bound.clone().unwrap_or_else(|| "not set".into()) }).color(if learning { t.warn } else { t.weak }));
-                ui.horizontal(|ui| {
-                    if ui.selectable_label(learning, "Learn").clicked() {
-                        v.e.comp.controls.learn = if learning { None } else { Some(tg) };
-                    }
-                    if bound.is_some() && ui.small_button("Clear").clicked() {
-                        v.e.comp.controls.clear(tg);
-                    }
-                });
-                ui.end_row();
-            }
-        });
+        section_box(ui, "What they control", |ui| controls_list(v, ui));
+        section_box(ui, "Keys", |ui| crate::keys::list(ui));
+        crate::widgets::folded_box(ui, "Phone or tablet (OSC)", |ui| osc(v, ui));
     });
+}
+
+fn midi(v: &mut View, ui: &mut egui::Ui) {
+    let t = theme::current();
+    let ports = v.s.control.lock().map(|c| c.ports.clone()).unwrap_or_default();
+    let current = v.e.comp.controls.midi_port.clone();
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt("midi_port")
+            .width(260.0)
+            .selected_text(current.clone().unwrap_or_else(|| "No controller".into()))
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(current.is_none(), "No controller").clicked() {
+                    v.e.comp.controls.midi_port = None;
+                }
+                for p in &ports {
+                    if ui.selectable_label(current.as_deref() == Some(p), p).clicked() {
+                        v.e.comp.controls.midi_port = Some(p.clone());
+                    }
+                }
+            });
+        let live = v.s.control.lock().is_ok_and(|c| c.midi.is_some());
+        match (&current, live) {
+            (Some(_), true) => ui.colored_label(t.ok, "connected"),
+            (Some(_), false) => ui.colored_label(t.warn, "not found: plug it in and it will connect"),
+            _ => ui.label(RichText::new("off").color(t.weak)),
+        };
+    });
+    if ports.is_empty() {
+        ui.label(RichText::new("No MIDI inputs found.").color(t.weak));
+    }
+    if let Some(e) = v.s.control.lock().ok().and_then(|c| c.error.clone()) {
+        ui.colored_label(t.err, e);
+    }
+    // (Always a line: one that came and went would move what is under it while you press Learn.)
+    let heard = v.s.control.lock().ok().and_then(|c| c.last.clone()).filter(|(_, at)| at.elapsed() < Duration::from_secs(4));
+    let words = heard.map_or("What you move or press shows here.".to_string(), |(m, _)| format!("Heard: {m}"));
+    ui.label(RichText::new(words).color(t.weak).size(t.text_size - 1.0));
+}
+
+fn osc(v: &mut View, ui: &mut egui::Ui) {
+    let t = theme::current();
+    ui.horizontal(|ui| {
+        let mut on = v.e.comp.controls.osc_in.is_some();
+        if ui.checkbox(&mut on, "Listen on port").changed() {
+            v.e.comp.controls.osc_in = on.then_some(9000);
+        }
+        if let Some(p) = &mut v.e.comp.controls.osc_in {
+            ui.add(egui::DragValue::new(p).range(1024..=65535));
+        }
+    });
+    ui.horizontal(|ui| {
+        let mut on = v.e.comp.controls.osc_out.is_some();
+        if ui.checkbox(&mut on, "Send fader positions to").on_hover_text("So a TouchOSC or similar app follows the show. Use host:port, like 192.168.1.20:9001").changed() {
+            v.e.comp.controls.osc_out = on.then(|| "127.0.0.1:9001".to_string());
+        }
+        if let Some(a) = &mut v.e.comp.controls.osc_out {
+            ui.add(egui::TextEdit::singleline(a).desired_width(180.0));
+        }
+    });
+    ui.label(RichText::new("Addresses that work with no setup: /kickline/master, /left, /centre, /right, /crossfade, /blackout, /drop, /tap, /auto, /hold, /skip, /never, /energy, /flash-safe, /colours/next, /colours/1…, /column/1…, /cue/next, /cue/1…").color(t.weak).size(t.text_size - 1.0));
+}
+
+/// The controls by what they are for, and which.
+type Kind = (&'static str, fn(&Target) -> bool);
+const KINDS: [Kind; 5] = [
+    ("Lights", |t| matches!(t, Target::Master | Target::Left | Target::Centre | Target::Right | Target::Crossfade | Target::Blackout)),
+    ("Auto", |t| matches!(t, Target::Auto | Target::Hold | Target::Skip | Target::NeverUse | Target::Drop | Target::Energy | Target::FlashSafe)),
+    ("Colours", |t| matches!(t, Target::NextColours | Target::Colours(_))),
+    ("Columns and cues", |t| matches!(t, Target::Column(_) | Target::NextCue | Target::Cue(_))),
+    ("Tempo and style", |t| matches!(t, Target::Tap | Target::Link | Target::Style(_))),
+];
+
+fn controls_list(v: &mut View, ui: &mut egui::Ui) {
+    let t = theme::current();
+    let all = Target::all(v.e.comp.columns, v.e.comp.cues.len());
+    let wide = ui.available_width();
+    let across = ((wide / 330.0) as usize).clamp(1, 3);
+    crate::widgets::even_columns(ui, across, 28.0, |cols| {
+        for (k, (title, is)) in KINDS.iter().enumerate() {
+            let ui = &mut cols[[0, 1, 2, 0, 1][k] % across];
+            ui.add_space(4.0);
+            ui.label(RichText::new(*title).color(t.weak));
+            for tg in all.iter().copied().filter(|t| is(t)) {
+                control_row(v, ui, tg);
+            }
+            ui.add_space(8.0);
+        }
+    });
+}
+
+fn control_row(v: &mut View, ui: &mut egui::Ui, tg: Target) {
+    let t = theme::current();
+    let named = match tg {
+        Target::Cue(c) => v.e.comp.cues.get(c as usize).map(|c| format!(": {}", c.name)),
+        Target::Colours(c) => v.e.comp.palettes.list.get(c as usize).map(|p| format!(": {}", p.name)),
+        _ => None,
+    };
+    let map = &mut v.e.comp.controls;
+    let learning = map.learn == Some(tg);
+    let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::hover());
+    let part = |rect: egui::Rect, layout| egui::UiBuilder::new().max_rect(rect).layout(layout);
+    // (What it is set to first: the name has what is left.)
+    let mut right = ui.new_child(part(row, egui::Layout::right_to_left(egui::Align::Center)));
+    if right.add(egui::Button::new(if learning { "Waiting…" } else { "Learn" }).selected(learning).min_size(egui::vec2(64.0, 24.0))).clicked() {
+        map.learn = if learning { None } else { Some(tg) };
+    }
+    if let Some(s) = map.source_of(tg).cloned() {
+        if right.small_button("×").on_hover_text("Forget it").clicked() {
+            map.clear(tg);
+        }
+        right.label(RichText::new(s.short()).color(t.ok).size(t.text_size - 2.0)).on_hover_text(s.describe());
+    }
+    let room = row.with_max_x(right.min_rect().left() - 6.0);
+    let name = tg.name() + named.as_deref().unwrap_or_default();
+    ui.new_child(part(room, egui::Layout::left_to_right(egui::Align::Center))).add(egui::Label::new(name).truncate());
 }
 
 #[cfg(test)]
@@ -603,5 +637,29 @@ mod tests {
             assert!(list.iter().any(|x| x["address"] == a), "{a} missing");
         }
         assert!(crate::engine::describe_control(None)["osc_in_port"].is_null());
+    }
+
+    /// Setup › Controllers lists them by kind now: none may be left out, or be there twice.
+    #[test]
+    fn every_control_is_of_one_kind() {
+        for tg in Target::all(6, 3) {
+            let of: Vec<&str> = KINDS.iter().filter(|k| k.1(&tg)).map(|k| k.0).collect();
+            assert_eq!(of.len(), 1, "{tg:?}: {of:?}");
+        }
+    }
+
+    #[test]
+    fn a_pad_is_learnt_on_the_page_and_says_which_it_is() {
+        use crate::table::{Kickline, Table};
+        let mut k = Kickline::with_the_face();
+        k.click("Setup");
+        k.click("Controllers");
+        k.click("Master");
+        let row = k.place("Master").center().y;
+        let learn = k.words().into_iter().filter(|w| w.0 == "Learn").min_by(|a, b| (a.1.center().y - row).abs().total_cmp(&(b.1.center().y - row).abs())).expect("a button beside it").1;
+        k.click_at(learn.center());
+        assert!(k.sees("Waiting…"));
+        let _ = k.engine().comp.controls.handle(&Message::Cc { channel: 1, number: 7, value: 64 });
+        assert!(k.sees("Knob 7, ch 2") && !k.sees("Waiting…"));
     }
 }
