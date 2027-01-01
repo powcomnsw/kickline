@@ -38,7 +38,7 @@ pub fn evaluate(samples: &[Sample], look_changes_10s: usize) -> Vec<(&'static st
             out.push(("output_port", "error", what, "Check the adapter and its cable; Kickline sends again as soon as it's back."));
         } else if full(3) && tail(3).iter().all(|s| s.errors > 0) {
             let why = last.last_error.clone().unwrap_or_default();
-            out.push(("output_errors", "error", format!("Lights output failing: {why}"), "Check the cable and the node's IP; on macOS allow Kickline under Local Network."));
+            out.push(("output_errors", "error", format!("Lights output failing: {why}"), crate::tips::lights_fail()));
         }
     }
     if full(10) && tail(10).iter().all(|s| playing(s) && !s.steady) {

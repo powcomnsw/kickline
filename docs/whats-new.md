@@ -10,6 +10,7 @@ update, all of them are under **Setup › Updates**, and each is the text of its
 - **The names of lights at the edge of the stage** under Output are whole, and names among pixels can be read. <!-- output -->
 - **Zoom out to 50 %** there, to reach the handle that turns a light at the edge. The buttons go in round steps. <!-- output -->
 - **A show from a newer Kickline is safe**: if there are settings in it that yours doesn't know, it opens as a copy and says so. Before, they were lost at the first save.
+- **Tips for the computer you're on**: Diagnostics sent people on Windows to the Mac's settings. And with nothing playing yet, Windows is no longer "Not ready". <!-- diagnostics -->
 
 ## 0.15.6: Easier through a set, and steadier underneath (30 December 2026)
 

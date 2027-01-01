@@ -78,6 +78,7 @@ mod shows;
 #[cfg(test)]
 mod detect_study;
 mod topbar;
+mod tips;
 mod trace;
 mod under;
 mod updates;

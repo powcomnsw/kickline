@@ -835,7 +835,7 @@ mod tests {
         load_now(&d.0);
         let g = Generator::Library(fx::LibraryClip::new(&fx::registry::ready("fire").unwrap()));
         assert!(trouble_with(&g).is_none());
-        fx::registry::switch_off("fire", "Too slow for this Mac");
+        fx::registry::switch_off("fire", "Too slow for this computer");
         assert!(matches!(trouble_with(&g), Some(Trouble::Off(_))));
         fx::registry::replace_all(vec![]);
         assert!(matches!(trouble_with(&g), Some(Trouble::Missing)));

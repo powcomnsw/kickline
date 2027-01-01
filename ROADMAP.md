@@ -77,6 +77,7 @@ is for lights, not video screens.
 - [x] Real shows saved by seven versions, from v0.9.0 to v0.15.6, open in the tests with everything that is in them
 - [x] The tests run on Linux, Windows and the Mac with every push, without an installer; each test has a folder of its own for settings
 - [x] Looks for a new version each time it is opened, and every hour
+- [x] Tips for the system Kickline runs on, where Diagnostics named the Mac's settings on Windows; a device with nothing playing isn't a fault
 
 ### v0.15.6: easier through a set, and steadier underneath
 

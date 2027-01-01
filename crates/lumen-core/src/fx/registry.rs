@@ -85,7 +85,7 @@ pub fn note_time(id: &str, ms: f32) {
     let n = e.slow.fetch_add(1, Ordering::Relaxed) + 1;
     drop(r);
     if n >= SLOW_IN_A_ROW {
-        switch_off(id, "Too slow for this Mac");
+        switch_off(id, "Too slow for this computer");
     }
 }
 

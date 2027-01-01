@@ -135,7 +135,7 @@ pub struct Verdict {
 /// is the thing to fix; warnings leave you ready but are named.
 pub fn verdict(checks: &[Check], output_on: bool, music_on: bool, auto_on: bool) -> Verdict {
     let text = |c: &Check| match &c.hint {
-        Some(h) => format!("{}: {} {}", c.name, c.detail, h),
+        Some(h) => format!("{}: {}. {}", c.name, c.detail.trim_end_matches('.'), h),
         None => format!("{}: {}", c.name, c.detail),
     };
     if let Some(c) = checks.iter().find(|c| c.status == Status::Fail) {
@@ -247,6 +247,19 @@ fn system_checks(fx: &crate::fx_library::Handle, diag: &State) -> Vec<Check> {
     v
 }
 
+/// A source is open, and nothing comes from it.
+fn nothing_arrives(from: lumen_audio::FeedKind) -> Check {
+    use lumen_audio::FeedKind;
+    let broken = |hint| check("Audio", "Stream", Status::Fail, "capture opened but no audio is arriving").hint(hint);
+    match from {
+        // Windows sends nothing at all of what a device plays while nothing plays to it.
+        // That is how it should be before doors, and it said "Not ready".
+        FeedKind::Loopback => check("Audio", "Stream", Status::Info, "nothing is playing yet").hint("If music is playing, pick the device it plays through in Setup › Music."),
+        FeedKind::App => broken("rekordbox may have restarted or switched output device: pick it again in Setup › Music."),
+        FeedKind::Device => broken(crate::tips::nothing_arrives()),
+    }
+}
+
 fn audio_checks(engine: &Engine, sound: &crate::audio_panel::State) -> Vec<Check> {
     let mut v = Vec::new();
     let devs = &sound.devices;
@@ -262,7 +275,7 @@ fn audio_checks(engine: &Engine, sound: &crate::audio_panel::State) -> Vec<Check
     ));
     v.push(if devs.is_empty() {
         check("Audio", "Devices", Status::Warn, "no audio devices found (press Refresh in the Audio window)")
-            .hint("On macOS install BlackHole to capture rekordbox's output, or connect an audio interface.")
+            .hint(crate::tips::no_devices())
     } else {
         check("Audio", "Devices", Status::Pass, devs.iter().map(|d| d.label()).collect::<Vec<_>>().join(", "))
     });
@@ -291,11 +304,7 @@ fn audio_checks(engine: &Engine, sound: &crate::audio_panel::State) -> Vec<Check
                     input.sample_format
                 ),
             ));
-            let silence_hint = if direct {
-                "macOS: System Settings > Privacy & Security > Screen & System Audio Recording, allow Kickline (System Audio Recording), then pick rekordbox again. Also check a track is playing."
-            } else {
-                "Is music playing? macOS: a denied microphone permission gives silence. With BlackHole, set rekordbox's output (Preferences > Audio) to BlackHole."
-            };
+            let silence_hint = if direct { crate::tips::silent_app() } else { crate::tips::silent_device() };
             let age = input.started.elapsed().as_secs_f64();
             if age < 1.5 {
                 v.push(check(
@@ -305,13 +314,7 @@ fn audio_checks(engine: &Engine, sound: &crate::audio_panel::State) -> Vec<Check
                     "just started — run the probe again in a few seconds",
                 ));
             } else if m.audio_cb_per_sec < 1.0 {
-                v.push(
-                    check("Audio", "Stream", Status::Fail, "capture opened but no audio is arriving").hint(if direct {
-                        "rekordbox may have restarted or switched output device: pick it again in Setup › Music."
-                    } else {
-                        "macOS: System Settings > Privacy & Security > Microphone, allow Kickline, then restart it. Also try another device."
-                    }),
-                );
+                v.push(nothing_arrives(input.kind));
             } else {
                 v.push(check(
                     "Audio",
@@ -640,7 +643,7 @@ fn perf_checks(engine: &Engine, sound: &crate::audio_panel::State, session: &cra
         None => v.push(check("Sync", "Ableton Link", Status::Info, if crate::link::LinkSync::AVAILABLE { "off" } else { "not in this build" })),
         Some(st) if st.peers == 0 => v.push(
             check("Sync", "Ableton Link", Status::Warn, "on, but no other Link app found")
-                .hint("rekordbox: Performance mode, press LINK (global section). Both apps must be on the same network; allow Kickline under Local Network on macOS."),
+                .hint(crate::tips::no_link()),
         ),
         Some(st) => v.push(check(
             "Sync",
@@ -1074,7 +1077,7 @@ fn network_checks(
                         c.status = Status::Warn;
                         let suggest: Vec<String> = bcasts.iter().map(|b| b.to_string()).collect();
                         c = c.hint(format!(
-                            "macOS sends 255.255.255.255 out of one interface only. Use your node's IP, or the subnet broadcast: {}",
+                            "This computer may send 255.255.255.255 out of one network only, and not the lights' one. Use your node's IP, or the subnet broadcast: {}",
                             if suggest.is_empty() { "n/a".into() } else { suggest.join(" or ") }
                         ));
                     }
@@ -1699,6 +1702,20 @@ mod ready_tests {
         c.director.on = false;
         c.layers[0].active = Some(0);
         assert!(!nothing_plays(&c));
+    }
+
+    /// On Windows, with nothing playing yet: "Problem", "Not ready", and a tip
+    /// about the Mac's microphone settings.
+    #[test]
+    fn a_device_with_nothing_playing_is_not_a_fault() {
+        use lumen_audio::FeedKind;
+        let quiet = nothing_arrives(FeedKind::Loopback);
+        assert_eq!((quiet.status, quiet.detail.as_str()), (Status::Info, "nothing is playing yet"));
+        assert!(verdict(&[quiet], true, true, true).ready);
+        // An input sends silence too: nothing at all is a fault.
+        let v = verdict(&[nothing_arrives(FeedKind::Device)], true, true, true);
+        assert!(!v.ready && v.fix.unwrap().contains("no audio is arriving. "), "the tip is a sentence of its own");
+        assert_eq!(nothing_arrives(FeedKind::App).status, Status::Fail);
     }
 
     #[test]

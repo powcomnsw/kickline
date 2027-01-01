@@ -311,7 +311,11 @@ pub fn explain_send_error(e: &io::Error) -> &'static str {
     // EHOSTUNREACH: 65 on macOS, 113 on Linux. On macOS 15+ this is what you get
     // when the app hasn't been allowed on the Local Network.
     if code == 65 || code == 113 || e.kind() == io::ErrorKind::HostUnreachable {
-        return "Host unreachable. On macOS: System Settings > Privacy & Security > Local Network, allow Kickline. Otherwise check the cable / Wi-Fi and the target IP.";
+        return if cfg!(target_os = "macos") {
+            "Host unreachable. System Settings › Privacy & Security › Local Network, allow Kickline. Otherwise check the cable / Wi-Fi and the target IP."
+        } else {
+            "Host unreachable. Check the cable / Wi-Fi and the target IP, and that the firewall lets Kickline through."
+        };
     }
     if code == 51 || code == 101 || e.kind() == io::ErrorKind::NetworkUnreachable {
         return "Network unreachable: no interface on that subnet. Give your computer an IP in the same range as the node (e.g. 2.x.x.x or 192.168.x.x).";
@@ -393,7 +397,8 @@ mod tests {
     #[test]
     fn explain_mac_local_network() {
         let e = io::Error::from_raw_os_error(65);
-        assert!(explain_send_error(&e).contains("Local Network"));
+        assert!(explain_send_error(&e).contains("unreachable"));
+        assert_eq!(explain_send_error(&e).contains("Local Network"), cfg!(target_os = "macos"));
     }
 
     #[test]
