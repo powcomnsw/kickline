@@ -618,23 +618,20 @@ pub fn drop_button_sized(engine: &mut Engine, ui: &mut egui::Ui, size: Vec2, big
     let r = util::two_line_button(ui, size, word, note, big, if was { t.warn } else { t.accent }, if was { Color32::BLACK } else { t.on_accent })
         .on_hover_text("Hold: the lights build up. Let go: the drop lands, for a few bars (Space).");
     let down = r.is_pointer_button_down_on() || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_down(egui::Key::Space)));
-    set_drop(&mut engine.comp.sections, was, down);
+    set_drop(engine, was, down);
     ui.data_mut(|d| d.insert_temp(id, down));
 }
 
 /// The change from not holding to holding, and back.
-pub fn set_drop(sections: &mut lumen_core::SectionDetector, was: bool, down: bool) {
-    if down && !was {
-        sections.force(Section::BuildUp, 64);
-    } else if !down && was {
-        sections.force(Section::Drop, 16);
+fn set_drop(engine: &mut Engine, was: bool, down: bool) {
+    if down != was {
+        engine.hold_to_build(down);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lumen_core::SectionDetector;
 
     /// With clips set to start on the bar, a scene goes over in one piece on
     /// it: its levels and the layers it stops don't run ahead of its clips.
@@ -657,15 +654,19 @@ mod tests {
 
     #[test]
     fn holding_builds_and_letting_go_drops() {
-        let mut s = SectionDetector::default();
-        set_drop(&mut s, false, true);
-        assert_eq!(s.current(), Section::BuildUp);
-        set_drop(&mut s, true, true);
-        assert_eq!(s.current(), Section::BuildUp);
-        set_drop(&mut s, true, false);
-        assert_eq!(s.current(), Section::Drop);
-        set_drop(&mut s, false, false);
-        assert_eq!(s.current(), Section::Drop, "nothing changes while not holding");
+        let mut e = Engine::new(lumen_core::Composition::demo(), lumen_fixtures::AdvancedOutput::demo());
+        let _ = crate::log::on_disk::said_here();
+        set_drop(&mut e, false, true);
+        assert_eq!(e.comp.sections.current(), Section::BuildUp);
+        set_drop(&mut e, true, true);
+        assert_eq!(e.comp.sections.current(), Section::BuildUp);
+        set_drop(&mut e, true, false);
+        assert_eq!(e.comp.sections.current(), Section::Drop);
+        set_drop(&mut e, false, false);
+        assert_eq!(e.comp.sections.current(), Section::Drop, "nothing changes while not holding");
+        // (A set of his had three seconds of drop in a build-up, and nothing to say whether he had done it.)
+        let said = crate::log::on_disk::said_here();
+        assert_eq!(said.iter().filter(|s| s.0 == "pressed").map(|s| s.1.as_str()).collect::<Vec<_>>(), ["hold to build", "let go to drop"]);
     }
 
     #[test]

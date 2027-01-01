@@ -54,7 +54,7 @@ impl Engine {
     fn settle_the_lights(&mut self, player: bool) -> Who {
         self.hand.settle(self.output.fixtures.len(), self.output.lumiverses.len());
         let who = Who::ORDER.into_iter().find(|w| self.wants_the_lights(*w, player)).unwrap_or_default();
-        if std::mem::replace(&mut self.with, who) != who {
+        if std::mem::replace(&mut self.with, who) != who && !self.rehearses {
             log::info("lights", format!("now with the {}", who.name()));
         }
         who

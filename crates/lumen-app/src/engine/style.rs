@@ -5,7 +5,6 @@
 //! A track goes through these: it `begin`s, is `listen`ed to, is held against
 //! the style that is on `at_once` (a tempo never played in it), and `settle`s.
 
-use crate::log;
 use lumen_core::style::{self, Evidence, Settled};
 use lumen_core::{ClockOut, Genre, Section};
 
@@ -63,7 +62,7 @@ impl StyleWatch {
         if let Some((style, why)) = self.at_once(on, &track, now, own) {
             self.settled = Default::default();
             // (And it still has to be decided what it is. That goes by the new one.)
-            self.say(on, style, why);
+            self.why = Some(why);
             return Some(self.settle(style, &track, own, beats).unwrap_or(style));
         }
         self.settle(on, &track, own, beats)
@@ -126,19 +125,12 @@ impl StyleWatch {
         if !tagged && !self.settled.hear(on, style, beats) {
             return None;
         }
-        self.say(on, style, why);
+        self.why = Some(why);
         self.decided = Some(track.label.clone());
         self.settled = Default::default();
         if again {
             self.heard = Evidence::default();
         }
         Some(style)
-    }
-
-    fn say(&mut self, on: Genre, style: Genre, why: String) {
-        if style != on {
-            log::info("auto", format!("style: {} ({why})", style.name()));
-        }
-        self.why = Some(why);
     }
 }

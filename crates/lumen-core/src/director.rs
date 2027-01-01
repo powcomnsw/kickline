@@ -271,6 +271,14 @@ impl Director {
         self.track.theme
     }
 
+    /// The lights went over to this one's track, from the track of `before`:
+    /// its look was picked some time ago, for a reason of its own.
+    pub fn takes_over_from(&mut self, before: &Director) {
+        self.why = Some(Why::NextTrack);
+        // (They count apart, and the same number would pass for the same look.)
+        self.picked = self.picked.max(before.picked) + 1;
+    }
+
     /// Why what is showing came on, in words (set recordings keep it).
     pub fn why(&self) -> &'static str {
         self.why.map_or("", Why::words)

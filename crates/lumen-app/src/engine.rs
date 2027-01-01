@@ -228,6 +228,9 @@ pub struct Engine {
     /// The tempo the clock last wrote, to tell a user edit from our own.
     wrote_bpm: f64,
     pub time_s: f64,
+    /// Not the set's lights but a try beside them (the player on the parts
+    /// page): what it does isn't written in the night's log.
+    pub rehearses: bool,
     seen_hits: [u64; 2],
     prev_section: Option<lumen_core::Section>,
     /// Seconds since the music last made a sound.
@@ -320,6 +323,7 @@ impl Engine {
             set_log: Vec::new(),
             noted: Default::default(),
             switched_off: None,
+            rehearses: false,
             quiet_s: 0.0,
             bass_cut: Default::default(),
             quiet_hits: 0,
@@ -359,6 +363,22 @@ impl Engine {
     pub fn set_flash_safe(&mut self, on: bool) {
         self.pressed("flash-safe", if on { "on" } else { "off" });
         self.comp.director.flash_safe = on;
+    }
+
+    /// Hold to build, and let go to drop.
+    pub fn hold_to_build(&mut self, down: bool) {
+        self.pressed(if down { "hold to build" } else { "let go to drop" }, "");
+        if down {
+            self.comp.sections.force(lumen_core::Section::BuildUp, 64);
+        } else {
+            self.comp.sections.force(lumen_core::Section::Drop, 16);
+        }
+    }
+
+    /// Auto keeps to the colours that were picked, or doesn't.
+    pub fn lock_colours(&mut self, lock: bool) {
+        self.pressed("lock colours", if lock { "on" } else { "off" });
+        self.comp.director.palettes = !lock;
     }
 
     /// Hold the look, or let it go.
@@ -712,7 +732,10 @@ impl Engine {
         let to = style.watch(self.comp.director.genre, track, &now);
         self.style = style;
         if let Some(genre) = to {
-            self.comp.director.genre = genre;
+            let was = std::mem::replace(&mut self.comp.director.genre, genre);
+            if genre != was && !self.rehearses {
+                log::info("auto", format!("style: {} ({})", genre.name(), self.style.why.as_deref().unwrap_or("")));
+            }
         }
     }
 

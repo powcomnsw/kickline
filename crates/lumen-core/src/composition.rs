@@ -854,6 +854,7 @@ impl Composition {
             return false;
         }
         std::mem::swap(&mut b.director, &mut self.director_rt);
+        self.director_rt.takes_over_from(&b.director);
         std::mem::swap(&mut b.auto, &mut self.auto);
         let (list, was) = (self.palettes.clone(), self.beat);
         self.palettes.active = b.palettes.active;
@@ -1987,6 +1988,8 @@ mod tests {
         let old = |share: f32| move |t: f64| Some(mixing(share, true, 1, 300.0 + t * 150.0 / 60.0));
         run(&mut c, 0.05, old(0.48));
         assert_eq!((&c.director_rt.look_name, &c.beside.as_ref().unwrap().director.look_name), (&second, &first));
+        // ("First look" and "its bars were up", said the log: why it had come on beside the first.)
+        assert_eq!(c.director_rt.why(), "the next track");
         let after = (lit(&c.beside.as_ref().unwrap().auto), lit(&c.auto));
         assert!((before.0 - after.0).abs() < 0.12 && (before.1 - after.1).abs() < 0.12, "{before:?} {after:?}");
         run(&mut c, 3.0, old(0.1));

@@ -5,7 +5,6 @@ use crate::engine::Engine;
 use crate::{theme};
 use eframe::egui::{self, RichText};
 use lumen_core::controls::{ControlMap, Event, Message, Target};
-use lumen_core::Section;
 use std::net::UdpSocket;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -262,7 +261,7 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
             Target::Auto => {
                 e.set_auto(!e.comp.director.on);
             }
-            Target::Drop => e.comp.sections.force(Section::BuildUp, 64),
+            Target::Drop => e.hold_to_build(true),
             Target::Column(c) => e.comp.launch_column(c as usize),
             Target::NextCue => e.next_cue(),
             Target::Cue(c) => e.go_to_cue(c as usize),
@@ -282,7 +281,7 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
             }
             _ => {}
         },
-        Event::Release(Target::Drop) => e.comp.sections.force(Section::Drop, 16),
+        Event::Release(Target::Drop) => e.hold_to_build(false),
         Event::Release(_) => {}
     }
     false
@@ -424,6 +423,7 @@ fn control_row(engine: &mut Engine, ui: &mut egui::Ui, tg: Target) {
 mod tests {
     use super::*;
     use lumen_core::controls::Source;
+    use lumen_core::Section;
 
     fn engine() -> Engine {
         let p = crate::stage::example_show();

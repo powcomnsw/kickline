@@ -44,7 +44,9 @@ pub enum Hears {
 
 impl Engine {
     pub fn set_audio(&mut self, src: AudioSource) {
-        log::info("audio", format!("source: {}", src.label()));
+        if !self.rehearses {
+            log::info("audio", format!("source: {}", src.label()));
+        }
         self.audio = src;
         self.missing = None;
         self.tempo_by_hand = false;

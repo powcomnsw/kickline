@@ -125,6 +125,7 @@ impl Worker {
         // (Through its saved form: a show as it is when opened, nothing of what is playing now.)
         let show = serde_json::to_string(&show).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<Project>(&t).map_err(|e| e.to_string()))?;
         let mut lights = Engine::new(show.composition, show.output);
+        lights.rehearses = true;
         lights.sync = sync;
         lights.sync.link_enabled = false;
         lights.audio_settings = settings;

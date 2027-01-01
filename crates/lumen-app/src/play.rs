@@ -842,7 +842,7 @@ fn what_auto_may_do(engine: &mut Engine, ui: &mut egui::Ui) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let mut lock = !engine.comp.director.palettes;
         if util::tick_box(ui, &mut lock, "Lock colours").on_hover_text("Auto keeps the palette you picked instead of changing it").changed() {
-            engine.comp.director.palettes = !lock;
+            engine.lock_colours(lock);
         }
     });
 }

@@ -40,6 +40,9 @@ pub(super) struct Noted {
 impl Engine {
     /// With every step: what is another than it was goes into the history of the set, and the log.
     pub(super) fn note_the_night(&mut self) {
+        if self.rehearses {
+            return;
+        }
         self.note_the_look();
         self.note_the_music();
     }
@@ -67,7 +70,9 @@ impl Engine {
             let name = crate::names::named(&self.comp, &rt.look_name).unwrap_or_else(|| rt.look_name.clone());
             // ("Drop · Chase" says the part it is for.)
             let of_part = if name.starts_with(part.name()) { String::new() } else { format!("{}: ", part.name()) };
-            log::note("look", format!("{of_part}{name}, {} ({why})", rt.palette_name));
+            // (No colours of Auto's while they are locked.)
+            let colours = if rt.palette_name.is_empty() { String::new() } else { format!(", {}", rt.palette_name) };
+            log::note("look", format!("{of_part}{name}{colours} ({why})"));
         }
         if to_history {
             let drop = part == Section::Drop && before.is_none_or(|l| l.section != part);
@@ -228,6 +233,37 @@ mod tests {
         n.e.track.name.clear();
         n.play(1.0);
         assert_eq!(of(&log::on_disk::said_here(), "track"), ["Mixxx shows Some track", "Mixxx shows none"]);
+    }
+
+    /// The player on the parts page has lights of its own, to show what they
+    /// would do. They wrote "source: the player" and "first look" into the log
+    /// of the set that was playing.
+    #[test]
+    fn a_try_beside_the_set_writes_nothing() {
+        let mut n = Night::new();
+        n.e.rehearses = true;
+        n.e.set_auto(true);
+        let _ = log::on_disk::said_here();
+        n.e.start_demo_audio();
+        n.play(20.0);
+        n.e.hand.set_blackout(true);
+        n.play(0.1);
+        let said = log::on_disk::said_here();
+        assert!(n.seen.len() > 1 && said.is_empty(), "{said:?}");
+    }
+
+    #[test]
+    fn locked_colours_are_in_the_log_and_not_an_empty_name() {
+        let mut n = Night::new();
+        let _ = log::on_disk::said_here();
+        n.e.lock_colours(true);
+        n.e.set_auto(true);
+        n.play(3.0);
+        let said = log::on_disk::said_here();
+        assert_eq!(of(&said, "pressed"), ["lock colours: on", "auto on"]);
+        assert!(of(&said, "look").iter().all(|l| !l.contains(",  (") && !l.contains(", (")), "{said:?}");
+        n.e.lock_colours(false);
+        assert!(n.e.comp.director.palettes);
     }
 
     /// Blackout, a light test: who had the lights is in it, and what was pressed in full.

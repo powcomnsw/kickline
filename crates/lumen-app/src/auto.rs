@@ -199,8 +199,13 @@ pub fn page(engine: &mut Engine, nav: &mut Nav, ui: &mut egui::Ui) {
                     ui.add(egui::Slider::new(&mut engine.comp.director.under_manual, 0.0..=1.0).custom_formatter(|x, _| format!("{:.0}%", x * 100.0)));
                 });
             }
-            ui.checkbox(&mut engine.comp.director.flash_safe, "Flash-safe: never use strobing effects");
-            ui.checkbox(&mut engine.comp.director.palettes, "Let Auto change the colour palette");
+            let (mut safe, mut change) = (engine.comp.director.flash_safe, engine.comp.director.palettes);
+            if ui.checkbox(&mut safe, "Flash-safe: never use strobing effects").changed() {
+                engine.set_flash_safe(safe);
+            }
+            if ui.checkbox(&mut change, "Let Auto change the colour palette").changed() {
+                engine.lock_colours(!change);
+            }
             ui.checkbox(&mut engine.comp.director.show_mode, "Show mode: keep output and Auto on all night, and keep looking for the music")
                 .on_hover_text("Saved with the show. When the app opens it switches output and Auto on and keeps trying to find your last music source (for example rekordbox) until it does.");
         });
