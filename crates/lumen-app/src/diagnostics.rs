@@ -966,7 +966,7 @@ fn auto_check(engine: &Engine) -> Check {
     if muted {
         detail += "; your own layers are paused";
     }
-    if rt.hold {
+    if rt.held() {
         detail += "; held";
     }
     if rt.look_name.is_empty() || usable == 0 {

@@ -212,7 +212,7 @@ pub fn state_of(e: &Engine) -> Vec<(String, f32)> {
         (Target::Crossfade.osc_address(), e.comp.crossfade),
         (Target::Blackout.osc_address(), e.hand.blackout() as u8 as f32),
         (Target::Auto.osc_address(), e.comp.director.on as u8 as f32),
-        (Target::Hold.osc_address(), e.comp.director_rt.hold as u8 as f32),
+        (Target::Hold.osc_address(), e.comp.director_rt.held() as u8 as f32),
         (Target::Energy.osc_address(), e.comp.director.energy),
         (Target::FlashSafe.osc_address(), e.comp.director.flash_safe as u8 as f32),
         (Target::Link.osc_address(), e.sync.link_enabled as u8 as f32),
@@ -266,7 +266,7 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
             Target::NextCue => e.next_cue(),
             Target::Cue(c) => e.go_to_cue(c as usize),
             Target::Tap => return true,
-            Target::Hold => e.set_hold(!e.comp.director_rt.hold && e.comp.director.on),
+            Target::Hold => e.set_hold(!e.comp.director_rt.held() && e.comp.director.on),
             Target::Skip => e.skip_look(),
             Target::NeverUse => crate::looks::never_use_live(e),
             Target::NextColours => e.next_colours(),
@@ -627,9 +627,9 @@ mod tests {
         assert!(e.comp.director.auto_style);
         e.comp.director.on = true;
         apply(&mut e, Event::Press(Target::Hold));
-        assert!(e.comp.director_rt.hold);
+        assert!(e.comp.director_rt.held());
         apply(&mut e, Event::Press(Target::Hold));
-        assert!(!e.comp.director_rt.hold);
+        assert!(!e.comp.director_rt.held());
         let d = crate::engine::describe_control(Some(9000));
         assert_eq!(d["osc_in_port"], 9000);
         let list = d["addresses"].as_array().unwrap();

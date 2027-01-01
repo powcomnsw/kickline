@@ -29,6 +29,7 @@ mod pick;
 mod rules;
 mod settings;
 mod slots;
+mod stand;
 mod track;
 mod turns;
 mod why;
@@ -37,6 +38,7 @@ use energy::Energy;
 use landing::Landing;
 use pick::{Dice, Picks, Wanted};
 use slots::{Light, Slots};
+use stand::{Music, Stand};
 use track::{Track, COLOURS_BEATS};
 use turns::{may_file, may_own, FileTurns, StageTurns};
 use why::Why;
@@ -148,8 +150,8 @@ pub struct Director {
     landing: Landing,
     last_section: Option<Section>,
     slots: Slots,
-    /// Freeze what Auto is showing.
-    pub hold: bool,
+    /// Who decides what shows: Auto, or the DJ.
+    stand: Stand,
     /// What Auto is showing: (what it is, effect name).
     pub now: Vec<(String, String)>,
     pub palette_name: String,
@@ -178,15 +180,12 @@ pub struct Director {
     held_over: bool,
     /// Play this now: a look's id, or "fx:<id>" for an effect file (a button asks for it).
     pub preview: Option<String>,
-    /// What is showing was asked for by hand: it stays, on or off, until the next change.
-    tried: bool,
     /// Move on to another look of this part now (asked once, done once).
     pub skip: bool,
     /// Bars until the look changes by itself, while that is known.
     pub next_in_bars: Option<u32>,
     /// In a drop that goes by the DJ's own order: another look has the next turn.
     another_next: bool,
-    idle: bool,
     /// The calm look that last had its turn between tracks, and the beat it (or one being tried) came on.
     calm_last: String,
     calm_at: f64,
@@ -209,7 +208,7 @@ impl Default for Director {
             landing: Landing::default(),
             last_section: None,
             slots: Slots::default(),
-            hold: false,
+            stand: Stand::default(),
             now: Vec::new(),
             palette_name: String::new(),
             picks: Picks::default(),
@@ -227,8 +226,6 @@ impl Default for Director {
             picked: 0,
             held_over: false,
             preview: None,
-            tried: false,
-            idle: false,
             calm_last: String::new(),
             calm_at: 0.0,
             file_turns: FileTurns::default(),
@@ -310,7 +307,7 @@ impl Director {
     fn next_turn(&self, s: &DirectorSettings) -> Option<(u8, Vec<Option<choreography::Turned>>)> {
         // (One the DJ made keeps the colours he gave it, and one asked for by hand is left as it is.)
         let own = self.look_name.starts_with(stage_look::PREFIX);
-        if !s.drops_develop || self.another_next || self.tried || self.look.is_none() {
+        if !s.drops_develop || self.another_next || self.stand.tried() || self.look.is_none() {
             return None;
         }
         (self.turn + 1..=2).filter(|n| *n == 1 || !own).find_map(|n| Some((n, self.slots.turned(n)?)))
@@ -347,7 +344,7 @@ impl Director {
         self.look = Some(look);
         self.look_name = name;
         self.picked += 1;
-        self.tried = false;
+        self.stand.shows_by_hand(false);
         self.bars_in_look = 0;
         self.turn = 0;
         self.slots.put(s, look, &stand_ins, of_stage.as_ref(), how.at_once, inp, auto, beat);
@@ -372,20 +369,30 @@ impl Director {
         let Some(what) = what else { return false };
         self.put_on(s, what, How::BY_HAND, inp, auto, beat);
         self.why = Some(Why::ByHand);
-        self.tried = true;
+        self.stand.shows_by_hand(true);
         self.shown = Some(inp.section);
         self.calm_at = beat;
         true
     }
 
-    /// Something asked for by hand is showing.
+    /// Something asked for by hand is showing: it stays until the next change.
     pub fn trying(&self) -> bool {
-        self.tried
+        self.stand.tried()
+    }
+
+    /// What shows is held.
+    pub fn held(&self) -> bool {
+        self.stand.held()
+    }
+
+    /// Hold what shows, or let it go.
+    pub fn hold(&mut self, on: bool) {
+        self.stand.hold(on);
     }
 
     /// What is being tried is no longer wanted: it stays only if Auto may play it.
     pub fn let_go(&mut self) {
-        self.tried = false;
+        self.stand.shows_by_hand(false);
     }
 
     /// The effect file or the stage's own look playing by itself just now, by name.
@@ -410,9 +417,9 @@ impl Director {
         if beat < self.calm_at {
             self.calm_at = beat; // the clock was set back
         }
-        let time_up = !self.hold && beat - self.calm_at >= CALM_BEATS && list.iter().any(|id| *id != self.look_name);
+        let time_up = !self.stand.held() && beat - self.calm_at >= CALM_BEATS && list.iter().any(|id| *id != self.look_name);
         // Switched off, or taken away. (One that is being tried has its time first.)
-        let gone = !self.tried && !list.contains(&self.look_name.as_str());
+        let gone = !self.stand.tried() && !list.contains(&self.look_name.as_str());
         if !(starting || time_up || gone) {
             return;
         }
@@ -459,6 +466,8 @@ impl Director {
     /// one playing: it knows what has had its turn, and shows nothing yet.
     /// `beat` is that track's own.
     pub fn beside(&self, beat: f64) -> Director {
+        let mut stand = self.stand;
+        stand.shows_by_hand(false);
         Director {
             last_beat: beat,
             track: self.track.beside(beat),
@@ -473,7 +482,7 @@ impl Director {
             landing: self.landing.beside(beat),
             new_track: None,
             mixing: false,
-            tried: false,
+            stand,
             skip: false,
             energy: self.energy.no_more_than(0.6),
             ..self.clone()
@@ -494,13 +503,13 @@ impl Director {
 
     /// The groups have changed and the layers are new: what was showing goes on them, and stays its time.
     fn put_back(&mut self, s: &DirectorSettings, inp: &Input, auto: &mut [Layer], beat: f64) {
-        let (tried, bars, picked) = (self.tried, self.bars_in_look, self.picked);
+        let (stand, bars, picked) = (self.stand, self.bars_in_look, self.picked);
         let file = self.look_name.strip_prefix("fx:").and_then(registry::ready).map(Turn::File);
         let own = || self.showing.clone().filter(|l| l.engine_id() == self.look_name).map(Turn::Own);
         if let Some(what) = file.or_else(own).or(self.look.map(Turn::Look)) {
             self.put_on(s, what, How::BY_HAND, inp, auto, beat);
         }
-        (self.tried, self.bars_in_look, self.picked) = (tried, bars, picked);
+        (self.stand, self.bars_in_look, self.picked) = (stand, bars, picked);
     }
 
     /// The layers Auto would play this with, for a picture of it on the stage:
@@ -537,7 +546,7 @@ impl Director {
     /// What is on top of the look showing, group by group: as it is set now, so
     /// a change is seen at once.
     fn modify(&mut self, s: &DirectorSettings, auto: &mut [Layer]) {
-        let own = self.look_name.strip_prefix(stage_look::PREFIX).and_then(|id| s.stage_looks.iter().find(|l| l.id == id).filter(|_| !self.tried).or(self.showing.as_ref()));
+        let own = self.look_name.strip_prefix(stage_look::PREFIX).and_then(|id| s.stage_looks.iter().find(|l| l.id == id).filter(|_| !self.stand.tried()).or(self.showing.as_ref()));
         self.slots.modify(s, own, s.look_modifiers.get(&self.look_name).copied().unwrap_or_default(), auto);
     }
 
@@ -558,17 +567,17 @@ impl Director {
         let now = self.listen(s, inp, heard);
         let mut stale = self.stale(s, inp);
         if inp.idle && stale == Some(Stale::Gone) {
-            self.tried = false; // so the calm looks take over again
+            self.stand.shows_by_hand(false); // so the calm looks take over again
         }
         if self.play_what_was_asked_for(s, inp, auto) {
             stale = None;
         }
         // The music has stopped for good: idle calmly rather than go dark.
-        let was_idle = std::mem::replace(&mut self.idle, inp.idle);
+        let music = self.stand.music(inp.idle);
         if inp.idle {
-            self.step_calm(s, inp, auto, !was_idle, now.beat);
+            self.step_calm(s, inp, auto, music == Music::Stopped, now.beat);
         }
-        let due = self.due(s, inp, stale, was_idle && !inp.idle);
+        let due = self.due(s, inp, stale, music == Music::IsBack);
         self.next_in_bars = self.changes_in(s, inp);
         // A long drop changes its look first, and only then has another. (In the DJ's own order the
         // next one comes at once: he said what plays, and in which order.)
@@ -592,9 +601,9 @@ impl Director {
             new_bar: beat >= was && (was / bar).floor() != (beat / bar).floor(),
             hit: false,
         };
-        self.track.follow(s, inp, self.new_track.is_some() || self.idle && !inp.idle, &mut self.dice);
+        self.track.follow(s, inp, self.new_track.is_some() || self.stand.calm() && !inp.idle, &mut self.dice);
         // The moment before a drop. (Not in a mix, unless it has begun.)
-        let before = Landing::wanted(s) && !self.hold && !inp.idle && !self.tried && (!self.mixing || self.landing.waits());
+        let before = Landing::wanted(s) && self.stand.autos_own() && !inp.idle && (!self.mixing || self.landing.waits());
         now.hit = self.landing.wait(s, inp, before, heard, beat, now.dbeat);
         self.energy.step(s, inp, now.new_part, Landing::up_by(s, inp, before), now.dbeat);
         if inp.phrase.new_bar {
@@ -608,16 +617,16 @@ impl Director {
         // An effect file that was taken away, unticked or switched off makes room at once.
         // (Nor is one of the stage's own kept that was switched off, deleted, or lost its groups. The files in it were chosen in it.)
         let own = self.look_name.strip_prefix(stage_look::PREFIX);
-        let trying = self.showing.as_ref().filter(|_| self.tried && own.is_some());
+        let trying = self.showing.as_ref().filter(|_| self.stand.tried() && own.is_some());
         let own_gone = own.is_some_and(|id| trying.map_or_else(|| !s.stage_looks.iter().any(|l| l.id == id && may_own(s, l, inp)), |l| !l.fits(inp.groups)));
-        let may = |e: &EffectFile| if self.tried || own.is_some() { !(s.flash_safe && e.tags.strobe) } else { may_file(s, e) };
+        let may = |e: &EffectFile| if self.stand.tried() || own.is_some() { !(s.flash_safe && e.tags.strobe) } else { may_file(s, e) };
         let file_gone = self.slots.iter().any(|sl| matches!(&sl.base, Some(Generator::Library(c)) if registry::ready(&c.id).is_none_or(|e| !may(&e))));
-        let flashes = self.tried && s.flash_safe && (self.look.is_some_and(|l| l.strobe()) || trying.is_some_and(StageLook::strobe));
+        let flashes = self.stand.tried() && s.flash_safe && (self.look.is_some_and(|l| l.strobe()) || trying.is_some_and(StageLook::strobe));
         if file_gone || own_gone || flashes {
             return Some(Stale::Gone);
         }
         // (One that is being tried only has to give way to Flash-safe, or when nothing of it is left.)
-        let look = self.look.filter(|l| !self.tried && !pick::may(s, l, inp.steady))?;
+        let look = self.look.filter(|l| !self.stand.tried() && !pick::may(s, l, inp.steady))?;
         if inp.steady || !pick::may(s, look, true) {
             return Some(Stale::Off);
         }
@@ -650,11 +659,11 @@ impl Director {
         // does whatever follows a pause.
         let calm = matches!(inp.section, Section::Groove | Section::Melodic);
         let settling = calm && inp.beats_in < CALM_SETTLE_BEATS && self.shown.is_some_and(|p| p != Section::Pause);
-        let part = self.shown != Some(inp.section) && !settling && !self.hold;
-        let skip = std::mem::take(&mut self.skip) && !self.hold;
+        let part = self.shown != Some(inp.section) && !settling && !self.stand.held();
+        let skip = std::mem::take(&mut self.skip) && !self.stand.held();
         // Another track took over: a look of its own, whatever its part.
-        let over = self.new_track.take().filter(|_| !self.hold);
-        if self.hold {
+        let over = self.new_track.take().filter(|_| !self.stand.held());
+        if self.stand.held() {
             self.held_over = self.shown != Some(inp.section);
         }
         if inp.idle {
@@ -684,13 +693,13 @@ impl Director {
     fn time_is_up(&self, s: &DirectorSettings, inp: &Input) -> bool {
         let line = inp.phrase.new_bar && inp.phrase.bar_in_phrase.is_multiple_of(LINE_BARS);
         let long = !matches!(inp.section, Section::Pause | Section::Drop) || inp.beats_in >= s.genre.profile().bar_beats() * 8;
-        !self.hold && line && self.bars_in_look >= s.min_bars() && long && !self.part_soon(inp)
+        !self.stand.held() && line && self.bars_in_look >= s.min_bars() && long && !self.part_soon(inp)
     }
 
     /// Bars until the look changes by itself: its time, then the next
     /// eight-bar line. None when it won't, or the next part comes first or right after.
     fn changes_in(&self, s: &DirectorSettings, inp: &Input) -> Option<u32> {
-        if self.hold || inp.idle || inp.section == Section::Pause {
+        if self.stand.held() || inp.idle || inp.section == Section::Pause {
             return None;
         }
         let p = s.genre.profile();
@@ -720,7 +729,7 @@ impl Director {
         self.held_over = false;
         if let (Some(part), Some(look)) = (self.shown.filter(|p| *p != inp.section), self.look) {
             // (Not one that was only being tried: that isn't the part's own look.)
-            self.left = (!self.tried).then(|| Left { part, look, by_itself: self.by_itself().map(str::to_string), at: inp.beat });
+            self.left = (!self.stand.tried()).then(|| Left { part, look, by_itself: self.by_itself().map(str::to_string), at: inp.beat });
         }
         let back = back.and_then(|l| Self::had_before(s, l, inp));
         let quick = !matches!(back, Some(Turn::File(_))) && matches!(inp.section, Section::Pause | Section::Drop);
@@ -769,7 +778,7 @@ impl Director {
     /// bars to ease.
     fn land(&mut self, s: &DirectorSettings, inp: &Input, now: &Moment) {
         let bar = s.genre.profile().bar_beats() as f64;
-        if now.new_part && inp.section == Section::Drop && !inp.idle && !self.hold && self.look.is_some() {
+        if now.new_part && inp.section == Section::Drop && !inp.idle && !self.stand.held() && self.look.is_some() {
             self.landing.hit(now.beat, bar * if inp.drop.is_some_and(|d| d >= 1.0) { 2.0 } else { 1.0 });
         }
         if now.hit && !inp.idle && inp.section != Section::Pause {
@@ -781,7 +790,7 @@ impl Director {
     /// they have had their time. `over`: the beats the next track comes in over.
     fn colour(&mut self, s: &DirectorSettings, inp: &Input, now: &Moment, changed: bool, over: Option<f32>, palettes: &mut Palettes) {
         let time_up = || now.new_bar && !self.part_soon(inp) && now.beat - self.track.coloured_at >= COLOURS_BEATS;
-        if !s.palettes || self.hold || !(changed && inp.section != Section::Pause || time_up()) {
+        if !s.palettes || self.stand.held() || !(changed && inp.section != Section::Pause || time_up()) {
             return;
         }
         self.track.coloured_at = now.beat;

@@ -818,7 +818,7 @@ impl LumenApp {
                 v.e.next_cue();
             }
             if ctx.input(|i| i.key_pressed(egui::Key::H) && !i.modifiers.command) {
-                v.e.set_hold(!v.e.comp.director_rt.hold);
+                v.e.set_hold(!v.e.comp.director_rt.held());
             }
             keys::rest(v.e, &mut v.s.said, &mut v.s.nav, ctx);
             // While recording, 1 to 5 mark which part of the song is playing.
@@ -1192,7 +1192,7 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
             v.s.nav.mode = Mode::Perform;
         } else if arg == "--hold" {
             // (These four are for pictures of the Live page's states.)
-            v.e.comp.director_rt.hold = true;
+            v.e.comp.director_rt.hold(true);
         } else if let Some(id) = arg.strip_prefix("--try=") {
             v.e.comp.director_rt.preview = Some(id.to_string());
         } else if let Some(id) = arg.strip_prefix("--scene=") {

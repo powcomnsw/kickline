@@ -467,7 +467,7 @@ impl Mixed {
         let g = &mut self.e.comp.gains;
         (self.e.comp.master, g.left, g.centre, g.right) = (1.0, 1.0, 1.0, 1.0);
         self.e.comp.director.mix = AutoMix::Alone;
-        self.e.comp.director_rt.hold = false;
+        self.e.comp.director_rt.hold(false);
         self.e.set_auto(true);
         self.bass = true;
         if !self.music {

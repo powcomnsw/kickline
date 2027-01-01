@@ -353,7 +353,7 @@ pub fn part_soon(engine: &Engine) -> Option<Coming> {
 
 /// What comes next, in a line: when the look changes, or why it stays.
 pub fn next_words(engine: &Engine) -> String {
-    let (idle, listening, held) = (engine.comp.idle, engine.comp.sections.listening(), engine.comp.director_rt.hold);
+    let (idle, listening, held) = (engine.comp.idle, engine.comp.sections.listening(), engine.comp.director_rt.held());
     let next = engine.comp.director_rt.next_in_bars.filter(|_| !idle && listening);
     match (held, next) {
         (true, _) => "Held: this look stays until you release it".to_string(),
@@ -380,7 +380,7 @@ pub fn live_bar(engine: &mut Engine, ui: &mut egui::Ui) {
     let now = live(&engine.comp);
     let sec = engine.comp.sections.current();
     let listening = engine.comp.sections.listening();
-    let held = engine.comp.director_rt.hold;
+    let held = engine.comp.director_rt.held();
     let idle = engine.comp.idle;
     egui::Frame::new().fill(t.panel).stroke(crate::theme::edge()).corner_radius(t.radius).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
         ui.set_width(ui.available_width());

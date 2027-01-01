@@ -196,7 +196,7 @@ fn it_only_goes_dark_when_it_should() {
     };
     assert_eq!(on(&|_| {}), 0.0);
     assert!(on(&|r| r.s.before_drop = BeforeDrop::Nothing) > 0.5);
-    assert!(on(&|r| r.d.hold = true) > 0.5);
+    assert!(on(&|r| r.d.hold(true)) > 0.5);
     assert!(on(&|r| r.d.mixing(true)) > 0.5);
     assert!(on(&|r| r.drop_ahead = None) > 0.5, "another part is next");
 }
@@ -468,11 +468,11 @@ fn a_look_waits_for_the_mix() {
     r.d.mixing(true);
     r.play_from(Section::Groove, 8, 160);
     assert_eq!(r.d.look_name, look);
-    r.d.hold = true;
+    r.d.hold(true);
     r.d.new_track(6.0);
     r.play_from(Section::Groove, 168, 8);
     assert_eq!(r.d.look_name, look, "held");
-    r.d.hold = false;
+    r.d.hold(false);
     r.d.mixing(false);
     r.play_from(Section::Groove, 176, 64);
     assert_ne!(r.d.look_name, look);
@@ -574,14 +574,14 @@ fn the_look_stays_on_when_the_groups_change() {
 fn hold_freezes_the_look() {
     let mut r = Rig::new();
     r.play(Section::Groove, 8);
-    r.d.hold = true;
+    r.d.hold(true);
     let frozen = r.d.now.clone();
     let pal = r.pal.active;
     r.play(Section::Drop, 32);
     r.play(Section::Melodic, 32);
     assert_eq!(r.d.now, frozen);
     assert_eq!(r.pal.active, pal);
-    r.d.hold = false;
+    r.d.hold(false);
     r.play(Section::Drop, 16);
     assert_ne!(r.d.now, frozen);
 }
@@ -1114,7 +1114,7 @@ fn calm_looks_take_turns_slowly_between_tracks() {
     assert!(r.d.look_name.starts_with("groove"), "{}", r.d.look_name);
     assert_eq!(between(&mut r, 100)[0].0, "melodic-plasma");
     // Held, it stays.
-    r.d.hold = true;
+    r.d.hold(true);
     assert_eq!(between(&mut r, 400).len(), 1);
 }
 
@@ -1273,7 +1273,7 @@ fn skip_moves_on_to_another_look_at_once() {
     assert!(r.d.look_name.starts_with("groove") && r.d.look_name != was, "{was} -> {}", r.d.look_name);
     assert!(!r.d.skip, "asked once, done once");
     // Not while held: the hold is what the DJ asked for last.
-    r.d.hold = true;
+    r.d.hold(true);
     let was = r.d.look_name.clone();
     r.d.skip = true;
     r.play(Section::Groove, 1);
@@ -1302,10 +1302,10 @@ fn every_change_of_look_says_why_it_came() {
     r.play_from(Section::Drop, 2, 1);
     assert_eq!((r.d.why(), r.d.picked), ("switched off", 5));
     // Held through a change of part: the look comes when the hold goes.
-    r.d.hold = true;
+    r.d.hold(true);
     r.play(Section::Melodic, 8);
     assert_eq!(r.d.picked, 5);
-    r.d.hold = false;
+    r.d.hold(false);
     r.play_from(Section::Melodic, 8, 1);
     assert_eq!((r.d.why(), r.d.picked), ("hold released", 6));
     // Left alone in one long part, its bars run out.
@@ -1367,7 +1367,7 @@ fn the_bars_until_the_next_look_are_known() {
         bars += 1;
     }
     assert!(bars.abs_diff(said) <= 1, "said {said}, took {bars}");
-    r.d.hold = true;
+    r.d.hold(true);
     r.play_from(Section::Groove, 200, 1);
     assert_eq!(r.d.next_in_bars, None, "held: it doesn't change");
 }
@@ -1750,7 +1750,8 @@ fn a_strobe_cannot_be_tried_while_flash_safe_is_on() {
     dragon(&mut r);
     r.s.stage_looks[0].pieces[1].effect = "Strobe".into();
     for hold in [false, true] {
-        (r.s.flash_safe, r.d.hold) = (false, hold);
+        r.s.flash_safe = false;
+        r.d.hold(hold);
         r.d.preview = Some("stage:fire".into());
         r.play_from(Section::Drop, 7, 2);
         assert_eq!(r.d.look_name, "stage:fire");

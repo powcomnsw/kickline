@@ -280,7 +280,7 @@ impl Engine {
             "look": self.comp.director_rt.look_name,
             "palette": self.comp.director_rt.palette_name,
             "style": { "now": d.genre.name(), "auto_detect": d.auto_style, "why": self.style.why },
-            "auto": { "on": d.on, "mix": d.mix.name(), "hold": self.comp.director_rt.hold, "energy": d.energy },
+            "auto": { "on": d.on, "mix": d.mix.name(), "hold": self.comp.director_rt.held(), "energy": d.energy },
             "link": { "enabled": self.sync.link_enabled, "peers": self.link_status.as_ref().map_or(0, |l| l.peers), "following": self.clock.following_link() },
             "track": self.track.name,
             "lock": self.track.lock.as_ref().map(|l| serde_json::json!({ "level": l.level(), "track": l.track.label, "score": l.fit.score, "pitch": l.pitch, "by_sound": l.by_sound, "place_ok": self.track.place_ok, "part_by_track": self.track.part.map(|p| p.name()), "parts": self.parts_note() })),

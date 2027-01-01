@@ -693,7 +693,7 @@ fn headline(engine: &Engine, ui: &mut egui::Ui, size: f32) {
 fn three_buttons(engine: &mut Engine, ui: &mut egui::Ui, height: f32, never: bool) {
     let t = theme::current();
     let on = engine.comp.director.on;
-    let held = engine.comp.director_rt.hold;
+    let held = engine.comp.director_rt.held();
     let can = on && looks::live(&engine.comp).is_some() && !engine.comp.idle;
     let n = if never { 3.0 } else { 2.0 };
     let size = Vec2::new(((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0)) / n).floor(), height);
@@ -763,7 +763,7 @@ fn auto_switch(engine: &mut Engine, ui: &mut egui::Ui, height: f32) {
 fn next_line(engine: &Engine, ui: &mut egui::Ui, size: f32, cut: bool) {
     let t = theme::current();
     let rt = &engine.comp.director_rt;
-    let by_hand = rt.hold || (rt.trying() && !engine.comp.idle);
+    let by_hand = rt.held() || (rt.trying() && !engine.comp.idle);
     if let Some(c) = looks::part_soon(engine).filter(|_| !by_hand) {
         ui.label(one_line(ui, &coming_words(&c, t.text), 18.0, 13.0));
         return;
@@ -934,7 +934,7 @@ fn countdown(engine: &Engine, ui: &mut egui::Ui) {
     let (all, left) = match looks::part_soon(engine) {
         Some(c) => blocks(SOON_BARS, c.bars),
         None => {
-            let Some(left) = c.director_rt.next_in_bars.filter(|_| c.director.on && !c.idle && !c.director_rt.hold && c.sections.listening()) else { return };
+            let Some(left) = c.director_rt.next_in_bars.filter(|_| c.director.on && !c.idle && !c.director_rt.held() && c.sections.listening()) else { return };
             blocks(c.director.bars_between_looks(), left)
         }
     };
@@ -1019,7 +1019,7 @@ pub fn perform_page(engine: &mut Engine, play: &mut crate::clips::State, backdro
         None if on => vec![(looks::next_words(engine), t.text)],
         None => vec![("Auto off · press A".to_string(), t.text)],
     };
-    let auto_word = if engine.comp.director_rt.hold && on { ("Held", t.accent) } else if on { ("Auto on", t.weak) } else { ("Auto off", t.weak) };
+    let auto_word = if engine.comp.director_rt.held() && on { ("Held", t.accent) } else if on { ("Auto on", t.weak) } else { ("Auto off", t.weak) };
     let status = |engine: &Engine, ui: &mut egui::Ui| {
         ui.label(RichText::new(auto_word.0).size(20.0).color(auto_word.1));
         ui.add_space(8.0);

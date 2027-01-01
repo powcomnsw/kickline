@@ -112,7 +112,7 @@ impl Playing {
     /// This look, held, `seconds` after it came.
     fn look(&mut self, id: &str, seconds: f64) {
         self.e.play_scene(id);
-        self.e.comp.director_rt.hold = true;
+        self.e.comp.director_rt.hold(true);
         self.play(seconds);
         assert_eq!(self.e.comp.director_rt.look_name, id);
     }

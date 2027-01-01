@@ -202,8 +202,8 @@ impl Mixed {
                 }
             }
             3 | 4 => {
-                self.r.d.hold = !self.r.d.hold;
-                self.say(format!("Hold {}", self.r.d.hold));
+                self.r.d.hold(!self.r.d.held());
+                self.say(format!("Hold {}", self.r.d.held()));
             }
             5 | 6 => {
                 self.r.d.skip = true;
@@ -298,7 +298,7 @@ impl Mixed {
 
     /// A twentieth of a beat, and whether every promise was kept.
     fn step_and(&mut self, look: impl FnMut(&Rig, &Input)) -> Result<(), String> {
-        let (was, held, idle_was, asked, picks) = (self.r.d.look_name.clone(), self.r.d.hold, self.r.d.idle, self.r.d.preview.clone(), self.r.d.picked);
+        let (was, held, idle_was, asked, picks) = (self.r.d.look_name.clone(), self.r.d.held(), self.r.d.stand.calm(), self.r.d.preview.clone(), self.r.d.picked);
         // (Nor has one of the effect files in it been unticked.)
         let files_there = self.r.d.slots.iter().all(|s| !matches!(&s.base, Some(Generator::Library(f)) if !self.may(&format!("fx:{}", f.id), true)));
         let was_ok = (self.may(&was, true) || idle_was) && files_there;

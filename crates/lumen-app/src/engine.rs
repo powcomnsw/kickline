@@ -340,7 +340,7 @@ impl Engine {
 
     /// Skip: another look for this part, now. (Not while the look is held.)
     pub fn skip_look(&mut self) {
-        if self.comp.director.on && !self.comp.idle && !self.comp.director_rt.hold {
+        if self.comp.director.on && !self.comp.idle && !self.comp.director_rt.held() {
             self.pressed("skip", "");
             self.comp.director_rt.skip = true;
         }
@@ -384,14 +384,14 @@ impl Engine {
     /// Hold the look, or let it go.
     pub fn set_hold(&mut self, hold: bool) {
         self.pressed(if hold { "hold" } else { "hold released" }, "");
-        self.comp.director_rt.hold = hold;
+        self.comp.director_rt.hold(hold);
     }
 
     /// Auto on or off, by hand. Either way nothing is held.
     pub fn set_auto(&mut self, on: bool) {
         self.pressed(if on { "auto on" } else { "auto off" }, "");
         self.comp.director.on = on;
-        self.comp.director_rt.hold = false;
+        self.comp.director_rt.hold(false);
     }
 
     /// Go to a cue.

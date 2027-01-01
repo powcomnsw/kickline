@@ -793,7 +793,7 @@ impl Composition {
     fn run_beside(&mut self, user_playing: bool) {
         let dt = (self.time_s - self.mixed_at_s).clamp(0.0, 0.5);
         self.mixed_at_s = self.time_s;
-        let other = self.other_track.filter(|_| self.director.on && !self.idle && !self.director_rt.hold);
+        let other = self.other_track.filter(|_| self.director.on && !self.idle && !self.director_rt.held());
         if let Some(o) = other.filter(|o| !o.leaving && self.beside.as_ref().is_none_or(|b| b.id != o.id)) {
             self.beside = Some(Box::new(Beside { id: o.id, director: self.director_rt.beside(self.beat), auto: Vec::new(), palettes: self.palettes.clone(), phrase: Default::default(), beat: self.beat, from: None, share: 0.0 }));
         }
@@ -850,7 +850,7 @@ impl Composition {
     /// jumps. True then; else it needs a look of its own (`Director::new_track`).
     pub fn take_over(&mut self, id: u64) -> bool {
         let Some(mut b) = self.beside.take_if(|b| b.id == id) else { return false };
-        if self.director_rt.hold {
+        if self.director_rt.held() {
             return false;
         }
         std::mem::swap(&mut b.director, &mut self.director_rt);
@@ -2037,7 +2037,7 @@ mod tests {
         c.track_id = Some(1);
         run(&mut c, 6.0, |_| None);
         let (look, light) = (c.director_rt.look_name.clone(), lit(&c.auto));
-        c.director_rt.hold = true;
+        c.director_rt.hold(true);
         run(&mut c, 4.0, |t| Some(mixing(0.8, false, 2, t * 2.0)));
         assert!(c.beside.is_none() && !c.take_over(2));
         assert!(c.director_rt.look_name == look && (lit(&c.auto) - light).abs() < 0.15);

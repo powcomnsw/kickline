@@ -139,7 +139,7 @@ impl Composition {
             Plays::Auto => self.director.mix = AutoMix::Alone,
             Plays::Mine => {}
         }
-        self.director_rt.hold = false;
+        self.director_rt.hold(false);
         self.master = cue.master.clamp(0.0, 1.0);
         let now = self.palettes.list.get(self.palettes.active).map(|p| &p.name);
         if now != Some(&cue.palette) {
@@ -362,9 +362,9 @@ mod tests {
         c.director.mix = AutoMix::Layered;
         c.save_cue();
         assert_eq!(c.cues.iter().map(|q| q.plays).collect::<Vec<_>>(), [Plays::Mine, Plays::Auto, Plays::Both]);
-        c.director_rt.hold = true;
+        c.director_rt.hold(true);
         c.go_to_cue(0);
-        assert!(!c.director.on && !c.director_rt.hold);
+        assert!(!c.director.on && !c.director_rt.held());
         c.go_to_cue(1);
         assert_eq!((c.director.on, c.director.mix), (true, AutoMix::Alone));
         c.go_to_cue(2);
