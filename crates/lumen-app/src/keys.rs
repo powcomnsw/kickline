@@ -116,6 +116,22 @@ mod tests {
         }
     }
 
+    /// H held nothing, with Auto off: the button said "Release hold", and in
+    /// Show mode, which turns Auto on by itself, its first look would have stayed.
+    #[test]
+    fn hold_is_only_there_with_auto_on() {
+        let mut k = Kickline::with_the_face();
+        k.engine().set_auto(false);
+        k.press(Key::H);
+        assert!(!k.engine().comp.director_rt.held());
+        assert!(!k.sees("Release hold"));
+        k.engine().set_auto(true);
+        k.press(Key::H);
+        assert!(k.engine().comp.director_rt.held());
+        k.press(Key::H);
+        assert!(!k.engine().comp.director_rt.held());
+    }
+
     /// Next comes round to the first again.
     #[test]
     fn the_last_colours_are_followed_by_the_first() {

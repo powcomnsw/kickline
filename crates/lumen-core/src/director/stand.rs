@@ -14,7 +14,7 @@ pub(super) enum Stand {
     Tried,
     /// The DJ holds what shows, until he lets go. (`tried`: and had asked for it.)
     Held { tried: bool },
-    /// The music has stopped: calm looks, by turns. Hold stays pressed through it.
+    /// The music has stopped: calm looks, by turns. (`held`: this one, until there is music.)
     Calm { tried: bool, held: bool },
 }
 
@@ -64,15 +64,17 @@ impl Stand {
         *self = Stand::of(self.calm(), self.held(), by_hand);
     }
 
-    /// The music plays, or doesn't.
+    /// The music plays, or doesn't. When it stops, and when it is back, what
+    /// was held makes way, and the hold ends with it: what comes instead is
+    /// Auto's own pick, and nobody asked for that to stay.
     pub fn music(&mut self, stopped: bool) -> Music {
-        let was = self.calm();
-        *self = Stand::of(stopped, self.held(), self.tried());
-        match (was, stopped) {
+        let music = match (self.calm(), stopped) {
             (false, true) => Music::Stopped,
             (true, false) => Music::IsBack,
-            _ => Music::GoesOn,
-        }
+            _ => return Music::GoesOn,
+        };
+        *self = Stand::of(stopped, false, self.tried());
+        music
     }
 }
 
@@ -104,8 +106,9 @@ mod tests {
                 assert_eq!((a.held(), a.tried(), a.calm()), (s.held(), on, s.calm()), "by hand {on} in {s:?}");
                 let mut a = s;
                 let music = a.music(on);
-                assert_eq!((a.held(), a.tried(), a.calm()), (s.held(), s.tried(), on), "stopped {on} in {s:?}");
-                assert_eq!(music, if s.calm() == on { Music::GoesOn } else if on { Music::Stopped } else { Music::IsBack });
+                let goes_on = s.calm() == on;
+                assert_eq!((a.held(), a.tried(), a.calm()), (s.held() && goes_on, s.tried(), on), "stopped {on} in {s:?}");
+                assert_eq!(music, if goes_on { Music::GoesOn } else if on { Music::Stopped } else { Music::IsBack });
             }
         }
     }

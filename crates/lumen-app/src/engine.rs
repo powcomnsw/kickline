@@ -381,8 +381,11 @@ impl Engine {
         self.comp.director.palettes = !lock;
     }
 
-    /// Hold the look, or let it go.
+    /// Hold the look, or let it go. (With Auto off there is none to hold.)
     pub fn set_hold(&mut self, hold: bool) {
+        if hold && !self.comp.director.on {
+            return;
+        }
         self.pressed(if hold { "hold" } else { "hold released" }, "");
         self.comp.director_rt.hold(hold);
     }

@@ -302,6 +302,7 @@ impl Mixed {
         // (Nor has one of the effect files in it been unticked.)
         let files_there = self.r.d.slots.iter().all(|s| !matches!(&s.base, Some(Generator::Library(f)) if !self.may(&format!("fx:{}", f.id), true)));
         let was_ok = (self.may(&was, true) || idle_was) && files_there;
+        let may_stay = (self.may(&was, false) || idle_was) && files_there;
         self.r.step_and(self.part, self.beats_in, look);
         let (now, why) = (self.r.d.look_name.clone(), self.r.d.why());
         let by_hand = asked.is_some() && why == "asked for by hand";
@@ -327,7 +328,7 @@ impl Mixed {
         self.changed_at = self.r.beat;
         self.say(format!("   {was} -> {now} ({why})"));
         // Hold keeps the look, as long as it may be played and the music goes on.
-        if now != was && held && !by_hand && was_ok && !was.is_empty() && idle_was == self.r.idle && !self.r.idle {
+        if now != was && held && !by_hand && may_stay && !was.is_empty() && idle_was == self.r.idle && !self.r.idle {
             return Err(format!("{was} was held, and {now} came ({why})"));
         }
         if !self.r.idle && !by_hand && !self.may(&now, false) && self.everything_for(self.part).iter().any(|l| self.may(l, false)) {
@@ -336,7 +337,8 @@ impl Mixed {
         // In an order of his own: the next in it, and none left out without a
         // reason. (Back in a part left a moment ago, the look it had goes on.)
         let had = self.had[self.part.index()].as_deref() == Some(&now);
-        let back = why == "back to the part before" || had && self.r.beat - self.left_at[self.part.index()] < BACK_BEATS;
+        // (Auto counts from its own step, a twentieth of a beat after the part went.)
+        let back = why == "back to the part before" || had && self.r.beat - self.left_at[self.part.index()] < BACK_BEATS + 0.1;
         if !self.r.idle && !by_hand && self.r.s.own_order[self.part.index()].on && !back {
             let all = self.everything_for(self.part);
             let from = self.had[self.part.index()].as_ref().and_then(|h| all.iter().position(|x| x == h)).map_or(0, |i| i + 1);

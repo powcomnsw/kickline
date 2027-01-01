@@ -266,7 +266,7 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
             Target::NextCue => e.next_cue(),
             Target::Cue(c) => e.go_to_cue(c as usize),
             Target::Tap => return true,
-            Target::Hold => e.set_hold(!e.comp.director_rt.held() && e.comp.director.on),
+            Target::Hold => e.set_hold(!e.comp.director_rt.held()),
             Target::Skip => e.skip_look(),
             Target::NeverUse => crate::looks::never_use_live(e),
             Target::NextColours => e.next_colours(),

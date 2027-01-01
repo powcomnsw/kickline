@@ -107,7 +107,7 @@ While music plays, **DMX off** is red, and switching DMX off, **New show** and *
 |---|---|
 | **Blackout** | **B**, or the Blackout button. Press again to bring the lights back. It ends a light test and a sweep too |
 | **Master** | The Master slider in the top bar dims everything |
-| **Hold the look** | **H** keeps Auto on what it's showing |
+| **Hold the look** | **H** keeps Auto on what it's showing, until you press it again or the music stops |
 | **Next look** | **S**, **Skip** in Auto's column, or a pad |
 | **Never this look again** | **Never use** in Auto's column, or a pad. **Undo** beside it brings the look back |
 | **Next colours** | **C**, or a pad. Each palette can have a pad of its own |

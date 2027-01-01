@@ -23,7 +23,7 @@ Press **A**, or click **Auto off** on the Live page. It turns yellow and says **
 | 2 | **Auto only** | Your own layers go quiet while Auto is on, and come back when you switch it off |
 | 2 | **With my layers** | Your clips play on top and Auto fills in underneath. See [Play clips over Auto](05-Clips-and-layers.md#play-clips-over-auto) |
 | 3 | **Live now** | The part of the song, the look, and how many bars until the next one |
-| 4 | **Hold** | Keep this look until you press it again (**H**) |
+| 4 | **Hold** | Keep this look until you press it again (**H**), or the music stops |
 | 4 | **Skip** | Move on to another look for this part now |
 | 4 | **Never use** | Switch this look off for good. Auto moves on at once, and **Undo** appears under the buttons |
 | 5 | **Energy** | How energetic Auto is overall |

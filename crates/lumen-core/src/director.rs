@@ -630,6 +630,10 @@ impl Director {
         if inp.steady || !pick::may(s, look, true) {
             return Some(Stale::Off);
         }
+        // (Held, it stays all the same: the DJ would rather have it out of time than gone.)
+        if self.stand.held() {
+            return None;
+        }
         // Needing a beat that's unsure only counts if a beat-free look is there
         // to change to: otherwise every pick is just as stale, and the look
         // would change every frame.

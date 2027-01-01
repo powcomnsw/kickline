@@ -2088,3 +2088,70 @@ fn a_short_list_of_drop_looks_is_every_drops() {
     let seen: Vec<&str> = drops_of(&mut r, &[0.4, 0.8, 1.0, 0.4, 0.8, 1.0]).iter().map(|x| x.0.id).collect();
     assert!(seen.windows(2).all(|w| w[0] != w[1]), "{seen:?}");
 }
+
+/// Hold kept 20 of 40 looks: the others need the beat, and when that was
+/// unsure another came all the same.
+#[test]
+fn a_held_look_stays_when_the_beat_is_unsure() {
+    for part in [Section::Groove, Section::Drop, Section::BuildUp, Section::Melodic] {
+        for l in playbook::looks_for(part).filter(|l| !l.strobe()) {
+            let mut r = Rig::new();
+            r.s.off_looks = playbook::looks_for(part).filter(|x| x.id != l.id).map(|x| x.id.to_string()).collect();
+            r.play(part, 6);
+            assert_eq!(r.d.look_name, l.id);
+            r.s.off_looks.clear();
+            r.d.hold(true);
+            r.steady = false;
+            r.play(part, 40);
+            assert_eq!(r.d.look_name, l.id, "{}", r.d.why());
+            r.d.hold(false);
+            r.play(part, 1);
+            // (Where there is one that can do without.)
+            let others = playbook::looks_for(part).any(|x| !x.needs_beat());
+            assert_eq!(r.d.look_name == l.id, !l.needs_beat() || !others, "let go, it is as with any other");
+        }
+    }
+}
+
+/// What may not be seen goes, held or not.
+#[test]
+fn hold_does_not_keep_a_strobe_or_what_was_switched_off() {
+    let mut r = Rig::new();
+    r.s.flash_safe = false;
+    r.play(Section::Drop, 2);
+    r.d.preview = Some("drop-strobe".into());
+    r.d.hold(true);
+    r.play_from(Section::Drop, 2, 2);
+    assert_eq!(r.d.look_name, "drop-strobe");
+    r.s.flash_safe = true;
+    r.play_from(Section::Drop, 4, 1);
+    let now = r.d.look_name.clone();
+    assert!(now != "drop-strobe" && r.d.held());
+    r.s.off_looks.push(now.clone());
+    r.play_from(Section::Drop, 5, 1);
+    assert_ne!(r.d.look_name, now);
+}
+
+/// Held, and the music stopped: what came when it was back was Auto's own
+/// pick, and that was held through every part.
+#[test]
+fn hold_ends_when_the_music_stops() {
+    let mut r = Rig::new();
+    r.play(Section::Groove, 8);
+    r.d.hold(true);
+    // (A moment of quiet isn't the end of it.)
+    r.play(Section::Pause, 8);
+    assert!(r.d.held());
+    r.idle = true;
+    r.play(Section::Pause, 8);
+    assert!(!r.d.held());
+    // A calm look can be held too, until there is music.
+    r.d.hold(true);
+    r.play(Section::Pause, 8);
+    assert!(r.d.held());
+    r.idle = false;
+    r.play(Section::Groove, 8);
+    assert!(!r.d.held());
+    r.play(Section::Drop, 2);
+    assert!(r.d.look_name.starts_with("drop"), "{}", r.d.look_name);
+}
