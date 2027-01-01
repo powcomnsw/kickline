@@ -1,6 +1,8 @@
 //! The keys that work during a show, by one list: Setup › Controllers shows it.
 
-use crate::{theme, util, View};
+use crate::engine::Engine;
+use crate::places::Nav;
+use crate::{theme, util};
 use eframe::egui::{self, Key, RichText};
 use std::time::{Duration, Instant};
 
@@ -21,46 +23,49 @@ pub const LIST: [(&str, &str); 13] = [
     ("1 to 5", "Mark the part, while recording"),
 ];
 
+/// What a key has just done, where nothing on the page may show it.
+pub type Said = Option<(String, Instant)>;
+
 /// Say what a key did, where the page itself doesn't show it.
-fn say(v: &mut View, words: String) {
-    if v.s.mode != crate::Mode::Play {
-        v.s.said = Some((words, Instant::now()));
+fn say(said: &mut Said, nav: &mut Nav, words: String) {
+    if nav.mode != crate::Mode::Play {
+        *said = Some((words, Instant::now()));
     }
 }
 
 /// Skip, the colours, Tap and Flash-safe. (The others are in `pages`.)
-pub fn rest(v: &mut View, ctx: &egui::Context) {
+pub fn rest(engine: &mut Engine, said: &mut Said, nav: &mut Nav, ctx: &egui::Context) {
     // (A fresh press only: held down, they would run on.)
     let fresh = |k: Key| ctx.input(|i| !i.modifiers.command && crate::fresh_press(&i.events, k));
     if fresh(Key::S) {
-        v.e.skip_look();
+        engine.skip_look();
     }
     if fresh(Key::T) {
         // (As the button: not while the music gives the tempo.)
-        if v.e.clock_out.source == lumen_core::ClockSource::Manual {
-            v.e.tap(ctx.input(|i| i.modifiers.shift));
+        if engine.clock_out.source == lumen_core::ClockSource::Manual {
+            engine.tap(ctx.input(|i| i.modifiers.shift));
         } else {
-            v.s.said = Some(("The tempo comes from the music".into(), Instant::now()));
+            *said = Some(("The tempo comes from the music".into(), Instant::now()));
         }
     }
     if fresh(Key::C) {
-        v.e.next_colours();
-        let p = &v.e.comp.palettes;
+        engine.next_colours();
+        let p = &engine.comp.palettes;
         if let Some(p) = p.list.get(p.active) {
             let words = format!("Colours: {}", p.name);
-            say(v, words);
+            say(said, nav, words);
         }
     }
     if fresh(Key::F) {
-        let on = !v.e.comp.director.flash_safe;
-        v.e.set_flash_safe(on);
-        say(v, format!("Flash-safe {}", if on { "on" } else { "off" }));
+        let on = !engine.comp.director.flash_safe;
+        engine.set_flash_safe(on);
+        say(said, nav, format!("Flash-safe {}", if on { "on" } else { "off" }));
     }
 }
 
 /// What the last key did, for a moment.
-pub fn note(v: &View, ctx: &egui::Context) -> bool {
-    let Some((words, _)) = v.s.said.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(2)) else { return false };
+pub fn note(said: &Said, ctx: &egui::Context) -> bool {
+    let Some((words, _)) = said.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(2)) else { return false };
     util::bottom_note(ctx, "key_note", |ui| {
         ui.label(RichText::new(words).font(theme::bold(theme::current().text_size)));
     });
@@ -94,7 +99,7 @@ mod tests {
     fn skip_colours_tap_and_flash_safe_have_a_key() {
         for mode in [Mode::Play, Mode::Perform] {
             let mut k = Kickline::with_the_face();
-            k.app.mode = mode;
+            k.app.nav.mode = mode;
             k.engine().set_auto(true);
             let was = k.engine().comp.palettes.active;
             let safe = k.engine().comp.director.flash_safe;

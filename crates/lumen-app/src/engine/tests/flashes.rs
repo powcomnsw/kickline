@@ -48,7 +48,7 @@ struct Playing {
 }
 
 impl Playing {
-    fn new(p: crate::project::Project, bpm: f64) -> Playing {
+    fn new(p: crate::show::Project, bpm: f64) -> Playing {
         let mut e = Engine::new(p.composition, p.output);
         e.set_audio(AudioSource::Live(AudioFeed::manual("loopback", 48_000, None)));
         e.comp.bpm = bpm;
@@ -118,7 +118,7 @@ impl Playing {
     }
 }
 
-fn stages() -> [(&'static str, crate::project::Project); 3] {
+fn stages() -> [(&'static str, crate::show::Project); 3] {
     [("the DJ stage", crate::stage::example_show()), ("the face", crate::example_stages::face_show()), ("the dragon", crate::example_stages::dragon_show())]
 }
 

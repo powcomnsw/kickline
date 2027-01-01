@@ -432,9 +432,9 @@ impl Mixed {
         self.wait(self.not_before - self.s)?;
         self.back_to_the_show()?;
         // Saved and opened again it is the same show.
-        let p = crate::project::Project { composition: self.e.comp.clone(), output: self.e.output.clone() };
+        let p = crate::show::Project { composition: self.e.comp.clone(), output: self.e.output.clone() };
         let text = serde_json::to_value(&p).unwrap();
-        let back: crate::project::Project = serde_json::from_value(text.clone()).map_err(|e| format!("doesn't open again: {e}"))?;
+        let back: crate::show::Project = serde_json::from_value(text.clone()).map_err(|e| format!("doesn't open again: {e}"))?;
         if serde_json::to_value(&back).unwrap() != text {
             return Err("another show when it is opened again".into());
         }

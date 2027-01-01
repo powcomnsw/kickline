@@ -7,8 +7,11 @@ mod ask;
 mod auto;
 mod backdrop;
 mod audio_panel;
+#[cfg(test)]
+mod clicks;
 mod clip_grid;
 mod clips;
+mod cards;
 mod chrome;
 mod control;
 mod cues_ui;
@@ -20,6 +23,7 @@ mod engine;
 mod example_stages;
 mod fixture_editor;
 mod fx_folder;
+mod fx_bits;
 mod fx_library;
 mod fx_library_ui;
 mod maker_ui;
@@ -61,10 +65,13 @@ mod theme;
 mod tiles;
 mod modifiers_ui;
 mod monitor;
+mod record_ui;
 mod set_recording;
 mod settings;
 mod settings_note;
+mod show;
 mod shown;
+mod shows;
 #[cfg(test)]
 mod detect_study;
 mod topbar;
@@ -78,24 +85,13 @@ mod wave;
 mod widgets;
 
 use eframe::egui::{self, Color32, Sense, Vec2};
-use engine::{AudioSource, Engine};
-use lumen_audio::{AppInfo, AudioInput, DeviceInfo};
+use engine::Engine;
 use std::ops::{Deref, DerefMut};
-use places::{Mode, Page, PAGE_MARGIN};
+use places::{Example, Go, Mode, Nav, Page, PAGE_MARGIN};
 use std::sync::{Arc, Mutex};
 use version::{version_and_build, BUILD};
 use std::time::Duration;
 
-
-/// Buttons all over the app open a "window" by setting one of these; the
-/// shell turns that into the matching Set up page.
-pub struct Windows {
-    pub advanced_output: bool,
-    pub fixture_editor: bool,
-    pub dmx_monitor: bool,
-    pub audio: bool,
-    pub diagnostics: bool,
-}
 
 /// UI-side state. The engine (composition, output, audio analysis, DMX)
 /// lives in `engine` and runs on its own thread.
@@ -104,28 +100,15 @@ pub struct LumenApp {
     /// The window has drawn itself since `keep_drawing` last looked.
     drawn: Arc<std::sync::atomic::AtomicBool>,
     engine_thread: Option<std::thread::JoinHandle<()>>,
-    /// Keeps the live audio stream running; dropping it stops capture.
-    pub audio_input: Option<AudioInput>,
-    pub audio_devices: Vec<DeviceInfo>,
-    pub audio_apps: Vec<AppInfo>,
-    pub audio_status: String,
-    /// How Mixxx's add-on is in its folder, as last looked, and why it couldn't be put there.
-    pub mixxx_addon: Option<decks::Installed>,
-    pub mixxx_problem: Option<String>,
+    /// Where the music comes from, as the Music page has it.
+    pub sound: audio_panel::State,
     pub diag: diagnostics::State,
     export_after: Option<f64>,
-    /// Audio source from last time, reopened once it is available.
-    /// The music source being looked for, when it isn't there.
-    wanted: Option<audio_panel::Wanted>,
-    source_watch: audio_panel::Watch,
     /// When show mode last saw to the output, Auto and the music source.
     show_kept: std::time::Instant,
     /// The window's size and place as last saved while it could be used.
     window_kept: Option<String>,
-    /// What is set on the Music page, as last saved.
-    music_saved: String,
     export_probe_started: bool,
-    pub windows: Windows,
     pub ao: advanced_output::State,
     pub fe: fixture_editor::State,
     pub dmx_view: dmx_monitor::State,
@@ -134,8 +117,8 @@ pub struct LumenApp {
     /// The open show: file, undo history, autosave.
     pub session: project::Session,
     pub guide: guide::Guide,
-    pub mode: Mode,
-    pub page: Page,
+    /// Where in Kickline one is, and where a page wants to go.
+    pub nav: Nav,
     /// Panel widths the user dragged.
     pub layout: layout::Layout,
     /// Puts the picture right after the window is resized, on Windows.
@@ -147,8 +130,7 @@ pub struct LumenApp {
     pub fx: fx_library::Handle,
     pub fx_page: fx_library_ui::State,
     /// The effect maker, when it's open, and ones put aside half done.
-    pub maker: Option<maker_ui::Maker>,
-    pub maker_kept: Vec<maker_ui::Maker>,
+    pub maker: maker_ui::State,
     /// A track's parts being put right.
     pub parts: Option<parts_ui::State>,
     pub stage: stage::State,
@@ -158,7 +140,7 @@ pub struct LumenApp {
     pub backdrop: backdrop::State,
     pub control: Arc<Mutex<control::Io>>,
     /// Where the last set recording was saved (or why it wasn't).
-    pub last_set: Option<Result<std::path::PathBuf, String>>,
+    pub last_set: record_ui::Last,
     /// The last minute of music, for the strip on Play.
     pub wave: wave::History,
     /// Faults in the pages, and what is shown after one.
@@ -168,30 +150,63 @@ pub struct LumenApp {
     /// The part last marked while recording, and when that was.
     marked: Option<(u8, std::time::Instant)>,
     /// What a key has just done, where nothing on the page may show it.
-    said: Option<(String, std::time::Instant)>,
+    said: keys::Said,
     /// What waits for a yes, because it takes the lights down.
     asking: Option<ask::Ask>,
     /// New versions of Kickline.
-    pub updates: updates::Handle,
-    pub updates_page: updates_ui::State,
+    pub updates: updates_ui::State,
 }
 
-/// What every UI function gets: the locked engine (`app.e`) plus UI state
-/// (reachable directly, e.g. `app.windows`).
+/// The whole window: the locked engine (`app.e`) plus UI state
+/// (reachable directly, e.g. `v.nav`). Only the window itself has it; a page is
+/// given what it needs (`rings` sees to that).
 pub struct View<'a> {
     pub e: &'a mut Engine,
     pub s: &'a mut LumenApp,
 }
 
 impl View<'_> {
-    /// Another show is about to be opened: what is about this one closes.
-    pub fn leave_this_show(&mut self) {
-        guide::close(self);
+    /// Do what a page asked for.
+    fn open(&mut self, to: Go) {
+        let nav = &mut self.s.nav;
+        let here = (nav.mode, nav.page);
+        match to {
+            Go::To(page) => nav.setup(page),
+            Go::Effects(effect) => {
+                nav.setup(Page::Effects);
+                self.s.fx_page.look_at(effect);
+            }
+            Go::Maker(slot) => {
+                self.s.maker.start(slot);
+                nav.mode = Mode::Play;
+            }
+            Go::Change { effect, copy } => {
+                self.s.maker.change(&effect, copy, &self.e.comp.director.library_effects);
+                nav.mode = Mode::Play;
+            }
+            Go::Parts => {
+                self.s.parts = Some(parts_ui::State::of_library(here));
+                nav.mode = Mode::Play;
+            }
+            Go::PartsNow => {
+                if let Some(p) = parts_ui::State::of_playing(self.e, here) {
+                    self.s.parts = Some(p);
+                    nav.mode = Mode::Play;
+                }
+            }
+            Go::Example(which) => shows::example(self, which),
+        }
     }
 
-    /// It is open: nothing meant for the last one carries over.
-    pub fn begin_another_show(&mut self) {
-        maker_ui::another_show(self);
+    fn diagnosed(&mut self) -> (&mut diagnostics::State, diagnostics::Around<'_>) {
+        let s = &mut *self.s;
+        (&mut s.diag, diagnostics::Around { engine: self.e, sound: &mut s.sound, nodes: &s.nodes, fx: &s.fx, session: &s.session, rekordbox: &s.rekordbox, last_set: &mut s.last_set })
+    }
+
+    fn go_where_asked(&mut self) {
+        if let Some(to) = self.s.nav.taken() {
+            self.open(to);
+        }
     }
 }
 
@@ -238,8 +253,7 @@ impl LumenApp {
         LumenApp {
             engine_thread,
             diag: diagnostics::State::new(gpu),
-            wanted: audio_panel::Wanted::from_last_time(),
-            music_saved,
+            sound: audio_panel::State::beginning(music_saved),
             ..LumenApp::over(engine, project::Session::new(path, first_run), guide::Guide::starting(first_run), Behind { nodes: lumen_output::NodeWatcher::start(), rekordbox: rekordbox_status, control: control_io, fx, updates })
         }
     }
@@ -250,43 +264,26 @@ impl LumenApp {
             engine,
             drawn: Default::default(),
             engine_thread: None,
-            audio_input: None,
-            audio_devices: Vec::new(),
-            audio_apps: Vec::new(),
-            audio_status: "No audio source".into(),
-            mixxx_addon: None,
-            mixxx_problem: None,
+            sound: Default::default(),
             diag: diagnostics::State::new(String::new()),
             export_after: None,
-            wanted: None,
-            source_watch: Default::default(),
             show_kept: std::time::Instant::now(),
             window_kept: None,
-            music_saved: String::new(),
             export_probe_started: false,
-            windows: Windows {
-                advanced_output: false,
-                fixture_editor: false,
-                dmx_monitor: false,
-                audio: false,
-                diagnostics: false,
-            },
             ao: Default::default(),
             fe: Default::default(),
             dmx_view: Default::default(),
             nodes: behind.nodes,
             session,
             guide,
-            mode: Mode::Play,
+            nav: Default::default(),
             layout: layout::Layout::load(),
             nudge: Default::default(),
             rekordbox: behind.rekordbox,
-            page: Page::Output,
             play: Default::default(),
             fx: behind.fx,
             fx_page: Default::default(),
-            maker: None,
-            maker_kept: Vec::new(),
+            maker: Default::default(),
             mishaps: Default::default(),
             settings_note: Default::default(),
             marked: None,
@@ -300,8 +297,7 @@ impl LumenApp {
             control: behind.control,
             last_set: None,
             wave: Default::default(),
-            updates: behind.updates,
-            updates_page: Default::default(),
+            updates: updates_ui::State::new(behind.updates),
         }
     }
 }
@@ -316,161 +312,6 @@ struct Behind {
 }
 
 impl View<'_> {
-    pub fn stop_audio(&mut self) {
-        self.e.set_audio(AudioSource::Off);
-        self.s.audio_input = None;
-        self.s.audio_status = "No audio source".into();
-    }
-
-    pub fn start_demo_audio(&mut self) {
-        self.s.audio_input = None;
-        self.e.start_demo_audio();
-        self.s.audio_status = "A short track with a groove, a build-up and a drop, to try things without music".into();
-    }
-
-    /// For trying Kickline without a DJ (`--audio=file:<music file>`, or
-    /// `…@90` to start 90 s in): the file is played into Kickline's ears, in
-    /// time and without a sound, as if rekordbox were playing it. With its
-    /// tempo in the file's name before the ending (`Song 158bpm.wav`, its first
-    /// beat at the very start), Kickline also knows the track and the place in
-    /// it from the first moment, as when it has recognised it.
-    pub fn start_file_audio(&mut self, what: &str) {
-        let (path, from_s) = match what.rsplit_once('@') {
-            Some((p, s)) if s.parse::<f32>().is_ok() => (p.to_string(), s.parse::<f32>().unwrap_or(0.0)),
-            _ => (what.to_string(), 0.0),
-        };
-        let rate = 48_000u32;
-        let sound = match lumen_audio::trackfile::decode_mono(std::path::Path::new(&path), rate) {
-            Ok(s) => s,
-            Err(e) => {
-                self.s.audio_status = e;
-                return;
-            }
-        };
-        let feed = lumen_audio::AudioFeed::manual("music file", rate, Some(self.e.wake.clone()));
-        self.s.audio_input = None;
-        self.e.set_audio(AudioSource::Live(feed.clone()));
-        self.s.audio_status = format!("Playing {path} to Kickline only");
-        let song = std::path::PathBuf::from(&path);
-        let name = song.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let known = name.strip_suffix("bpm").and_then(|n| n.rsplit_once(' ')).and_then(|(title, bpm)| Some((title.to_string(), bpm.parse::<f32>().ok().filter(|b| *b > 20.0)?))).map(|(title, bpm)| {
-            let beats = (sound.len() as f32 / rate as f32 * bpm / 60.0) as u32;
-            let grid = (0..beats).map(|b| lumen_core::anlz::GridBeat { in_bar: (b % 4 + 1) as u16, bpm, ms: (b as f32 * 60_000.0 / bpm) as u32 }).collect();
-            let analysis = lumen_core::anlz::Analysis { grid, phrases: None, wave: Vec::new(), low: Vec::new() };
-            (rekordbox::Loaded::new("file".into(), title, analysis).measuring(Ok(song), None), self.s.rekordbox.clone())
-        });
-        let mut decks = std::env::args().find_map(|a| a.strip_prefix("--decks=").map(decks::FromFile::open));
-        let play = move || {
-            let started = std::time::Instant::now();
-            // (For putting the sound to a film of it.)
-            println!("music from {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()));
-            let (chunk, mut at) = (rate as usize / 100, (from_s.max(0.0) * rate as f32) as usize);
-            for k in 0u64.. {
-                if at + chunk > sound.len() {
-                    at = 0;
-                }
-                feed.push(&sound[at..at + chunk]);
-                at += chunk;
-                if let Some(d) = &mut decks {
-                    d.play(at as f64 / rate as f64);
-                }
-                if let Some((track, rekordbox)) = known.as_ref().filter(|_| k % 100 == 0) {
-                    let (now, end_s) = (std::time::Instant::now(), at as f32 / rate as f32);
-                    let fit = lumen_core::tracklock::Fit { end_s, score: 1.0, rival_beat: 0.0, rival_bar: 0.0, rival_place: 0.0 };
-                    if let Ok(mut rb) = rekordbox.lock() {
-                        rb.lock = Some(rekordbox::Lock { track: track.clone(), end_s, at: now, pitch: 1.0, fit, bar_known: true, place_known: true, confirmed: now, by_sound: true, from_deck: false, kicks: Default::default() });
-                    }
-                }
-                std::thread::sleep((started + Duration::from_millis(10 * (k + 1))).saturating_duration_since(std::time::Instant::now()));
-            }
-        };
-        let _ = std::thread::Builder::new().name("music-file".into()).spawn(play);
-    }
-
-    /// Hand a running capture to the engine and keep its stream alive here.
-    pub fn use_input(&mut self, input: AudioInput) {
-        let f = &input.feed;
-        self.s.audio_status = format!("{} — {} Hz, {} ch", f.label(), f.sample_rate, f.channels);
-        self.e.set_audio(AudioSource::Live(input.feed.clone()));
-        self.s.audio_input = Some(input);
-    }
-
-    pub fn wake(&self) -> Arc<lumen_audio::Wake> {
-        self.e.wake.clone()
-    }
-
-    /// Buttons anywhere can still "open a window": go to that Set up page.
-    fn route_windows(&mut self) {
-        let w = &mut self.s.windows;
-        let page = if w.advanced_output {
-            Some(Page::Output)
-        } else if w.fixture_editor {
-            Some(Page::Library)
-        } else if w.audio {
-            Some(Page::Music)
-        } else if w.dmx_monitor {
-            Some(Page::Dmx)
-        } else if w.diagnostics {
-            Some(Page::Diagnostics)
-        } else {
-            None
-        };
-        *w = Windows { advanced_output: false, fixture_editor: false, dmx_monitor: false, audio: false, diagnostics: false };
-        if let Some(p) = page {
-            self.s.page = p;
-            self.s.mode = Mode::Setup;
-        }
-    }
-
-    /// Tap tempo: the tempo from the last few taps, and the beat lined up with this one.
-    /// Record set: a button on the Play page, and while recording the time
-    /// and the part you've marked (keys 1-5).
-    /// Start or stop recording the set (to the Desktop).
-    pub(crate) fn toggle_set_recording(&mut self) {
-        if self.e.set_rec.is_some() {
-            self.s.last_set = self.e.stop_set_recording();
-        } else {
-            let (_, stamp) = paths::timestamp();
-            let path = paths::reports_dir().join(format!("kickline-set-{stamp}.json.gz"));
-            self.s.last_set = self.e.start_set_recording(path).err().map(Err);
-        }
-    }
-
-    pub(crate) fn set_recording_ui(&mut self, ui: &mut egui::Ui) {
-        let t = theme::current();
-        ui.horizontal(|ui| {
-            if let Some(r) = &self.e.set_rec {
-                let (secs, mark) = (r.seconds(), r.mark);
-                let name = lumen_core::recording::section_for_mark(mark).map_or("none", |s| s.name());
-                if ui.button("Stop recording").clicked() {
-                    self.toggle_set_recording();
-                }
-                ui.colored_label(t.err, format!("REC {:.0}:{:02.0}", (secs / 60.0).floor(), secs % 60.0));
-                ui.label(egui::RichText::new(format!("part you marked: {name} (keys 1 Groove · 2 Melodic · 3 Build-up · 4 Pause · 5 Drop · 0 none)")).color(t.weak).size(t.text_size - 2.0));
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
-            } else {
-                let start = ui.button("Record set").on_hover_text("Records what Kickline hears and decides (not the music itself) and rekordbox's tracks, about 7 MB an hour, so the set can be replayed and the lights tuned. Saved on the Desktop when you stop.");
-                if start.clicked() {
-                    self.toggle_set_recording();
-                }
-                match &self.s.last_set {
-                    Some(Ok(p)) => {
-                        ui.colored_label(t.ok, format!("Saved {}", p.display()));
-                    }
-                    Some(Err(e)) => {
-                        ui.colored_label(t.err, e);
-                    }
-                    None => {}
-                }
-            }
-        });
-    }
-
-    pub(crate) fn tap(&mut self, shift: bool) {
-        self.e.tap(shift);
-    }
-
-
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         let t = theme::current();
         chrome::bar(ui);
@@ -490,7 +331,7 @@ impl View<'_> {
             }
             ui.add_space(8.0);
             // Where you are: playing live, or one of the places things are made and set up.
-            let here = match (self.s.mode, self.s.page) {
+            let here = match (self.s.nav.mode, self.s.nav.page) {
                 (Mode::Setup, Page::Stage) => 1,
                 (Mode::Setup, Page::Looks) => 2,
                 (Mode::Setup, Page::Effects) => 3,
@@ -515,7 +356,7 @@ impl View<'_> {
                 // (New effects, or a new version: a dot by the word, and how many when it is pointed at.)
                 let new = match i {
                     3 if new_effects > 0 => Some(format!("{new_effects} new in the library: get them, no app update needed")),
-                    4 if updates_ui::waits(self.s) => Some("There is a new version of Kickline, under Updates".into()),
+                    4 if updates_ui::waits(&self.s.updates) => Some("There is a new version of Kickline, under Updates".into()),
                     _ => None,
                 };
                 let r = ui.add(b);
@@ -524,16 +365,16 @@ impl View<'_> {
                 }
                 if r.on_hover_text(new.as_deref().unwrap_or(tip)).clicked() {
                     match i {
-                        0 => self.s.mode = Mode::Play,
-                        1 => (self.s.mode, self.s.page) = (Mode::Setup, Page::Stage),
-                        2 => (self.s.mode, self.s.page) = (Mode::Setup, Page::Looks),
-                        3 => (self.s.mode, self.s.page) = (Mode::Setup, Page::Effects),
+                        0 => self.s.nav.mode = Mode::Play,
+                        1 => (self.s.nav.mode, self.s.nav.page) = (Mode::Setup, Page::Stage),
+                        2 => (self.s.nav.mode, self.s.nav.page) = (Mode::Setup, Page::Looks),
+                        3 => (self.s.nav.mode, self.s.nav.page) = (Mode::Setup, Page::Effects),
                         _ => {
                             // (Back to the page Setup was last on, if it was one of its own.)
-                            if !self.s.page.listed() {
-                                self.s.page = Page::Output;
+                            if !self.s.nav.page.listed() {
+                                self.s.nav.page = Page::Output;
                             }
-                            self.s.mode = Mode::Setup;
+                            self.s.nav.mode = Mode::Setup;
                         }
                     }
                 }
@@ -554,7 +395,7 @@ impl View<'_> {
                 if top_icon(ui, time.as_deref(), if rec.is_some() { t.err } else { t.raised }, |p, c| {
                     p.circle_filled(c, 6.5, if rec.is_some() { Color32::WHITE } else { t.err });
                 }).on_hover_text(tip).clicked() {
-                    self.toggle_set_recording();
+                    record_ui::toggle(self.e, &mut self.s.last_set);
                 }
                 if rec.is_some() {
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
@@ -613,128 +454,18 @@ impl View<'_> {
         )
     }
 
-    /// Tempo: Link, Tap and the beat, and the tempo itself while nothing sets it.
-    pub(crate) fn tempo_controls(&mut self, ui: &mut egui::Ui) {
-        let t = theme::current();
-        let synced = self.e.clock_out.source != lumen_core::ClockSource::Manual;
-        let link = self.e.sync.link_enabled;
-        let b = egui::Button::new(egui::RichText::new("Link").font(theme::bold(t.text_size)).color(if link { theme::on().1 } else { t.weak })).fill(if link { theme::on().0 } else { t.raised }).min_size(Vec2::new(60.0, 30.0));
-        if ui.add(b).on_hover_text(if link::LinkSync::AVAILABLE { "Follow tempo and beat from rekordbox via Ableton Link" } else { "This build was made without Ableton Link" }).clicked() {
-            self.e.sync.link_enabled = !link;
-        }
-        let tap = egui::Button::new(egui::RichText::new("Tap").color(t.weak)).frame(false).min_size(Vec2::new(36.0, 30.0));
-        if ui.add_enabled(!synced, tap).on_hover_text("Tap the beat to set the tempo and line the beat up. Shift-tap on the 1 to start the bar there.").on_disabled_hover_text("Tempo comes from the music (or Ableton Link)").clicked() {
-            let shift = ui.input(|i| i.modifiers.shift);
-            self.tap(shift);
-        }
-        if !synced {
-            if ui.add(egui::DragValue::new(&mut self.e.comp.bpm).range(20.0..=300.0).speed(0.25).max_decimals(1).suffix(" BPM")).changed() {
-                self.e.tempo_by_hand = true;
-            }
-        }
-        util::beat_dots(ui, &self.e.comp);
-    }
-
     /// Play screen, right side: the inspector when something is selected,
     /// otherwise Auto.
     fn play_side(&mut self, ui: &mut egui::Ui) {
         let groups = self.e.output.group_names();
         if self.s.play.inspect.is_some() {
-            if !clips::inspector(self, ui, &groups) {
+            if !clips::inspector(self.e, &mut self.s.play, &self.s.fx, &mut self.s.nav, ui, &groups) {
                 self.s.play.inspect = None;
                 self.s.play.browsing = false;
             }
             return;
         }
-        play::auto_column(self, ui);
-    }
-
-    pub(crate) fn music_card(&mut self, ui: &mut egui::Ui) {
-        let t = theme::current();
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(self.e.audio.label()).color(t.weak));
-            util::hit_dots(ui, &self.e.bands);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Audio…").clicked() {
-                    self.s.windows.audio = true;
-                }
-            });
-        });
-        if let Some(st) = &self.e.link_status {
-            if st.peers > 0 {
-                ui.colored_label(t.ok, format!("Link: {} peer(s), {:.1} BPM", st.peers, st.tempo));
-            } else {
-                ui.colored_label(t.warn, "Link: waiting for rekordbox");
-            }
-        }
-        if let Some(note) = self.e.clock_out.note.clone() {
-            ui.colored_label(t.warn, note);
-        }
-        for a in self.e.monitor.active.clone() {
-            let colour = if a.level == "error" { t.err } else { t.warn };
-            ui.colored_label(colour, a.message.to_string()).on_hover_text(a.hint);
-        }
-        self.set_recording_ui(ui);
-        if let Ok(rb) = self.s.rekordbox.lock() {
-            if let Some(p) = rb.now() {
-                let phrases = rb.analysis.as_ref().and_then(|(_, a)| a.phrases.as_ref()).map_or(0, |p| p.list.len());
-                let lock = rb.lock.as_ref().map_or(String::new(), |l| format!("  ·  {}", l.on_which(&rb.recent)));
-                // Where the song's parts come from, while the place in the track is known.
-                let parts = self.e.parts_note().map_or(String::new(), |n| format!("  ·  {n}"));
-                let about_parts = "\nA track whose music file Kickline has read is recognised by its sound: about 7 seconds in when it is in your rekordbox or Mixxx library. With the place in the track known, Kickline checks it against the sound; once confirmed, hard dance follows the parts worked out from the track's music file (build-up, drop, groove, breakdown), bar by bar. Otherwise the parts come from listening.";
-                // The file of the track the lock is on: measured, or why not.
-                let file = rb.lock.as_ref().map_or(String::new(), |l| format!("\nIts music file: {}.", l.track.map_status()));
-                ui.label(egui::RichText::new(format!("{}: {}{lock}{parts}", p.played_in(), p.label())).size(t.text_size - 1.0))
-                    .on_hover_text(format!("{}{about_parts}{file}", if phrases > 0 { format!("{phrases} phrases from rekordbox's analysis") } else { "No phrases from rekordbox for this track".to_string() }));
-            }
-            // How far reading the library has got, while it isn't all ready.
-            if let Some(note) = rb.library.lock().ok().and_then(|l| crate::library::reading_note(&l)) {
-                ui.label(egui::RichText::new(note).size(t.text_size - 1.0).weak())
-                    .on_hover_text("Kickline reads each music file in your rekordbox and Mixxx libraries once, in the background, so it can recognise a track by its sound about 7 seconds in. Switch it off in Setup › Music.");
-            }
-        }
-        ui.add_space(4.0);
-        stage::section_card(self, ui);
-        stage::timeline(self, ui);
-    }
-
-    pub(crate) fn lights_card(&mut self, ui: &mut egui::Ui) {
-        let t = theme::current();
-        if let Some(tst) = self.e.hand.test() {
-            let name = self.e.output.fixtures.get(tst.fixture).map(|f| f.name.clone()).unwrap_or_default();
-            ui.horizontal(|ui| {
-                ui.colored_label(t.warn, format!("Testing {name}"));
-                if ui.small_button("Stop test").clicked() {
-                    self.e.hand.stop_test();
-                }
-            });
-        }
-        let seen = self.nodes.nodes();
-        for i in 0..self.e.output.lumiverses.len() {
-            let l = &self.e.output.lumiverses[i];
-            let used = self.e.output.universes_used(i);
-            use lumen_output::usb::State as Usb;
-            let (dot, note) = match node_status::node_status(&self.e.output, i, &seen) {
-                node_status::NodeStatus::Online(n) => (t.ok, format!("{} answering", n)),
-                node_status::NodeStatus::Lost { name, .. } => (t.err, format!("{name} not answering")),
-                _ if matches!(self.e.routes.get(i), Some(lumen_output::RouteState::Usb(Usb::NotThere | Usb::Refused(_)))) && l.enabled => (t.err, "adapter not connected".to_string()),
-                _ if self.e.hand.sending() && l.enabled => (t.accent, "sending".to_string()),
-                _ => (t.line, if l.enabled { "output off".to_string() } else { "disabled".to_string() }),
-            };
-            ui.horizontal(|ui| {
-                crate::util::dot(ui, dot);
-                ui.label(&l.name);
-                let unis = if !l.protocol.has_universes() { l.protocol.name().into() } else if used.is_empty() { "no fixtures".to_string() } else { format!("U{}", engine::universe_ranges(used)) };
-                ui.label(egui::RichText::new(format!("{unis} · {note}")).color(t.weak).size(t.text_size - 2.0));
-            });
-        }
-        if self.e.output.lumiverses.is_empty() {
-            ui.weak("No outputs yet.");
-        }
-        if ui.small_button("Set up outputs…").clicked() {
-            self.s.mode = Mode::Setup;
-            self.s.page = Page::Output;
-        }
+        play::auto_column(self.e, &mut self.s.play, &mut self.s.nav, ui);
     }
 
     /// Setup: the list of its pages on the left, all of it in sight.
@@ -752,7 +483,7 @@ impl View<'_> {
             });
             ui.add_space(2.0);
             for &p in pages {
-                let sel = self.s.page == p;
+                let sel = self.s.nav.page == p;
                 let name = if p == Page::Diagnostics && errs > 0 { format!("{} ({errs})", p.name()) } else { p.name().to_string() };
                 let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
                 if sel || r.hovered() {
@@ -762,31 +493,39 @@ impl View<'_> {
                     ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())), 1.0, t.accent);
                 }
                 ui.painter().text(rect.left_center() + Vec2::new(12.0, 0.0), egui::Align2::LEFT_CENTER, name, theme::bold(t.text_size), if sel { t.text } else { theme::mix(t.weak, t.text, 0.45) });
-                if p == Page::Updates && updates_ui::waits(self.s) {
+                if p == Page::Updates && updates_ui::waits(&self.s.updates) {
                     let wide = ui.painter().layout_no_wrap(p.name().into(), theme::bold(t.text_size), t.text).size().x;
                     ui.painter().circle_filled(rect.left_center() + Vec2::new(12.0 + wide + 7.0, -6.0), 3.0, t.accent);
                 }
                 if r.on_hover_text(p.note()).clicked() {
-                    self.s.page = p;
+                    self.s.nav.page = p;
                 }
             }
         }
     }
 
     fn setup_page(&mut self, ui: &mut egui::Ui) {
-        match self.s.page {
-            Page::Output => advanced_output::ui(self, ui),
-            Page::Stage => stage::ui(self, ui),
-            Page::Auto => auto::page(self, ui),
-            Page::Looks => looks::page(self, ui),
-            Page::Library => fixture_editor::ui(self, ui),
-            Page::Heads => heads_ui::page(self, ui),
-            Page::Effects => fx_library_ui::ui(self, ui),
-            Page::Music => audio_panel::ui(self, ui),
-            Page::Dmx => dmx_monitor::ui(self, ui),
-            Page::Controllers => control::page(self, ui),
-            Page::Diagnostics => diagnostics::ui(self, ui),
-            Page::Updates => updates_ui::page(self, ui),
+        match self.s.nav.page {
+            Page::Output => advanced_output::ui(self.e, &mut self.s.ao, &mut self.s.fe, &self.s.nodes, &mut self.s.layout, &mut self.s.nav, ui),
+            Page::Stage => stage::ui(self.e, &mut self.s.session, &mut self.s.layout, &mut self.s.stage, &mut self.s.backdrop, &mut self.s.nav, ui),
+            Page::Auto => auto::page(self.e, &mut self.s.nav, ui),
+            Page::Looks => looks::page(self.e, &mut self.s.looks, &mut self.s.heads, &self.s.backdrop, ui),
+            Page::Library => {
+                if let Some(new) = fixture_editor::ui(&mut self.e.output, &mut self.s.fe, self.s.ao.lumiverse, ui) {
+                    self.s.nav.go(Go::To(Page::Output));
+                    self.s.ao.selected = Some(new);
+                }
+            }
+            Page::Heads => heads_ui::page(self.e, &mut self.s.fe, &mut self.s.heads, &self.s.backdrop, &mut self.s.nav, ui),
+            Page::Effects => fx_library_ui::ui(self.e, &self.s.fx, &mut self.s.fx_page, &mut self.s.nav, ui),
+            Page::Music => audio_panel::ui(self.e, &mut self.s.sound, &self.s.rekordbox, &mut self.s.nav, ui),
+            Page::Dmx => dmx_monitor::ui(self.e, &mut self.s.dmx_view, ui),
+            Page::Controllers => control::page(self.e, &self.s.control, ui),
+            Page::Diagnostics => {
+                let (diag, around) = self.diagnosed();
+                diagnostics::ui(diag, around, ui)
+            },
+            Page::Updates => updates_ui::page(self.e, &mut self.s.updates, ui),
         }
     }
 
@@ -828,7 +567,7 @@ impl View<'_> {
             ask::first(self, ask::Ask::DmxOff { on });
         }
         if r.secondary_clicked() {
-            self.s.windows.diagnostics = true;
+            self.s.nav.go(Go::To(Page::Diagnostics));
         }
     }
 
@@ -908,11 +647,11 @@ impl View<'_> {
         match action {
             Some(0) => ask::first(self, ask::Ask::NewShow),
             Some(1) => ask::first(self, ask::Ask::Open(None)),
-            Some(2) => project::save_as_dialog(self),
-            Some(3) => project::save_now(self),
+            Some(2) => project::save_as_dialog(self.e, &mut self.s.session),
+            Some(3) => project::save_now(self.e, &mut self.s.session),
             Some(4) => self.s.guide.open(),
-            Some(6) => project::undo_step(self),
-            Some(7) => project::redo_step(self),
+            Some(6) => project::undo_step(self.e, &mut self.s.session),
+            Some(7) => project::redo_step(self.e, &mut self.s.session),
             Some(5) => {
                 let dir = paths::backups_dir(&self.session.path);
                 let _ = std::fs::create_dir_all(&dir);
@@ -1003,26 +742,28 @@ impl LumenApp {
             e,
             s: self,
         };
-        diagnostics::poll(&mut v);
-        let mut saved = std::mem::take(&mut v.music_saved);
+        diagnostics::poll(&mut v.s.diag);
+        let mut saved = std::mem::take(&mut v.sound.saved);
         audio_panel::keep_settings(v.e, &mut saved, ctx.input(|i| i.pointer.any_down()));
-        v.music_saved = saved;
-        audio_panel::mind_the_source(&mut v);
+        v.sound.saved = saved;
+        audio_panel::mind_the_source(v.e, &mut v.s.sound);
         // Show mode: all night, keep output and Auto on and keep looking for the music.
         if v.show_kept.elapsed() >= Duration::from_secs(2) {
             v.show_kept = std::time::Instant::now();
-            if v.e.keep_show_going() && v.wanted.is_none() {
-                v.wanted = audio_panel::Wanted::from_last_time();
+            if v.e.keep_show_going() && v.sound.wanted.is_none() {
+                v.sound.wanted = audio_panel::Wanted::from_last_time();
             }
         }
-        let deferred = project::tick(&mut v, ctx);
+        shows::keys(&mut v, ctx);
+        let deferred = project::tick(v.e, &mut v.s.session, ctx);
         if let Some(at) = v.export_after {
             let up = log::uptime();
             if up > at - 3.0 && !v.export_probe_started && !v.diag.running() {
-                diagnostics::run_probe(&mut v);
+                let (diag, mut around) = v.diagnosed();
+                diagnostics::run_probe(diag, &mut around);
                 v.export_probe_started = true;
             } else if up > at && v.export_probe_started && !v.diag.running() {
-                match diagnostics::export(&mut v) {
+                match diagnostics::export(v.e, &mut v.s.diag, &v.s.rekordbox) {
                     Ok(p) => println!("report: {}", p.display()),
                     Err(e) => eprintln!("export failed: {e}"),
                 }
@@ -1033,36 +774,37 @@ impl LumenApp {
 
         // rekordbox and the controllers are read by the engine itself (they keep
         // working when this window isn't being drawn).
-        backdrop::sync(&mut v, ctx);
-        v.route_windows();
+        backdrop::sync(v.e, &mut v.s.backdrop, ctx);
         // (Asked for again by the panel that waits for it, if that is still open.)
         v.e.comp.controls.catch = false;
-        fx_library_ui::watch_page(&mut v);
-        heads_ui::watch_page(&mut v);
+        fx_library_ui::watch_page(v.e, &v.s.fx, &mut v.s.fx_page, &mut v.s.nav);
+        heads_ui::watch_page(v.e, &mut v.s.heads, &mut v.s.nav);
         files_dropped(&mut v, ctx);
-        maker_ui::keep_up(&mut v);
+        maker_ui::keep_up(v.e, &mut v.s.play, &mut v.s.maker, &mut v.s.nav);
+        // (For what came before this frame, as with `--page=`, and the maker's own.)
+        v.go_where_asked();
         // Poll for nodes while output is on or the patch is open.
-        let patching = v.mode == Mode::Setup && matches!(v.page, Page::Output | Page::Diagnostics);
+        let patching = v.nav.mode == Mode::Setup && matches!(v.nav.page, Page::Output | Page::Diagnostics);
         v.s.nodes.set_active(v.e.hand.sending() || patching || v.s.guide.wants_nodes());
         // (While something is asked, the keys are for the answer.)
         if !ctx.egui_wants_keyboard_input() && v.asking.is_none() {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 v.s.play.inspect = None;
-                if matches!(v.s.mode, Mode::Watch | Mode::Perform) {
-                    v.s.mode = Mode::Play;
+                if matches!(v.s.nav.mode, Mode::Watch | Mode::Perform) {
+                    v.s.nav.mode = Mode::Play;
                 }
             }
             if ctx.input(|i| i.key_pressed(egui::Key::P) && !i.modifiers.command) {
-                v.s.mode = if v.s.mode == Mode::Perform { Mode::Play } else { Mode::Perform };
+                v.s.nav.mode = if v.s.nav.mode == Mode::Perform { Mode::Play } else { Mode::Perform };
             }
             if ctx.input(|i| i.key_pressed(egui::Key::W) && !i.modifiers.command) {
-                v.s.mode = if v.s.mode == Mode::Watch { Mode::Play } else { Mode::Watch };
+                v.s.nav.mode = if v.s.nav.mode == Mode::Watch { Mode::Play } else { Mode::Watch };
             }
             if ctx.input(|i| i.key_pressed(egui::Key::B) && !i.modifiers.command) {
                 v.e.hand.set_blackout(!v.e.hand.blackout());
             }
             if ctx.input(|i| i.key_pressed(egui::Key::A) && !i.modifiers.command) {
-                auto::toggle_auto(&mut v);
+                auto::toggle_auto(v.e);
             }
             if ctx.input(|i| i.key_pressed(egui::Key::G) && !i.modifiers.command) {
                 v.e.next_cue();
@@ -1070,7 +812,7 @@ impl LumenApp {
             if ctx.input(|i| i.key_pressed(egui::Key::H) && !i.modifiers.command) {
                 v.e.set_hold(!v.e.comp.director_rt.hold);
             }
-            keys::rest(&mut v, ctx);
+            keys::rest(v.e, &mut v.s.said, &mut v.s.nav, ctx);
             // While recording, 1 to 5 mark which part of the song is playing.
             if v.e.recorder.is_some() || v.e.set_rec.is_some() {
                 use egui::Key::*;
@@ -1089,28 +831,28 @@ impl LumenApp {
         if room {
             egui::Panel::top("top").frame(bar).show(ui, |ui| v.top_bar(ui));
         }
-        ui.scope(|_| mishap::asked_for(&v));
-        match v.mode {
+        ui.scope(|_| mishap::asked_for(&v.s.mishaps));
+        match v.nav.mode {
             _ if !room => {}
             Mode::Watch => {
                 egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::current().bg).inner_margin(egui::Margin::same(12))).show(ui, |ui| watch_page(&mut v, ui));
             }
             Mode::Play if v.s.parts.is_some() => {
                 let m = egui::Margin { left: PAGE_MARGIN, right: PAGE_MARGIN, top: 10, bottom: 10 };
-                egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::current().bg).inner_margin(m)).show(ui, |ui| parts_ui::ui(&mut v, ui));
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::current().bg).inner_margin(m)).show(ui, |ui| parts_ui::ui(v.e, &v.s.backdrop, &v.s.rekordbox, &mut v.s.parts, &mut v.s.nav, ui));
             }
-            Mode::Play if v.s.maker.is_some() => {
-                egui::CentralPanel::default().show(ui, |ui| maker_ui::ui(&mut v, ui));
+            Mode::Play if v.s.maker.open.is_some() => {
+                egui::CentralPanel::default().show(ui, |ui| maker_ui::ui(v.e, &v.s.fx, &mut v.s.maker, &v.s.backdrop, ui));
             }
             Mode::Perform => {
-                egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::current().bg).inner_margin(egui::Margin { left: PAGE_MARGIN, right: PAGE_MARGIN, top: 10, bottom: 16 })).show(ui, |ui| play::perform_page(&mut v, ui));
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::current().bg).inner_margin(egui::Margin { left: PAGE_MARGIN, right: PAGE_MARGIN, top: 10, bottom: 16 })).show(ui, |ui| play::perform_page(v.e, &mut v.s.play, &v.s.backdrop, &mut v.s.wave, &mut v.s.updates, &mut v.s.nav, ui));
             }
             Mode::Play => {
                 // (The same margin all round, as the page was drawn.)
                 let edge = |top: i8, right: i8, bottom: i8| egui::Frame::new().fill(theme::current().bg).inner_margin(egui::Margin { left: PAGE_MARGIN, right, top, bottom });
                 egui::Panel::top("play_head").frame(edge(0, PAGE_MARGIN, 0)).show_separator_line(false).show(ui, |ui| {
-                    play::track_row(&mut v, ui);
-                    wave::strip(&mut v, ui);
+                    play::track_row(v.e, &mut v.s.play, &v.s.nodes, &v.s.rekordbox, &mut v.s.last_set, &mut v.s.nav, ui);
+                    wave::strip(v.e, &mut v.s.wave, &mut v.s.updates, &mut v.s.nav, ui);
                 });
                 // Drag the edge to make Auto's column wider or the stage wider.
                 // (With Auto off there is no column, only the settings of what you click.
@@ -1122,10 +864,10 @@ impl LumenApp {
                     let r = egui::Panel::right("auto_column").frame(frame).default_size(w).min_size(326.0).max_size(900.0).resizable(true).show_separator_line(false).show(ui, |ui| v.play_side(ui));
                     v.s.layout.seen("auto_column", r.response.rect.width());
                 }
-                egui::CentralPanel::default().frame(edge(2, if column { 12 } else { PAGE_MARGIN }, PAGE_MARGIN)).show(ui, |ui| play::page(&mut v, ui));
+                egui::CentralPanel::default().frame(edge(2, if column { 12 } else { PAGE_MARGIN }, PAGE_MARGIN)).show(ui, |ui| play::page(v.e, &mut v.s.play, &mut v.s.layout, &v.s.backdrop, ui));
             }
             Mode::Setup => {
-                if !v.s.page.listed() {
+                if !v.s.nav.page.listed() {
                     let m = egui::Margin { left: PAGE_MARGIN, right: PAGE_MARGIN, top: 10, bottom: 10 };
                     egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::current().bg).inner_margin(m)).show(ui, |ui| v.setup_page(ui));
                 } else {
@@ -1163,18 +905,26 @@ impl LumenApp {
         v.s.nudge.watch(ctx);
         chrome::edges(ui);
         if room {
-            guide::ui(&mut v, ctx);
+            shows::guide(&mut v, ctx);
             ask::ui(&mut v, ctx);
             // (The short notes have one place, and a mark is there for two seconds only.)
-            if !mark_note(&v, ctx) && !keys::note(&v, ctx) {
+            if !mark_note(&v, ctx) && !keys::note(&v.s.said, ctx) {
                 opened_note(&mut v, ctx);
-                settings_note::note(&mut v, ctx);
-                mishap::note(&mut v, ctx);
+                settings_note::note(&mut v.s.session, &mut v.s.settings_note, ctx);
+                mishap::note(&mut v.s.mishaps, ctx);
             }
-            updates_ui::whats_new(&mut v, ctx);
+            if let Some((to, cues)) = updates_ui::whats_new(&mut v.s.updates, ctx) {
+                match to {
+                    updates_ui::To::Live => v.s.nav.mode = Mode::Play,
+                    updates_ui::To::Setup(page) => v.s.nav.setup(page),
+                    updates_ui::To::Guide => v.s.guide.open(),
+                }
+                v.s.play.cues |= cues;
+            }
         }
-        updates_ui::watch(&mut v, ctx);
-        v.route_windows();
+        let guide_open = v.s.guide.is_open;
+        updates_ui::watch(v.e, &mut v.s.updates, ctx, guide_open);
+        v.go_where_asked();
         deferred
     }
 }
@@ -1183,7 +933,7 @@ impl eframe::App for LumenApp {
     /// Called by eframe every 30 seconds and on quitting, along with its own
     /// saving of the window and what egui remembers.
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        layout::remember(storage, self.mode, self.page);
+        layout::remember(storage, self.nav.mode, self.nav.page);
         self.window_kept = layout::keep_window(storage, self.window_kept.take());
         if let Ok(e) = self.engine.lock() {
             layout::remember_full(storage, e.heard_full_level());
@@ -1202,18 +952,18 @@ impl eframe::App for LumenApp {
         self.drawn.store(true, std::sync::atomic::Ordering::Relaxed);
         // (The lights wait while the window has the engine: if it is ever long, say on what.)
         let since = std::time::Instant::now();
-        let showing = format!("{:?} / {:?}", self.mode, self.page);
+        let showing = format!("{:?} / {:?}", self.nav.mode, self.nav.page);
         log::showing(&showing);
         let now = std::time::Instant::now();
         // (A fault in a page must not end the night: the lights are drawn by the
         // engine's own thread, and go on as long as the program does.)
         let deferred = if self.mishaps.plain(now) {
-            mishap::plain_page(&mut View { e: &mut guard, s: self }, ui);
+            mishap::plain_page(&mut guard, &mut self.mishaps, ui);
             None
         } else {
             let drawn = log::carry_on(|| self.pages(&mut guard, ui, &ctx));
             if drawn.is_none() {
-                mishap::back_to_live(&mut View { e: &mut guard, s: self }, now);
+                shows::back_to_live(&mut View { e: &mut guard, s: self }, now);
             }
             drawn
         };
@@ -1237,18 +987,17 @@ impl eframe::App for LumenApp {
             let _ = e.stop_set_recording();
         }
         if let Ok(mut e) = engine.lock() {
-            let mut v = View { e: &mut e, s: self };
-            project::save_now(&mut v);
+            project::save_now(&mut e, &mut self.session);
         }
         if let Ok(mut e) = self.engine.lock() {
             e.shutdown = true;
             e.wake.notify();
         }
-        self.audio_input = None;
+        self.sound.input = None;
         if let Some(h) = self.engine_thread.take() {
             let _ = h.join();
         }
-        updates_ui::leave(self);
+        updates_ui::leave(&self.updates);
         log::on_disk::close();
     }
 }
@@ -1346,7 +1095,7 @@ fn main() -> eframe::Result {
             let mut app = LumenApp::new(gpu);
             keep_drawing(cc.egui_ctx.clone(), app.drawn.clone());
             if let Some(s) = cc.storage {
-                (app.mode, app.page) = layout::recall(s);
+                (app.nav.mode, app.nav.page) = layout::recall(s);
                 app.window_kept = s.get_string(layout::WINDOW_KEY);
                 if let (Some(level), Ok(mut e)) = (layout::recall_full(s), app.engine.lock()) {
                     e.remember_heard_full(level);
@@ -1377,11 +1126,11 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
         if let Some(list) = arg.strip_prefix("--open=") {
             for w in list.split(',') {
                 match w {
-                    "advanced" => v.windows.advanced_output = true,
-                    "fixtures" => v.windows.fixture_editor = true,
-                    "dmx" => v.windows.dmx_monitor = true,
-                    "audio" => v.windows.audio = true,
-                    "diagnostics" => v.windows.diagnostics = true,
+                    "advanced" => v.s.nav.setup(Page::Output),
+                    "fixtures" => v.s.nav.setup(Page::Library),
+                    "dmx" => v.s.nav.setup(Page::Dmx),
+                    "audio" => v.s.nav.setup(Page::Music),
+                    "diagnostics" => v.s.nav.setup(Page::Diagnostics),
                     _ => {}
                 }
             }
@@ -1394,16 +1143,16 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
                 l.target = ip.to_string();
             }
         } else if let Some(q) = arg.strip_prefix("--library=") {
-            v.s.windows.fixture_editor = true;
+            v.s.nav.setup(Page::Library);
             v.s.fe.browsing = true;
             v.s.fe.query = q.to_string();
             if let Some(&i) = v.s.fe.library().search(q, 1).first() {
                 v.s.fe.select_entry(i);
             }
         } else if arg == "--audio=demo" {
-            v.start_demo_audio();
+            v.s.sound.start_demo(v.e);
         } else if let Some(file) = arg.strip_prefix("--audio=file:") {
-            v.start_file_audio(file);
+            v.s.sound.start_file(v.e, &v.s.rekordbox, file);
         } else if let Some(i) = arg.strip_prefix("--select=") {
             v.s.ao.selected = i.parse().ok();
             if let Some(f) = v.s.ao.selected.and_then(|i| v.e.output.fixtures.get(i)) {
@@ -1412,17 +1161,17 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
         } else if let Some(s) = arg.strip_prefix("--export-report-after=") {
             v.s.export_after = s.parse().ok();
         } else if arg == "--example-face" {
-            project::new_show_from(&mut v, "Face stage", example_stages::face_show());
+            shows::example(&mut v, Example::Face);
         } else if arg == "--example-dragon" {
-            project::new_show_from(&mut v, "Dragon stage", example_stages::dragon_show());
+            shows::example(&mut v, Example::Dragon);
         } else if arg == "--example-stage" {
-            project::new_show_from(&mut v, "DJ stage", stage::example_show());
+            shows::example(&mut v, Example::Booth);
         } else if arg == "--watch" {
-            v.s.mode = Mode::Watch;
+            v.s.nav.mode = Mode::Watch;
         } else if arg == "--no-auto" {
             v.e.comp.director.on = false;
         } else if arg == "--perform" {
-            v.s.mode = Mode::Perform;
+            v.s.nav.mode = Mode::Perform;
         } else if arg == "--hold" {
             // (These four are for pictures of the Live page's states.)
             v.e.comp.director_rt.hold = true;
@@ -1439,8 +1188,8 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
         } else if arg == "--with-my-layers" {
             v.e.comp.director.mix = lumen_core::director::AutoMix::Layered;
         } else if let Some(p) = arg.strip_prefix("--page=") {
-            v.s.mode = Mode::Setup;
-            v.s.page = match p {
+            v.s.nav.mode = Mode::Setup;
+            v.s.nav.page = match p {
 "stage" => Page::Stage,
 "controllers" => Page::Controllers,
                 "auto" => Page::Auto,
@@ -1466,11 +1215,11 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
                 _ => None,
             };
         } else if arg == "--parts" {
-            parts_ui::open_library(&mut v);
+            v.open(Go::Parts);
         } else if arg == "--maker" {
-            maker_ui::open(&mut v, None);
+            v.open(Go::Maker(None));
         } else if let Some(id) = arg.strip_prefix("--effect=") {
-            fx_library_ui::open(&mut v, Some(id.to_string()));
+            v.open(Go::Effects(Some(id.to_string())));
         } else if let Some(n) = arg.strip_prefix("--category=") {
             v.s.play.category = n.parse().unwrap_or(0);
         } else if arg == "--controller" {
@@ -1492,7 +1241,7 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
         } else if arg == "--looks-show=stage" {
             v.s.looks.show = looks::Show::Stage;
         } else if let Some(id) = arg.strip_prefix("--edit-look=") {
-            stage_look_ui::start_editing(&mut v, id);
+            stage_look_ui::start_editing(v.e, &mut v.s.looks.editing, id);
             if let Some(ed) = &mut v.s.looks.editing {
                 ed.group = ed.look.pieces.first().map(|p| p.group.clone());
             }
@@ -1509,7 +1258,7 @@ fn apply_args(app: &mut LumenApp, args: &[String]) {
         } else if arg == "--straighten" {
             v.s.backdrop.editing = true;
         } else if arg == "--whats-new" {
-            v.s.updates_page.show_news();
+            v.s.updates.show_news();
         } else if arg == "--blackout" {
             v.e.hand.set_blackout(true);
         } else if arg == "--example-heads" {
@@ -1528,11 +1277,11 @@ fn files_dropped(v: &mut View, ctx: &egui::Context) {
         let ending = f.extension().unwrap_or_default().to_string_lossy().to_lowercase();
         if ending == "kickfx" {
             v.s.fx.ask(fx_library::Ask::Import(f));
-            fx_library_ui::open(v, None);
+            v.open(Go::Effects(None));
         } else if ending == "qxf" {
             v.s.fe.import_dropped(&f);
-            v.s.mode = Mode::Setup;
-            v.s.page = Page::Library;
+            v.s.nav.mode = Mode::Setup;
+            v.s.nav.page = Page::Library;
         }
     }
 }
@@ -1543,7 +1292,7 @@ fn watch_page(v: &mut View, ui: &mut egui::Ui) {
     let line_h = t.text_size + 10.0;
     let avail = ui.available_size() - Vec2::new(0.0, line_h);
     ui.vertical_centered(|ui| {
-        stage::paint_lights(ui, v, avail, &|_| None);
+        stage::paint_lights(ui, v.e, &v.s.backdrop, avail, &|_| None);
     });
     ui.horizontal(|ui| {
         let sec = v.e.comp.sections.current();
@@ -1584,7 +1333,7 @@ mod key_tests {
     fn a_mark_put_while_recording_is_confirmed_for_a_moment() {
         for mode in [Mode::Play, Mode::Watch, Mode::Perform] {
             let mut k = Kickline::with_the_face();
-            k.app.mode = mode;
+            k.app.nav.mode = mode;
             k.press(Key::Num3);
             assert!(!k.sees("Marked"), "{mode:?}: nothing is being recorded");
             k.engine().start_set_recording(super::paths::projects_dir().join(format!("marks {mode:?}.json.gz"))).unwrap();

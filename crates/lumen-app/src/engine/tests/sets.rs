@@ -75,7 +75,7 @@ fn sets_in_numbers() {
 fn play_again(n: usize, path: &str) -> String {
     let mut out = String::new();
     let s = SetFile::read(std::path::Path::new(path.trim())).unwrap();
-    let show: crate::project::Project = serde_json::from_value(s.header["project"].clone()).unwrap();
+    let show: crate::show::Project = serde_json::from_value(s.header["project"].clone()).unwrap();
     let mut e = Engine::new(show.composition, show.output);
     e.output.lumiverses.iter_mut().for_each(|l| l.enabled = false); // (nothing goes on the network)
     e.comp.director.on = true;

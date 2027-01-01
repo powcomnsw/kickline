@@ -1,11 +1,11 @@
 //! Fixture Editor: define pixel grids and their channel layout, or import
 //! fixtures from the library (QLC+ `.qxf`, built-in or your own files).
 
-use crate::{log, paths, View};
+use crate::{log, paths};
 use eframe::egui::{self, Color32, Rect, RichText, Sense, Stroke, Vec2};
 use lumen_fixtures::library::{Library, Pin};
 use lumen_fixtures::qxf::QxfFixture;
-use lumen_fixtures::{color_order, ChannelFn, Fixture, FixtureType, Places, Slot, COLOR_ORDERS};
+use lumen_fixtures::{color_order, AdvancedOutput, ChannelFn, Fixture, FixtureType, Places, Slot, COLOR_ORDERS};
 
 #[derive(Default)]
 pub struct State {
@@ -530,12 +530,9 @@ fn place_in_output(o: &mut lumen_fixtures::AdvancedOutput, lumiverse: usize, kin
     format!("{universe}address {} on {}", at.1, l.name)
 }
 
-pub fn ui(app: &mut View, ui: &mut egui::Ui) {
+/// `lumiverse`: where a new light goes. Gives back the one put on the stage.
+pub fn ui(o: &mut AdvancedOutput, st: &mut State, lumiverse: usize, ui: &mut egui::Ui) -> Option<usize> {
     crate::theme::tinted_picks(ui);
-    let View { e, s } = app;
-    let o = &mut e.output;
-    let lumiverse = s.ao.lumiverse;
-    let st = &mut s.fe;
     let mut open_output = false;
     egui::Panel::left("fe_left").frame(crate::theme::ground()).show_separator_line(false).default_size(300.0).resizable(true).show(ui, |ui| crate::widgets::section_box(ui, "Types in this show", |ui| {
         egui::ScrollArea::vertical().id_salt("types").max_height(400.0).show(ui, |ui| {
@@ -610,10 +607,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
             }
         }
     });
-    if open_output {
-        s.windows.advanced_output = true;
-        s.ao.selected = Some(e.output.fixtures.len() - 1);
-    }
+    open_output.then(|| o.fixtures.len() - 1)
 }
 
 #[cfg(test)]

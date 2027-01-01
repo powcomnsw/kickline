@@ -9,20 +9,15 @@
 //! clips are playing, the current palette, master and tempo. Launching clips
 //! during a set never fills the undo list, and undo never stops the music.
 
-use crate::{log, paths, View};
+use crate::show::Project;
+use crate::engine::Engine;
+use crate::{log, paths};
 use eframe::egui;
 use lumen_core::Composition;
 use lumen_fixtures::AdvancedOutput;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Project {
-    pub composition: Composition,
-    pub output: AdvancedOutput,
-}
 
 const MAX_UNDO: usize = 200;
 const CHECK_EVERY: Duration = Duration::from_millis(250);
@@ -137,24 +132,15 @@ impl Session {
     }
 }
 
-fn snapshot(v: &View) -> Project {
-    Project { composition: v.e.comp.clone(), output: v.e.output.clone() }
+fn snapshot(engine: &Engine) -> Project {
+    Project { composition: engine.comp.clone(), output: engine.output.clone() }
 }
 
-fn apply(v: &mut View, p: Project) {
-    v.e.comp.replace_show(p.composition);
-    v.e.output = p.output;
+fn apply(engine: &mut Engine, p: Project) {
+    engine.comp.replace_show(p.composition);
+    engine.output = p.output;
     // (What could be taken back belonged to the show as it was.)
-    v.e.switched_off = None;
-    // Selections may point past the end now.
-    let n = v.e.output.fixtures.len();
-    if v.s.ao.selected.is_some_and(|i| i >= n) {
-        v.s.ao.selected = None;
-    }
-    let lv = v.e.output.lumiverses.len();
-    if v.s.ao.lumiverse >= lv {
-        v.s.ao.lumiverse = lv.saturating_sub(1);
-    }
+    engine.switched_off = None;
 }
 
 /// What the change check and autosave still have to do once the screen has
@@ -170,43 +156,18 @@ pub struct Deferred {
     save: bool,
 }
 
-/// Every frame: keyboard shortcuts, change tracking, autosave. Only the copy
-/// of the show is taken here; call `finish` with the result after letting go
-/// of the engine.
-pub fn tick(v: &mut View, ctx: &egui::Context) -> Deferred {
+/// Every frame: change tracking, autosave. Only the copy of the show is taken
+/// here; call `finish` with the result after letting go of the engine.
+pub fn tick(engine: &Engine, session: &mut Session, ctx: &egui::Context) -> Deferred {
     let typing = ctx.egui_wants_keyboard_input();
-    if !typing {
-        use egui::{Key, KeyboardShortcut, Modifiers};
-        let undo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
-        let redo = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-        let redo_y = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
-        let save = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
-        // Check the longer shortcut first: Cmd+Shift+Z also matches Cmd+Z.
-        let redo = ctx.input_mut(|i| i.consume_shortcut(&redo) || i.consume_shortcut(&redo_y));
-        let undo = !redo && ctx.input_mut(|i| i.consume_shortcut(&undo));
-        match &mut v.s.maker {
-            // In the effect maker it takes back a choice made there, never one in the show.
-            Some(m) if v.s.mode == crate::places::Mode::Play => {
-                if undo {
-                    m.undo();
-                }
-            }
-            _ if redo => redo_step(v),
-            _ if undo => undo_step(v),
-            _ => {}
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&save)) {
-            save_now(v);
-        }
-    }
     let busy = ctx.input(|i| i.pointer.any_down()) || typing;
-    let commit = !busy && v.s.session.last_check.is_none_or(|t| t.elapsed() >= CHECK_EVERY);
-    let save = !busy && v.s.session.dirty_since.is_some_and(|t| t.elapsed() >= AUTOSAVE_AFTER);
+    let commit = !busy && session.last_check.is_none_or(|t| t.elapsed() >= CHECK_EVERY);
+    let save = !busy && session.dirty_since.is_some_and(|t| t.elapsed() >= AUTOSAVE_AFTER);
     if commit {
-        v.s.session.last_check = Some(Instant::now());
+        session.last_check = Some(Instant::now());
     }
     if commit || save {
-        Deferred { show: Some(snapshot(v)), epoch: v.s.session.epoch, commit, save }
+        Deferred { show: Some(snapshot(engine)), epoch: session.epoch, commit, save }
     } else {
         Deferred::default()
     }
@@ -234,33 +195,33 @@ pub fn finish(session: &mut Session, d: Deferred) {
     }
 }
 
-pub fn undo_step(v: &mut View) {
+pub fn undo_step(engine: &mut Engine, session: &mut Session) {
     // Catch a change that hasn't been committed yet, so it can be undone too.
-    let now = snapshot(v);
-    v.s.session.commit(now);
-    let Some(prev) = v.s.session.undo.pop() else { return };
-    v.s.session.epoch += 1;
-    if let Some((cur, _)) = v.s.session.committed.take() {
-        v.s.session.redo.push(cur);
+    let now = snapshot(engine);
+    session.commit(now);
+    let Some(prev) = session.undo.pop() else { return };
+    session.epoch += 1;
+    if let Some((cur, _)) = session.committed.take() {
+        session.redo.push(cur);
     }
-    v.s.session.committed = Some((prev.clone(), key(&prev)));
-    apply(v, prev);
-    v.s.session.dirty_since.get_or_insert_with(Instant::now);
-    v.e.pressed("undo", "");
-    v.e.say("Undone".into());
+    session.committed = Some((prev.clone(), key(&prev)));
+    apply(engine, prev);
+    session.dirty_since.get_or_insert_with(Instant::now);
+    engine.pressed("undo", "");
+    engine.say("Undone".into());
 }
 
-pub fn redo_step(v: &mut View) {
-    let Some(next) = v.s.session.redo.pop() else { return };
-    v.s.session.epoch += 1;
-    if let Some((cur, _)) = v.s.session.committed.take() {
-        v.s.session.undo.push(cur);
+pub fn redo_step(engine: &mut Engine, session: &mut Session) {
+    let Some(next) = session.redo.pop() else { return };
+    session.epoch += 1;
+    if let Some((cur, _)) = session.committed.take() {
+        session.undo.push(cur);
     }
-    v.s.session.committed = Some((next.clone(), key(&next)));
-    apply(v, next);
-    v.s.session.dirty_since.get_or_insert_with(Instant::now);
-    v.e.pressed("redo", "");
-    v.e.say("Redone".into());
+    session.committed = Some((next.clone(), key(&next)));
+    apply(engine, next);
+    session.dirty_since.get_or_insert_with(Instant::now);
+    engine.pressed("redo", "");
+    engine.say("Redone".into());
 }
 
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
@@ -307,9 +268,9 @@ pub fn backup(path: &Path) -> std::io::Result<PathBuf> {
 }
 
 /// Save to the current file now.
-pub fn save_now(v: &mut View) {
-    let p = snapshot(v);
-    save_project(&mut v.s.session, &p);
+pub fn save_now(engine: &mut Engine, session: &mut Session) {
+    let p = snapshot(engine);
+    save_project(session, &p);
 }
 
 /// Write `p` to the session's file (keeping a backup now and then).
@@ -339,17 +300,13 @@ fn save_project(session: &mut Session, p: &Project) {
     }
 }
 
-fn switch_to(v: &mut View, path: PathBuf, p: Project) {
-    v.e.comp = p.composition;
-    v.e.output = p.output;
-    v.s.ao = Default::default();
-    v.s.fe = Default::default();
-    v.s.play = Default::default();
-    v.begin_another_show();
-    v.s.session.path = path;
-    let now = snapshot(v);
-    v.s.session.reset(&now);
-    paths::set_last_project(&v.s.session.path);
+fn switch_to(engine: &mut Engine, session: &mut Session, path: PathBuf, p: Project) {
+    engine.comp = p.composition;
+    engine.output = p.output;
+    session.path = path;
+    let now = snapshot(engine);
+    session.reset(&now);
+    paths::set_last_project(&session.path);
 }
 
 fn dialog() -> rfd::FileDialog {
@@ -392,13 +349,13 @@ fn blank() -> Project {
 }
 
 /// New show, saved under a new name.
-pub fn new_show(v: &mut View) {
-    save_now(v);
+pub fn new_show(engine: &mut Engine, session: &mut Session) {
+    save_now(engine, session);
     let path = fresh_path("Untitled show");
-    switch_to(v, path, blank());
-    save_now(v);
-    v.e.say(format!("New show: {}", v.s.session.name()));
-    log::info("project", v.e.status().to_string());
+    switch_to(engine, session, path, blank());
+    save_now(engine, session);
+    engine.say(format!("New show: {}", session.name()));
+    log::info("project", engine.status().to_string());
 }
 
 /// The show that was open before a new one, with what could be undone in it.
@@ -413,72 +370,71 @@ pub struct Left {
 }
 
 /// `new_show`, for someone who may want to go back on it.
-pub fn new_show_and_the_way_back(v: &mut View) -> Left {
-    let (path, show) = (v.s.session.path.clone(), snapshot(v));
-    let (undo, redo) = (std::mem::take(&mut v.s.session.undo), std::mem::take(&mut v.s.session.redo));
-    new_show(v);
-    Left { path, show, undo, redo, made: key(&snapshot(v)) }
+pub fn new_show_and_the_way_back(engine: &mut Engine, session: &mut Session) -> Left {
+    let (path, show) = (session.path.clone(), snapshot(engine));
+    let (undo, redo) = (std::mem::take(&mut session.undo), std::mem::take(&mut session.redo));
+    new_show(engine, session);
+    Left { path, show, undo, redo, made: key(&snapshot(engine)) }
 }
 
 /// Back to the show that was left, as it was. The new one's file goes, if
 /// nothing was done in it.
-pub fn go_back(v: &mut View, left: Left) {
-    let (made, unused) = (v.s.session.path.clone(), key(&snapshot(v)) == left.made);
-    save_now(v);
-    switch_to(v, left.path, left.show);
-    (v.s.session.undo, v.s.session.redo) = (left.undo, left.redo);
-    if unused && made != v.s.session.path {
+pub fn go_back(engine: &mut Engine, session: &mut Session, left: Left) {
+    let (made, unused) = (session.path.clone(), key(&snapshot(engine)) == left.made);
+    save_now(engine, session);
+    switch_to(engine, session, left.path, left.show);
+    (session.undo, session.redo) = (left.undo, left.redo);
+    if unused && made != session.path {
         if let Err(e) = std::fs::remove_file(&made) {
             log::warn("project", format!("couldn't remove the unused {}: {e}", made.display()));
         }
     }
-    v.e.say(format!("Back to {}", v.s.session.name()));
-    log::info("project", v.e.status().to_string());
+    engine.say(format!("Back to {}", session.name()));
+    log::info("project", engine.status().to_string());
 }
 
 /// A new show file, starting from `p`.
-pub fn new_show_from(v: &mut View, name: &str, p: Project) {
-    save_now(v);
-    v.leave_this_show();
+pub fn new_show_from(engine: &mut Engine, session: &mut Session, name: &str, p: Project) {
+    save_now(engine, session);
     let path = fresh_path(name);
-    switch_to(v, path, p);
-    save_now(v);
-    v.e.say(format!("New show: {}", v.s.session.name()));
-    log::info("project", v.e.status().to_string());
+    switch_to(engine, session, path, p);
+    save_now(engine, session);
+    engine.say(format!("New show: {}", session.name()));
+    log::info("project", engine.status().to_string());
 }
 
-pub fn open_dialog(v: &mut View) {
-    let Some(path) = dialog().set_title("Open a show").pick_file() else { return };
-    open_path(v, path);
+pub fn ask_which() -> Option<PathBuf> {
+    dialog().set_title("Open a show").pick_file()
 }
 
-pub fn open_path(v: &mut View, path: PathBuf) {
-    save_now(v);
+/// True: it is open now. (False: it couldn't be read, and the other still is.)
+pub fn open_path(engine: &mut Engine, session: &mut Session, path: PathBuf) -> bool {
+    save_now(engine, session);
     match read(&path) {
         Ok(p) => {
-            // (The guide was about the show that was open.)
-            v.leave_this_show();
-            switch_to(v, path, p);
-            v.e.say(format!("Opened {}", v.s.session.name()));
-            log::info("project", format!("opened {}", v.s.session.path.display()));
+            switch_to(engine, session, path, p);
+            engine.say(format!("Opened {}", session.name()));
+            log::info("project", format!("opened {}", session.path.display()));
+            true
         }
         Err(e) => {
-            v.e.say(format!("Couldn't open {}: {e}", path.display()));
-            log::error("project", v.e.status().to_string());
+            engine.say(format!("Couldn't open {}: {e}", path.display()));
+            log::error("project", engine.status().to_string());
+            false
         }
     }
 }
 
 /// Save a copy under a new name and carry on working in the copy.
-pub fn save_as_dialog(v: &mut View) {
-    let name = format!("{}.json", v.s.session.name());
+pub fn save_as_dialog(engine: &mut Engine, session: &mut Session) {
+    let name = format!("{}.json", session.name());
     let Some(mut path) = dialog().set_title("Save show as").set_file_name(name).save_file() else { return };
     if path.extension().is_none() {
         path.set_extension("json");
     }
-    v.s.session.path = path;
-    save_now(v);
-    v.e.say(format!("Saved as {}", v.s.session.name()));
+    session.path = path;
+    save_now(engine, session);
+    engine.say(format!("Saved as {}", session.name()));
 }
 
 /// What to open at launch: the last show, else the default file, else the demo.

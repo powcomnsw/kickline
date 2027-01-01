@@ -647,7 +647,7 @@ fn the_calm_look_between_tracks_can_be_seen() {
     }
 }
 
-fn soak_with(minutes: usize, p: crate::project::Project) -> (f64, usize) {
+fn soak_with(minutes: usize, p: crate::show::Project) -> (f64, usize) {
     let mut times: Vec<f64> = Vec::new();
     let mut e = Engine::new(p.composition, p.output);
     e.comp.director.on = true;

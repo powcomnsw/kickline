@@ -1,7 +1,8 @@
 //! Performance controls on the Play screen: the state line, side faders,
 //! crossfader and the hold-to-drop button.
 
-use crate::{engine, looks, stage, theme, util, View};
+use crate::engine::Engine;
+use crate::{engine, looks, stage, theme, util};
 use eframe::egui::{self, Color32, RichText, Vec2};
 use lumen_core::launch::Next;
 use lumen_core::scenes::{self, Role};
@@ -17,8 +18,8 @@ pub enum Level {
 }
 
 /// What is wrong (or right) with the show, in words.
-pub fn state(v: &View) -> (Level, String) {
-    let e = &*v.e;
+pub fn state(engine: &Engine) -> (Level, String) {
+    let e = engine;
     if e.hand.blackout() {
         return (Level::Warn, "Lights are blacked out. Press B or the Blackout button to bring them back.".into());
     }
@@ -47,9 +48,9 @@ pub fn state(v: &View) -> (Level, String) {
 }
 
 /// One line at the top of the Play side.
-pub fn state_line(v: &View, ui: &mut egui::Ui) {
+pub fn state_line(engine: &Engine, ui: &mut egui::Ui) {
     let t = theme::current();
-    let (lvl, text) = state(v);
+    let (lvl, text) = state(engine);
     let col = match lvl {
         Level::Ok => t.ok,
         Level::Warn => t.warn,
@@ -72,10 +73,10 @@ fn clock(secs: f64) -> String {
 
 /// What Auto played, as a coloured timeline: one block per look, coloured by
 /// the part of the song, with a mark at each drop. Hover for the details.
-pub fn set_strip(v: &mut View, ui: &mut egui::Ui) {
+pub fn set_strip(engine: &mut Engine, ui: &mut egui::Ui) {
     let t = theme::current();
-    let now = v.e.uptime_s();
-    let log = &v.e.set_log;
+    let now = engine.uptime_s();
+    let log = &engine.set_log;
     if log.is_empty() {
         ui.label(RichText::new("Nothing yet. Switch Auto on and this fills in as the music goes.").color(t.weak).size(t.text_size - 1.0));
         return;
@@ -101,14 +102,14 @@ pub fn set_strip(v: &mut View, ui: &mut egui::Ui) {
     if let Some(pos) = resp.hover_pos() {
         let at = from + ((pos.x - rect.left()) / rect.width()) as f64 * span;
         if let Some(e) = log.iter().rev().find(|e| e.t <= at) {
-            resp.on_hover_text(format!("{}  {:?}\n{}\n{}\nWhy: {}", clock(e.t), e.section, crate::names::named(&v.e.comp, &e.look).unwrap_or_default(), e.palette, e.why));
+            resp.on_hover_text(format!("{}  {:?}\n{}\n{}\nWhy: {}", clock(e.t), e.section, crate::names::named(&engine.comp, &e.look).unwrap_or_default(), e.palette, e.why));
         }
     }
     let drops = log.iter().filter(|e| e.drop).count();
     let of = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     ui.label(RichText::new(format!("{} · {} · last {}", of(log.len(), "look"), of(drops, "drop"), clock(span))).color(t.weak).size(t.text_size - 2.0));
     if ui.small_button("Clear").clicked() {
-        v.e.set_log.clear();
+        engine.set_log.clear();
     }
 }
 
@@ -347,19 +348,19 @@ pub fn look_in_layers(comp: &Composition, look: &playbook::Look, soon: bool) -> 
 }
 
 /// Scenes, or cues: which of the two the tiles are.
-pub fn tabs(v: &mut View, ui: &mut egui::Ui) {
+pub fn tabs(play: &mut crate::clips::State, ui: &mut egui::Ui) {
     let t = theme::current();
     ui.spacing_mut().item_spacing.x = 14.0;
     for (word, cues, tip) in [("Scenes", false, "Looks made for each part of a song"), ("Cues", true, "What you have saved to come back to")] {
-        let on = v.s.play.cues == cues;
+        let on = play.cues == cues;
         let label = egui::Label::new(RichText::new(word).font(theme::bold(t.text_size)).color(if on { t.text } else { t.weak })).sense(egui::Sense::click());
         let r = ui.add(label).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
         if on {
             ui.painter().hline(r.rect.x_range(), r.rect.bottom() + 3.0, egui::Stroke::new(2.0, t.accent));
         }
         if r.clicked() {
-            v.s.play.cues = cues;
-            v.s.play.renaming = None;
+            play.cues = cues;
+            play.renaming = None;
         }
     }
     ui.add_space(-2.0);
@@ -368,17 +369,14 @@ pub fn tabs(v: &mut View, ui: &mut egui::Ui) {
 /// The scenes: every look Auto can play for a part of the song, the stage's own first, each with its
 /// picture. Click one to play it now: as something Auto is trying, or with
 /// Auto off from your own layers. `note` says so in a few words, where there is room.
-pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
-    if v.s.play.cues {
-        return crate::cues_ui::tiles(v, ui);
-    }
+pub fn scene_tiles(engine: &mut Engine, play: &mut crate::clips::State, ui: &mut egui::Ui, note: &str) {
     let t = theme::current();
     let id = egui::Id::unique("scene_section");
     // (Opens on the part that is playing.)
-    let mut sec: Section = ui.data(|d| d.get_temp(id)).unwrap_or(v.e.comp.sections.current());
+    let mut sec: Section = ui.data(|d| d.get_temp(id)).unwrap_or(engine.comp.sections.current());
     ui.horizontal(|ui| {
         ui.set_height(30.0);
-        tabs(v, ui);
+        tabs(play, ui);
         ui.spacing_mut().item_spacing.x = 6.0;
         for s in Section::ALL {
             let on = sec == s;
@@ -397,16 +395,16 @@ pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
     });
     ui.add_space(PARTS_H - 30.0 - ui.spacing().item_spacing.y);
     ui.data_mut(|d| d.insert_temp(id, sec));
-    let on = v.e.comp.director.on;
-    let live = looks::live(&v.e.comp).map(|l| l.0);
-    let shape = stage::lights_shape(v);
-    let places = stage::mini_places(&v.e.output);
+    let on = engine.comp.director.on;
+    let live = looks::live(&engine.comp).map(|l| l.0);
+    let shape = stage::lights_shape(engine);
+    let places = stage::mini_places(&engine.output);
     let mut pick = None;
     let mut seen = Vec::new();
     egui::ScrollArea::vertical().id_salt("scene_tiles").auto_shrink([false, false]).show(ui, |ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(TILE_GAP);
         let (across, w) = tiles_across(ui.available_width());
-        let all = scenes_for(&v.e.comp.director, &v.e.output.group_names(), sec);
+        let all = scenes_for(&engine.comp.director, &engine.output.group_names(), sec);
         for line in all.chunks(across) {
             ui.horizontal(|ui| {
                 for l in line {
@@ -415,12 +413,12 @@ pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
                         continue;
                     }
                     let id = l.id();
-                    let playing = if on { live.as_deref().map(|x| x.strip_prefix("look:").unwrap_or(x)) == Some(&id) } else { l.in_layers(&v.e.comp, false) };
-                    let waits = (!on && !playing && v.e.comp.layers.iter().any(|l| l.waiting.is_some()) && l.in_layers(&v.e.comp, true)).then(|| v.e.comp.into_the_wait());
-                    let more = l.more(&v.e.comp.director);
+                    let playing = if on { live.as_deref().map(|x| x.strip_prefix("look:").unwrap_or(x)) == Some(&id) } else { l.in_layers(&engine.comp, false) };
+                    let waits = (!on && !playing && engine.comp.layers.iter().any(|l| l.waiting.is_some()) && l.in_layers(&engine.comp, true)).then(|| engine.comp.into_the_wait());
+                    let more = l.more(&engine.comp.director);
                     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
                     let words = Words { title: l.title(), line: l.line(), mark: playing.then_some("Playing"), lit: playing, more };
-                    tile(&p, rect, &words, (shape, &places, v.s.play.tiles.picture(&id)), r.hovered());
+                    tile(&p, rect, &words, (shape, &places, play.tiles.picture(&id)), r.hovered());
                     if let Some(k) = waits {
                         crate::clip_grid::paint_wait(&p, rect, rect.shrink(6.0), k);
                     }
@@ -435,26 +433,26 @@ pub fn scene_tiles(v: &mut View, ui: &mut egui::Ui, note: &str) {
             });
         }
     });
-    refresh_tiles(v, ui.input(|i| i.time), sec, &seen);
+    refresh_tiles(engine, play, ui.input(|i| i.time), sec, &seen);
     if let Some(l) = pick {
-        play_now(v, &l);
+        play_now(engine, play, &l);
     }
 }
 
 /// Play it now: as something Auto is trying, or with Auto off from your own layers.
-fn play_now(v: &mut View, l: &Scene) {
-    if v.e.comp.director.on {
-        return v.e.play_scene(&l.id());
+fn play_now(engine: &mut Engine, play: &mut crate::clips::State, l: &Scene) {
+    if engine.comp.director.on {
+        return engine.play_scene(&l.id());
     }
-    v.e.pressed("scene", &l.id());
-    let before = v.e.comp.layers.len();
+    engine.pressed("scene", &l.id());
+    let before = engine.comp.layers.len();
     match l {
-        Scene::Own(own) => stage_look_into_layers(&mut v.e.comp, own),
-        Scene::Look(l) => look_into_layers(&mut v.e.comp, l),
+        Scene::Own(own) => stage_look_into_layers(&mut engine.comp, own),
+        Scene::Look(l) => look_into_layers(&mut engine.comp, l),
     }
-    if v.e.comp.layers.len() != before {
+    if engine.comp.layers.len() != before {
         // (New layers can move the one being looked at.)
-        v.s.play.inspect = None;
+        play.inspect = None;
     }
 }
 
@@ -476,14 +474,14 @@ fn own_buttons(own: &[StageLook], groups: &[String]) -> Vec<StageLook> {
 /// A button for each of the stage's own looks, for Performance mode: one press
 /// plays it, in any part. Nothing at all on a stage without any. `low`: smaller
 /// ones, for a window with little height.
-pub fn own_look_buttons(v: &mut View, ui: &mut egui::Ui, low: bool) {
+pub fn own_look_buttons(engine: &mut Engine, play: &mut crate::clips::State, ui: &mut egui::Ui, low: bool) {
     let t = theme::current();
-    let own = own_buttons(&v.e.comp.director.stage_looks, &v.e.output.group_names());
+    let own = own_buttons(&engine.comp.director.stage_looks, &engine.output.group_names());
     if own.is_empty() {
         return;
     }
-    let on = v.e.comp.director.on;
-    let live = looks::live(&v.e.comp).map(|l| l.0);
+    let on = engine.comp.director.on;
+    let live = looks::live(&engine.comp).map(|l| l.0);
     let gap = ui.spacing().item_spacing.x;
     let (least, high, text) = if low { (125.0, 46.0, 17.0) } else { (150.0, 56.0, 20.0) };
     let across = own.len().min((((ui.available_width() + gap) / (least + gap)) as usize).max(1));
@@ -492,8 +490,8 @@ pub fn own_look_buttons(v: &mut View, ui: &mut egui::Ui, low: bool) {
     for line in own.chunks(across) {
         ui.horizontal(|ui| {
             for l in line {
-                let playing = if on { live.as_deref() == Some(&l.engine_id()) } else { stage_look_in_layers(&v.e.comp, l, false) };
-                let flash = v.e.comp.director.flash_safe && l.strobe();
+                let playing = if on { live.as_deref() == Some(&l.engine_id()) } else { stage_look_in_layers(&engine.comp, l, false) };
+                let flash = engine.comp.director.flash_safe && l.strobe();
                 let (fill, ink) = if playing { theme::on() } else { (t.raised, t.text) };
                 let r = ui.add_enabled_ui(!flash, |ui| util::two_line_button(ui, size, &l.name, l.section.name(), text, fill, ink)).inner;
                 let r = r.on_hover_text("Play it now").on_disabled_hover_text("It strobes, and Flash-safe is on.");
@@ -504,30 +502,30 @@ pub fn own_look_buttons(v: &mut View, ui: &mut egui::Ui, low: bool) {
         });
     }
     if let Some(l) = pick {
-        play_now(v, &l);
+        play_now(engine, play, &l);
     }
 }
 
 /// The scenes' pictures: those in sight are worked out again.
-fn refresh_tiles(v: &mut View, time: f64, sec: Section, seen: &[String]) {
+fn refresh_tiles(engine: &mut Engine, play: &mut crate::clips::State, time: f64, sec: Section, seen: &[String]) {
     // (One of the stage's own that was deleted needn't be kept.)
-    v.s.play.tiles.lights.retain(|id, _| !id.starts_with(stage_look::PREFIX) || seen.contains(id));
-    refresh_pictures(v, time, seen, |v, id| Some(v.e.lights_of(id, sec, 0.0)));
+    play.tiles.lights.retain(|id, _| !id.starts_with(stage_look::PREFIX) || seen.contains(id));
+    refresh_pictures(play, time, seen, |id| Some(engine.lights_of(id, sec, 0.0)));
 }
 
 /// Work the pictures in sight out again, the oldest first, for as long as a frame can spare.
-pub fn refresh_pictures(v: &mut View, time: f64, seen: &[String], draw: impl Fn(&View, &str) -> Option<Vec<Vec<[u8; 3]>>>) {
+pub fn refresh_pictures(play: &mut crate::clips::State, time: f64, seen: &[String], draw: impl Fn(&str) -> Option<Vec<Vec<[u8; 3]>>>) {
     let started = std::time::Instant::now();
-    let age = |v: &View, id: &str| v.s.play.tiles.lights.get(id).map_or(-1.0, |x| x.0);
+    let age = |lights: &std::collections::BTreeMap<String, (f64, Vec<Vec<[u8; 3]>>)>, id: &str| lights.get(id).map_or(-1.0, |x| x.0);
     let mut order = seen.to_vec();
-    order.sort_by(|a, b| age(v, a).total_cmp(&age(v, b)));
+    order.sort_by(|a, b| age(&play.tiles.lights, a).total_cmp(&age(&play.tiles.lights, b)));
     for id in order {
         // (Fifteen times a second is plenty for a picture this size.)
-        if time - age(v, &id) < 0.066 || started.elapsed().as_secs_f32() > TILES_BUDGET {
+        if time - age(&play.tiles.lights, &id) < 0.066 || started.elapsed().as_secs_f32() > TILES_BUDGET {
             break;
         }
-        let lights = draw(v, &id).unwrap_or_default();
-        v.s.play.tiles.lights.insert(id, (time, lights));
+        let lights = draw(&id).unwrap_or_default();
+        play.tiles.lights.insert(id, (time, lights));
     }
 }
 
@@ -589,13 +587,13 @@ pub fn tile(p: &egui::Painter, rect: egui::Rect, w: &Words, rig: (f32, &[Vec<(f3
 }
 
 /// Left, Centre and Right faders, the crossfader, and hold-to-drop.
-pub fn mix_faders(v: &mut View, ui: &mut egui::Ui) {
+pub fn mix_faders(engine: &mut Engine, ui: &mut egui::Ui) {
     let t = theme::current();
     ui.spacing_mut().slider_width = 200.0;
     for (label, which) in [("Left", 0), ("Centre", 1), ("Right", 2)] {
         ui.horizontal(|ui| {
             ui.add_sized([52.0, 18.0], egui::Label::new(RichText::new(label).color(t.weak)));
-            let g = &mut v.e.comp.gains;
+            let g = &mut engine.comp.gains;
             let x = match which {
                 0 => &mut g.left,
                 1 => &mut g.centre,
@@ -606,13 +604,13 @@ pub fn mix_faders(v: &mut View, ui: &mut egui::Ui) {
     }
     ui.horizontal(|ui| {
         ui.add_sized([52.0, 18.0], egui::Label::new(RichText::new("A / B").color(t.weak)));
-        ui.add(egui::Slider::new(&mut v.e.comp.crossfade, 0.0..=1.0).show_value(false))
+        ui.add(egui::Slider::new(&mut engine.comp.crossfade, 0.0..=1.0).show_value(false))
             .on_hover_text("Crossfade between layers set to deck A and deck B. In the middle both play. Layers on neither deck are unaffected.");
     });
 }
 
 /// Hold to build, let go to drop: two lines, at any size.
-pub fn drop_button_sized(v: &mut View, ui: &mut egui::Ui, size: Vec2, big: f32) {
+pub fn drop_button_sized(engine: &mut Engine, ui: &mut egui::Ui, size: Vec2, big: f32) {
     let t = theme::current();
     let id = egui::Id::unique("hold_to_drop");
     let was: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false);
@@ -620,7 +618,7 @@ pub fn drop_button_sized(v: &mut View, ui: &mut egui::Ui, size: Vec2, big: f32) 
     let r = util::two_line_button(ui, size, word, note, big, if was { t.warn } else { t.accent }, if was { Color32::BLACK } else { t.on_accent })
         .on_hover_text("Hold: the lights build up. Let go: the drop lands, for a few bars (Space).");
     let down = r.is_pointer_button_down_on() || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_down(egui::Key::Space)));
-    set_drop(&mut v.e.comp.sections, was, down);
+    set_drop(&mut engine.comp.sections, was, down);
     ui.data_mut(|d| d.insert_temp(id, down));
 }
 

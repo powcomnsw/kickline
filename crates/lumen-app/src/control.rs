@@ -2,7 +2,7 @@
 //! does to the show. The mapping itself is `lumen_core::controls`.
 
 use crate::engine::Engine;
-use crate::{theme, View};
+use crate::{theme};
 use eframe::egui::{self, RichText};
 use lumen_core::controls::{ControlMap, Event, Message, Target};
 use lumen_core::Section;
@@ -289,7 +289,7 @@ pub fn apply(e: &mut Engine, ev: Event) -> bool {
 }
 
 /// Setup › Controllers.
-pub fn page(v: &mut View, ui: &mut egui::Ui) {
+pub fn page(engine: &mut Engine, io: &Mutex<Io>, ui: &mut egui::Ui) {
     let t = theme::current();
     use crate::widgets::section_box;
     crate::theme::tinted_picks(ui);
@@ -297,33 +297,33 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         section_box(ui, "MIDI controller", |ui| {
             ui.label(RichText::new("Pads, knobs and faders. Pick yours, then press Learn beside a control and move the knob or hit the pad.").color(t.weak));
             ui.add_space(6.0);
-            midi(v, ui);
+            midi(engine, io, ui);
         });
-        section_box(ui, "What they control", |ui| controls_list(v, ui));
-        section_box(ui, "Keys", |ui| crate::keys::list(ui));
-        crate::widgets::folded_box(ui, "Phone or tablet (OSC)", |ui| osc(v, ui));
+        section_box(ui, "What they control", |ui| controls_list(engine, ui));
+        section_box(ui, "Keys", crate::keys::list);
+        crate::widgets::folded_box(ui, "Phone or tablet (OSC)", |ui| osc(engine, ui));
     });
 }
 
-fn midi(v: &mut View, ui: &mut egui::Ui) {
+fn midi(engine: &mut Engine, io: &Mutex<Io>, ui: &mut egui::Ui) {
     let t = theme::current();
-    let ports = v.s.control.lock().map(|c| c.ports.clone()).unwrap_or_default();
-    let current = v.e.comp.controls.midi_port.clone();
+    let ports = io.lock().map(|c| c.ports.clone()).unwrap_or_default();
+    let current = engine.comp.controls.midi_port.clone();
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("midi_port")
             .width(260.0)
             .selected_text(current.clone().unwrap_or_else(|| "No controller".into()))
             .show_ui(ui, |ui| {
                 if ui.selectable_label(current.is_none(), "No controller").clicked() {
-                    v.e.comp.controls.midi_port = None;
+                    engine.comp.controls.midi_port = None;
                 }
                 for p in &ports {
                     if ui.selectable_label(current.as_deref() == Some(p), p).clicked() {
-                        v.e.comp.controls.midi_port = Some(p.clone());
+                        engine.comp.controls.midi_port = Some(p.clone());
                     }
                 }
             });
-        let live = v.s.control.lock().is_ok_and(|c| c.midi.is_some());
+        let live = io.lock().is_ok_and(|c| c.midi.is_some());
         match (&current, live) {
             (Some(_), true) => ui.colored_label(t.ok, "connected"),
             (Some(_), false) => ui.colored_label(t.warn, "not found: plug it in and it will connect"),
@@ -333,32 +333,32 @@ fn midi(v: &mut View, ui: &mut egui::Ui) {
     if ports.is_empty() {
         ui.label(RichText::new("No MIDI inputs found.").color(t.weak));
     }
-    if let Some(e) = v.s.control.lock().ok().and_then(|c| c.error.clone()) {
+    if let Some(e) = io.lock().ok().and_then(|c| c.error.clone()) {
         ui.colored_label(t.err, e);
     }
     // (Always a line: one that came and went would move what is under it while you press Learn.)
-    let heard = v.s.control.lock().ok().and_then(|c| c.last.clone()).filter(|(_, at)| at.elapsed() < Duration::from_secs(4));
+    let heard = io.lock().ok().and_then(|c| c.last.clone()).filter(|(_, at)| at.elapsed() < Duration::from_secs(4));
     let words = heard.map_or("What you move or press shows here.".to_string(), |(m, _)| format!("Heard: {m}"));
     ui.label(RichText::new(words).color(t.weak).size(t.text_size - 1.0));
 }
 
-fn osc(v: &mut View, ui: &mut egui::Ui) {
+fn osc(engine: &mut Engine, ui: &mut egui::Ui) {
     let t = theme::current();
     ui.horizontal(|ui| {
-        let mut on = v.e.comp.controls.osc_in.is_some();
+        let mut on = engine.comp.controls.osc_in.is_some();
         if ui.checkbox(&mut on, "Listen on port").changed() {
-            v.e.comp.controls.osc_in = on.then_some(9000);
+            engine.comp.controls.osc_in = on.then_some(9000);
         }
-        if let Some(p) = &mut v.e.comp.controls.osc_in {
+        if let Some(p) = &mut engine.comp.controls.osc_in {
             ui.add(egui::DragValue::new(p).range(1024..=65535));
         }
     });
     ui.horizontal(|ui| {
-        let mut on = v.e.comp.controls.osc_out.is_some();
+        let mut on = engine.comp.controls.osc_out.is_some();
         if ui.checkbox(&mut on, "Send fader positions to").on_hover_text("So a TouchOSC or similar app follows the show. Use host:port, like 192.168.1.20:9001").changed() {
-            v.e.comp.controls.osc_out = on.then(|| "127.0.0.1:9001".to_string());
+            engine.comp.controls.osc_out = on.then(|| "127.0.0.1:9001".to_string());
         }
-        if let Some(a) = &mut v.e.comp.controls.osc_out {
+        if let Some(a) = &mut engine.comp.controls.osc_out {
             ui.add(egui::TextEdit::singleline(a).desired_width(180.0));
         }
     });
@@ -375,9 +375,9 @@ const KINDS: [Kind; 5] = [
     ("Tempo and style", |t| matches!(t, Target::Tap | Target::Link | Target::Style(_))),
 ];
 
-fn controls_list(v: &mut View, ui: &mut egui::Ui) {
+fn controls_list(engine: &mut Engine, ui: &mut egui::Ui) {
     let t = theme::current();
-    let all = Target::all(v.e.comp.columns, v.e.comp.cues.len());
+    let all = Target::all(engine.comp.columns, engine.comp.cues.len());
     let wide = ui.available_width();
     let across = ((wide / 330.0) as usize).clamp(1, 3);
     crate::widgets::even_columns(ui, across, 28.0, |cols| {
@@ -386,21 +386,21 @@ fn controls_list(v: &mut View, ui: &mut egui::Ui) {
             ui.add_space(4.0);
             ui.label(RichText::new(*title).color(t.weak));
             for tg in all.iter().copied().filter(|t| is(t)) {
-                control_row(v, ui, tg);
+                control_row(engine, ui, tg);
             }
             ui.add_space(8.0);
         }
     });
 }
 
-fn control_row(v: &mut View, ui: &mut egui::Ui, tg: Target) {
+fn control_row(engine: &mut Engine, ui: &mut egui::Ui, tg: Target) {
     let t = theme::current();
     let named = match tg {
-        Target::Cue(c) => v.e.comp.cues.get(c as usize).map(|c| format!(": {}", c.name)),
-        Target::Colours(c) => v.e.comp.palettes.list.get(c as usize).map(|p| format!(": {}", p.name)),
+        Target::Cue(c) => engine.comp.cues.get(c as usize).map(|c| format!(": {}", c.name)),
+        Target::Colours(c) => engine.comp.palettes.list.get(c as usize).map(|p| format!(": {}", p.name)),
         _ => None,
     };
-    let map = &mut v.e.comp.controls;
+    let map = &mut engine.comp.controls;
     let learning = map.learn == Some(tg);
     let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::hover());
     let part = |rect: egui::Rect, layout| egui::UiBuilder::new().max_rect(rect).layout(layout);

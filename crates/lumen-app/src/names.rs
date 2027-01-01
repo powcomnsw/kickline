@@ -36,3 +36,13 @@ pub fn named(c: &Composition, name: &str) -> Option<String> {
 pub fn engine_id(id: &str) -> &str {
     id.strip_prefix("look:").unwrap_or(id)
 }
+
+/// "Now playing: X  ·  1:23" as the track and the time apart; the words
+/// before the track ("rekordbox shows", "Now playing") are dropped.
+pub fn track_and_time(line: &str) -> (String, String) {
+    let line = line.strip_prefix("Now playing: ").unwrap_or(line);
+    match line.rsplit_once("  ·  ") {
+        Some((track, time)) if time.contains(':') && time.chars().all(|c| c.is_ascii_digit() || c == ':') => (track.to_string(), time.to_string()),
+        _ => (line.to_string(), String::new()),
+    }
+}

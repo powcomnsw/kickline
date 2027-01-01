@@ -2,13 +2,14 @@
 //! reacts to and its colours. `lumen_core::fx::maker` turns the choices into
 //! an effect file; here they are picked, seen and saved.
 
-use crate::clips::{paint_thumb, thumb_effect, Inspect};
+use crate::engine::Engine;
+use crate::clips::Inspect;
 use crate::engine::AudioSource;
 use crate::fx_library::{Ask, Status};
-use crate::fx_library_ui::{main_button, notice};
-use crate::places::Mode;
-use crate::{paths, stage, theme, View};
-use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke, StrokeKind, Vec2};
+use crate::fx_bits::{main_button, notice, paint_edit, paint_thumb, thumb_effect};
+use crate::places::{Go, Mode, Nav};
+use crate::{stage, theme};
+use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::fx::maker::{new_id, Change, Colouring, Details, Join, Part, React, Recipe, Shape, SPEEDS};
 use lumen_core::fx::{check, registry, EffectFile, LibraryClip, Player, Trial};
 use lumen_core::{AudioBands, Clip, Frame, Generator, Paint, Section, StripPixel};
@@ -48,6 +49,13 @@ struct Saving {
     old: Option<Arc<EffectFile>>,
     new: EffectFile,
     answer: Receiver<Result<(), String>>,
+}
+
+/// The maker, when it's open, and ones put aside half done.
+#[derive(Default)]
+pub struct State {
+    pub open: Option<Maker>,
+    pub kept: Vec<Maker>,
 }
 
 /// The maker, open or put aside half done.
@@ -202,107 +210,82 @@ fn moved(a: &Recipe, b: &Recipe) -> Option<Vec<usize>> {
     (bare(a) == bare(b)).then(|| numbers(a).iter().zip(numbers(b)).enumerate().filter(|(_, (x, y))| **x != *y).map(|(i, _)| i).collect())
 }
 
-/// Open the maker. An effect left half done is offered on its first page.
-pub fn open(v: &mut View, slot: Option<(usize, usize)>) {
-    put_aside(v);
-    v.s.mode = Mode::Play;
-    v.s.maker = Some(Maker::new(slot));
-}
-
-/// Close the maker, keeping what was being made if anything was changed.
-pub fn put_aside(v: &mut View) {
-    if let Some(mut m) = v.s.maker.take() {
-        (m.on_lights, m.slot) = (false, None);
-        if m.changed() {
-            m.screen = Screen::Make;
-            v.s.maker_kept.push(m);
-        }
+impl State {
+    /// Open the maker. An effect left half done is offered on its first page.
+    pub fn start(&mut self, slot: Option<(usize, usize)>) {
+        self.put_aside();
+        self.open = Some(Maker::new(slot));
     }
-}
 
-/// Another show was opened: nothing meant for the last one carries over.
-pub fn another_show(v: &mut View) {
-    if let Some(m) = &mut v.s.maker {
-        (m.on_lights, m.slot) = (false, None);
-    }
-}
-
-/// Open one that was made in the maker: to change it, or as the start of another.
-pub fn open_effect(v: &mut View, e: &EffectFile, copy: bool) {
-    let Some(r) = e.recipe() else { return };
-    put_aside(v);
-    let mut m = Maker::new(None);
-    m.begin(r);
-    m.suits = e.parts();
-    m.name = if copy { format!("{} copy", e.name).chars().take(32).collect() } else { e.name.clone() };
-    if !copy {
-        m.editing = Some(Editing { id: e.id.clone(), version: e.version });
-        m.for_auto = v.e.comp.director.library_effects.contains(&e.id);
-    }
-    m.first = m.choices();
-    v.s.mode = Mode::Play;
-    v.s.maker = Some(m);
-}
-
-/// Buttons for one of the user's own effects.
-pub fn own_buttons(v: &mut View, ui: &mut egui::Ui, e: &EffectFile, file: Option<&str>) {
-    let made_here = e.recipe().is_some();
-    ui.horizontal_wrapped(|ui| {
-        let why = "This one wasn't made in Kickline's effect maker";
-        if ui.add_enabled(made_here, egui::Button::new("Edit")).on_disabled_hover_text(why).clicked() {
-            open_effect(v, e, false);
-        }
-        if ui.add_enabled(made_here, egui::Button::new("Make a copy")).on_disabled_hover_text(why).clicked() {
-            open_effect(v, e, true);
-        }
-        if let Some(f) = file {
-            if ui.button("Share file").on_hover_text("Shows the file. Send it to a friend, and they drop it on Kickline").clicked() {
-                paths::reveal(&paths::effects_dir().join(f));
+    /// Close the maker, keeping what was being made if anything was changed.
+    pub fn put_aside(&mut self) {
+        if let Some(mut m) = self.open.take() {
+            (m.on_lights, m.slot) = (false, None);
+            if m.changed() {
+                m.screen = Screen::Make;
+                self.kept.push(m);
             }
         }
-        let may = !v.s.fx.in_show_mode();
-        let t = theme::current();
-        if ui.add_enabled(may, egui::Button::new(RichText::new("Remove").color(t.err))).on_hover_text("Clips that use it go dark. The file is kept").on_disabled_hover_text("Not in Show mode").clicked() {
-            v.s.fx.ask(Ask::Remove(e.id.clone()));
-            v.e.comp.director.library_effects.retain(|x| *x != e.id);
+    }
+
+    /// Another show was opened: nothing meant for the last one carries over.
+    pub fn another_show(&mut self) {
+        if let Some(m) = &mut self.open {
+            (m.on_lights, m.slot) = (false, None);
         }
-    });
+    }
+
+    /// Open one that was made in the maker: to change it, or as the start of another.
+    pub fn change(&mut self, e: &EffectFile, copy: bool, for_auto: &[String]) {
+        let Some(r) = e.recipe() else { return };
+        self.put_aside();
+        let mut m = Maker::new(None);
+        m.begin(r);
+        m.suits = e.parts();
+        m.name = if copy { format!("{} copy", e.name).chars().take(32).collect() } else { e.name.clone() };
+        if !copy {
+            m.editing = Some(Editing { id: e.id.clone(), version: e.version });
+            m.for_auto = for_auto.contains(&e.id);
+        }
+        m.first = m.choices();
+        self.open = Some(m);
+    }
 }
 
 /// Every frame: the lights only try an effect while the maker is on screen.
-pub fn keep_up(v: &mut View) {
-    if let Some(answer) = v.s.maker.as_ref().and_then(|m| m.saving.as_ref()).map(|s| s.answer.try_recv()) {
+pub fn keep_up(engine: &mut Engine, play: &mut crate::clips::State, maker: &mut State, nav: &mut Nav) {
+    if let Some(answer) = maker.open.as_ref().and_then(|m| m.saving.as_ref()).map(|s| s.answer.try_recv()) {
         use std::sync::mpsc::TryRecvError;
-        let mut m = v.s.maker.take().expect("just seen");
+        let mut m = maker.open.take().expect("just seen");
         match (answer, m.saving.take()) {
-            (Ok(Ok(())), Some(s)) => saved(v, &m, s),
+            (Ok(Ok(())), Some(s)) => saved(engine, play, nav, &m, s),
             (Err(TryRecvError::Empty), s) => {
                 m.saving = s;
-                v.s.maker = Some(m);
+                maker.open = Some(m);
             }
             (r, _) => {
                 m.trouble = Some(match r {
                     Ok(Err(e)) => e,
                     _ => "The effects part of Kickline has stopped. Open Kickline again.".into(),
                 });
-                v.s.maker = Some(m);
+                maker.open = Some(m);
             }
         }
     }
     // Leaving the maker, or Show mode, ends it for good: it never comes back by itself.
-    if v.s.mode != Mode::Play || v.e.comp.director.show_mode {
-        if let Some(m) = &mut v.s.maker {
+    if nav.mode != Mode::Play || engine.comp.director.show_mode {
+        if let Some(m) = &mut maker.open {
             m.on_lights = false;
         }
     }
-    let want = match &mut v.s.maker {
-        Some(m) if v.s.mode == Mode::Play && m.on_lights && m.screen != Screen::Start => {
+    let want = match &mut maker.open {
+        Some(m) if nav.mode == Mode::Play && m.on_lights && m.screen != Screen::Start => {
             let (r, color) = (m.recipe.clone(), m.paint);
             m.effect(&r).ok().map(|effect| Trial { effect, color })
         }
         _ => None,
     };
-    v.e.comp.trial = want;
+    engine.comp.trial = want;
 }
 
 /// Everything the drawing needs that isn't a choice.
@@ -314,24 +297,24 @@ struct Now {
     practice: bool,
 }
 
-pub fn ui(v: &mut View, ui: &mut egui::Ui) {
-    let Some(mut m) = v.s.maker.take() else { return };
-    let beat = v.e.comp.beat;
-    let practice = matches!(v.e.audio, AudioSource::Off);
-    let now = Now { beat, audio: if practice { check::sound(beat) } else { v.e.comp.audio }, palette: v.e.comp.palettes.current(beat), practice };
+pub fn ui(engine: &mut Engine, fx: &crate::fx_library::Handle, maker: &mut State, backdrop: &crate::backdrop::State, ui: &mut egui::Ui) {
+    let Some(mut m) = maker.open.take() else { return };
+    let beat = engine.comp.beat;
+    let practice = matches!(engine.audio, AudioSource::Off);
+    let now = Now { beat, audio: if practice { check::sound(beat) } else { engine.comp.audio }, palette: engine.comp.palettes.current(beat), practice };
     ui.ctx().request_repaint();
     let stay = match m.screen {
-        Screen::Start => start(v, ui, &mut m, &now),
-        Screen::Make => make(v, ui, &mut m, &now),
-        Screen::Save => save(v, ui, &mut m, &now),
+        Screen::Start => start(engine, fx, maker, ui, &mut m, &now),
+        Screen::Make => make(engine, backdrop, ui, &mut m, &now),
+        Screen::Save => save(engine, fx, ui, &mut m, &now),
     };
     match stay {
-        Stay::Here => v.s.maker = Some(m),
+        Stay::Here => maker.open = Some(m),
         // `start` may have opened another one.
         Stay::Other => {}
         Stay::Leave => {
-            v.s.maker = Some(m);
-            put_aside(v);
+            maker.open = Some(m);
+            maker.put_aside();
         }
     }
 }
@@ -397,7 +380,7 @@ fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 
 // ---- 1: something to start from
 
-fn start(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
+fn start(engine: &mut Engine, fx: &crate::fx_library::Handle, maker: &mut State, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
     let t = theme::current();
     let mut back = false;
     title(ui, &mut back, "Make your own effect", "Pick something to start from. You can change all of it.", |_| {});
@@ -405,9 +388,9 @@ fn start(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
         return Stay::Leave;
     }
     let mut stay = Stay::Here;
-    let kept: Vec<_> = v.s.maker_kept.iter().map(|k| (k.recipe.clone(), k.name.clone())).collect();
+    let kept: Vec<_> = maker.kept.iter().map(|k| (k.recipe.clone(), k.name.clone())).collect();
     let own: Vec<Arc<EffectFile>> = {
-        let shown = v.s.fx.shown();
+        let shown = fx.shown();
         shown.items.iter().filter(|i| i.status == Status::Yours).filter_map(|i| i.effect.clone()).filter(|e| e.recipe().is_some()).collect()
     };
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -420,13 +403,13 @@ fn start(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
                         weak(ui, "Not saved yet.");
                         ui.horizontal(|ui| {
                             if ui.button("Carry on").clicked() {
-                                let mut k = v.s.maker_kept.remove(i);
+                                let mut k = maker.kept.remove(i);
                                 k.slot = m.slot;
-                                v.s.maker = Some(k);
+                                maker.open = Some(k);
                                 stay = Stay::Other;
                             }
                             if ui.button("Throw away").clicked() {
-                                v.s.maker_kept.remove(i);
+                                maker.kept.remove(i);
                             }
                         });
                     });
@@ -469,7 +452,7 @@ fn start(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
                     ui.horizontal(|ui| {
                         for (text, copy) in [("Edit", false), ("Make a copy", true)] {
                             if ui.small_button(text).clicked() {
-                                open_effect(v, e, copy);
+                                maker.change(e, copy, &engine.comp.director.library_effects);
                                 stay = Stay::Other;
                             }
                         }
@@ -485,7 +468,7 @@ fn start(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
 
 // ---- 2: the maker
 
-fn make(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
+fn make(engine: &mut Engine, backdrop: &crate::backdrop::State, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
     let t = theme::current();
     let (mut back, mut undo, mut next) = (false, false, false);
     let can_undo = !m.before.is_empty();
@@ -518,7 +501,7 @@ fn make(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
     });
     egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(egui::Margin { right: 8, ..Default::default() })).show(ui, |ui| {
         match &made {
-            Ok(e) => see(v, ui, m, e, now),
+            Ok(e) => see(engine, backdrop, ui, m, e, now),
             Err(why) => notice(ui, t.err, |ui| {
                 ui.label(RichText::new("That's too much for one effect").font(theme::bold(t.text_size)));
                 ui.label("Take the second shape away, or pick simpler ones.");
@@ -533,7 +516,7 @@ fn make(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
 }
 
 /// The effect, large; on the rig; and what there is to know about it.
-fn see(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, e: &Arc<EffectFile>, now: &Now) {
+fn see(engine: &mut Engine, backdrop: &crate::backdrop::State, ui: &mut egui::Ui, m: &mut Maker, e: &Arc<EffectFile>, now: &Now) {
     let t = theme::current();
     let w = ui.available_width();
     let h = (w * 0.5625).min(ui.available_height() * 0.52);
@@ -545,20 +528,20 @@ fn see(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, e: &Arc<EffectFile>, now:
     let text = if now.practice { "No music playing: moving to a practice beat" } else { "Playing to your music" };
     ui.painter().text(pic.min + Vec2::new(8.0, 8.0), egui::Align2::LEFT_TOP, text, egui::FontId::proportional(t.text_size - 2.0), if now.practice { t.weak } else { t.ok });
     ui.add_space(6.0);
-    let show_mode = v.e.comp.director.show_mode;
+    let show_mode = engine.comp.director.show_mode;
     ui.columns(2, |c| {
         let ui = &mut c[0];
         heading(ui, "On your lights");
-        if v.e.output.fixtures.is_empty() {
+        if engine.output.fixtures.is_empty() {
             weak(ui, "No lights set up yet.");
         } else {
             // Fifteen times a second is plenty, and leaves the engine alone.
             let time = ui.input(|i| i.time);
-            if time - m.rig.0 > 0.066 || m.rig.1.len() != v.e.output.fixtures.len() {
-                m.rig = (time, v.e.lights_for(&p));
+            if time - m.rig.0 > 0.066 || m.rig.1.len() != engine.output.fixtures.len() {
+                m.rig = (time, engine.lights_for(&p));
             }
             let size = Vec2::new(ui.available_width(), (ui.available_height() - 4.0).max(80.0));
-            stage::paint_these_lights(ui, v, &m.rig.1, size, &|_| None);
+            stage::paint_these_lights(ui, engine, backdrop, &m.rig.1, size, &|_| None);
         }
         about_it(&mut c[1], m, show_mode);
     });
@@ -769,7 +752,7 @@ fn choices(ui: &mut egui::Ui, m: &mut Maker, r: &mut Recipe, now: &Now) {
                 weak(ui, "It follows when the palette changes.");
             }
             Colouring::Clip => {
-                crate::clips::paint_edit(ui, &mut m.paint, &now.palette);
+                paint_edit(ui, &mut m.paint, &now.palette);
                 weak(ui, "Picked again on each clip.");
             }
             _ => {}
@@ -832,7 +815,7 @@ fn react_picture(ui: &mut egui::Ui, m: &mut Maker, r: &Recipe, i: usize, now: &N
 
 // ---- 3: saving
 
-fn save(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
+fn save(engine: &mut Engine, fx: &crate::fx_library::Handle, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
     let t = theme::current();
     let mut back = false;
     title(ui, &mut back, if m.editing.is_some() { "Save your changes" } else { "Save your effect" }, "It stays on this computer.", |_| {});
@@ -845,7 +828,7 @@ fn save(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
         m.screen = Screen::Make;
         return Stay::Here;
     };
-    let show_mode = v.e.comp.director.show_mode;
+    let show_mode = engine.comp.director.show_mode;
     let side = (ui.available_width() * 0.42).clamp(300.0, 480.0);
     egui::Panel::left("maker_seen").exact_size(side).resizable(false).show(ui, |ui| {
         let p = Player::new(e.clone(), &Default::default(), m.paint, now.beat, &now.audio, &now.palette);
@@ -922,7 +905,7 @@ fn save(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
             };
             ui.horizontal(|ui| {
                 if main_button(ui, "Save", 160.0, why.is_empty()).clicked() {
-                    send(v, m, &name, verdict.is_some_and(|v| v.strobes));
+                    send(fx, m, &name, verdict.is_some_and(|v| v.strobes));
                 }
                 if ui.add_enabled(m.saving.is_none(), egui::Button::new("Keep changing it")).clicked() {
                     m.screen = Screen::Make;
@@ -939,7 +922,7 @@ fn save(v: &mut View, ui: &mut egui::Ui, m: &mut Maker, now: &Now) -> Stay {
 }
 
 /// Send the file off to be written. `saved` carries on once it is.
-fn send(v: &View, m: &mut Maker, name: &str, strobe: bool) {
+fn send(fx: &crate::fx_library::Handle, m: &mut Maker, name: &str, strobe: bool) {
     let (id, version) = match &m.editing {
         Some(e) => (e.id.clone(), e.version.saturating_add(1)),
         None => {
@@ -954,7 +937,7 @@ fn send(v: &View, m: &mut Maker, name: &str, strobe: bool) {
     match EffectFile::read(&text) {
         Ok(new) => {
             let (tx, rx) = std::sync::mpsc::channel();
-            v.s.fx.ask(Ask::Save(text, strobe, tx));
+            fx.ask(Ask::Save(text, strobe, tx));
             m.trouble = None;
             m.saving = Some(Saving { old: match registry::get(&id) {
                 registry::State::Ready(e) | registry::State::Off { effect: e, .. } => Some(e),
@@ -966,16 +949,16 @@ fn send(v: &View, m: &mut Maker, name: &str, strobe: bool) {
 }
 
 /// It's written: put it on its clip, tell Auto, and show it.
-fn saved(v: &mut View, m: &Maker, s: Saving) {
+fn saved(engine: &mut Engine, play: &mut crate::clips::State, nav: &mut Nav, m: &Maker, s: Saving) {
     let id = &s.new.id;
-    let auto = &mut v.e.comp.director.library_effects;
+    let auto = &mut engine.comp.director.library_effects;
     auto.retain(|x| x != id);
     if m.for_auto {
         auto.push(id.clone());
     }
     // Clips that play it follow the change, apart from sliders moved by hand.
     if let Some(old) = &s.old {
-        for c in v.e.comp.layers.iter_mut().flat_map(|l| l.clips.iter_mut().flatten()) {
+        for c in engine.comp.layers.iter_mut().flat_map(|l| l.clips.iter_mut().flatten()) {
             if let Generator::Library(c) = &mut c.generator {
                 if c.id == *id {
                     follow(c, old, &s.new);
@@ -984,17 +967,17 @@ fn saved(v: &mut View, m: &Maker, s: Saving) {
         }
     }
     if let Some((l, c)) = m.slot {
-        if let Some(slot @ None) = v.e.comp.layers.get_mut(l).and_then(|x| x.clips.get_mut(c)) {
+        if let Some(slot @ None) = engine.comp.layers.get_mut(l).and_then(|x| x.clips.get_mut(c)) {
             let mut clip = LibraryClip::new(&s.new);
             clip.color = m.paint;
             *slot = Some(Clip::new(s.new.name.clone(), Generator::Library(clip)));
-            v.s.play.inspect = Some(Inspect::Clip(l, c));
-            v.s.play.browsing = false;
+            play.inspect = Some(Inspect::Clip(l, c));
+            play.browsing = false;
         }
     }
     // Made from a clip: back to it. Otherwise, to its page.
-    if v.s.mode == Mode::Play && v.s.play.inspect.is_none() {
-        crate::fx_library_ui::open(v, Some(id.clone()));
+    if nav.mode == Mode::Play && play.inspect.is_none() {
+        nav.go(Go::Effects(Some(id.clone())));
     }
 }
 
@@ -1003,19 +986,6 @@ fn follow(c: &mut LibraryClip, old: &EffectFile, new: &EffectFile) {
     c.name = new.name.clone();
     c.strip = new.is_strip();
     c.settings.retain(|id, v| new.settings.iter().any(|s| s.id == *id) && old.settings.iter().any(|o| o.id == *id && (o.default - *v).abs() > 1e-4));
-}
-
-/// "Make your own", for the effect browser and the library page.
-pub fn make_your_own(ui: &mut egui::Ui, width: f32) -> bool {
-    main_button(ui, "+ Make your own", width, true).on_hover_text("Pick a shape, movement and colours. No code").clicked()
-}
-
-/// A small mark in the corner of a tile.
-pub fn mark(ui: &egui::Ui, tile: egui::Rect, text: &str) {
-    let t = theme::current();
-    let b = egui::Rect::from_min_size(egui::pos2(tile.max.x - 52.0, tile.min.y + 5.0), Vec2::new(47.0, 16.0));
-    ui.painter().rect_filled(b, CornerRadius::same(8), Color32::from_black_alpha(190));
-    ui.painter().text(b.center(), egui::Align2::CENTER_CENTER, text, theme::bold(t.text_size - 4.0), Color32::WHITE);
 }
 
 #[cfg(test)]

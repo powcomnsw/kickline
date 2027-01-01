@@ -4,7 +4,9 @@
 //! buttons, the genre and mood settings, what Auto may use, and a readout of
 //! what it is showing.
 
-use crate::{theme, View};
+use crate::places::Nav;
+use crate::engine::Engine;
+use crate::{theme};
 use crate::widgets::section_box;
 use eframe::egui::{self, Color32, RichText, Vec2};
 use lumen_core::choreography::BeforeDrop;
@@ -36,14 +38,14 @@ fn style_size(ui: &egui::Ui, name: &str, width: f32, size: f32) -> f32 {
     (size * (room / wide).min(1.0)).floor().max(11.0)
 }
 
-pub fn genre_combo(v: &mut View, ui: &mut egui::Ui, width: f32) {
+pub fn genre_combo(engine: &mut Engine, ui: &mut egui::Ui, width: f32) {
     let t = theme::current();
     // (Just the style: "Auto-detect (Hard dance)" was wider than the column, and pushed it wider.)
-    let name = v.e.comp.director.genre.name();
+    let name = engine.comp.director.genre.name();
     tighter(ui);
     let label = RichText::new(name).font(theme::bold(style_size(ui, name, width, t.text_size)));
-    let why = v.e.style.why.clone();
-    let d = &mut v.e.comp.director;
+    let why = engine.style.why.clone();
+    let d = &mut engine.comp.director;
     let auto_style = d.auto_style;
     egui::ComboBox::from_id_salt("auto_genre").selected_text(label).width(width).truncate().show_ui(ui, |ui| {
         if ui
@@ -69,8 +71,8 @@ pub fn genre_combo(v: &mut View, ui: &mut egui::Ui, width: f32) {
 }
 
 /// How often looks change, in the bars it really comes to in this style.
-pub fn bars_combo(v: &mut View, ui: &mut egui::Ui, salt: &str) {
-    let d = &mut v.e.comp.director;
+pub fn bars_combo(engine: &mut Engine, ui: &mut egui::Ui, salt: &str) {
+    let d = &mut engine.comp.director;
     let now = d.bars_between_looks();
     let why = format!(
         "In a long part, a look moves on at the first eight-bar line after its time is up; a new part of the song brings a new look at once, and that first one can stay up to seven bars longer, until it meets a line. These are the lengths {} can have: change the style and the number may change with it. The wash, the motion and the accents change together, the wash fading over the slowest.",
@@ -94,20 +96,20 @@ pub fn bars_combo(v: &mut View, ui: &mut egui::Ui, salt: &str) {
     }
 }
 
-pub fn toggle_auto(v: &mut View) {
-    v.e.set_auto(!v.e.comp.director.on);
+pub fn toggle_auto(engine: &mut Engine) {
+    engine.set_auto(!engine.comp.director.on);
 }
 
 /// The Auto card on the Play screen.
 /// Where the parts come from, at a glance: it changes how far to trust them.
 /// The word, its colour, and whether the badge is filled in.
-pub fn trust(v: &View) -> (&'static str, Color32, bool) {
+pub fn trust(engine: &Engine) -> (&'static str, Color32, bool) {
     let t = theme::current();
-    if v.e.comp.idle || !v.e.comp.sections.listening() {
+    if engine.comp.idle || !engine.comp.sections.listening() {
         ("Between tracks", Color32::from_rgb(70, 200, 190), false)
-    } else if v.e.track.part.is_some() {
+    } else if engine.track.part.is_some() {
         ("Following the track", t.ok, true)
-    } else if v.e.track.lock.as_ref().is_some_and(|l| l.place_known) {
+    } else if engine.track.lock.as_ref().is_some_and(|l| l.place_known) {
         ("Checking the track…", t.ok, false)
     } else {
         ("By ear", t.text, false)
@@ -124,16 +126,16 @@ pub fn trust_note(badge: &str, auto_on: bool) -> &'static str {
 }
 
 /// Set up → Auto.
-pub fn page(v: &mut View, ui: &mut egui::Ui) {
+pub fn page(engine: &mut Engine, nav: &mut Nav, ui: &mut egui::Ui) {
     let t = theme::current();
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         section_box(ui, "Auto mode", |ui| {
             ui.label(RichText::new("Kickline runs a wash, some motion and accents of its own, chosen from the effects and colours you allow below. It changes on the bar, crossfades, and follows the song: calm in a breakdown, building up, then full power on the drop. Choose below whether your own layers play too.").color(t.weak).size(t.text_size - 1.0));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                let mut on = v.e.comp.director.on;
+                let mut on = engine.comp.director.on;
                 if ui.checkbox(&mut on, "Auto on").changed() {
-                    v.e.set_auto(on);
+                    engine.set_auto(on);
                 }
                 ui.label(RichText::new("(A on the keyboard)").color(t.weak).size(t.text_size - 2.0));
             });
@@ -141,29 +143,29 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         section_box(ui, "What Auto may play", |ui| {
             ui.label("The looks and the effects Auto may play are all chosen on one page now, each with its picture.");
             if ui.button("Open Looks").clicked() {
-                v.s.page = crate::places::Page::Looks;
+                nav.page = crate::places::Page::Looks;
             }
         });
         section_box(ui, "Style of music", |ui| {
             ui.label(RichText::new("This tells Kickline what a groove looks like (drum & bass and hip-hop have two kicks a bar, not four) and how fast to change.").color(t.weak).size(t.text_size - 2.0));
             ui.add_space(4.0);
-            let auto = v.e.comp.director.auto_style;
+            let auto = engine.comp.director.auto_style;
             ui.horizontal(|ui| {
                 if ui.selectable_label(auto, RichText::new("Auto-detect").font(theme::bold(t.text_size))).clicked() {
-                    v.e.comp.director.auto_style = true;
+                    engine.comp.director.auto_style = true;
                 }
-                let now = match (&v.e.style.why, auto) {
-                    (Some(w), true) => format!("now {} ({w})", v.e.comp.director.genre.name()),
+                let now = match (&engine.style.why, auto) {
+                    (Some(w), true) => format!("now {} ({w})", engine.comp.director.genre.name()),
                     _ => "for each track: rekordbox's genre tag, else the tempo and how often the kick lands".to_string(),
                 };
                 ui.label(RichText::new(now).color(t.weak).size(t.text_size - 2.0));
             });
             for g in Genre::ALL {
-                let sel = !auto && v.e.comp.director.genre == g;
+                let sel = !auto && engine.comp.director.genre == g;
                 ui.horizontal(|ui| {
                     if ui.selectable_label(sel, RichText::new(g.name()).font(theme::bold(t.text_size))).clicked() {
-                        v.e.comp.director.genre = g;
-                        v.e.comp.director.auto_style = false;
+                        engine.comp.director.genre = g;
+                        engine.comp.director.auto_style = false;
                     }
                     ui.label(RichText::new(g.note()).color(t.weak).size(t.text_size - 2.0));
                 });
@@ -173,38 +175,38 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 ui.label("Energy");
                 ui.spacing_mut().slider_width = 200.0;
-                ui.add(egui::Slider::new(&mut v.e.comp.director.energy, 0.0..=1.0).custom_formatter(|x, _| if x < 0.34 { "calm".into() } else if x < 0.67 { "normal".into() } else { "wild".into() }));
+                ui.add(egui::Slider::new(&mut engine.comp.director.energy, 0.0..=1.0).custom_formatter(|x, _| if x < 0.34 { "calm".into() } else if x < 0.67 { "normal".into() } else { "wild".into() }));
             });
             ui.horizontal(|ui| {
                 ui.label("Looks change about every");
-                bars_combo(v, ui, "auto_page_bars");
+                bars_combo(engine, ui, "auto_page_bars");
                 ui.label(RichText::new("on an eight-bar line, or sooner with a new part of the song").color(t.weak).size(t.text_size - 2.0));
             });
             ui.horizontal(|ui| {
                 ui.label("While Auto is on");
                 for m in AutoMix::ALL {
-                    let sel = v.e.comp.director.mix == m;
+                    let sel = engine.comp.director.mix == m;
                     if ui.selectable_label(sel, m.name()).clicked() {
-                        v.e.comp.director.mix = m;
+                        engine.comp.director.mix = m;
                     }
                 }
             });
-            ui.label(RichText::new(v.e.comp.director.mix.note()).color(t.weak).size(t.text_size - 2.0));
-            if v.e.comp.director.mix == AutoMix::Layered {
+            ui.label(RichText::new(engine.comp.director.mix.note()).color(t.weak).size(t.text_size - 2.0));
+            if engine.comp.director.mix == AutoMix::Layered {
                 ui.horizontal(|ui| {
                     ui.label("When you play a layer, Auto drops to");
                     ui.spacing_mut().slider_width = 120.0;
-                    ui.add(egui::Slider::new(&mut v.e.comp.director.under_manual, 0.0..=1.0).custom_formatter(|x, _| format!("{:.0}%", x * 100.0)));
+                    ui.add(egui::Slider::new(&mut engine.comp.director.under_manual, 0.0..=1.0).custom_formatter(|x, _| format!("{:.0}%", x * 100.0)));
                 });
             }
-            ui.checkbox(&mut v.e.comp.director.flash_safe, "Flash-safe: never use strobing effects");
-            ui.checkbox(&mut v.e.comp.director.palettes, "Let Auto change the colour palette");
-            ui.checkbox(&mut v.e.comp.director.show_mode, "Show mode: keep output and Auto on all night, and keep looking for the music")
+            ui.checkbox(&mut engine.comp.director.flash_safe, "Flash-safe: never use strobing effects");
+            ui.checkbox(&mut engine.comp.director.palettes, "Let Auto change the colour palette");
+            ui.checkbox(&mut engine.comp.director.show_mode, "Show mode: keep output and Auto on all night, and keep looking for the music")
                 .on_hover_text("Saved with the show. When the app opens it switches output and Auto on and keeps trying to find your last music source (for example rekordbox) until it does.");
         });
         section_box(ui, "Through a track", |ui| {
             ui.horizontal(|ui| {
-                let d = &mut v.e.comp.director;
+                let d = &mut engine.comp.director;
                 ui.label("Just before a drop").on_hover_text("On tracks Kickline knows. By ear there is no telling when the drop comes, and Auto plays on.");
                 for b in BeforeDrop::ALL {
                     if ui.selectable_label(d.before_drop == b, b.name()).clicked() {
@@ -225,31 +227,31 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                     }
                 });
             });
-            if v.e.comp.director.before_drop == BeforeDrop::Eyes && v.e.output.roles.direct(lumen_core::StageRole::Eyes, &v.e.output.group_names()).is_empty() {
+            if engine.comp.director.before_drop == BeforeDrop::Eyes && engine.output.roles.direct(lumen_core::StageRole::Eyes, &engine.output.group_names()).is_empty() {
                 ui.label(RichText::new("This stage has no eyes, so it goes dark. Give a group the role Eyes under Design.").color(t.weak).size(t.text_size - 2.0));
             }
-            ui.checkbox(&mut v.e.comp.director.drops_develop, "A long drop keeps its look: the other way round, then in other colours, and only then another")
+            ui.checkbox(&mut engine.comp.director.drops_develop, "A long drop keeps its look: the other way round, then in other colours, and only then another")
                 .on_hover_text("Off, the look makes way for another each time its bars are up. Your own looks keep their colours.");
-            if v.e.comp.director.drops_develop && v.e.comp.director.own_order[lumen_core::Section::Drop.index()].on {
+            if engine.comp.director.drops_develop && engine.comp.director.own_order[lumen_core::Section::Drop.index()].on {
                 ui.label(RichText::new("Your drops go in your own order: there the next one comes instead.").color(t.weak).size(t.text_size - 2.0));
             }
-            ui.checkbox(&mut v.e.comp.director.track_theme, "Each track has a theme: one kind of movement and its colours come back in every part")
+            ui.checkbox(&mut engine.comp.director.track_theme, "Each track has a theme: one kind of movement and its colours come back in every part")
                 .on_hover_text("The theme opens a part where a look of its kind is on and suits the drop. After that the looks take turns as always. Another track, another theme.");
-            ui.checkbox(&mut v.e.comp.director.bass_knob, "The lights follow your bass knob: low while the bass is out, and a hit when it slams back in")
+            ui.checkbox(&mut engine.comp.director.bass_knob, "The lights follow your bass knob: low while the bass is out, and a hit when it slams back in")
                 .on_hover_text("With Mixxx's add-on Kickline sees the knob. With rekordbox it hears that the bass a track should have is missing, so it works on tracks it knows, not in their last 16 seconds.");
         });
-        let groups = v.e.output.group_names();
-        let shapes = crate::engine::group_shapes(&v.e.output);
+        let groups = engine.output.group_names();
+        let shapes = crate::engine::group_shapes(&engine.output);
         section_box(ui, "Groups", |ui| {
             ui.label(RichText::new("Kickline reads the shape each group makes and gives it effects that show on that shape: things run along a line, round a loop, across a panel, and a small spot pulses.").color(t.weak).size(t.text_size - 2.0));
             if groups.is_empty() {
                 ui.label(RichText::new("No groups yet, so Auto's motion covers all your lights. Make groups under Design and each one gets its own motion.").color(t.weak).size(t.text_size - 2.0));
             }
             for g in &groups {
-                let mut rules = v.e.comp.director.rules(g);
+                let mut rules = engine.comp.director.rules(g);
                 ui.horizontal(|ui| {
                     if ui.checkbox(&mut rules.motion, g).on_hover_text("Untick to keep Auto's motion off this group").changed() {
-                        v.e.comp.director.set_rules(g, rules);
+                        engine.comp.director.set_rules(g, rules);
                     }
                     if let Some((_, sh)) = shapes.iter().find(|(n, _)| n == g) {
                         ui.label(RichText::new(sh.name()).color(t.weak).size(t.text_size - 2.0));
@@ -257,13 +259,13 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 });
             }
         });
-        let pals: Vec<(String, [[f32; 3]; 4])> = v.e.comp.palettes.list.iter().map(|p| (p.name.clone(), p.colors)).collect();
+        let pals: Vec<(String, [[f32; 3]; 4])> = engine.comp.palettes.list.iter().map(|p| (p.name.clone(), p.colors)).collect();
         section_box(ui, "Palettes Auto may use", |ui| {
             for (name, colors) in &pals {
-                let mut on = !v.e.comp.director.off_palettes.contains(name);
+                let mut on = !engine.comp.director.off_palettes.contains(name);
                 ui.horizontal(|ui| {
                     if ui.checkbox(&mut on, "").changed() {
-                        allow(&mut v.e.comp.director.off_palettes, name, on);
+                        allow(&mut engine.comp.director.off_palettes, name, on);
                     }
                     left_label(ui, 110.0, RichText::new(name).color(if on { t.text } else { t.weak }));
                     for c in colors {
@@ -278,11 +280,11 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
 }
 
 /// Play this now, whatever it is (its id as the engine calls it, or a card's).
-pub fn try_on_the_lights(v: &mut View, id: &str) {
-    if !v.e.comp.director.on {
-        toggle_auto(v);
+pub fn try_on_the_lights(engine: &mut Engine, id: &str) {
+    if !engine.comp.director.on {
+        toggle_auto(engine);
     }
-    v.e.play_scene(crate::names::engine_id(id));
+    engine.play_scene(crate::names::engine_id(id));
 }
 
 /// A label of a fixed width, text to the left.
@@ -306,7 +308,7 @@ pub fn look_frame(l: &playbook::Look, beat: f64, audio: &lumen_core::AudioBands,
     let mut f = lumen_core::Frame::black(32, 18);
     for m in l.moves() {
         if let Some(g) = playbook::generator_for(m, 0, l.section) {
-            let one = crate::clips::thumb(&g, beat, audio, pal);
+            let one = crate::fx_bits::thumb(&g, beat, audio, pal);
             lumen_core::blend::composite(&mut f, &one, lumen_core::BlendMode::Add, m.level.clamp(0.3, 1.0));
         }
     }

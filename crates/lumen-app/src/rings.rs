@@ -13,8 +13,6 @@ type Leans = BTreeMap<String, BTreeSet<String>>;
 /// Rings there are for a reason, but for the pages': finding the track that
 /// plays, and the small files that say in the log when they can't be kept.
 const TOGETHER: [&[&str]; 2] = [&["decks", "library", "mixxx", "rekordbox", "under"], &["log", "paths", "settings"]];
-/// And pages that open each other. (Better if they asked the window for it: this list is to get shorter.)
-const STILL: [&[&str]; 4] = [&["clips", "fx_library_ui", "maker_ui"], &["cues_ui", "perform"], &["example_stages", "project"], &["play", "wave"]];
 
 /// Code without its notes, and without its tests (which come last).
 fn plain(text: &str) -> String {
@@ -79,21 +77,36 @@ fn ours() -> Leans {
     leans(&all)
 }
 
+/// Of the window itself, in files of their own.
+const WINDOW: [&str; 3] = ["main", "ask", "shows"];
+
+/// Every page was given the whole window, with all the other pages in it, so
+/// any of them could change anything. Now each names what it needs, and asks
+/// the window (`places::Nav`) for another page.
+#[test]
+fn no_page_has_the_whole_window() {
+    let g = ours();
+    let has: Vec<_> = g.iter().filter(|(m, on)| on.contains("main") && !WINDOW.contains(&m.as_str())).map(|(m, _)| m).collect();
+    assert!(has.is_empty(), "these take `View` or `LumenApp`, where they should name what they need: {has:?}");
+    let leans: Vec<_> = g.iter().filter(|(m, on)| !WINDOW.contains(&m.as_str()) && on.iter().any(|o| WINDOW.contains(&o.as_str()))).map(|(m, _)| m).collect();
+    assert!(leans.is_empty(), "these lean on the window: {leans:?}");
+}
+
 #[test]
 fn nothing_under_the_pages_leans_on_them() {
     let g = ours();
     assert!(g.len() > 50 && g["looks"].contains("engine"), "the code was read: {g:?}");
-    for under in ["engine", "rekordbox", "decks", "library", "heads", "log", "settings", "paths", "theme", "util", "widgets", "names", "shown", "metrics", "layout", "chrome", "updates", "fx_library", "monitor"] {
+    for under in ["engine", "rekordbox", "decks", "library", "heads", "log", "settings", "paths", "theme", "util", "widgets", "names", "shown", "metrics", "layout", "chrome", "updates", "fx_library", "monitor", "places", "record_ui", "project"] {
         assert!(g.contains_key(under), "{under} has another name now: say so here");
         assert!(!reach(&g, under).contains("main"), "{under} leans on the pages, by way of {:?}", g[under].iter().filter(|m| *m == "main" || reach(&g, m).contains("main")).collect::<Vec<_>>());
     }
 }
 
 #[test]
-fn the_pages_lean_on_each_other_only_through_the_window() {
+fn no_two_pages_lean_on_each_other() {
     let mut g = ours();
     g.remove("main");
-    let new: Vec<_> = rings(&g).into_iter().filter(|r| !TOGETHER.iter().chain(&STILL).any(|t| r.iter().map(String::as_str).eq(t.iter().copied()))).collect();
+    let new: Vec<_> = rings(&g).into_iter().filter(|r| !TOGETHER.iter().any(|t| r.iter().map(String::as_str).eq(t.iter().copied()))).collect();
     assert!(new.is_empty(), "these lean on each other in a ring: {new:?}");
 }
 

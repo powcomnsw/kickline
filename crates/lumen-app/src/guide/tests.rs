@@ -563,7 +563,7 @@ fn a_new_show_is_made_when_its_lights_are_added_and_not_before() {
     let made = k.app.session.path.clone();
     assert_ne!(made, mine);
     assert_eq!((k.engine().output.fixtures.len(), made.exists()), (4, true));
-    let saved = |p: &std::path::Path| serde_json::from_str::<project::Project>(&std::fs::read_to_string(p).unwrap()).unwrap().output;
+    let saved = |p: &std::path::Path| serde_json::from_str::<crate::show::Project>(&std::fs::read_to_string(p).unwrap()).unwrap().output;
     assert_eq!(saved(&mine), lights, "the show that was open is in its file");
     k.click("Back");
     assert_eq!((&k.app.session.path, &k.engine().output), (&mine, &lights));
@@ -579,7 +579,7 @@ fn a_new_show_is_made_when_its_lights_are_added_and_not_before() {
 /// Found, picked, and where it says it is: the usual way.
 #[test]
 fn a_controller_that_answers_is_picked_by_itself_and_used_as_it_is() {
-    let mut k = Kickline::with(project::Project { composition: lumen_core::Composition::demo(), output: AdvancedOutput::demo() });
+    let mut k = Kickline::with(crate::show::Project { composition: lumen_core::Composition::demo(), output: AdvancedOutput::demo() });
     k.app.guide.open();
     k.click("Set up my lights");
     assert!(k.sees("Looking for Art-Net controllers"));
@@ -605,7 +605,7 @@ fn connect_music_opens_that_page_with_nothing_over_it() {
     for word in [GO, "Skip the test", "Connect music"] {
         k.click(word);
     }
-    assert!(!k.app.guide.is_open && k.app.mode == Mode::Setup && k.app.page == Page::Music);
+    assert!(!k.app.guide.is_open && k.app.nav.mode == Mode::Setup && k.app.nav.page == Page::Music);
     assert!(k.sees("Where the music comes from") && !k.sees("Setup guide"));
 }
 
@@ -616,13 +616,13 @@ fn opening_another_show_closes_the_guide() {
     to_the_list(&mut k, "Start a new show");
     k.click(GO);
     k.click("Start the test");
-    let other = crate::paths::projects_dir().join("Another show.json");
     let engine = k.app.engine.clone();
     let mut e = engine.lock().unwrap();
     assert!(e.hand.sending() && e.hand.test().is_some());
-    let mut v = View { e: &mut e, s: &mut k.app };
-    project::new_show_from(&mut v, "Another show", crate::example_stages::dragon_show());
+    let mut v = crate::View { e: &mut e, s: &mut k.app };
+    crate::shows::example(&mut v, crate::places::Example::Dragon);
     assert!(!v.s.guide.is_open && v.e.hand.test().is_none() && !v.e.hand.sending());
+    let other = v.s.session.path.clone();
     drop(e);
     let _ = std::fs::remove_file(other);
 }

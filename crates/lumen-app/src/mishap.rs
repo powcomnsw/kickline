@@ -6,8 +6,8 @@
 //! window goes back to Live and says so. If Live itself is what goes wrong,
 //! a plain page takes its place, tried again now and then.
 
-use crate::places::Mode;
-use crate::{chrome, theme, View};
+use crate::engine::Engine;
+use crate::{chrome, theme};
 use eframe::egui::{self, RichText, Sense, Vec2};
 use std::time::{Duration, Instant};
 
@@ -29,7 +29,7 @@ pub struct Mishaps {
 }
 
 impl Mishaps {
-    fn failed(&mut self, now: Instant) {
+    pub fn failed(&mut self, now: Instant) {
         if self.last.is_none_or(|l| now.saturating_duration_since(l) > TOGETHER) {
             self.run = 0;
         }
@@ -57,32 +57,15 @@ impl Mishaps {
 }
 
 /// A fault on purpose, to see what comes of it.
-pub fn asked_for(v: &View) {
-    if v.s.mishaps.test > v.s.mishaps.run {
+pub fn asked_for(mishaps: &Mishaps) {
+    if mishaps.test > mishaps.run {
         panic!("test mishap requested with --test-mishap");
     }
 }
 
-/// After a fault: everything that was open is closed, and the window shows Live.
-pub fn back_to_live(v: &mut View, now: Instant) {
-    crate::log::error("app", format!("A page hit an error ({:?} / {:?}); the lights carry on.", v.s.mode, v.s.page));
-    v.s.mishaps.failed(now);
-    // (Whatever was being read when it happened would count as broken for good.)
-    if let Ok(rb) = v.s.rekordbox.lock().or_else(|p| Ok::<_, ()>(p.into_inner())) {
-        rb.library.clear_poison();
-    }
-    v.s.rekordbox.clear_poison();
-    v.s.control.clear_poison();
-    crate::maker_ui::put_aside(v);
-    v.s.parts = None;
-    v.s.play.inspect = None;
-    crate::guide::close(v);
-    v.s.mode = Mode::Play;
-}
-
 /// For a few seconds afterwards, what happened.
-pub fn note(v: &mut View, ctx: &egui::Context) {
-    if v.s.mishaps.last.is_none_or(|l| l.elapsed() > NOTE_FOR) {
+pub fn note(mishaps: &mut Mishaps, ctx: &egui::Context) {
+    if mishaps.last.is_none_or(|l| l.elapsed() > NOTE_FOR) {
         return;
     }
     let t = theme::current();
@@ -94,7 +77,7 @@ pub fn note(v: &mut View, ctx: &egui::Context) {
 }
 
 /// Shown while the pages can't be: what happened, and the two things that matter.
-pub fn plain_page(v: &mut View, ui: &mut egui::Ui) {
+pub fn plain_page(engine: &mut Engine, mishaps: &mut Mishaps, ui: &mut egui::Ui) {
     let t = theme::current();
     // (On Windows the top bar is the title bar: to move and close the window by.)
     if chrome::own() {
@@ -108,12 +91,12 @@ pub fn plain_page(v: &mut View, ui: &mut egui::Ui) {
             ui.label(RichText::new("Kickline's pages hit an error. They are tried again every half minute.").color(t.weak));
             ui.add_space(14.0);
             if ui.add(egui::Button::new("Try again now").min_size(Vec2::new(150.0, 32.0))).clicked() {
-                v.s.mishaps.try_again(Instant::now());
+                mishaps.try_again(Instant::now());
             }
             ui.add_space(6.0);
-            let word = if v.e.hand.blackout() { "Lights back on" } else { "Blackout" };
+            let word = if engine.hand.blackout() { "Lights back on" } else { "Blackout" };
             if ui.add(egui::Button::new(word).min_size(Vec2::new(150.0, 32.0))).clicked() {
-                v.e.hand.set_blackout(!v.e.hand.blackout());
+                engine.hand.set_blackout(!engine.hand.blackout());
             }
         });
     });

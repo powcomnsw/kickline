@@ -2,8 +2,10 @@
 //! of a song, and stage profiles (layout + groups + looks, saved to a file
 //! and reused in other shows). Also the live song-section card.
 
+use crate::places::{Example, Go, Nav};
+use crate::engine::Engine;
 use crate::theme::section_color;
-use crate::{project, rules_ui, theme, util, View};
+use crate::{rules_ui, theme, util};
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Sense, Stroke, Vec2};
 use lumen_core::stage_look::StageLook;
 use lumen_core::{Clip, Composition, Generator, GroupRules, LayerLook, Looks, Paint, Palettes, Section, StripClip};
@@ -46,55 +48,55 @@ pub fn group_color(i: usize) -> Color32 {
 
 /// Draw what every fixture is being sent, pixel by pixel. Returns the
 /// canvas rect.
-pub fn paint_lights(ui: &mut egui::Ui, v: &View, size: Vec2, outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
-    let resp = paint_these_lights(ui, v, &v.e.lights, size, outline);
-    beams_now(ui, v, resp.rect);
+pub fn paint_lights(ui: &mut egui::Ui, engine: &Engine, backdrop: &crate::backdrop::State, size: Vec2, outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
+    let resp = paint_these_lights(ui, engine, backdrop, &engine.lights, size, outline);
+    beams_now(ui, engine, resp.rect);
     resp
 }
 
 /// The same, showing these colours instead.
-pub fn paint_these_lights(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2, outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
-    paint_part_of(ui, v, lights, size, [0.0, 0.0, 1.0, 1.0], outline)
+pub fn paint_these_lights(ui: &mut egui::Ui, engine: &Engine, backdrop: &crate::backdrop::State, lights: &[Vec<[u8; 3]>], size: Vec2, outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
+    paint_part_of(ui, engine, backdrop, lights, size, [0.0, 0.0, 1.0, 1.0], outline)
 }
 
 /// The same, close up: only the part of the stage that has lights on it, as large as fits in `size`, all of which it fills.
-pub fn paint_close_up(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2) -> egui::Response {
-    paint_close_up_outlined(ui, v, lights, size, &|_| None)
+pub fn paint_close_up(ui: &mut egui::Ui, engine: &Engine, backdrop: &crate::backdrop::State, lights: &[Vec<[u8; 3]>], size: Vec2) -> egui::Response {
+    paint_close_up_outlined(ui, engine, backdrop, lights, size, &|_| None)
 }
 
 /// The same, with some of the fixtures outlined.
-pub fn paint_close_up_outlined(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2, outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
-    paint_part_of(ui, v, lights, size, close_up(v, size), outline)
+pub fn paint_close_up_outlined(ui: &mut egui::Ui, engine: &Engine, backdrop: &crate::backdrop::State, lights: &[Vec<[u8; 3]>], size: Vec2, outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
+    paint_part_of(ui, engine, backdrop, lights, size, close_up(engine, size), outline)
 }
 
 /// The part of the stage a close-up of this size shows.
-fn close_up(v: &View, size: Vec2) -> [f32; 4] {
-    close_up_with(v, size, 0.0)
+fn close_up(engine: &Engine, size: Vec2) -> [f32; 4] {
+    close_up_with(engine, size, 0.0)
 }
 
-fn close_up_with(v: &View, size: Vec2, above: f32) -> [f32; 4] {
-    let mut b = lights_box(&v.e.output);
+fn close_up_with(engine: &Engine, size: Vec2, above: f32) -> [f32; 4] {
+    let mut b = lights_box(&engine.output);
     b[1] -= (b[3] - b[1]) * above;
     // Widened or heightened to the picture's own shape, with the lights in the middle.
-    let aspect = v.e.output.aspect.max(0.1);
+    let aspect = engine.output.aspect.max(0.1);
     let (w, h, want) = ((b[2] - b[0]) * aspect, b[3] - b[1], size.x / size.y.max(1.0));
     let (dw, dh) = ((h * want - w).max(0.0) / aspect / 2.0, (w / want - h).max(0.0) / 2.0);
     [b[0] - dw, b[1] - dh, b[2] + dw, b[3] + dh]
 }
 
 /// The lights as they are now, close up, with the moving heads' beams.
-pub fn paint_live(ui: &mut egui::Ui, v: &View, size: Vec2) -> egui::Response {
-    let resp = paint_close_up(ui, v, &v.e.lights, size);
-    let whole = whole_stage(resp.rect, close_up(v, size));
-    beams_now(ui, v, whole);
+pub fn paint_live(ui: &mut egui::Ui, engine: &Engine, backdrop: &crate::backdrop::State, size: Vec2) -> egui::Response {
+    let resp = paint_close_up(ui, engine, backdrop, &engine.lights, size);
+    let whole = whole_stage(resp.rect, close_up(engine, size));
+    beams_now(ui, engine, whole);
     resp
 }
 
 /// Close up, for a picture of something else than what the lights show. Says where the whole stage would be.
 /// `above`: how much room to leave over it, as a share of its height (for beams that go up).
-pub fn paint_dim(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2, above: f32) -> Rect {
-    let part = close_up_with(v, size, above);
-    let resp = paint_part_of(ui, v, lights, size, part, &|_| None);
+pub fn paint_dim(ui: &mut egui::Ui, engine: &Engine, backdrop: &crate::backdrop::State, lights: &[Vec<[u8; 3]>], size: Vec2, above: f32) -> Rect {
+    let part = close_up_with(engine, size, above);
+    let resp = paint_part_of(ui, engine, backdrop, lights, size, part, &|_| None);
     whole_stage(resp.rect, part)
 }
 
@@ -105,10 +107,10 @@ fn whole_stage(picture: Rect, part: [f32; 4]) -> Rect {
 }
 
 /// The heads' beams over a stage drawn in `whole`, as they are now.
-fn beams_now(ui: &egui::Ui, v: &View, whole: Rect) {
-    for (fi, fx) in v.e.output.fixtures.iter().enumerate() {
-        let Some(h) = v.e.heads.now.get(fi) else { continue };
-        let c = v.e.lights.get(fi).and_then(|l| l.first()).copied().filter(|_| h.seen()).unwrap_or([0, 0, 0]);
+fn beams_now(ui: &egui::Ui, engine: &Engine, whole: Rect) {
+    for (fi, fx) in engine.output.fixtures.iter().enumerate() {
+        let Some(h) = engine.heads.now.get(fi) else { continue };
+        let c = engine.lights.get(fi).and_then(|l| l.first()).copied().filter(|_| h.seen()).unwrap_or([0, 0, 0]);
         let at = util::to_screen(whole, fx.x, fx.y);
         beam(ui.painter(), at, h.told.direction, fx.head.floor, whole.height() * 0.95, c, 0.75, h.gobo.is_some());
         lamp_body(ui.painter(), at, whole.height() / 420.0, false);
@@ -244,9 +246,9 @@ pub fn paint_mini(p: &egui::Painter, rect: Rect, shape: f32, places: &[Vec<(f32,
 }
 
 /// The shape of the part of the stage that has lights on it: width over height.
-pub fn lights_shape(v: &View) -> f32 {
-    let b = lights_box(&v.e.output);
-    ((b[2] - b[0]) * v.e.output.aspect.max(0.1) / (b[3] - b[1]).max(0.001)).max(0.01)
+pub fn lights_shape(engine: &Engine) -> f32 {
+    let b = lights_box(&engine.output);
+    ((b[2] - b[0]) * engine.output.aspect.max(0.1) / (b[3] - b[1]).max(0.001)).max(0.01)
 }
 
 /// A light as it is drawn: one that is off can still be seen, and one that is
@@ -301,9 +303,9 @@ fn big_lamp(p: &egui::Painter, at: egui::Pos2, r: f32, c: [u8; 3]) {
     }
 }
 
-fn paint_part_of(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec2, part: [f32; 4], outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
+fn paint_part_of(ui: &mut egui::Ui, engine: &Engine, backdrop: &crate::backdrop::State, lights: &[Vec<[u8; 3]>], size: Vec2, part: [f32; 4], outline: &dyn Fn(usize) -> Option<Color32>) -> egui::Response {
     let t = theme::current();
-    let aspect = v.e.output.aspect.max(0.1);
+    let aspect = engine.output.aspect.max(0.1);
     let (pw, ph) = (part[2] - part[0], part[3] - part[1]);
     let shape = pw * aspect / ph;
     let w = size.x.min(size.y * shape);
@@ -311,10 +313,10 @@ fn paint_part_of(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec
     painter.rect_filled(resp.rect, t.radius, t.bg);
     dots(&painter, resp.rect);
     let r = whole_stage(resp.rect, part);
-    crate::backdrop::paint(&painter, r, v);
+    crate::backdrop::paint(&painter, r, engine, backdrop);
     let dot = (r.width() / 300.0).clamp(1.3, 3.2);
-    for (fi, fx) in v.e.output.fixtures.iter().enumerate() {
-        let Some(ty) = v.e.output.types.get(fx.type_id) else { continue };
+    for (fi, fx) in engine.output.fixtures.iter().enumerate() {
+        let Some(ty) = engine.output.types.get(fx.type_id) else { continue };
         let lit = lights.get(fi);
         let lamp_r = lens(fx, ty, r).max(dot);
         for (i, (u, vv)) in fx.pixel_positions(aspect, ty).into_iter().enumerate() {
@@ -339,11 +341,11 @@ fn paint_part_of(ui: &mut egui::Ui, v: &View, lights: &[Vec<[u8; 3]>], size: Vec
 }
 
 /// The live section, how sure Kickline is, and the auto-looks switch.
-pub fn section_card(v: &mut View, ui: &mut egui::Ui) {
+pub fn section_card(engine: &mut Engine, ui: &mut egui::Ui) {
     let t = theme::current();
-    let cur = v.e.comp.sections.current();
-    let listening = v.e.comp.sections.listening() && v.e.sound_is_on();
-    let (reading, beats_in) = (v.e.comp.sections.reading, v.e.comp.sections.beats_in);
+    let cur = engine.comp.sections.current();
+    let listening = engine.comp.sections.listening() && engine.sound_is_on();
+    let (reading, beats_in) = (engine.comp.sections.reading, engine.comp.sections.beats_in);
     ui.horizontal(|ui| {
         for s in Section::ALL {
             let on = listening && s == cur;
@@ -351,7 +353,7 @@ pub fn section_card(v: &mut View, ui: &mut egui::Ui) {
             let text = RichText::new(s.name()).size(t.text_size - 2.0).color(if on { Color32::BLACK } else { t.weak });
             let b = egui::Button::new(text).fill(fill).corner_radius(CornerRadius::same(t.radius)).min_size(Vec2::new(0.0, 22.0));
             if ui.add(b).on_hover_text(format!("{}\nClick to switch to this look now.", s.note())).clicked() {
-                v.e.comp.apply_look(s);
+                engine.comp.apply_look(s);
             }
         }
     });
@@ -368,24 +370,24 @@ pub fn section_card(v: &mut View, ui: &mut egui::Ui) {
         ));
     }
     ui.horizontal(|ui| {
-        let auto = &mut v.e.comp.looks.auto;
+        let auto = &mut engine.comp.looks.auto;
         let label = if *auto { "Your layers follow the song: on" } else { "Your layers follow the song: off" };
         let b = egui::Button::new(RichText::new(label).font(theme::bold(t.text_size - 1.0)).color(if *auto { t.on_accent } else { t.weak }))
             .fill(if *auto { t.accent } else { t.raised });
         if ui.add(b).on_hover_text("Switch each layer's clip, the colours and the brightness when the song moves to a new part. Set what happens in each part in each layer's settings and in Setup › Stage.").clicked() {
             *auto = !*auto;
             if *auto {
-                let s = v.e.comp.sections.current();
-                v.e.comp.apply_look(s);
+                let s = engine.comp.sections.current();
+                engine.comp.apply_look(s);
             }
         }
     });
 }
 
 /// The song so far: one coloured block per section, as wide as it was long.
-pub fn timeline(v: &View, ui: &mut egui::Ui) {
+pub fn timeline(engine: &Engine, ui: &mut egui::Ui) {
     let t = theme::current();
-    let d = &v.e.comp.sections;
+    let d = &engine.comp.sections;
     let mut parts: Vec<(Section, u32)> = d.past.iter().copied().filter(|p| p.1 > 0).collect();
     parts.push((d.current(), d.beats_in.max(1)));
     let total: u32 = parts.iter().map(|p| p.1).sum::<u32>().max(1);
@@ -405,25 +407,25 @@ pub fn timeline(v: &View, ui: &mut egui::Ui) {
     }
 }
 
-pub fn ui(v: &mut View, ui: &mut egui::Ui) {
+pub fn ui(engine: &mut Engine, session: &mut crate::project::Session, layout: &mut crate::layout::Layout, page: &mut State, backdrop: &mut crate::backdrop::State, nav: &mut Nav, ui: &mut egui::Ui) {
     let t = theme::current();
-    let groups = v.e.output.group_names();
-    if v.s.stage.group.as_ref().is_some_and(|g| !groups.contains(g)) {
-        v.s.stage.group = None;
+    let groups = engine.output.group_names();
+    if page.group.as_ref().is_some_and(|g| !groups.contains(g)) {
+        page.group = None;
     }
-    if v.s.stage.group.is_none() {
-        v.s.stage.group = groups.first().cloned();
+    if page.group.is_none() {
+        page.group = groups.first().cloned();
     }
-    let w = v.s.layout.width("stage_groups", 250.0);
-    let r = egui::Panel::left("stage_groups").default_size(w).min_size(240.0).max_size(500.0).resizable(true).show(ui, |ui| groups_list(v, ui, &groups));
-    v.s.layout.seen("stage_groups", r.response.rect.width());
-    let w = v.s.layout.width("stage_looks", 360.0);
+    let w = layout.width("stage_groups", 250.0);
+    let r = egui::Panel::left("stage_groups").default_size(w).min_size(240.0).max_size(500.0).resizable(true).show(ui, |ui| groups_list(engine, page, ui, &groups));
+    layout.seen("stage_groups", r.response.rect.width());
+    let w = layout.width("stage_looks", 360.0);
     let r = egui::Panel::right("stage_looks").default_size(w).min_size(260.0).max_size(800.0).resizable(true).show(ui, |ui| {
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| looks_panel(v, ui));
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| looks_panel(engine, session, page, nav, ui));
     });
-    v.s.layout.seen("stage_looks", r.response.rect.width());
+    layout.seen("stage_looks", r.response.rect.width());
     egui::CentralPanel::default().show(ui, |ui| {
-        let sel = v.s.stage.group.clone();
+        let sel = page.group.clone();
         let room = ui.available_width();
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Stage").font(theme::bold(t.text_size + 4.0)));
@@ -433,15 +435,15 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
             };
         });
         ui.add_space(6.0);
-        crate::backdrop::controls(v, ui);
-        if v.s.backdrop.editing {
+        crate::backdrop::controls(engine, backdrop, ui);
+        if backdrop.editing {
             let size = ui.available_size() - Vec2::new(0.0, 20.0);
-            crate::backdrop::edit(v, ui, size);
+            crate::backdrop::edit(engine, backdrop, ui, size);
             return;
         }
         let gi = sel.as_ref().and_then(|g| groups.iter().position(|x| x == g));
-        let fixtures = v.e.output.fixtures.clone();
-        let resp = paint_lights(ui, v, Vec2::new(room, ui.available_height() - 60.0), &|fi| {
+        let fixtures = engine.output.fixtures.clone();
+        let resp = paint_lights(ui, engine, backdrop, Vec2::new(room, ui.available_height() - 60.0), &|fi| {
             let fx = &fixtures[fi];
             match (&sel, gi) {
                 (Some(g), Some(i)) if fx.groups.contains(g) => Some(group_color(i)),
@@ -451,9 +453,9 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
         if resp.clicked() {
             if let (Some(pos), Some(g)) = (resp.interact_pointer_pos(), &sel) {
                 let (u, vv) = util::to_canvas(resp.rect, pos);
-                let aspect = v.e.output.aspect;
-                if let Some(fi) = v.e.output.fixtures.iter().rposition(|f| f.contains(aspect, u, vv)) {
-                    let gs = &mut v.e.output.fixtures[fi].groups;
+                let aspect = engine.output.aspect;
+                if let Some(fi) = engine.output.fixtures.iter().rposition(|f| f.contains(aspect, u, vv)) {
+                    let gs = &mut engine.output.fixtures[fi].groups;
                     if let Some(k) = gs.iter().position(|x| x == g) {
                         gs.remove(k);
                     } else {
@@ -466,7 +468,7 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             for (i, g) in groups.iter().enumerate() {
-                let n = v.e.output.group_members(g).len();
+                let n = engine.output.group_members(g).len();
                 crate::util::dot(ui, group_color(i));
                 ui.label(RichText::new(format!("{g} ({n})")).color(t.weak));
                 ui.add_space(8.0);
@@ -475,7 +477,7 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
     });
 }
 
-fn groups_list(v: &mut View, ui: &mut egui::Ui, groups: &[String]) {
+fn groups_list(engine: &mut Engine, page: &mut State, ui: &mut egui::Ui, groups: &[String]) {
     let t = theme::current();
     ui.add_space(8.0);
     ui.label(RichText::new("Groups").font(theme::bold(t.text_size + 1.0)));
@@ -483,14 +485,14 @@ fn groups_list(v: &mut View, ui: &mut egui::Ui, groups: &[String]) {
     ui.add_space(6.0);
     let mut remove = None;
     let mut rename_done = None;
-    let palettes: Vec<String> = v.e.comp.palettes.list.iter().map(|p| p.name.clone()).collect();
+    let palettes: Vec<String> = engine.comp.palettes.list.iter().map(|p| p.name.clone()).collect();
     let right = ui.max_rect().right();
     for (i, g) in groups.iter().enumerate() {
-        let n = v.e.output.group_members(g).len();
-        let selected = v.s.stage.group.as_ref() == Some(g);
+        let n = engine.output.group_members(g).len();
+        let selected = page.group.as_ref() == Some(g);
         ui.horizontal(|ui| {
             crate::util::dot(ui, group_color(i));
-            if let Some((from, to)) = &mut v.s.stage.renaming {
+            if let Some((from, to)) = &mut page.renaming {
                 if from == g {
                     let r = ui.add(egui::TextEdit::singleline(to).desired_width(130.0));
                     if r.lost_focus() {
@@ -501,71 +503,71 @@ fn groups_list(v: &mut View, ui: &mut egui::Ui, groups: &[String]) {
                 }
             }
             if ui.selectable_label(selected, format!("{g}  ·  {n}")).clicked() {
-                v.s.stage.group = Some(g.clone());
+                page.group = Some(g.clone());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("×").on_hover_text("Delete group (the fixtures stay)").clicked() {
                     remove = Some(g.clone());
                 }
                 if util::pencil_button(ui).on_hover_text("Rename").clicked() {
-                    v.s.stage.renaming = Some((g.clone(), g.clone()));
+                    page.renaming = Some((g.clone(), g.clone()));
                 }
             });
         });
         ui.horizontal(|ui| {
             ui.add_space(22.0);
             ui.label(RichText::new("Role").color(t.weak).size(t.text_size - 2.0));
-            role_picker(&mut v.e.output, ui, g);
-            let stage = rules_ui::Stage { groups, roles: &v.e.output.roles, palettes: &palettes };
-            rules_ui::button(ui, &mut v.e.comp.director, &stage, g, right);
+            role_picker(&mut engine.output, ui, g);
+            let stage = rules_ui::Stage { groups, roles: &engine.output.roles, palettes: &palettes };
+            rules_ui::button(ui, &mut engine.comp.director, &stage, g, right);
         });
     }
     if let Some((from, to)) = rename_done {
         let to = to.trim().to_string();
         if !to.is_empty() && to != from {
-            v.e.output.rename_group(&from, &to);
-            v.e.comp.director.rename_group(&from, &to);
-            for l in &mut v.e.comp.layers {
+            engine.output.rename_group(&from, &to);
+            engine.comp.director.rename_group(&from, &to);
+            for l in &mut engine.comp.layers {
                 if l.target.as_deref() == Some(from.as_str()) {
                     l.target = Some(to.clone());
                 }
             }
-            v.s.stage.group = Some(to);
+            page.group = Some(to);
         }
-        v.s.stage.renaming = None;
+        page.renaming = None;
     }
     if let Some(g) = remove {
-        v.e.output.remove_group(&g);
-        for l in &mut v.e.comp.layers {
+        engine.output.remove_group(&g);
+        for l in &mut engine.comp.layers {
             if l.target.as_deref() == Some(g.as_str()) {
                 l.target = None;
             }
         }
     }
     ui.add_space(6.0);
-    roles_box(v, ui, groups);
+    roles_box(engine, page, ui, groups);
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut v.s.stage.new_group).hint_text("New group").desired_width(140.0));
-        let name = v.s.stage.new_group.trim().to_string();
+        ui.add(egui::TextEdit::singleline(&mut page.new_group).hint_text("New group").desired_width(140.0));
+        let name = page.new_group.trim().to_string();
         if ui.add_enabled(!name.is_empty() && !groups.contains(&name), egui::Button::new("+ Add")).clicked() {
-            v.e.output.groups.push(name.clone());
-            v.s.stage.group = Some(name);
-            v.s.stage.new_group.clear();
+            engine.output.groups.push(name.clone());
+            page.group = Some(name);
+            page.new_group.clear();
         }
     });
-    if let Some(g) = v.s.stage.group.clone() {
+    if let Some(g) = page.group.clone() {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if ui.small_button("Add every fixture").clicked() {
-                for f in &mut v.e.output.fixtures {
+                for f in &mut engine.output.fixtures {
                     if !f.groups.contains(&g) {
                         f.groups.push(g.clone());
                     }
                 }
             }
             if ui.small_button("Empty it").clicked() {
-                for f in &mut v.e.output.fixtures {
+                for f in &mut engine.output.fixtures {
                     f.groups.retain(|x| x != &g);
                 }
             }
@@ -593,17 +595,17 @@ fn role_picker(o: &mut AdvancedOutput, ui: &mut egui::Ui, g: &str) {
 
 /// Suggest roles from the layout (never applied until accepted), and the
 /// order and direction of a Path.
-fn roles_box(v: &mut View, ui: &mut egui::Ui, groups: &[String]) {
+fn roles_box(engine: &mut Engine, page: &mut State, ui: &mut egui::Ui, groups: &[String]) {
     let t = theme::current();
     ui.label(RichText::new("Roles tell Auto what each group is for: Eyes get the accents, a Path carries the chases, Left and Right answer each other. With no roles every group plays everything.").color(t.weak).size(t.text_size - 2.0));
     ui.horizontal(|ui| {
         if ui.button("Suggest roles").on_hover_text("A guess from where things are. You choose whether to use it.").clicked() {
-            let s = v.e.output.suggest_roles();
-            v.s.stage.message = Some(if s.is_empty() { "Nothing to suggest: add some groups first.".into() } else { String::new() });
-            v.s.stage.suggested = (!s.is_empty()).then_some(s);
+            let s = engine.output.suggest_roles();
+            page.message = Some(if s.is_empty() { "Nothing to suggest: add some groups first.".into() } else { String::new() });
+            page.suggested = (!s.is_empty()).then_some(s);
         }
     });
-    if let Some(s) = v.s.stage.suggested.clone() {
+    if let Some(s) = page.suggested.clone() {
         ui.add_space(4.0);
         for (g, r) in &s.0 {
             ui.label(RichText::new(format!("{g}: {}", r.name())).color(t.weak));
@@ -611,54 +613,54 @@ fn roles_box(v: &mut View, ui: &mut egui::Ui, groups: &[String]) {
         ui.horizontal(|ui| {
             if ui.button("Use these").clicked() {
                 for g in groups {
-                    v.e.output.roles.set(g, s.get(g));
+                    engine.output.roles.set(g, s.get(g));
                 }
-                v.s.stage.suggested = None;
+                page.suggested = None;
             }
             if ui.button("Not now").clicked() {
-                v.s.stage.suggested = None;
+                page.suggested = None;
             }
         });
     }
     // The selected group's path order, when it is a Path.
-    if let Some(g) = v.s.stage.group.clone().filter(|g| v.e.output.roles.get(g) == Some(lumen_core::StageRole::Path)) {
+    if let Some(g) = page.group.clone().filter(|g| engine.output.roles.get(g) == Some(lumen_core::StageRole::Path)) {
         ui.add_space(6.0);
         ui.label(RichText::new(format!("{g}: order along the path")).font(theme::bold(t.text_size)));
-        let m = v.e.output.group_members(&g);
+        let m = engine.output.group_members(&g);
         let mut swap = None;
         for (k, &fi) in m.iter().enumerate() {
             ui.horizontal(|ui| {
-                ui.label(format!("{}. {}", k + 1, v.e.output.fixtures[fi].name));
+                ui.label(format!("{}. {}", k + 1, engine.output.fixtures[fi].name));
                 if ui.add_enabled(k > 0, egui::Button::new("Up").small()).clicked() {
                     swap = Some((k, k - 1));
                 }
                 if ui.add_enabled(k + 1 < m.len(), egui::Button::new("Down").small()).clicked() {
                     swap = Some((k, k + 1));
                 }
-                ui.checkbox(&mut v.e.output.fixtures[fi].path_reverse, "runs backwards");
+                ui.checkbox(&mut engine.output.fixtures[fi].path_reverse, "runs backwards");
             });
         }
         if let Some((a, b)) = swap {
             let mut order = m.clone();
             order.swap(a, b);
             for (k, fi) in order.into_iter().enumerate() {
-                v.e.output.fixtures[fi].path_order = k as u16 + 1;
+                engine.output.fixtures[fi].path_order = k as u16 + 1;
             }
         }
     }
 }
 
-fn looks_panel(v: &mut View, ui: &mut egui::Ui) {
+fn looks_panel(engine: &mut Engine, session: &mut crate::project::Session, page: &mut State, nav: &mut Nav, ui: &mut egui::Ui) {
     let t = theme::current();
     ui.add_space(8.0);
     ui.label(RichText::new("Song sections").font(theme::bold(t.text_size + 1.0)));
-    section_card(v, ui);
-    timeline(v, ui);
+    section_card(engine, ui);
+    timeline(engine, ui);
     ui.add_space(10.0);
     ui.label(RichText::new("Looks").font(theme::bold(t.text_size + 1.0)));
     ui.label(RichText::new("Colours and brightness for each part of the song. Which clip each layer plays is in that layer's settings (on the Live page, click the layer's name).").color(t.weak).size(t.text_size - 2.0));
     ui.add_space(4.0);
-    let names: Vec<String> = v.e.comp.palettes.list.iter().map(|p| p.name.clone()).collect();
+    let names: Vec<String> = engine.comp.palettes.list.iter().map(|p| p.name.clone()).collect();
     egui::Grid::new("looks_grid").num_columns(3).spacing([8.0, 8.0]).show(ui, |ui| {
         ui.label("");
         ui.label(RichText::new("Colours").color(t.weak));
@@ -667,7 +669,7 @@ fn looks_panel(v: &mut View, ui: &mut egui::Ui) {
         for s in Section::ALL {
             let i = s.index();
             ui.label(RichText::new(s.name()).color(section_color(s)));
-            let looks = &mut v.e.comp.looks;
+            let looks = &mut engine.comp.looks;
             let text = looks.palette[i].and_then(|p| names.get(p).cloned()).unwrap_or_else(|| "Keep".into());
             egui::ComboBox::from_id_salt(("look_pal", i)).width(120.0).selected_text(text).show_ui(ui, |ui| {
                 ui.selectable_value(&mut looks.palette[i], None, "Keep");
@@ -689,7 +691,7 @@ fn looks_panel(v: &mut View, ui: &mut egui::Ui) {
                 ui.label(RichText::new(&s.name()[..s.name().len().min(5)]).color(section_color(s)).size(t.text_size - 3.0));
             }
             ui.end_row();
-            for l in &v.e.comp.layers {
+            for l in &engine.comp.layers {
                 ui.label(RichText::new(&l.name).size(t.text_size - 2.0));
                 for s in Section::ALL {
                     let txt = match l.looks[s.index()] {
@@ -710,30 +712,30 @@ fn looks_panel(v: &mut View, ui: &mut egui::Ui) {
     ui.label(RichText::new("Your rig (outputs, fixtures, groups, roles and path order) with its colours and looks, in one file. Load it into any show.").color(t.weak).size(t.text_size - 2.0));
     ui.horizontal_wrapped(|ui| {
         if ui.button("Save profile…").clicked() {
-            let msg = save_profile(v);
-            v.s.stage.message = msg;
+            let msg = save_profile(engine, session);
+            page.message = msg;
         }
         if ui.button("Load profile…").on_hover_text("Replaces this show's rig, colours and looks; your clips stay").clicked() {
-            let msg = load_profile(v);
-            v.s.stage.message = msg;
+            let msg = load_profile(engine);
+            page.message = msg;
         }
     });
     ui.add_space(4.0);
     if ui.button("Start a show from the example stage").on_hover_text("Two LED panels, a centre matrix, a triangle and a square on an H807SA, with groups and a look for every section").clicked() {
-        project::new_show_from(v, "DJ stage", example_show());
-        v.s.stage.message = Some("Opened a new show from the example stage.".into());
+        nav.go(Go::Example(Example::Booth));
+        page.message = Some("Opened a new show from the example stage.".into());
     }
     ui.horizontal(|ui| {
         if ui.button("Face example").on_hover_text("A head outline, two eyes, brows, a nose and a mouth: tests focal points and a closed outline").clicked() {
-            project::new_show_from(v, "Face stage", crate::example_stages::face_show());
-            v.s.stage.message = Some("Opened a new show from the face example.".into());
+            nav.go(Go::Example(Example::Face));
+            page.message = Some("Opened a new show from the face example.".into());
         }
         if ui.button("Dragon example").on_hover_text("A long spine wired as one chain, two wings, a head, eyes and a belly").clicked() {
-            project::new_show_from(v, "Dragon stage", crate::example_stages::dragon_show());
-            v.s.stage.message = Some("Opened a new show from the dragon example.".into());
+            nav.go(Go::Example(Example::Dragon));
+            page.message = Some("Opened a new show from the dragon example.".into());
         }
     });
-    if let Some(m) = &v.s.stage.message {
+    if let Some(m) = &page.message {
         ui.label(RichText::new(m).color(t.weak).size(t.text_size - 2.0));
     }
 }
@@ -744,9 +746,9 @@ fn profiles_dir() -> std::path::PathBuf {
     d
 }
 
-fn save_profile(v: &mut View) -> Option<String> {
-    let p = StageProfile { kind: PROFILE_KIND.into(), output: v.e.output.clone(), palettes: v.e.comp.palettes.clone(), looks: v.e.comp.looks.clone(), stage_looks: v.e.comp.director.stage_looks.clone(), group_rules: v.e.comp.director.group_rules.clone() };
-    let name = format!("{} stage.json", v.s.session.name());
+fn save_profile(engine: &mut Engine, session: &mut crate::project::Session) -> Option<String> {
+    let p = StageProfile { kind: PROFILE_KIND.into(), output: engine.output.clone(), palettes: engine.comp.palettes.clone(), looks: engine.comp.looks.clone(), stage_looks: engine.comp.director.stage_looks.clone(), group_rules: engine.comp.director.group_rules.clone() };
+    let name = format!("{} stage.json", session.name());
     let path = rfd::FileDialog::new().set_directory(profiles_dir()).set_title("Save stage profile").set_file_name(name).save_file()?;
     let json = serde_json::to_string_pretty(&p).ok()?;
     Some(match std::fs::write(&path, json) {
@@ -755,18 +757,18 @@ fn save_profile(v: &mut View) -> Option<String> {
     })
 }
 
-fn load_profile(v: &mut View) -> Option<String> {
+fn load_profile(engine: &mut Engine) -> Option<String> {
     let path = rfd::FileDialog::new().set_directory(profiles_dir()).set_title("Load stage profile").add_filter("Stage profile", &["json"]).pick_file()?;
     let text = std::fs::read_to_string(&path).ok()?;
     match serde_json::from_str::<StageProfile>(&text) {
         Ok(p) if p.kind == PROFILE_KIND => {
-            v.e.output = p.output;
-            v.e.comp.palettes = p.palettes;
-            v.e.comp.looks = p.looks;
+            engine.output = p.output;
+            engine.comp.palettes = p.palettes;
+            engine.comp.looks = p.looks;
             // (The stage before takes its own with it.)
-            v.e.comp.director.stage_looks = p.stage_looks;
-            v.e.comp.director.group_rules = p.group_rules;
-            v.e.comp.director.off_groups.clear();
+            engine.comp.director.stage_looks = p.stage_looks;
+            engine.comp.director.group_rules = p.group_rules;
+            engine.comp.director.off_groups.clear();
             Some(format!("Loaded {}", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()))
         }
         _ => Some("That file isn't a Kickline stage profile.".into()),
@@ -776,7 +778,7 @@ fn load_profile(v: &mut View) -> Option<String> {
 /// The example stage: left and right LED panels, a centre matrix, a
 /// triangle and a square, all on one H807SA, with groups, layers aimed at
 /// them and a look for every part of a song.
-pub fn example_show() -> project::Project {
+pub fn example_show() -> crate::show::Project {
     let mut o = AdvancedOutput { aspect: 16.0 / 9.0, ..Default::default() };
     let aspect = o.aspect;
     o.lumiverses.push(Lumiverse::new("H807SA", 0));
@@ -892,7 +894,7 @@ pub fn example_show() -> project::Project {
     }
     c.looks = Looks { auto: true, palette: [Some(0), Some(1), Some(2), None, Some(0)], level: [0.8, 0.6, 0.9, 0.1, 1.0] };
     c.apply_look(Section::Groove);
-    project::Project { composition: c, output: o }
+    crate::show::Project { composition: c, output: o }
 }
 
 #[cfg(test)]

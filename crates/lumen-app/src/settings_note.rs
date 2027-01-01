@@ -1,6 +1,6 @@
 //! A word on it when a setting couldn't be saved (`settings`).
 
-use crate::{settings, theme, util, View};
+use crate::{settings, theme, util};
 use eframe::egui::{self, RichText};
 use std::time::{Duration, Instant};
 
@@ -24,13 +24,13 @@ impl Note {
 }
 
 /// For a few seconds, that what is set now won't be there at the next start.
-pub fn note(v: &mut View, ctx: &egui::Context) {
+pub fn note(session: &mut crate::project::Session, last: &mut Note, ctx: &egui::Context) {
     // (After the one that says which show was opened: they have the same place.)
-    if v.s.session.opened_note_until.is_some() {
+    if session.opened_note_until.is_some() {
         return;
     }
     let trouble = settings::trouble();
-    if !v.s.settings_note.shows(trouble.is_some(), Instant::now()) {
+    if !last.shows(trouble.is_some(), Instant::now()) {
         return;
     }
     let (t, why) = (theme::current(), trouble.map_or(String::new(), |t| t.1));

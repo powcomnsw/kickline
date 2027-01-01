@@ -1,4 +1,7 @@
-//! Where in Kickline one can be, and what those places are called.
+//! Where in Kickline one can be, what those places are called, and how a page
+//! sends one to another: it asks, and the window does it.
+
+use lumen_core::fx::EffectFile;
 
 /// The empty edge round the Live page, and at the ends of the top bar.
 pub const PAGE_MARGIN: i8 = 16;
@@ -75,5 +78,59 @@ impl Page {
             Page::Diagnostics => "Network checks, log and reports",
             Page::Updates => "New versions of Kickline, and what each one brought",
         }
+    }
+}
+
+/// Where one is, and where a page wants to go. A page that opens another says
+/// so here; it doesn't have to know the other.
+pub struct Nav {
+    pub mode: Mode,
+    pub page: Page,
+    wants: Option<Go>,
+}
+
+/// What a page can ask the window to open.
+pub enum Go {
+    /// A page of Setup.
+    To(Page),
+    /// The effects library: all of it, or this one's own page.
+    Effects(Option<String>),
+    /// The effect maker, for this layer and column when it was opened from there.
+    Maker(Option<(usize, usize)>),
+    /// The maker with an effect made there: to change it, or as the start of another.
+    Change { effect: Box<EffectFile>, copy: bool },
+    /// The parts of a track: one of the library, to pick.
+    Parts,
+    /// Those of the track that plays.
+    PartsNow,
+    /// A new show, of an example stage.
+    Example(Example),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Example {
+    Booth,
+    Face,
+    Dragon,
+}
+
+impl Default for Nav {
+    fn default() -> Nav {
+        Nav { mode: Mode::Play, page: Page::Output, wants: None }
+    }
+}
+
+impl Nav {
+    /// Done by the window once the page is drawn.
+    pub fn go(&mut self, to: Go) {
+        self.wants = Some(to);
+    }
+
+    pub fn taken(&mut self) -> Option<Go> {
+        self.wants.take()
+    }
+
+    pub fn setup(&mut self, page: Page) {
+        (self.mode, self.page) = (Mode::Setup, page);
     }
 }

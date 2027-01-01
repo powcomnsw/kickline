@@ -2,9 +2,11 @@
 //! performance; "Save a report" writes everything to one JSON file on the
 //! Desktop that can be sent for troubleshooting.
 
+use std::sync::Mutex;
+use crate::engine::Engine;
 use crate::engine::AudioSource;
 use crate::log::{self, Level};
-use crate::{paths, View};
+use crate::paths;
 use eframe::egui::{self, Color32, RichText};
 use lumen_fixtures::{AdvancedOutput, Protocol};
 use lumen_output::{explain_send_error, ArtNode};
@@ -153,7 +155,7 @@ pub fn verdict(checks: &[Check], output_on: bool, music_on: bool, auto_on: bool)
 
 // ---------------------------------------------------------------- checks
 
-fn system_checks(app: &View) -> Vec<Check> {
+fn system_checks(fx: &crate::fx_library::Handle, diag: &State) -> Vec<Check> {
     let mut v = vec![
         check(
             "System",
@@ -171,10 +173,10 @@ fn system_checks(app: &View) -> Vec<Check> {
             "System",
             "Graphics",
             Status::Info,
-            if app.diag.gpu.is_empty() {
+            if diag.gpu.is_empty() {
                 "unknown".to_string()
             } else {
-                app.diag.gpu.clone()
+                diag.gpu.clone()
             },
         ),
         check(
@@ -208,7 +210,7 @@ fn system_checks(app: &View) -> Vec<Check> {
         .hint("Check permissions on ~/Documents/Kickline.")
     });
     let off = lumen_core::fx::registry::switched_off();
-    let fx = app.s.fx.shown();
+    let fx = fx.shown();
     let effects = lumen_core::fx::registry::all().len();
     if off.is_empty() && fx.errors.is_empty() {
         v.push(check("System", "Effect files", Status::Pass, format!("{effects} loaded")));
@@ -245,9 +247,9 @@ fn system_checks(app: &View) -> Vec<Check> {
     v
 }
 
-fn audio_checks(app: &View) -> Vec<Check> {
+fn audio_checks(engine: &Engine, sound: &crate::audio_panel::State) -> Vec<Check> {
     let mut v = Vec::new();
-    let devs = &app.audio_devices;
+    let devs = &sound.devices;
     v.push(check(
         "Audio",
         "Audio system",
@@ -264,8 +266,8 @@ fn audio_checks(app: &View) -> Vec<Check> {
     } else {
         check("Audio", "Devices", Status::Pass, devs.iter().map(|d| d.label()).collect::<Vec<_>>().join(", "))
     });
-    let m = &app.e.metrics;
-    match &app.e.audio {
+    let m = &engine.metrics;
+    match &engine.audio {
         AudioSource::Off => v.push(check(
             "Audio",
             "Source",
@@ -374,16 +376,15 @@ fn audio_checks(app: &View) -> Vec<Check> {
             }
         }
     }
-    if !matches!(app.e.audio, AudioSource::Off) {
-        let b = &app.e.bands;
-        let secs = app
-            .e
+    if !matches!(engine.audio, AudioSource::Off) {
+        let b = &engine.bands;
+        let secs = engine
             .metrics
             .audio_started
             .map(|t| t.elapsed().as_secs_f64())
             .unwrap_or(0.0);
         let hits: Vec<u64> = (0..3)
-            .map(|i| b.hits[i] - app.e.metrics.hits_at_start[i])
+            .map(|i| b.hits[i] - engine.metrics.hits_at_start[i])
             .collect();
         let per_min = |h: u64| {
             if secs > 1.0 {
@@ -406,7 +407,7 @@ fn audio_checks(app: &View) -> Vec<Check> {
         ));
         if secs > 10.0
             && hits[0] == 0
-            && app.e.metrics.audio_secs_since_sound.is_none_or(|s| s < 3.0)
+            && engine.metrics.audio_secs_since_sound.is_none_or(|s| s < 3.0)
         {
             v.push(check("Audio", "Kick detection", Status::Warn, "no kicks detected while audio is playing").hint(
                 "Raise Kick sensitivity in Setup › Music › Advanced, or check the level isn't too low.",
@@ -416,7 +417,7 @@ fn audio_checks(app: &View) -> Vec<Check> {
     v
 }
 
-fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
+fn project_checks(o: &AdvancedOutput, engine: &Engine) -> Vec<Check> {
     let mut v = Vec::new();
     let pixels: usize = o
         .fixtures
@@ -430,12 +431,12 @@ fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
         Status::Info,
         format!(
             "{} layers, {} fixtures ({} pixels), {} types, {} controllers, {} universes in use",
-            app.e.comp.layers.len(),
+            engine.comp.layers.len(),
             o.fixtures.len(),
             pixels,
             o.types.len(),
             o.lumiverses.len(),
-            app.e.dmx.len()
+            engine.dmx.len()
         ),
     ));
     let conflicts = o.conflicts();
@@ -539,7 +540,7 @@ fn project_checks(o: &AdvancedOutput, app: &View) -> Vec<Check> {
             }
         }
     }
-    if nothing_plays(&app.e.comp) {
+    if nothing_plays(&engine.comp) {
         v.push(check("Project", "Clips", Status::Warn, "no clip is playing and Auto is off — output is black"));
     }
     v
@@ -550,9 +551,9 @@ fn nothing_plays(c: &lumen_core::Composition) -> bool {
     !c.director.on && c.layers.iter().all(|l| l.active.is_none())
 }
 
-fn perf_checks(app: &View) -> Vec<Check> {
+fn perf_checks(engine: &Engine, sound: &crate::audio_panel::State, session: &crate::project::Session, rekordbox: &Mutex<crate::rekordbox::Status>) -> Vec<Check> {
     let mut v = Vec::new();
-    let (avg, p95, worst) = app.e.metrics.frame_stats();
+    let (avg, p95, worst) = engine.metrics.frame_stats();
     let fps = if avg > 0.0 { 1000.0 / avg } else { 0.0 };
     let st = if p95 > 34.0 {
         Status::Warn
@@ -575,12 +576,12 @@ fn perf_checks(app: &View) -> Vec<Check> {
         Status::Info,
         format!(
             "composition {:.2} ms, pixel mapping {:.2} ms per frame",
-            app.e.metrics.render_ms, app.e.metrics.dmx_ms
+            engine.metrics.render_ms, engine.metrics.dmx_ms
         ),
     ));
-    let m = &app.e.metrics;
+    let m = &engine.metrics;
     let hz = m.output_hz();
-    let want = app.e.sync.send_rate_hz;
+    let want = engine.sync.send_rate_hz;
     v.push(if hz > 0.0 && hz < want * 0.8 {
         check(
             "Performance",
@@ -610,12 +611,12 @@ fn perf_checks(app: &View) -> Vec<Check> {
             st,
             format!(
                 "{hit:.1} ms from detecting a hit to sending DMX ({}); detection itself ~{}",
-                if app.e.sync.send_on_hit {
+                if engine.sync.send_on_hit {
                     "instant send on"
                 } else {
                     "instant send off"
                 },
-                match app.e.audio_settings.kick_response {
+                match engine.audio_settings.kick_response {
                     lumen_audio::KickResponse::Stable => "18 ms",
                     lumen_audio::KickResponse::Balanced => "13 ms",
                     lumen_audio::KickResponse::Fast => "11 ms",
@@ -635,7 +636,7 @@ fn perf_checks(app: &View) -> Vec<Check> {
             format!("{:.1} ms reported by the driver", m.input_latency_ms),
         ));
     }
-    match &app.e.link_status {
+    match &engine.link_status {
         None => v.push(check("Sync", "Ableton Link", Status::Info, if crate::link::LinkSync::AVAILABLE { "off" } else { "not in this build" })),
         Some(st) if st.peers == 0 => v.push(
             check("Sync", "Ableton Link", Status::Warn, "on, but no other Link app found")
@@ -645,15 +646,15 @@ fn perf_checks(app: &View) -> Vec<Check> {
             "Sync",
             "Ableton Link",
             Status::Pass,
-            format!("{} peer(s), {:.2} BPM, lights fire {:.0} ms early", st.peers, st.tempo, app.e.sync.lookahead_ms),
+            format!("{} peer(s), {:.2} BPM, lights fire {:.0} ms early", st.peers, st.tempo, engine.sync.lookahead_ms),
         )),
     }
-    v.extend(clock_checks(app));
-    v.push(rekordbox_check(app));
-    v.push(track_lock_check(app));
+    v.extend(clock_checks(engine));
+    v.push(rekordbox_check(rekordbox));
+    v.push(track_lock_check(rekordbox));
     match lumen_audio::mac_tap::supported() {
         Ok(()) => {
-            let rb = lumen_audio::mac_tap::find_rekordbox(&app.audio_apps);
+            let rb = lumen_audio::mac_tap::find_rekordbox(&sound.apps);
             v.push(match rb {
                 Some(r) => check(
                     "Sync",
@@ -671,7 +672,7 @@ fn perf_checks(app: &View) -> Vec<Check> {
         }
         Err(why) => v.push(check("Sync", "rekordbox direct capture", Status::Info, why)),
     }
-    match &app.e.sender_stats {
+    match &engine.sender_stats {
         None => v.push(check(
             "Output",
             "DMX out",
@@ -713,18 +714,18 @@ fn perf_checks(app: &View) -> Vec<Check> {
             }
         }
     }
-    if app.e.hand.sending() {
-        let now = app.e.uptime_s();
-        let recent = app.e.trace.errors_in_last(now, 60.0);
+    if engine.hand.sending() {
+        let now = engine.uptime_s();
+        let recent = engine.trace.errors_in_last(now, 60.0);
         v.push(if recent == 0 {
             check("Output", "DMX errors, last minute", Status::Pass, "none")
         } else {
             check("Output", "DMX errors, last minute", Status::Fail, format!("{recent} in the last 60 s"))
                 .hint("Happening now, not an old blip. Check the cable, the adapter and the node's power.")
         });
-        for (i, l) in app.e.output.lumiverses.iter().enumerate().filter(|(_, l)| l.enabled) {
+        for (i, l) in engine.output.lumiverses.iter().enumerate().filter(|(_, l)| l.enabled) {
             let name = format!("\"{}\" port now", l.name);
-            match app.e.routes.get(i) {
+            match engine.routes.get(i) {
                 Some(lumen_output::RouteState::Waiting(p)) => v.push(
                     check("Output", name, Status::Fail, format!("{p} isn't connected; nothing is reaching the lights"))
                         .hint("Plug the Ethernet adapter and cable back in. Kickline resumes by itself when the port is back."),
@@ -745,10 +746,10 @@ fn perf_checks(app: &View) -> Vec<Check> {
             }
         }
     }
-    v.push(auto_check(app));
-    v.push(alerts_check(app));
-    v.push(match &app.s.session.save_error {
-        None => check("Saving", "Show", Status::Pass, format!("{} is kept as you change it", app.s.session.name())),
+    v.push(auto_check(engine));
+    v.push(alerts_check(engine));
+    v.push(match &session.save_error {
+        None => check("Saving", "Show", Status::Pass, format!("{} is kept as you change it", session.name())),
         Some(e) => check("Saving", "Show", Status::Warn, format!("not saved: {e}")).hint("Is the disk full, or the folder locked? Kickline keeps trying. Save as… puts it somewhere else."),
     });
     v.push(match crate::settings::trouble() {
@@ -774,11 +775,11 @@ fn link_silent_note(source: lumen_core::ClockSource) -> (&'static str, bool) {
 }
 
 /// Where the beat comes from, whether Link's grid is followed, and how hits are timed.
-fn clock_checks(app: &View) -> Vec<Check> {
+fn clock_checks(engine: &Engine) -> Vec<Check> {
     let mut v = Vec::new();
-    let c = &app.e.clock_out;
-    let now = app.e.uptime_s();
-    let link = app.e.link_status.as_ref().filter(|l| l.peers > 0);
+    let c = &engine.clock_out;
+    let now = engine.uptime_s();
+    let link = engine.link_status.as_ref().filter(|l| l.peers > 0);
     let mut detail = format!(
         "beat from {}, {:.2} BPM, {}",
         c.source.name().to_lowercase(),
@@ -791,15 +792,15 @@ fn clock_checks(app: &View) -> Vec<Check> {
     let mut st = Status::Pass;
     let mut hint = None;
     if link.is_some() {
-        let (followed, with_link) = app.e.trace.link_share(now, 60.0);
+        let (followed, with_link) = engine.trace.link_share(now, 60.0);
         if with_link > 0 {
             detail += &format!("; rekordbox's grid led {followed} of the last {with_link} s");
         }
-        if !app.e.clock.following_link() {
+        if !engine.clock.following_link() {
             st = Status::Warn;
             hint = Some("rekordbox's Link tempo isn't your decks' tempo, so Kickline follows the music instead. To use Link, turn on LINK on each deck in rekordbox; to mix freely, turn Link off in Kickline.");
         }
-    } else if app.e.sync.link_enabled {
+    } else if engine.sync.link_enabled {
         let (text, warn) = link_silent_note(c.source);
         detail += text;
         if warn {
@@ -815,7 +816,7 @@ fn clock_checks(app: &View) -> Vec<Check> {
         row = row.hint(h);
     }
     v.push(row);
-    if let Some(s) = app.e.trace.samples().last() {
+    if let Some(s) = engine.trace.samples().last() {
         v.push(check(
             "Sync",
             "Hit timing",
@@ -824,8 +825,8 @@ fn clock_checks(app: &View) -> Vec<Check> {
                 "hits timed {:.0} ms back (audio input {:.0} ms); lights fire {:.0} ms early; kick response {}",
                 s.hit_age_ms,
                 s.input_ms,
-                app.e.sync.lookahead_ms,
-                match app.e.audio_settings.kick_response {
+                engine.sync.lookahead_ms,
+                match engine.audio_settings.kick_response {
                     lumen_audio::KickResponse::Stable => "stable",
                     lumen_audio::KickResponse::Balanced => "balanced",
                     lumen_audio::KickResponse::Fast => "fast",
@@ -837,9 +838,9 @@ fn clock_checks(app: &View) -> Vec<Check> {
 }
 
 /// Kickline reading rekordbox's library and Mixxx's: what's playing and its phrases.
-fn rekordbox_check(app: &View) -> Check {
+fn rekordbox_check(rekordbox: &Mutex<crate::rekordbox::Status>) -> Check {
     use crate::rekordbox::State;
-    let Ok(rb) = app.rekordbox.lock() else { return check("Sync", "DJ library", Status::Info, "busy") };
+    let Ok(rb) = rekordbox.lock() else { return check("Sync", "DJ library", Status::Info, "busy") };
     match &rb.state {
         State::Starting => check("Sync", "DJ library", Status::Info, "looking for it"),
         State::NotFound => check("Sync", "DJ library", Status::Info, "no rekordbox or Mixxx library on this computer"),
@@ -895,8 +896,8 @@ fn rekordbox_check(app: &View) -> Check {
 }
 
 /// Whether Kickline found the DJ's place in the playing track (rekordbox's waveform matched).
-fn track_lock_check(app: &View) -> Check {
-    let Ok(rb) = app.rekordbox.lock() else { return check("Sync", "Track lock", Status::Info, "busy") };
+fn track_lock_check(rekordbox: &Mutex<crate::rekordbox::Status>) -> Check {
+    let Ok(rb) = rekordbox.lock() else { return check("Sync", "Track lock", Status::Info, "busy") };
     if rb.recent.is_empty() {
         return check("Sync", "Track lock", Status::Info, "needs rekordbox's history or Mixxx's");
     }
@@ -919,8 +920,8 @@ fn track_lock_check(app: &View) -> Check {
 
 /// What Auto is doing, and whether it is why the stage is dark.
 /// Kickline's own alerts: what's wrong now, and how many came up this session.
-fn alerts_check(app: &View) -> Check {
-    let m = &app.e.monitor;
+fn alerts_check(engine: &Engine) -> Check {
+    let m = &engine.monitor;
     let mut c = match m.active.first() {
         Some(a) => {
             let mut c = check("Monitor", "Alerts", if a.level == "error" { Status::Fail } else { Status::Warn }, m.active.iter().map(|a| a.message.clone()).collect::<Vec<_>>().join("; "));
@@ -930,25 +931,25 @@ fn alerts_check(app: &View) -> Check {
         None if m.history.is_empty() => check("Monitor", "Alerts", Status::Pass, "none this session"),
         None => check("Monitor", "Alerts", Status::Info, format!("none now; {} earlier this session (see alerts in the report)", m.history.len())),
     };
-    if let Some(p) = &app.e.status_path {
+    if let Some(p) = &engine.status_path {
         c.detail.push_str(&format!(". Live status: {}", p.display()));
     }
     c
 }
 
-fn auto_check(app: &View) -> Check {
-    let d = &app.e.comp.director;
+fn auto_check(engine: &Engine) -> Check {
+    let d = &engine.comp.director;
     if !d.on {
-        let playing = app.e.comp.layers.iter().filter(|l| !l.bypass && l.active.is_some()).count();
-        let st = if playing == 0 && app.e.hand.sending() { Status::Warn } else { Status::Info };
+        let playing = engine.comp.layers.iter().filter(|l| !l.bypass && l.active.is_some()).count();
+        let st = if playing == 0 && engine.hand.sending() { Status::Warn } else { Status::Info };
         let c = check("Auto", "Auto", st, format!("off; {playing} of your layers playing"));
         return if st == Status::Warn { c.hint("Nothing is playing: start a clip or turn Auto on.") } else { c };
     }
-    let rt = &app.e.comp.director_rt;
-    let usable = app.e.comp.palettes.list.iter().filter(|p| !d.off_palettes.contains(&p.name)).count();
-    let muted = d.mix == lumen_core::AutoMix::Alone && app.e.comp.layers.iter().any(|l| !l.bypass && l.active.is_some());
+    let rt = &engine.comp.director_rt;
+    let usable = engine.comp.palettes.list.iter().filter(|p| !d.off_palettes.contains(&p.name)).count();
+    let muted = d.mix == lumen_core::AutoMix::Alone && engine.comp.layers.iter().any(|l| !l.bypass && l.active.is_some());
     let style = if d.auto_style {
-        format!("style auto-detected: {} ({})", d.genre.name(), app.e.style.why.as_deref().unwrap_or("still listening"))
+        format!("style auto-detected: {} ({})", d.genre.name(), engine.style.why.as_deref().unwrap_or("still listening"))
     } else {
         format!("style {}", d.genre.name())
     };
@@ -1216,37 +1217,48 @@ fn network_checks(
 
 // ---------------------------------------------------------------- run / export
 
-pub fn run_probe(app: &mut View) {
-    if app.diag.running() {
+/// What is looked at, besides this page's own.
+pub struct Around<'a> {
+    pub engine: &'a mut Engine,
+    pub sound: &'a mut crate::audio_panel::State,
+    pub nodes: &'a lumen_output::NodeWatcher,
+    pub fx: &'a crate::fx_library::Handle,
+    pub session: &'a crate::project::Session,
+    pub rekordbox: &'a Mutex<crate::rekordbox::Status>,
+    pub last_set: &'a mut crate::record_ui::Last,
+}
+
+pub fn run_probe(diag: &mut State, around: &mut Around) {
+    if diag.running() {
         return;
     }
     log::info("diagnostics", "probe started");
-    app.audio_devices = lumen_audio::list_devices();
-    app.audio_apps = lumen_audio::mac_tap::list_audio_apps();
-    let mut checks = system_checks(app);
-    checks.extend(audio_checks(app));
-    checks.extend(project_checks(&app.e.output, app));
-    checks.extend(perf_checks(app));
-    app.diag.checks = checks;
-    app.diag.ran_once = true;
+    around.sound.devices = lumen_audio::list_devices();
+    around.sound.apps = lumen_audio::mac_tap::list_audio_apps();
+    let mut checks = system_checks(around.fx, diag);
+    checks.extend(audio_checks(around.engine, around.sound));
+    checks.extend(project_checks(&around.engine.output, around.engine));
+    checks.extend(perf_checks(around.engine, around.sound, around.session, around.rekordbox));
+    diag.checks = checks;
+    diag.ran_once = true;
     let (tx, rx) = channel();
-    let lv = app.e.output.lumiverses.clone();
-    let used: Vec<(usize, u16)> = app.e.dmx.keys().copied().collect();
-    let watcher = app.nodes.clone();
+    let lv = around.engine.output.lumiverses.clone();
+    let used: Vec<(usize, u16)> = around.engine.dmx.keys().copied().collect();
+    let watcher = around.nodes.clone();
     std::thread::spawn(move || {
         let _ = tx.send(network_checks(lv, used, watcher));
     });
-    app.diag.rx = Some(rx);
+    diag.rx = Some(rx);
 }
 
 /// Merge background results when ready.
-pub fn poll(app: &mut View) {
-    let Some(rx) = &app.diag.rx else { return };
+pub fn poll(diag: &mut State) {
+    let Some(rx) = &diag.rx else { return };
     if let Ok(r) = rx.try_recv() {
-        app.diag.checks.extend(r.checks);
-        app.diag.nodes = r.nodes.iter().map(NodeInfo::from).collect();
-        app.diag.rx = None;
-        let (p, w, f) = app.diag.summary_counts();
+        diag.checks.extend(r.checks);
+        diag.nodes = r.nodes.iter().map(NodeInfo::from).collect();
+        diag.rx = None;
+        let (p, w, f) = diag.summary_counts();
         log::info(
             "diagnostics",
             format!("probe finished: {p} pass, {w} warn, {f} fail"),
@@ -1304,19 +1316,18 @@ struct Crash {
     text: String,
 }
 
-pub fn summary_text(app: &View) -> String {
-    let (p, w, f) = app.diag.summary_counts();
+pub fn summary_text(diag: &State) -> String {
+    let (p, w, f) = diag.summary_counts();
     let mut s = format!(
         "Kickline {} on {}/{} — {p} pass, {w} warn, {f} fail\n",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH
     );
-    if !app.diag.note.trim().is_empty() {
-        s.push_str(&format!("Note: {}\n", app.diag.note.trim()));
+    if !diag.note.trim().is_empty() {
+        s.push_str(&format!("Note: {}\n", diag.note.trim()));
     }
-    for c in app
-        .diag
+    for c in diag
         .checks
         .iter()
         .filter(|c| matches!(c.status, Status::Warn | Status::Fail))
@@ -1329,8 +1340,8 @@ pub fn summary_text(app: &View) -> String {
     s
 }
 
-fn rekordbox_report(app: &View) -> serde_json::Value {
-    let Ok(rb) = app.rekordbox.lock() else { return serde_json::Value::Null };
+fn rekordbox_report(rekordbox: &Mutex<crate::rekordbox::Status>) -> serde_json::Value {
+    let Ok(rb) = rekordbox.lock() else { return serde_json::Value::Null };
     let analysis = rb.analysis.as_ref().map(|(id, a)| {
         serde_json::json!({
             "content_id": id,
@@ -1363,9 +1374,9 @@ fn rekordbox_report(app: &View) -> serde_json::Value {
 }
 
 /// The settings that change how timing and output behave (they aren't in the show file).
-fn report_settings(app: &View) -> serde_json::Value {
-    let (sy, a) = (&app.e.sync, &app.e.audio_settings);
-    let c = &app.e.clock_out;
+fn report_settings(engine: &Engine) -> serde_json::Value {
+    let (sy, a) = (&engine.sync, &engine.audio_settings);
+    let c = &engine.clock_out;
     serde_json::json!({
         "sync": {
             "link_enabled": sy.link_enabled,
@@ -1375,7 +1386,7 @@ fn report_settings(app: &View) -> serde_json::Value {
             "beat_from_music": sy.audio_clock,
         },
         "audio": {
-            "source": app.e.audio.label(),
+            "source": engine.audio.label(),
             "gain": a.gain,
             "band_gain": a.band_gain,
             "sensitivity": a.sensitivity,
@@ -1391,17 +1402,17 @@ fn report_settings(app: &View) -> serde_json::Value {
             "note": c.note,
         },
         "output": {
-            "on": app.e.hand.sending(),
-            "blackout": app.e.hand.blackout(),
-            "ports": app.e.output.lumiverses.iter().enumerate().map(|(i, l)| serde_json::json!({
+            "on": engine.hand.sending(),
+            "blackout": engine.hand.blackout(),
+            "ports": engine.output.lumiverses.iter().enumerate().map(|(i, l)| serde_json::json!({
                 "name": l.name,
                 "protocol": l.protocol.name(),
                 "interface": l.interface,
                 "target": l.target,
                 "adapter": l.adapter.as_ref().map(|a| &a.name),
                 "priority": l.priority,
-                "merged_in": l.merge.then(|| crate::engine::heard_on(&app.e.ears, &app.e.output, i)),
-                "now": match app.e.routes.get(i) {
+                "merged_in": l.merge.then(|| crate::engine::heard_on(&engine.ears, &engine.output, i)),
+                "now": match engine.routes.get(i) {
                     Some(lumen_output::RouteState::Up(n)) => format!("up: {} {}", n.name, n.ip),
                     Some(lumen_output::RouteState::Waiting(n)) => format!("waiting: {n} not connected"),
                     Some(lumen_output::RouteState::Usb(state)) => format!("{state:?}"),
@@ -1412,13 +1423,13 @@ fn report_settings(app: &View) -> serde_json::Value {
     })
 }
 
-pub fn export(app: &mut View) -> Result<PathBuf, String> {
+pub fn export(engine: &mut Engine, diag: &mut State, rekordbox: &Mutex<crate::rekordbox::Status>) -> Result<PathBuf, String> {
     let (iso, stamp) = paths::timestamp();
-    let (pass, warn, fail) = app.diag.summary_counts();
-    let project = if app.diag.include_project {
-        let p = crate::project::Project {
-            composition: app.e.comp.clone(),
-            output: app.e.output.clone(),
+    let (pass, warn, fail) = diag.summary_counts();
+    let project = if diag.include_project {
+        let p = crate::show::Project {
+            composition: engine.comp.clone(),
+            output: engine.output.clone(),
         };
         serde_json::to_value(&p).ok()
     } else {
@@ -1430,16 +1441,15 @@ pub fn export(app: &mut View) -> Result<PathBuf, String> {
         app_version: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
-        note: &app.diag.note,
+        note: &diag.note,
         summary: Summary { pass, warn, fail },
-        checks: &app.diag.checks,
-        art_net_nodes: &app.diag.nodes,
+        checks: &diag.checks,
+        art_net_nodes: &diag.nodes,
         audio_bands_now: lumen_core::AudioBand::ALL
             .iter()
-            .map(|b| (b.name().to_string(), app.e.bands.get(*b)))
+            .map(|b| (b.name().to_string(), engine.bands.get(*b)))
             .collect(),
-        frame_ms_recent: app
-            .e
+        frame_ms_recent: engine
             .metrics
             .frame_ms
             .iter()
@@ -1447,11 +1457,10 @@ pub fn export(app: &mut View) -> Result<PathBuf, String> {
             .take(120)
             .copied()
             .collect(),
-        settings: report_settings(app),
-        sync_trace: app.e.trace.samples(),
-        rekordbox: rekordbox_report(app),
-        set_log: app
-            .e
+        settings: report_settings(engine),
+        sync_trace: engine.trace.samples(),
+        rekordbox: rekordbox_report(rekordbox),
+        set_log: engine
             .set_log
             .iter()
             .rev()
@@ -1459,7 +1468,7 @@ pub fn export(app: &mut View) -> Result<PathBuf, String> {
             .rev()
             .map(|e| serde_json::json!({ "t": e.t, "section": e.section.name(), "look": e.look, "palette": e.palette, "drop": e.drop, "why": e.why }))
             .collect(),
-        alerts: app.e.monitor.history.clone(),
+        alerts: engine.monitor.history.clone(),
         log: log::entries(),
         log_on_disk: log::on_disk::read_back(&paths::logs_dir(), 3000).into_iter().map(|(file, lines)| LogFile { file, lines }).collect(),
         crashes: log::previous_crashes()
@@ -1505,9 +1514,9 @@ fn in_columns(ui: &mut egui::Ui, wide: [f32; 2], mut add: impl FnMut(&mut egui::
     });
 }
 
-fn ready_ui(app: &mut View, ui: &mut egui::Ui) {
+fn ready_ui(engine: &Engine, diag: &State, ui: &mut egui::Ui) {
     let t = crate::theme::current();
-    let v = verdict(&app.diag.checks, app.e.hand.sending(), !matches!(app.e.audio, crate::engine::AudioSource::Off), app.e.comp.director.on);
+    let v = verdict(&diag.checks, engine.hand.sending(), !matches!(engine.audio, crate::engine::AudioSource::Off), engine.comp.director.on);
     ui.add_space(4.0);
     ui.horizontal_top(|ui| {
         let (colour, word) = if v.ready { (t.ok, "Ready to play") } else { (t.err, "Not ready") };
@@ -1522,11 +1531,11 @@ fn ready_ui(app: &mut View, ui: &mut egui::Ui) {
     ui.add_space(4.0);
 }
 
-pub fn ui(app: &mut View, ui: &mut egui::Ui) {
+pub fn ui(diag: &mut State, mut around: Around, ui: &mut egui::Ui) {
     // Wait a few seconds after launch so frame-rate and audio numbers mean something.
-    if !app.diag.ran_once {
+    if !diag.ran_once {
         if log::uptime() > 4.0 {
-            run_probe(app);
+            run_probe(diag, &mut around);
         } else {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -1540,50 +1549,50 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
     let t = crate::theme::current();
     egui::ScrollArea::vertical().id_salt("checks").auto_shrink([false, false]).show(ui, |ui| {
         section_box(ui, "Is everything ready?", |ui| {
-            ready_ui(app, ui);
-            let wrong: Vec<Check> = app.diag.checks.iter().filter(|c| matches!(c.status, Status::Warn | Status::Fail)).cloned().collect();
+            ready_ui(around.engine, diag, ui);
+            let wrong: Vec<Check> = diag.checks.iter().filter(|c| matches!(c.status, Status::Warn | Status::Fail)).cloned().collect();
             for c in &wrong {
                 check_line(ui, c);
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.add_enabled(!app.diag.running(), egui::Button::new(RichText::new("Check again").font(crate::theme::bold(t.text_size)))).clicked() {
-                    run_probe(app);
+                if ui.add_enabled(!diag.running(), egui::Button::new(RichText::new("Check again").font(crate::theme::bold(t.text_size)))).clicked() {
+                    run_probe(diag, &mut around);
                 }
-                if app.diag.running() {
+                if diag.running() {
                     ui.spinner();
                     ui.weak("looking for controllers…");
                 }
-                let (p, w, f) = app.diag.summary_counts();
+                let (p, w, f) = diag.summary_counts();
                 ui.weak(format!("{p} fine, {w} to look at, {f} wrong"));
                 if !log::previous_crashes().is_empty() && ui.small_button("Clear old crash reports").clicked() {
                     log::clear_crashes();
                 }
             });
         });
-        section_box(ui, "Record a set", |ui| record_ui(app, ui));
+        section_box(ui, "Record a set", |ui| record_ui(around.engine, around.last_set, ui));
         section_box(ui, "Something went wrong?", |ui| {
             ui.weak("Say what happened and save a report to send. It has IP addresses, device names, the tracks that played and your show. Nothing is sent by itself.");
             ui.add_space(4.0);
-            ui.add(egui::TextEdit::singleline(&mut app.diag.note).hint_text("e.g. pars don't light up, kick doesn't trigger…").desired_width(f32::INFINITY));
+            ui.add(egui::TextEdit::singleline(&mut diag.note).hint_text("e.g. pars don't light up, kick doesn't trigger…").desired_width(f32::INFINITY));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                if ui.add_enabled(!app.diag.running(), egui::Button::new(RichText::new("Save a report").font(crate::theme::bold(t.text_size)))).clicked() {
-                    match export(app) {
-                        Ok(p) => app.diag.last_export = Some(p),
+                if ui.add_enabled(!diag.running(), egui::Button::new(RichText::new("Save a report").font(crate::theme::bold(t.text_size)))).clicked() {
+                    match export(around.engine, diag, around.rekordbox) {
+                        Ok(p) => diag.last_export = Some(p),
                         Err(e) => log::error("diagnostics", format!("export failed: {e}")),
                     }
                 }
                 if ui.button("Copy summary").clicked() {
-                    ui.ctx().copy_text(summary_text(app));
-                    app.diag.copied = true;
+                    ui.ctx().copy_text(summary_text(diag));
+                    diag.copied = true;
                 }
-                ui.checkbox(&mut app.diag.include_project, "Include my show");
-                if app.diag.copied {
+                ui.checkbox(&mut diag.include_project, "Include my show");
+                if diag.copied {
                     ui.weak("copied");
                 }
             });
-            if let Some(p) = app.diag.last_export.clone() {
+            if let Some(p) = diag.last_export.clone() {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(format!("Saved {}", p.display())).color(t.ok));
                     if ui.small_button("Show the file").clicked() {
@@ -1594,7 +1603,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
         });
         crate::widgets::folded_box(ui, "Every check, with the details", |ui| {
             let mut cat = "";
-            for c in &app.diag.checks {
+            for c in &diag.checks {
                 if c.category != cat {
                     cat = c.category;
                     ui.add_space(4.0);
@@ -1652,9 +1661,9 @@ fn check_line(ui: &mut egui::Ui, c: &Check) {
 /// "Record a session": saves what Kickline heard and the clock it used, with
 /// your marks of the real section (keys 1 to 5), so a misread can be
 /// reproduced and fixed without your rig.
-fn record_ui(app: &mut View, ui: &mut egui::Ui) {
+fn record_ui(engine: &mut Engine, last: &mut crate::record_ui::Last, ui: &mut egui::Ui) {
     ui.weak("Records what Kickline hears and decides (not the music) and rekordbox's tracks, so the set can be replayed and the lights tuned. While it plays you can press 1 Groove, 2 Melodic, 3 Build-up, 4 Pause, 5 Drop when the part changes (0 for none); it helps, but isn't needed. The red dot in the top bar does the same.");
-    app.set_recording_ui(ui);
+    crate::record_ui::ui(engine, last, ui);
 }
 
 #[cfg(test)]

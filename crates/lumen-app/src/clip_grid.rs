@@ -2,10 +2,11 @@
 //! level, and its clips in columns. A clip is played with a click and dragged
 //! to another slot; a layer is dragged up or down by the dots before its name.
 
-use crate::clips::{paint_thumb, thumb_lit, Inspect};
-use crate::fx_library_ui::{trouble_with, Trouble};
+use crate::engine::Engine;
+use crate::clips::Inspect;
+use crate::fx_bits::{paint_thumb, thumb_lit, trouble_with, Trouble};
 use crate::util::{drop_menu, triangle, Point};
-use crate::{theme, View};
+use crate::{theme};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::drive::{Moment, LEVEL};
 use lumen_core::grid::{Slot, MOST_COLUMNS};
@@ -141,11 +142,11 @@ pub fn column_button(ui: &mut egui::Ui, column: usize, size: Vec2, on: bool) -> 
     r
 }
 
-pub fn add_layer(app: &mut View) {
-    let (n, cols) = (app.e.comp.layers.len() + 1, app.e.comp.columns);
-    app.e.comp.layers.insert(0, Layer::new(format!("Layer {n}"), cols));
+pub fn add_layer(engine: &mut Engine, play: &mut crate::clips::State) {
+    let (n, cols) = (engine.comp.layers.len() + 1, engine.comp.columns);
+    engine.comp.layers.insert(0, Layer::new(format!("Layer {n}"), cols));
     // (What was being looked at has moved down one.)
-    app.s.play.inspect = None;
+    play.inspect = None;
 }
 
 /// What is asked of the grid this frame, done once all of it is drawn.
@@ -183,36 +184,36 @@ fn gap_at(rows: &[Rect], y: f32) -> usize {
 }
 
 /// Your layers. `title` heads the names ("On top").
-pub fn grid(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>) {
+pub fn grid(engine: &mut Engine, play: &mut crate::clips::State, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>) {
     let mut asked = Asked::default();
-    egui::ScrollArea::both().id_salt("layers_grid").auto_shrink([false, false]).show(ui, |ui| rows(app, ui, slot_h, title, &mut asked));
+    egui::ScrollArea::both().id_salt("layers_grid").auto_shrink([false, false]).show(ui, |ui| rows(engine, play, ui, slot_h, title, &mut asked));
     if asked.add_layer {
-        add_layer(app);
+        add_layer(engine, play);
     }
     if let Some((l, c)) = asked.play {
-        app.e.comp.launch_clip(l, c);
+        engine.comp.launch_clip(l, c);
     }
     if let Some(c) = asked.column {
-        app.e.comp.launch_column(c);
+        engine.comp.launch_column(c);
     }
     if let Some((l, too)) = asked.solo {
-        app.e.comp.solo(l, too);
+        engine.comp.solo(l, too);
     }
     if let Some(i) = asked.inspect {
-        app.s.play.inspect = Some(i);
-        app.s.play.browsing = false;
+        play.inspect = Some(i);
+        play.browsing = false;
     }
     if let Some((l, c)) = asked.browse {
-        app.s.play.inspect = Some(Inspect::Clip(l, c));
-        app.s.play.browsing = true;
+        play.inspect = Some(Inspect::Clip(l, c));
+        play.browsing = true;
     }
-    rearrange(app, &asked);
+    rearrange(engine, play, &asked);
 }
 
 /// Put down what was dragged, and add or take away a column.
-fn rearrange(app: &mut View, asked: &Asked) {
-    let c = &mut app.e.comp;
-    let look = &mut app.s.play.inspect;
+fn rearrange(engine: &mut Engine, play: &mut crate::clips::State, asked: &Asked) {
+    let c = &mut engine.comp;
+    let look = &mut play.inspect;
     let mut keep = |moved: &dyn Fn(Slot) -> Option<Slot>| *look = look.and_then(|w| follow(w, moved));
     match asked.put {
         Some((from, to, true)) => {
@@ -246,16 +247,16 @@ fn rearrange(app: &mut View, asked: &Asked) {
     }
 }
 
-fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, asked: &mut Asked) {
+fn rows(engine: &mut Engine, play: &mut crate::clips::State, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, asked: &mut Asked) {
     let t = theme::current();
-    let cols = app.e.comp.columns;
-    let beat = app.e.comp.beat;
-    let audio = app.e.comp.audio;
-    let palette = app.e.comp.palettes.current(beat);
-    let moment = app.e.comp.moment();
-    let (into, soloed) = (app.e.comp.into_the_wait(), app.e.comp.soloed());
-    let selected = app.s.play.inspect;
-    let groups = app.e.output.group_names();
+    let cols = engine.comp.columns;
+    let beat = engine.comp.beat;
+    let audio = engine.comp.audio;
+    let palette = engine.comp.palettes.current(beat);
+    let moment = engine.comp.moment();
+    let (into, soloed) = (engine.comp.into_the_wait(), engine.comp.soloed());
+    let selected = play.inspect;
+    let groups = engine.output.group_names();
     let cell = Vec2::new(slot_width(ui.available_width(), cols), slot_h);
     let held = egui::DragAndDrop::payload::<Held>(ui.ctx()).map(|h| *h);
     // (Alt copies on a Mac, Ctrl on Windows: both do on both.)
@@ -274,10 +275,10 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
             let w = if title.is_some() { 0.0 } else { 90.0 };
             let b = egui::Button::new(RichText::new("+ Layer").font(theme::bold(small))).min_size(Vec2::new(w, HEAD_H));
             asked.add_layer = ui.add(b).on_hover_text("Add an empty layer on top").clicked();
-            launch_menu(ui, &mut app.e.comp.launch, t.text_size - if title.is_some() { 4.5 } else { 3.5 });
+            launch_menu(ui, &mut engine.comp.launch, t.text_size - if title.is_some() { 4.5 } else { 3.5 });
         });
         for c in 0..cols {
-            let clips = app.e.comp.layers.iter().filter(|l| l.clips.get(c).is_some_and(|x| x.is_some())).count();
+            let clips = engine.comp.layers.iter().filter(|l| l.clips.get(c).is_some_and(|x| x.is_some())).count();
             let r = column_button(ui, c, Vec2::new(cell.x, HEAD_H), clips > 0);
             // (One with nothing to play hears no clicks: its menu is asked for on top of it.)
             let menu = if clips > 0 { r.clone() } else { ui.interact(r.rect, r.id.with("menu"), Sense::click()) };
@@ -298,14 +299,14 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
             ui.data_mut(|d| d.insert_temp(more, true));
         }
     });
-    if app.e.comp.layers.is_empty() {
+    if engine.comp.layers.is_empty() {
         ui.add_space(6.0);
         let line = if title.is_some() { "No layers of yours yet. Add one and give it an effect: it plays on top of Auto." } else { "No layers yet. Click a look below and it fills three layers for you, or add one and pick its effects." };
         ui.label(RichText::new(line).color(t.weak).size(t.text_size - 1.0));
     }
     let mut places = Vec::new();
-    for li in 0..app.e.comp.layers.len() {
-        let layer = &mut app.e.comp.layers[li];
+    for li in 0..engine.comp.layers.len() {
+        let layer = &mut engine.comp.layers[li];
         let local = layer.local_beat(beat);
         let seen = !layer.bypass && (layer.solo || !soloed);
         let row = ui.horizontal(|ui| {
@@ -369,7 +370,7 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
     let over = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("held_over_the_grid"));
     match held {
         Held::Clip(from) => {
-            if let Some(c) = app.e.comp.clip_at(from) {
+            if let Some(c) = engine.comp.clip_at(from) {
                 let rect = Rect::from_min_size(at + Vec2::new(10.0, 8.0), Vec2::new(cell.x, slot_h.min(84.0)));
                 let p = ui.ctx().layer_painter(over);
                 p.add(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(190) }.as_shape(rect, t.radius + 1));
@@ -379,7 +380,7 @@ fn rows(app: &mut View, ui: &mut egui::Ui, slot_h: f32, title: Option<&str>, ask
         Held::Layer(from) => {
             let inside = ui.clip_rect().expand(8.0).contains(at);
             let gap = gap_at(&places, at.y);
-            if let Some(l) = app.e.comp.layers.get(from).filter(|_| inside) {
+            if let Some(l) = engine.comp.layers.get(from).filter(|_| inside) {
                 let y = match (gap.checked_sub(1).and_then(|k| places.get(k)), places.get(gap)) {
                     (Some(a), Some(b)) => (a.bottom() + b.top()) / 2.0,
                     (Some(a), None) => a.bottom() + SLOT_GAP / 2.0,

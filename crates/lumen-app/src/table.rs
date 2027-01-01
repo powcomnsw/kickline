@@ -126,7 +126,7 @@ pub struct Kickline {
 }
 
 impl Kickline {
-    pub fn with(show: project::Project) -> Kickline {
+    pub fn with(show: crate::show::Project) -> Kickline {
         let engine = Arc::new(Mutex::new(Engine::new(show.composition, show.output)));
         // (A file of its own: tests run side by side.)
         static NTH: AtomicUsize = AtomicUsize::new(1);

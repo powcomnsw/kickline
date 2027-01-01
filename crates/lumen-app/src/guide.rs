@@ -10,8 +10,8 @@ mod plan;
 #[cfg(test)]
 mod tests;
 
-use crate::engine::ByHand;
-use crate::{fixture_editor, project, View};
+use crate::engine::{ByHand, Engine};
+use crate::{fixture_editor, project};
 use eframe::egui;
 use lumen_fixtures::{AdvancedOutput, Lumiverse, Protocol, UsbAdapter};
 use lumen_output::SeenNode;
@@ -187,7 +187,7 @@ impl Guide {
     }
 
     /// "Add these and test them". `left`: the show that made way for this one.
-    fn add(&mut self, show: &mut AdvancedOutput, left: Option<project::Left>) -> Option<usize> {
+    pub fn add(&mut self, show: &mut AdvancedOutput, left: Option<project::Left>) -> Option<usize> {
         let p = self.plan.with(show)?;
         let (lights, output) = (p.new_lights(), p.output);
         let before = std::mem::replace(show, p.show.clone());
@@ -196,9 +196,19 @@ impl Guide {
         Some(output)
     }
 
+    /// What it adds goes in a show of its own.
+    pub fn for_a_new_show(&self) -> bool {
+        self.plan.goal == Goal::NewShow
+    }
+
+    /// The first of the lights it put in.
+    pub fn first_added(&self) -> Option<usize> {
+        self.added.as_ref().map(|a| a.lights.start)
+    }
+
     /// Back from the light test: the show and DMX as they were, and the list
     /// of what was to be added. Hands back the show that was left for a new one.
-    fn take_back(&mut self, show: &mut AdvancedOutput, hand: &mut ByHand) -> Option<project::Left> {
+    pub fn take_back(&mut self, show: &mut AdvancedOutput, hand: &mut ByHand) -> Option<project::Left> {
         let a = self.added.take()?;
         self.step = Step::Lights;
         if a.switched_on {
@@ -251,17 +261,17 @@ impl Guide {
 }
 
 /// The app around the guide.
-struct App<'a> {
-    show: &'a AdvancedOutput,
+pub struct App<'a> {
+    pub show: &'a AdvancedOutput,
     /// What the show is called.
-    name: String,
+    pub name: String,
     /// The output that is selected in Setup.
-    selected: usize,
+    pub selected: usize,
     /// The controllers that answer on the network.
-    found: Vec<SeenNode>,
-    plugged: &'a lumen_output::usb::Plugged,
-    library: &'a mut fixture_editor::State,
-    hand: &'a mut ByHand,
+    pub found: Vec<SeenNode>,
+    pub plugged: &'a lumen_output::usb::Plugged,
+    pub library: &'a mut fixture_editor::State,
+    pub hand: &'a mut ByHand,
 }
 
 impl App<'_> {
@@ -273,7 +283,7 @@ impl App<'_> {
 
 /// Where the guide is left for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum To {
+pub enum To {
     Nowhere,
     Music,
     Arrange,
@@ -281,7 +291,7 @@ enum To {
 
 /// What was pressed that is more than turning a page.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Do {
+pub enum Do {
     Add,
     TakeBack,
     Leave(To),
@@ -306,52 +316,15 @@ fn window(g: &mut Guide, app: &mut App, ctx: &egui::Context) -> Option<Do> {
     if open { todo } else { Some(Do::Leave(To::Nowhere)) }
 }
 
-pub fn ui(v: &mut View, ctx: &egui::Context) {
-    if !v.s.guide.is_open {
-        return;
-    }
-    let (e, s) = (&mut *v.e, &mut *v.s);
-    let mut app = App { show: &e.output, name: s.session.name(), selected: s.ao.lumiverse, found: s.nodes.nodes(), plugged: &s.ao.plugged, library: &mut s.fe, hand: &mut e.hand };
-    match window(&mut s.guide, &mut app, ctx) {
-        None => {}
-        Some(Do::Add) => {
-            // (The show that is open is saved first, and the new one gets a file of its own.)
-            let left = (v.s.guide.plan.goal == Goal::NewShow).then(|| project::new_show_and_the_way_back(v));
-            let output = v.s.guide.add(&mut v.e.output, left);
-            another_patch(v, output.unwrap_or(0));
-        }
-        Some(Do::TakeBack) => {
-            if let Some(left) = v.s.guide.take_back(&mut v.e.output, &mut v.e.hand) {
-                project::go_back(v, left);
-            }
-            another_patch(v, 0);
-        }
-        Some(Do::Leave(to)) => {
-            let new = v.s.guide.added.as_ref().map(|a| a.lights.start);
-            close(v);
-            match to {
-                To::Nowhere => {}
-                To::Music => v.s.windows.audio = true,
-                To::Arrange => {
-                    v.s.windows.advanced_output = true;
-                    v.s.ao.selected = new;
-                }
-            }
-        }
-    }
+/// Draws it, if it is open. What it asks for is for the window to do.
+pub fn ui(g: &mut Guide, app: &mut App, ctx: &egui::Context) -> Option<Do> {
+    window(g, app, ctx)
 }
 
 /// Closes it, if it is open.
-pub fn close(v: &mut View) {
-    if v.s.guide.is_open {
-        v.s.guide.close(&mut v.e.hand);
-        v.e.hand.stop_test();
+pub fn close(g: &mut Guide, e: &mut Engine) {
+    if g.is_open {
+        g.close(&mut e.hand);
+        e.hand.stop_test();
     }
-}
-
-/// What was selected or tested in Setup may be another light now, or none.
-fn another_patch(v: &mut View, output: usize) {
-    (v.s.ao.selected, v.s.ao.lumiverse) = (None, output);
-    v.e.hand.stop_test();
-    v.e.hand.stop_sweep();
 }

@@ -2,10 +2,11 @@
 //! and the limits. Also the moves themselves, the second half of the Looks page, and the
 //! "Heads" line in Auto's column on Live. (The mock-ups of 28 December 2026.)
 
+use crate::engine::Engine;
 use crate::heads::{put_examples, Aiming};
 use crate::widgets::{choice, paint_often};
-use crate::places::Page;
-use crate::{stage, theme, util, Mode, View};
+use crate::places::{Nav, Page};
+use crate::{stage, theme, util, Mode};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::heads::{across, say, set_say, usual_aim, Aim, Eyes, Move, MoveSay, Playing, Strobes, OUT_MOST, POSITIONS, SIDE_MOST, SPEEDS};
 use lumen_core::playbook::Often;
@@ -48,10 +49,10 @@ const NOT_TRIED: &str = "Not tried on a real light yet";
 const PARTS: [Section; 4] = [Section::Groove, Section::Melodic, Section::BuildUp, Section::Drop];
 
 /// The heads go back to the show once the page is left.
-pub fn watch_page(v: &mut View) {
-    if v.s.mode != Mode::Setup || v.s.page != Page::Heads {
-        (v.s.heads.aiming, v.s.heads.test, v.s.heads.only) = (false, None, false);
-        v.e.heads.aiming = None;
+pub fn watch_page(engine: &mut Engine, page: &mut State, nav: &mut Nav) {
+    if nav.mode != Mode::Setup || nav.page != Page::Heads {
+        (page.aiming, page.test, page.only) = (false, None, false);
+        engine.heads.aiming = None;
     }
 }
 
@@ -81,7 +82,7 @@ fn wide_button(ui: &mut egui::Ui, wide: f32, word: &str, lit: bool) -> egui::Res
 }
 
 /// Setup › Moving heads.
-pub fn page(v: &mut View, ui: &mut egui::Ui) {
+pub fn page(engine: &mut Engine, fe: &mut crate::fixture_editor::State, page: &mut State, backdrop: &crate::backdrop::State, nav: &mut Nav, ui: &mut egui::Ui) {
     let t = theme::current();
     ui.add_space(2.0);
     ui.horizontal(|ui| {
@@ -90,30 +91,30 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), not_tried);
     });
     ui.add_space(8.0);
-    let heads = v.e.output.moving_heads();
+    let heads = engine.output.moving_heads();
     if heads.is_empty() {
-        none_yet(v, ui);
+        none_yet(engine, nav, ui);
         return;
     }
-    let mut s = std::mem::take(&mut v.s.heads);
+    let mut s = std::mem::take(page);
     // (Those added before wheels were read. Once each: opening the library takes a moment.)
-    for t in v.e.output.types.iter_mut().filter(|t| t.moves() && t.source.is_some() && t.slots.iter().flatten().all(|s| s.places.is_none())) {
+    for t in engine.output.types.iter_mut().filter(|t| t.moves() && t.source.is_some() && t.slots.iter().flatten().all(|s| s.places.is_none())) {
         if !s.looked_up.contains(&t.name) {
             s.looked_up.push(t.name.clone());
-            v.s.fe.library().fill_in(t);
+            fe.library().fill_in(t);
         }
     }
     let n = heads.len();
     s.head = s.head.min(n - 1);
     if s.aims.len() != n {
-        (s.at, s.aims) = (Some(0), go_to(v, &heads, 0));
+        (s.at, s.aims) = (Some(0), go_to(engine, &heads, 0));
     }
     let now = ui.input(|i| i.time);
     if let Some(since) = s.test {
         let k = ((now - since) / TEST_S) as f32;
         if k >= 1.0 {
             s.test = None;
-            s.aims = go_to(v, &heads, s.at.unwrap_or(0));
+            s.aims = go_to(engine, &heads, s.at.unwrap_or(0));
         } else {
             let turn = k * std::f32::consts::TAU;
             let a = Aim::new(40.0 * turn.sin(), 24.0 - 22.0 * (2.0 * turn).cos());
@@ -130,38 +131,38 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
             ui.allocate_ui_with_layout(Vec2::new(left, high), down, |ui| {
                 ui.set_width(left);
                 ui.spacing_mut().item_spacing.y = 6.0;
-                the_heads(v, ui, &mut s, &heads);
+                the_heads(engine, ui, &mut s, &heads);
             });
             let middle = (room - left - right - 2.0 * gap - 4.0).max(380.0);
             ui.allocate_ui_with_layout(Vec2::new(middle, high), down, |ui| {
                 ui.set_width(middle);
-                stage_and_pad(v, ui, &mut s, &heads, Vec2::new(middle, high));
+                stage_and_pad(engine, backdrop, ui, &mut s, &heads, Vec2::new(middle, high));
             });
             ui.allocate_ui_with_layout(Vec2::new(right, high), down, |ui| {
                 ui.set_width(right);
                 ui.spacing_mut().item_spacing.y = 6.0;
-                positions_and_limits(v, ui, &mut s, &heads, now);
+                positions_and_limits(engine, ui, &mut s, &heads, now);
             });
         });
     });
-    v.e.heads.aiming = s.aiming.then(|| {
-        let mut aims = vec![None; v.e.output.fixtures.len()];
+    engine.heads.aiming = s.aiming.then(|| {
+        let mut aims = vec![None; engine.output.fixtures.len()];
         heads.iter().zip(&s.aims).for_each(|(&fi, a)| aims[fi] = Some(*a));
         Aiming { aims, only: s.only.then(|| heads[s.head]) }
     });
-    v.s.heads = s;
+    *page = s;
 }
 
-fn none_yet(v: &mut View, ui: &mut egui::Ui) {
+fn none_yet(engine: &mut Engine, nav: &mut Nav, ui: &mut egui::Ui) {
     let t = theme::current();
     ui.label("There are no moving heads on this stage yet.");
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         if ui.button("Find yours in the Fixture library ›").clicked() {
-            v.s.page = Page::Library;
+            nav.setup(Page::Library);
         }
         if ui.button("Put four example heads on the stage").on_hover_text("To see the moves without a real one. They send nothing. Undo, or a button here, takes them off again.").clicked() {
-            put_examples(&mut v.e.output);
+            put_examples(&mut engine.output);
         }
     });
     ui.add_space(6.0);
@@ -169,8 +170,8 @@ fn none_yet(v: &mut View, ui: &mut egui::Ui) {
 }
 
 /// Where position `k` points them all.
-fn go_to(v: &View, heads: &[usize], k: usize) -> Vec<Aim> {
-    heads.iter().enumerate().map(|(i, &fi)| v.e.output.fixtures[fi].head.aim(k, across(i, heads.len()))).collect()
+fn go_to(engine: &Engine, heads: &[usize], k: usize) -> Vec<Aim> {
+    heads.iter().enumerate().map(|(i, &fi)| engine.output.fixtures[fi].head.aim(k, across(i, heads.len()))).collect()
 }
 
 /// The other one of a head's pair; itself in the middle of an odd row.
@@ -191,7 +192,7 @@ fn side_of(i: usize, n: usize) -> &'static str {
     }
 }
 
-fn the_heads(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &[usize]) {
+fn the_heads(engine: &mut Engine, ui: &mut egui::Ui, s: &mut State, heads: &[usize]) {
     let t = theme::current();
     let n = heads.len();
     card(ui, |ui| {
@@ -204,7 +205,7 @@ fn the_heads(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &[usize]) {
                 ui.painter().rect_filled(rect, t.radius, fill);
                 ui.painter().rect_stroke(rect, t.radius, if on || pair { Stroke::new(1.0, t.accent) } else { theme::edge() }, StrokeKind::Inside);
                 let ink = if on { t.on_accent } else { t.text };
-                let name = &v.e.output.fixtures[fi].name;
+                let name = &engine.output.fixtures[fi].name;
                 let side = ui.painter().text(rect.right_center() - Vec2::new(10.0, 0.0), Align2::RIGHT_CENTER, side_of(i, n), FontId::proportional(t.text_size - 1.5), ink);
                 ui.painter().with_clip_rect(rect.with_max_x(side.left() - 6.0)).text(rect.left_center() + Vec2::new(11.0, 0.0), Align2::LEFT_CENTER, name, theme::bold(t.text_size), ink);
                 r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
@@ -218,19 +219,19 @@ fn the_heads(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &[usize]) {
     let me = heads[s.head];
     card(ui, |ui| {
         ui.label(bold("How it is put up", t.text_size));
-        let floor = v.e.output.fixtures[me].head.floor;
+        let floor = engine.output.fixtures[me].head.floor;
         if let Some(f) = choice(ui, floor, &[(false, "Hung", "Its base is up, on a truss or a bar"), (true, "On the floor", "Its base stands on the floor or a stand")], t.text_size - 1.5) {
-            v.e.output.fixtures[me].head.floor = f;
+            engine.output.fixtures[me].head.floor = f;
             if s.mirror {
-                v.e.output.fixtures[heads[other(s.head, n)]].head.floor = f;
+                engine.output.fixtures[heads[other(s.head, n)]].head.floor = f;
             }
         }
-        if !v.e.output.types.get(v.e.output.fixtures[me].type_id).is_some_and(|t| t.goes_dark()) {
+        if !engine.output.types.get(engine.output.fixtures[me].type_id).is_some_and(|t| t.goes_dark()) {
             ui.label(RichText::new("Kickline can't make this one dark, so it takes no part in the moves: it stays at the first position. It stays lit while you aim it.").size(t.text_size - 1.5).color(t.warn));
         }
         ui.label(RichText::new("If the real one turns the wrong way:").size(t.text_size - 1.5).color(t.weak));
         ui.horizontal(|ui| {
-            let h = &mut v.e.output.fixtures[me].head;
+            let h = &mut engine.output.fixtures[me].head;
             let w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
             if wide_button(ui, w, "Flip pan", h.flip_pan).on_hover_text("For this head only").clicked() {
                 h.flip_pan = !h.flip_pan;
@@ -240,12 +241,12 @@ fn the_heads(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &[usize]) {
             }
         });
     });
-    if let Some(ty) = v.e.output.types.get_mut(v.e.output.fixtures[me].type_id) {
+    if let Some(ty) = engine.output.types.get_mut(engine.output.fixtures[me].type_id) {
         what_it_can_do(ui, ty);
     }
     ui.label(RichText::new("Add more in Output, like any other light.").size(t.text_size - 1.5).color(t.weak));
-    if crate::heads::has_examples(&v.e.output) && ui.button("Remove the examples").clicked() {
-        crate::heads::remove_examples(&mut v.e.output);
+    if crate::heads::has_examples(&engine.output) && ui.button("Remove the examples").clicked() {
+        crate::heads::remove_examples(&mut engine.output);
     }
 }
 
@@ -298,8 +299,8 @@ fn what_it_can_do(ui: &mut egui::Ui, ty: &mut FixtureType) {
 }
 
 /// Aim head `i`, and the other of its pair with it.
-fn aim(v: &View, s: &mut State, i: usize, to: Aim) {
-    let rig = &v.e.output.heads;
+fn aim(engine: &Engine, s: &mut State, i: usize, to: Aim) {
+    let rig = &engine.output.heads;
     let to = to.within_reach();
     let to = if rig.keep_out { rig.eyes.clear(to) } else { to };
     let n = s.aims.len();
@@ -310,7 +311,7 @@ fn aim(v: &View, s: &mut State, i: usize, to: Aim) {
     (s.at, s.aiming, s.test) = (None, true, None);
 }
 
-fn stage_and_pad(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &[usize], room: Vec2) {
+fn stage_and_pad(engine: &mut Engine, backdrop: &crate::backdrop::State, ui: &mut egui::Ui, s: &mut State, heads: &[usize], room: Vec2) {
     let t = theme::current();
     let n = heads.len();
     let top_h = (room.y * 0.54).min(room.x * 0.62).max(240.0);
@@ -320,12 +321,12 @@ fn stage_and_pad(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &[usize]
     ui.painter().text(head, Align2::LEFT_CENTER, "Your stage from the front", theme::bold(t.text_size), t.text);
     let place = match s.at {
         _ if s.test.is_some() => "Slow test".to_string(),
-        Some(k) => format!("At: {}", v.e.output.heads.positions.get(k).map_or("", |p| p)),
+        Some(k) => format!("At: {}", engine.output.heads.positions.get(k).map_or("", |p| p)),
         None => "Not a saved position".to_string(),
     };
     ui.painter().text(Pos2::new(rect.right() - 12.0, head.y), Align2::RIGHT_CENTER, place, FontId::proportional(t.text_size), t.weak);
     let pic = Rect::from_min_max(rect.min + Vec2::new(1.0, 36.0), rect.max - Vec2::splat(1.0));
-    stage_with(v, ui, pic, heads, &s.aims, &|i| if i == s.head { 1.0 } else if s.mirror && i == other(s.head, n) { 0.95 } else { 0.5 }, Some(s.head), false);
+    stage_with(engine, backdrop, ui, pic, heads, &s.aims, &|i| if i == s.head { 1.0 } else if s.mirror && i == other(s.head, n) { 0.95 } else { 0.5 }, Some(s.head), false);
 
     ui.add_space(12.0);
     let low = Vec2::new(room.x, (room.y - top_h - 12.0).max(200.0));
@@ -334,22 +335,22 @@ fn stage_and_pad(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &[usize]
     let inner = rect.shrink(12.0);
     let pad_w = (inner.width() - 172.0).min(inner.height() * 1.62);
     let pad = Rect::from_center_size(Pos2::new(inner.left() + pad_w / 2.0, inner.center().y), Vec2::new(pad_w, pad_w / 1.62));
-    let floor = v.e.output.fixtures[heads[s.head]].head.floor;
-    the_pad(v, ui, s, heads, pad, floor);
+    let floor = engine.output.fixtures[heads[s.head]].head.floor;
+    the_pad(engine, ui, s, heads, pad, floor);
     let beside = Rect::from_min_max(Pos2::new(pad.right() + 16.0, inner.top()), inner.max);
     ui.scope_builder(egui::UiBuilder::new().max_rect(beside).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
         ui.add_space((beside.height() - 164.0).max(0.0) / 2.0);
         let pair = other(s.head, n);
-        let name = &v.e.output.fixtures[heads[s.head]].name;
-        ui.add(egui::Label::new(bold(&if s.mirror && pair != s.head { format!("{name} and {}", v.e.output.fixtures[heads[pair]].name) } else { name.clone() }, t.text_size)).truncate());
+        let name = &engine.output.fixtures[heads[s.head]].name;
+        ui.add(egui::Label::new(bold(&if s.mirror && pair != s.head { format!("{name} and {}", engine.output.fixtures[heads[pair]].name) } else { name.clone() }, t.text_size)).truncate());
         let a = s.aims[s.head];
         let side = a.side.round();
         let words = if side == 0.0 { "Middle".into() } else { format!("{}° {}", side.abs(), if side < 0.0 { "left" } else { "right" }) };
         if let Some(by) = stepper(ui, "Pan", &words) {
-            aim(v, s, s.head, Aim { side: (a.side + by).round(), ..a });
+            aim(engine, s, s.head, Aim { side: (a.side + by).round(), ..a });
         }
         if let Some(by) = stepper(ui, "Tilt", &format!("{}° {}", a.out.round(), if floor { "over" } else { "up" })) {
-            aim(v, s, s.head, over_the_eyes(a, by, v.e.output.heads.keep_out.then_some(v.e.output.heads.eyes)));
+            aim(engine, s, s.head, over_the_eyes(a, by, engine.output.heads.keep_out.then_some(engine.output.heads.eyes)));
         }
     });
 }
@@ -396,16 +397,16 @@ fn arrows(ui: &mut egui::Ui, value: &str) -> Option<bool> {
 
 /// The stage, dim, with the beams these aims make. `share`: how strong each is.
 #[allow(clippy::too_many_arguments)]
-fn stage_with(v: &View, ui: &mut egui::Ui, pic: Rect, heads: &[usize], aims: &[Aim], share: &dyn Fn(usize) -> f32, picked: Option<usize>, gobos: bool) {
+fn stage_with(engine: &Engine, backdrop: &crate::backdrop::State, ui: &mut egui::Ui, pic: Rect, heads: &[usize], aims: &[Aim], share: &dyn Fn(usize) -> f32, picked: Option<usize>, gobos: bool) {
     let t = theme::current();
-    let dim: Vec<Vec<[u8; 3]>> = v.e.output.fixtures.iter().map(|f| vec![[58, 44, 78]; v.e.output.types.get(f.type_id).map_or(0, |t| if t.moves() { 0 } else { t.pixel_count() })]).collect();
+    let dim: Vec<Vec<[u8; 3]>> = engine.output.fixtures.iter().map(|f| vec![[58, 44, 78]; engine.output.types.get(f.type_id).map_or(0, |t| if t.moves() { 0 } else { t.pixel_count() })]).collect();
     let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(pic).layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)));
     inside.set_clip_rect(pic);
-    let whole = stage::paint_dim(&mut inside, v, &dim, pic.size(), if picked.is_some() { 0.3 } else { 0.0 });
+    let whole = stage::paint_dim(&mut inside, engine, backdrop, &dim, pic.size(), if picked.is_some() { 0.3 } else { 0.0 });
     let p = ui.painter_at(pic);
-    let pal = v.e.comp.palettes.current(v.e.comp.beat);
+    let pal = engine.comp.palettes.current(engine.comp.beat);
     for (i, (&fi, a)) in heads.iter().zip(aims).enumerate() {
-        let fx = &v.e.output.fixtures[fi];
+        let fx = &engine.output.fixtures[fi];
         let at = util::to_screen(whole, fx.x, fx.y);
         stage::beam(&p, at, a.direction(), fx.head.floor, whole.height() * 0.95, colour(&pal, i, heads.len()), 0.8 * share(i), gobos);
         stage::lamp_body(&p, at, whole.height() / 380.0, picked == Some(i));
@@ -424,7 +425,7 @@ fn colour(pal: &[[f32; 3]; 4], i: usize, n: usize) -> [u8; 3] {
 }
 
 /// Left and right is pan, up and down is tilt, as the beam goes.
-fn the_pad(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &[usize], pad: Rect, floor: bool) {
+fn the_pad(engine: &mut Engine, ui: &mut egui::Ui, s: &mut State, heads: &[usize], pad: Rect, floor: bool) {
     let t = theme::current();
     let r = ui.interact(pad, ui.scope_id().with("aim"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::Crosshair);
     let to_pad = |a: Aim| {
@@ -436,7 +437,7 @@ fn the_pad(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &[usize], pad:
         Aim::new((p.x - pad.center().x) / (pad.width() / 2.0) * SIDE_MOST, up / pad.height() * OUT_MOST)
     };
     if let Some(p) = r.interact_pointer_pos().filter(|_| r.dragged() || r.clicked()) {
-        aim(v, s, s.head, from_pad(p));
+        aim(engine, s, s.head, from_pad(p));
     }
     let p = ui.painter_at(pad);
     p.rect_filled(pad, t.radius, t.bg);
@@ -445,8 +446,8 @@ fn the_pad(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &[usize], pad:
     for out in [45.0, 90.0] {
         p.hline(pad.x_range(), to_pad(Aim::new(0.0, out)).y, line);
     }
-    if v.e.output.heads.keep_out {
-        let e = v.e.output.heads.eyes;
+    if engine.output.heads.keep_out {
+        let e = engine.output.heads.eyes;
         stripes(&p, pad, t.err, &|q| e.meet(from_pad(q).direction(), 0.0));
         let mid = to_pad(Aim::new(0.0, (e.from + e.to) / 2.0));
         let g = p.layout_no_wrap("Kept out: people's eyes".into(), FontId::proportional(t.text_size - 1.5), theme::mix(t.err, Color32::WHITE, 0.5));
@@ -460,8 +461,8 @@ fn the_pad(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &[usize], pad:
     let (top, bottom) = if floor { ("Straight up", "Down") } else { ("Up", "Straight down") };
     p.text(pad.left_top() + Vec2::new(8.0, 6.0), Align2::LEFT_TOP, top, small.clone(), t.weak);
     p.text(pad.left_bottom() + Vec2::new(8.0, -6.0), Align2::LEFT_BOTTOM, bottom, small, t.weak);
-    for k in 0..v.e.output.heads.positions.len() {
-        let a = v.e.output.fixtures[heads[s.head]].head.aim(k, across(s.head, heads.len()));
+    for k in 0..engine.output.heads.positions.len() {
+        let a = engine.output.fixtures[heads[s.head]].head.aim(k, across(s.head, heads.len()));
         p.circle_stroke(to_pad(a), 4.0, Stroke::new(1.5, t.weak));
     }
     let dot = to_pad(s.aims[s.head]);
@@ -500,21 +501,21 @@ fn stripes(p: &egui::Painter, rect: Rect, ink: Color32, inside: &dyn Fn(Pos2) ->
     p.add(m);
 }
 
-fn positions_and_limits(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &[usize], now: f64) {
+fn positions_and_limits(engine: &mut Engine, ui: &mut egui::Ui, s: &mut State, heads: &[usize], now: f64) {
     let t = theme::current();
     let small = |w: &str| RichText::new(w).size(t.text_size - 1.5).color(t.weak);
     card(ui, |ui| {
         ui.label(bold("Positions", t.text_size));
         ui.label(small("What Hold still, Gather and Snap use. Aim the heads, then press Set."));
         let mut remove = None;
-        for k in 0..v.e.output.heads.positions.len() {
-            let name = v.e.output.heads.positions[k].clone();
+        for k in 0..engine.output.heads.positions.len() {
+            let name = engine.output.heads.positions[k].clone();
             if let Some((_, text)) = s.renaming.as_mut().filter(|r| r.0 == k) {
                 let r = ui.add_sized([ui.available_width(), 30.0], egui::TextEdit::singleline(text).char_limit(24));
                 r.request_focus();
                 if r.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     if !text.trim().is_empty() {
-                        v.e.output.heads.positions[k] = text.trim().to_string();
+                        engine.output.heads.positions[k] = text.trim().to_string();
                     }
                     s.renaming = None;
                 }
@@ -527,7 +528,7 @@ fn positions_and_limits(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &
                 let b = egui::Button::new(bold(&name, t.text_size).color(if on { t.on_accent } else { t.text })).right_text("").fill(if on { t.accent } else { t.raised }).min_size(Vec2::new(w, 30.0));
                 let r = ui.add(b).on_hover_text("Point them there. Right-click to rename it.");
                 if r.clicked() {
-                    s.aims = go_to(v, heads, k);
+                    s.aims = go_to(engine, heads, k);
                     (s.at, s.aiming, s.test) = (Some(k), true, None);
                 }
                 r.context_menu(|ui| {
@@ -542,39 +543,39 @@ fn positions_and_limits(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &
                 });
                 if wide_button(ui, set_w, "Set", false).on_hover_text(format!("\"{name}\" is where they point now")).clicked() {
                     for (&fi, a) in heads.iter().zip(&s.aims) {
-                        v.e.output.fixtures[fi].head.set_aim(k, *a);
+                        engine.output.fixtures[fi].head.set_aim(k, *a);
                     }
                     s.at = Some(k);
                 }
             });
         }
         if let Some(k) = remove {
-            v.e.output.heads.positions.remove(k);
-            for fx in &mut v.e.output.fixtures {
+            engine.output.heads.positions.remove(k);
+            for fx in &mut engine.output.fixtures {
                 if k < fx.head.aims.len() {
                     fx.head.aims.remove(k);
                 }
             }
             s.at = None;
         }
-        if v.e.output.heads.positions.len() < 8 && ui.button("+ Position").on_hover_text("A new one, where they point now").clicked() {
-            let k = v.e.output.heads.positions.len();
-            v.e.output.heads.positions.push(format!("Position {}", k + 1));
+        if engine.output.heads.positions.len() < 8 && ui.button("+ Position").on_hover_text("A new one, where they point now").clicked() {
+            let k = engine.output.heads.positions.len();
+            engine.output.heads.positions.push(format!("Position {}", k + 1));
             for (&fi, a) in heads.iter().zip(&s.aims) {
-                v.e.output.fixtures[fi].head.set_aim(k, *a);
+                engine.output.fixtures[fi].head.set_aim(k, *a);
             }
             s.at = Some(k);
         }
     });
     card(ui, |ui| {
         ui.label(bold("Limits", t.text_size));
-        util::tick_box(ui, &mut v.e.output.heads.keep_out, "Keep out of people's eyes");
+        util::tick_box(ui, &mut engine.output.heads.keep_out, "Keep out of people's eyes");
         ui.label(small("A move that crosses the stripes goes dark until it's past them."));
         if ui.add(egui::Button::new("Change the area").selected(s.area_open)).clicked() {
             s.area_open = !s.area_open;
         }
         if s.area_open {
-            let e = &mut v.e.output.heads.eyes;
+            let e = &mut engine.output.heads.eyes;
             ui.horizontal(|ui| {
                 ui.label(small("From"));
                 ui.add(egui::DragValue::new(&mut e.from).range(10.0..=e.to - 10.0).suffix("°").max_decimals(0));
@@ -586,7 +587,7 @@ fn positions_and_limits(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &
             }
         }
         ui.horizontal(|ui| {
-            let fastest = &mut v.e.output.heads.fastest;
+            let fastest = &mut engine.output.heads.fastest;
             ui.label(RichText::new("Fastest").size(t.text_size - 1.0));
             ui.spacing_mut().slider_width = (ui.available_width() - 50.0).max(60.0);
             ui.add(egui::Slider::new(fastest, 0.1..=1.0).show_value(false)).on_hover_text("How fast the motors may turn. 100% is about as fast as most heads can.");
@@ -607,11 +608,11 @@ fn positions_and_limits(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &
                 s.test = if s.test.is_some() { None } else { Some(now) };
                 s.aiming = true;
                 if s.test.is_none() {
-                    s.aims = go_to(v, heads, s.at.unwrap_or(0));
+                    s.aims = go_to(engine, heads, s.at.unwrap_or(0));
                 }
             }
         });
-        let says = match (s.aiming, v.e.hand.sending()) {
+        let says = match (s.aiming, engine.hand.sending()) {
             (true, true) => "White, and following this page until you leave it.",
             (true, false) => "DMX is off: nothing moves but the picture.",
             _ => "They play the show until you aim one.",
@@ -621,19 +622,19 @@ fn positions_and_limits(v: &mut View, ui: &mut egui::Ui, s: &mut State, heads: &
 }
 
 /// "Heads  Fan out", in Auto's column: only with heads on the stage (false: there are none).
-pub fn live_row(v: &mut View, ui: &mut egui::Ui) -> bool {
-    if !v.e.heads.any() {
+pub fn live_row(engine: &mut Engine, ui: &mut egui::Ui) -> bool {
+    if !engine.heads.any() {
         return false;
     }
     let t = theme::current();
     ui.horizontal(|ui| {
         ui.label(bold("Heads", t.text_size - 1.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let now = v.e.heads.playing();
+            let now = engine.heads.playing();
             util::drop_menu(ui, now.name(), t.text_size - 1.0, Vec2::new(0.0, 24.0), |ui| {
                 ui.set_width(250.0);
                 for m in Move::ALL {
-                    let part = say(&v.e.comp.director.head_moves, m).parts.iter().map(|p| p.name()).collect::<Vec<_>>().join(", ");
+                    let part = say(&engine.comp.director.head_moves, m).parts.iter().map(|p| p.name()).collect::<Vec<_>>().join(", ");
                     let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), Sense::click());
                     let on = m == now;
                     if on || r.hovered() {
@@ -644,12 +645,12 @@ pub fn live_row(v: &mut View, ui: &mut egui::Ui) -> bool {
                     ui.painter().text(rect.right_center() - Vec2::new(10.0, 0.0), Align2::RIGHT_CENTER, part, FontId::proportional(t.text_size - 2.0), ink);
                     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, m.name()));
                     if r.clicked() {
-                        play(v, m);
+                        play(engine, m);
                         ui.close();
                     }
                 }
                 ui.separator();
-                let stays = if v.e.comp.director.on { "Your pick stays until the next look. Then Auto chooses again." } else { "Auto is off: your pick stays." };
+                let stays = if engine.comp.director.on { "Your pick stays until the next look. Then Auto chooses again." } else { "Auto is off: your pick stays." };
                 ui.label(RichText::new(stays).size(t.text_size - 2.0).color(t.weak));
             })
             .on_hover_text("What the moving heads do now");
@@ -658,20 +659,20 @@ pub fn live_row(v: &mut View, ui: &mut egui::Ui) -> bool {
     true
 }
 
-fn play(v: &mut View, m: Move) {
-    v.e.pressed("heads", m.name());
-    let beat = v.e.comp.beat;
-    v.e.heads.picker.by_hand(m, beat);
+fn play(engine: &mut Engine, m: Move) {
+    engine.pressed("heads", m.name());
+    let beat = engine.comp.beat;
+    engine.heads.picker.by_hand(m, beat);
 }
 
 /// Looks | Moves for heads, beside the page's name.
-pub fn halves(v: &mut View, ui: &mut egui::Ui) {
+pub fn halves(page: &mut State, ui: &mut egui::Ui) {
     let t = theme::current();
     ui.add_space(8.0);
     ui.allocate_ui_with_layout(Vec2::new(236.0, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         let all = [(false, "Looks", "What the lights show"), (true, "Moves for heads", "What the moving heads do")];
-        if let Some(to) = choice(ui, v.s.heads.moves_open, &all, t.text_size - 1.0) {
-            v.s.heads.moves_open = to;
+        if let Some(to) = choice(ui, page.moves_open, &all, t.text_size - 1.0) {
+            page.moves_open = to;
         }
     });
 }
@@ -683,26 +684,26 @@ fn picture_rounds(m: Move, beat: f64, speed: usize) -> f64 {
 }
 
 /// The other half of the Looks page.
-pub fn moves_page(v: &mut View, ui: &mut egui::Ui) {
+pub fn moves_page(engine: &mut Engine, page: &mut State, backdrop: &crate::backdrop::State, ui: &mut egui::Ui) {
     let t = theme::current();
     ui.horizontal(|ui| {
         ui.label(bold("Looks", t.text_size + 6.0));
-        halves(v, ui);
+        halves(page, ui);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), not_tried);
     });
     ui.label(RichText::new("Auto only plays what is on. Colours come from the look that's playing. Click a move to see it large.").color(t.weak));
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Part of the song").color(t.weak));
-        if ui.selectable_label(v.s.heads.part.is_none(), "Any").clicked() {
-            v.s.heads.part = None;
+        if ui.selectable_label(page.part.is_none(), "Any").clicked() {
+            page.part = None;
         }
         for p in PARTS {
-            let n = Move::ALL.iter().filter(|m| { let s = say(&v.e.comp.director.head_moves, **m); s.on && s.parts.contains(&p) }).count();
-            let on = v.s.heads.part == Some(p);
+            let n = Move::ALL.iter().filter(|m| { let s = say(&engine.comp.director.head_moves, **m); s.on && s.parts.contains(&p) }).count();
+            let on = page.part == Some(p);
             let word = RichText::new(format!("{} ({n})", p.name()));
             if ui.selectable_label(on, if n == 0 && !on { word.color(t.warn) } else { word }).on_hover_text(if n == 0 { "Nothing is on for it: they hold still" } else { p.note() }).clicked() {
-                v.s.heads.part = Some(p);
+                page.part = Some(p);
             }
         }
     });
@@ -720,32 +721,32 @@ pub fn moves_page(v: &mut View, ui: &mut egui::Ui) {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::splat(gap);
                     for m in Move::ALL {
-                        let s = say(&v.e.comp.director.head_moves, m);
-                        if v.s.heads.part.is_none_or(|p| s.parts.contains(&p)) {
-                            move_card(v, ui, m, s, w);
+                        let s = say(&engine.comp.director.head_moves, m);
+                        if page.part.is_none_or(|p| s.parts.contains(&p)) {
+                            move_card(engine, page, ui, m, s, w);
                         }
                     }
                 });
             });
         });
         ui.allocate_ui_with_layout(Vec2::new(detail_w, high), egui::Layout::top_down(egui::Align::Min), |ui| {
-            egui::ScrollArea::vertical().id_salt("move").show(ui, |ui| move_detail(v, ui));
+            egui::ScrollArea::vertical().id_salt("move").show(ui, |ui| move_detail(engine, page, backdrop, ui));
         });
     });
 }
 
-fn change(v: &mut View, m: Move, s: MoveSay) {
-    set_say(&mut v.e.comp.director.head_moves, m, s);
+fn change(engine: &mut Engine, m: Move, s: MoveSay) {
+    set_say(&mut engine.comp.director.head_moves, m, s);
 }
 
-fn move_card(v: &mut View, ui: &mut egui::Ui, m: Move, s: MoveSay, w: f32) {
+fn move_card(engine: &mut Engine, page: &mut State, ui: &mut egui::Ui, m: Move, s: MoveSay, w: f32) {
     let t = theme::current();
     let pic_h = w * 0.47;
     let (rect, r) = ui.allocate_exact_size(Vec2::new(w, pic_h + 86.0), Sense::click());
     if !ui.is_rect_visible(rect) {
         return;
     }
-    let picked = v.s.heads.picked == m;
+    let picked = page.picked == m;
     theme::card(ui.painter(), rect, t.radius + 2);
     if picked || r.hovered() {
         ui.painter().rect_stroke(rect, t.radius + 2, Stroke::new(if picked { 2.0 } else { 1.0 }, if picked { t.accent } else { t.weak }), StrokeKind::Inside);
@@ -753,8 +754,8 @@ fn move_card(v: &mut View, ui: &mut egui::Ui, m: Move, s: MoveSay, w: f32) {
     let pic = Rect::from_min_size(rect.min + Vec2::splat(6.0), Vec2::new(w - 12.0, pic_h));
     let p = ui.painter_at(pic);
     p.rect_filled(pic, 4.0, Color32::BLACK);
-    let pal = v.e.comp.palettes.current(v.e.comp.beat);
-    let rounds = picture_rounds(m, v.e.comp.beat, s.speed);
+    let pal = engine.comp.palettes.current(engine.comp.beat);
+    let rounds = picture_rounds(m, engine.comp.beat, s.speed);
     for i in 0..4 {
         let x = across(i, 4);
         let positions: Vec<Aim> = (0..POSITIONS.len()).map(|k| usual_aim(k, x)).collect();
@@ -780,31 +781,31 @@ fn move_card(v: &mut View, ui: &mut egui::Ui, m: Move, s: MoveSay, w: f32) {
     ui.painter().text(sw.right_center() + Vec2::new(8.0, 0.0), Align2::LEFT_CENTER, if s.on { "On" } else { "Off" }, FontId::proportional(t.text_size - 2.0), if s.on { t.ok } else { t.weak });
     paint_often(ui.painter(), Pos2::new(rect.right() - 18.0, sw.center().y), s.often);
     if sr.on_hover_text(if s.on { "On: Auto may play it" } else { "Off: Auto never picks it" }).clicked() {
-        change(v, m, MoveSay { on: !s.on, ..s });
+        change(engine, m, MoveSay { on: !s.on, ..s });
     } else if r.clicked() {
-        v.s.heads.picked = m;
+        page.picked = m;
     }
 }
 
-fn move_detail(v: &mut View, ui: &mut egui::Ui) {
+fn move_detail(engine: &mut Engine, page: &mut State, backdrop: &crate::backdrop::State, ui: &mut egui::Ui) {
     let t = theme::current();
-    let m = v.s.heads.picked;
-    let was = say(&v.e.comp.director.head_moves, m);
+    let m = page.picked;
+    let was = say(&engine.comp.director.head_moves, m);
     let mut s = was.clone();
     let weak = |w: &str| RichText::new(w).color(t.weak);
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
-        let heads = v.e.output.moving_heads();
+        let heads = engine.output.moving_heads();
         let (pic, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 190.0), Sense::hover());
-        let rounds = picture_rounds(m, v.e.comp.beat, s.speed);
-        let rig = &v.e.output.heads;
+        let rounds = picture_rounds(m, engine.comp.beat, s.speed);
+        let rig = &engine.output.heads;
         let aims: Vec<Aim> = heads.iter().enumerate().map(|(i, &fi)| {
             let x = across(i, heads.len());
-            let positions: Vec<Aim> = (0..rig.positions.len()).map(|k| v.e.output.fixtures[fi].head.aim(k, x)).collect();
+            let positions: Vec<Aim> = (0..rig.positions.len()).map(|k| engine.output.fixtures[fi].head.aim(k, x)).collect();
             let a = m.aim(rounds, x, s.size, &positions);
             if rig.keep_out { rig.eyes.clear(a) } else { a }
         }).collect();
-        stage_with(v, ui, pic, &heads, &aims, &|_| 1.0, None, s.gobos);
+        stage_with(engine, backdrop, ui, pic, &heads, &aims, &|_| 1.0, None, s.gobos);
         ui.label(bold(m.name(), t.text_size + 3.0));
         ui.label(weak(m.about()));
         let label = |ui: &mut egui::Ui, w: &str| {
@@ -841,7 +842,7 @@ fn move_detail(v: &mut View, ui: &mut egui::Ui) {
                 }
             });
         });
-        let kinds: Vec<&FixtureType> = heads.iter().filter_map(|&fi| v.e.output.types.get(v.e.output.fixtures[fi].type_id)).collect();
+        let kinds: Vec<&FixtureType> = heads.iter().filter_map(|&fi| engine.output.types.get(engine.output.fixtures[fi].type_id)).collect();
         let some = kinds.iter().any(|k| !k.gobos().is_empty());
         ui.horizontal(|ui| {
             label(ui, "Beam");
@@ -858,7 +859,7 @@ fn move_detail(v: &mut View, ui: &mut egui::Ui) {
                 s.strobe = x;
             }
         });
-        if s.strobe != Strobes::Off && v.e.comp.director.flash_safe {
+        if s.strobe != Strobes::Off && engine.comp.director.flash_safe {
             ui.label(RichText::new("Flash-safe is on, so it won't strobe.").size(t.text_size - 1.5).color(t.warn));
         }
         ui.label(weak("How often"));
@@ -867,11 +868,11 @@ fn move_detail(v: &mut View, ui: &mut egui::Ui) {
             s.often = o;
         }
         if wide_button(ui, ui.available_width(), "Try it on the lights now", false).on_hover_text("Until the next look").clicked() {
-            play(v, m);
+            play(engine, m);
         }
     });
     if s != was {
-        change(v, m, s);
+        change(engine, m, s);
     }
 }
 

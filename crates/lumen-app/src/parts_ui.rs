@@ -4,13 +4,15 @@
 //! for the track that is playing, or from Setup › Music for any other. The
 //! track can be listened to there (`listen`), with the lights it gets beside it.
 
+use std::sync::Mutex;
+use crate::engine::Engine;
 use crate::engine::Hears;
 use crate::listen::Listening;
 use crate::shown::Now;
 use crate::widgets::choice;
 use crate::rekordbox::{Loaded, Played};
-use crate::places::Page;
-use crate::{stage, theme, util, Mode, View};
+use crate::places::{Go, Nav, Page};
+use crate::{stage, theme, util, Mode};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_audio::player::Output;
 use lumen_core::choreography::BeforeDrop;
@@ -123,61 +125,59 @@ impl Playback {
 }
 
 /// Why the player can't play on this output now: a set would have it on its speakers.
-fn refused(v: &View, o: &Output) -> Option<String> {
-    let who = v.e.set_playing()?;
-    (o.usual || v.e.listens_to(o) != Hears::Nothing).then(|| format!("{who} is playing. Pick your headphones to listen here."))
+fn refused(engine: &Engine, o: &Output) -> Option<String> {
+    let who = engine.set_playing()?;
+    (o.usual || engine.listens_to(o) != Hears::Nothing).then(|| format!("{who} is playing. Pick your headphones to listen here."))
 }
 
 /// The track the lights follow, if its parts can be put right.
-fn playing(v: &View) -> Option<Loaded> {
-    v.e.track.lock.as_ref().filter(|l| l.place_known).map(|l| l.track.clone()).filter(|t| t.parts.own().is_some())
+fn playing(engine: &Engine) -> Option<Loaded> {
+    engine.track.lock.as_ref().filter(|l| l.place_known).map(|l| l.track.clone()).filter(|t| t.parts.own().is_some())
 }
 
-/// Open the track that is playing.
-pub fn open_playing(v: &mut View) {
-    if let Some(t) = playing(v) {
-        open(v, Showing::Track(Open::new(t)));
+impl State {
+    /// The track that is playing.
+    pub fn of_playing(engine: &Engine, back: (Mode, Page)) -> Option<State> {
+        playing(engine).map(|t| State::new(Showing::Track(Open::new(t)), back))
+    }
+
+    /// To choose a track of the library. `back`: where to go when done.
+    pub fn of_library(back: (Mode, Page)) -> State {
+        State::new(Showing::Pick, back)
+    }
+
+    fn new(show: Showing, back: (Mode, Page)) -> State {
+        State { show, back, search: String::new(), list: List::default() }
     }
 }
 
-/// Choose a track of the library.
-pub fn open_library(v: &mut View) {
-    open(v, Showing::Pick);
-}
-
-fn open(v: &mut View, show: Showing) {
-    let back = (v.s.mode, v.s.page);
-    v.s.parts = Some(State { show, back, search: String::new(), list: List::default() });
-    v.s.mode = Mode::Play;
-}
-
 /// The line in the menu of the strip on Live.
-pub fn menu(v: &mut View, ui: &mut egui::Ui) {
-    let can = playing(v).is_some();
+pub fn menu(engine: &mut Engine, nav: &mut Nav, ui: &mut egui::Ui) {
+    let can = playing(engine).is_some();
     let b = ui.add_enabled(can, egui::Button::new("Correct this track's parts…"));
     if b.on_disabled_hover_text("Once Kickline knows the track and has measured its music file").clicked() {
-        open_playing(v);
+        nav.go(Go::PartsNow);
         ui.close();
     }
 }
 
-pub fn ui(v: &mut View, ui: &mut egui::Ui) {
-    let Some(mut s) = v.s.parts.take() else { return };
+pub fn ui(engine: &mut Engine, backdrop: &crate::backdrop::State, rekordbox: &Arc<Mutex<crate::rekordbox::Status>>, open: &mut Option<State>, nav: &mut Nav, ui: &mut egui::Ui) {
+    let Some(mut s) = open.take() else { return };
     let mut next = None;
     // (While searching, Escape clears the search first.)
     let escape = s.search.is_empty() && ui.input(|i| i.key_pressed(egui::Key::Escape));
     let stay = !escape & match &mut s.show {
-        Showing::Pick => pick(v, ui, &mut s.search, &mut s.list, &mut next),
+        Showing::Pick => pick(rekordbox, ui, &mut s.search, &mut s.list, &mut next),
         Showing::Wait(name, ready) => wait(ui, name, ready, &mut next),
-        Showing::Track(o) => track(v, ui, o),
+        Showing::Track(o) => track(engine, backdrop, ui, o),
     };
     if let Some(n) = next {
         s.show = n;
     }
     if stay {
-        v.s.parts = Some(s);
+        *open = Some(s);
     } else {
-        (v.s.mode, v.s.page) = s.back;
+        (nav.mode, nav.page) = s.back;
     }
 }
 
@@ -238,14 +238,14 @@ impl List {
 }
 
 /// The library's tracks, those with parts put right first.
-fn pick(v: &mut View, ui: &mut egui::Ui, search: &mut String, list: &mut List, next: &mut Option<Showing>) -> bool {
+fn pick(rekordbox: &Arc<Mutex<crate::rekordbox::Status>>, ui: &mut egui::Ui, search: &mut String, list: &mut List, next: &mut Option<Showing>) -> bool {
     let t = theme::current();
     let stay = title(ui, "Correct a track's parts", "Pick a track. Kickline keeps what you change for when it plays.", "Done", |_| {});
     util::search_box(ui, search, "Search your tracks");
     ui.add_space(8.0);
     let now = Instant::now();
     if !list.fresh(search, now) {
-        let library = v.s.rekordbox.lock().ok().map(|rb| rb.library.clone());
+        let library = rekordbox.lock().ok().map(|rb| rb.library.clone());
         if let Some(library) = library {
             if let Ok(l) = library.lock() {
                 list.make(l.tracks.values(), &crate::my_parts::files(), search, now);
@@ -273,7 +273,7 @@ fn pick(v: &mut View, ui: &mut egui::Ui, search: &mut String, list: &mut List, n
             let name = ui.painter().with_clip_rect(Rect::from_min_max(rect.min, Pos2::new(end - 150.0, rect.bottom())));
             name.text(Pos2::new(rect.left() + 10.0, y), Align2::LEFT_CENTER, p.label(), FontId::proportional(t.text_size), t.text);
             if r.clicked() {
-                *next = Some(ready(v, p));
+                *next = Some(ready(rekordbox, p));
             }
         }
     });
@@ -281,8 +281,8 @@ fn pick(v: &mut View, ui: &mut egui::Ui, search: &mut String, list: &mut List, n
 }
 
 /// A track of the library, made ready behind the page.
-fn ready(v: &View, p: &Played) -> Showing {
-    let (cell, p, status) = (Arc::new(OnceLock::new()), p.clone(), v.s.rekordbox.clone());
+fn ready(rekordbox: &Arc<Mutex<crate::rekordbox::Status>>, p: &Played) -> Showing {
+    let (cell, p, status) = (Arc::new(OnceLock::new()), p.clone(), rekordbox.clone());
     let (name, out) = (p.label(), cell.clone());
     let work = move || {
         let library = status.lock().ok().map(|rb| rb.library.clone());
@@ -343,13 +343,13 @@ fn heights(room: f32) -> (f32, f32) {
 }
 const BAND_H: f32 = 30.0;
 
-fn track(v: &mut View, ui: &mut egui::Ui, o: &mut Open) -> bool {
+fn track(engine: &mut Engine, backdrop: &crate::backdrop::State, ui: &mut egui::Ui, o: &mut Open) -> bool {
     let t = theme::current();
     let (Some(own), Some(parts)) = (o.track.parts.own().cloned(), o.track.parts.get()) else { return false };
     let mine = o.track.parts.mine();
     // (Before any button that has the keyboard takes it for a press of its own. There is nothing to type into here.)
     let space = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space));
-    let now_s = keep_listening(v, o, &parts);
+    let now_s = keep_listening(engine, o, &parts);
     let (wave_h, low_h) = heights(ui.available_height());
     let mut reset = false;
     let stay = title(ui, "Parts of this track", "Drag across the music to mark a stretch, then say what it is. It goes by whole bars. A click marks the whole part.", "Done", |ui| {
@@ -372,8 +372,8 @@ fn track(v: &mut View, ui: &mut egui::Ui, o: &mut Open) -> bool {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(format!("{:.0} BPM    {}", o.track.bpm(), clock(o.track.sound_ends_s() as f64))).color(t.weak)));
         });
         ui.add_space(4.0);
-        music(v, ui, o, &parts, &mine, &now_s, wave_h);
-        player(v, ui, o, &parts, &now_s, space);
+        music(engine, ui, o, &parts, &mine, &now_s, wave_h);
+        player(engine, ui, o, &parts, &now_s, space);
         let (note, colour) = match &o.problem {
             Some(p) => (p.as_str(), t.err),
             None if mine.is_empty() => ("This is how Kickline has it, from the kick, the bass and how loud it is.", t.weak),
@@ -405,11 +405,11 @@ fn track(v: &mut View, ui: &mut egui::Ui, o: &mut Open) -> bool {
                 });
             };
             half(ui, left, &mut |ui| if marked {
-                now = now.take().or(stretch(v, ui, o, &own, &parts, &mine, bars.clone()));
+                now = now.take().or(stretch(engine, ui, o, &own, &parts, &mine, bars.clone()));
             } else {
                 ui.label(RichText::new("Nothing marked yet. Click a part, or drag across the music.").color(t.weak));
             });
-            half(ui, room - left - 12.0, &mut |ui| lights(v, ui, o, &parts, bars.clone(), &now_s, low_h));
+            half(ui, room - left - 12.0, &mut |ui| lights(engine, backdrop, ui, o, &parts, bars.clone(), &now_s, low_h));
         });
     } else {
         ui.label(RichText::new("Nothing marked yet.").color(t.weak));
@@ -424,7 +424,7 @@ fn track(v: &mut View, ui: &mut egui::Ui, o: &mut Open) -> bool {
 }
 
 /// The waveform with the parts under it, and the marking of a stretch.
-fn music(v: &mut View, ui: &mut egui::Ui, o: &mut Open, parts: &TrackParts, mine: &[Mine], heard: &Now, wave_h: f32) {
+fn music(engine: &mut Engine, ui: &mut egui::Ui, o: &mut Open, parts: &TrackParts, mine: &[Mine], heard: &Now, wave_h: f32) {
     let t = theme::current();
     let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), wave_h + BAND_H + 28.0), Sense::click_and_drag());
     let wave = Rect::from_min_size(rect.min, Vec2::new(rect.width(), wave_h));
@@ -519,10 +519,10 @@ fn music(v: &mut View, ui: &mut egui::Ui, o: &mut Open, parts: &TrackParts, mine
             p.rect(grip, 5.0, t.raised, Stroke::new(2.0, Color32::WHITE), StrokeKind::Inside);
         }
     }
-    let pos = v.e.track.lock.as_ref().filter(|l| l.place_known && l.track.content_id == o.track.content_id).map(|l| l.pos_s(std::time::Instant::now(), 0.0) as f64);
+    let pos = engine.track.lock.as_ref().filter(|l| l.place_known && l.track.content_id == o.track.content_id).map(|l| l.pos_s(std::time::Instant::now(), 0.0) as f64);
     if let Some(s) = pos.filter(|s| *s < long) {
         p.rect_filled(Rect::from_min_max(Pos2::new(x(s) - 1.0, wave.top()), Pos2::new(x(s) + 1.0, band.bottom())), 0.0, t.weak);
-        let by = if v.e.track.lock.as_ref().is_some_and(|l| l.from_deck) { "Mixxx" } else { "your set" };
+        let by = if engine.track.lock.as_ref().is_some_and(|l| l.from_deck) { "Mixxx" } else { "your set" };
         let g = p.layout_no_wrap(format!("{by} {}", clock(s)), theme::bold(t.text_size - 3.0), t.text);
         let left = if x(s) + g.size().x + 16.0 > rect.right() { x(s) - g.size().x - 14.0 } else { x(s) + 5.0 };
         let tag = Rect::from_min_size(Pos2::new(left, wave.top() + 2.0), g.size() + Vec2::new(10.0, 2.0));
@@ -551,13 +551,13 @@ fn round(o: &Open, parts: &TrackParts) -> Option<(f64, f64)> {
 }
 
 /// The player, made when the page is first shown, told of what changed since, and what it does now.
-fn keep_listening(v: &mut View, o: &mut Open, parts: &TrackParts) -> Now {
+fn keep_listening(engine: &mut Engine, o: &mut Open, parts: &TrackParts) -> Now {
     if o.listening.is_none() && o.problem.is_none() {
         if let Some(out) = o.how.output().cloned() {
-            let show = crate::project::Project { composition: v.e.comp.clone(), output: v.e.output.clone() };
+            let show = crate::show::Project { composition: engine.comp.clone(), output: engine.output.clone() };
             // (The playing track where it is, another where its parts begin.)
-            let at = v.e.track.lock.as_ref().filter(|l| l.place_known && l.track.content_id == o.track.content_id).map(|l| l.pos_s(Instant::now(), 0.0) as f64);
-            o.listening = Listening::new(&o.track, show, v.e, out.id, o.how.volume, at.unwrap_or(parts.bar_s(0)));
+            let at = engine.track.lock.as_ref().filter(|l| l.place_known && l.track.content_id == o.track.content_id).map(|l| l.pos_s(Instant::now(), 0.0) as f64);
+            o.listening = Listening::new(&o.track, show, engine, out.id, o.how.volume, at.unwrap_or(parts.bar_s(0)));
             o.told = None;
         }
     }
@@ -567,16 +567,16 @@ fn keep_listening(v: &mut View, o: &mut Open, parts: &TrackParts) -> Now {
         o.told = around;
         l.around(around);
     }
-    l.master(v.e.comp.master);
-    if v.e.player.as_ref().and_then(|p| p.upgrade()).is_none_or(|p| !Arc::ptr_eq(&p, &l.shown)) {
-        v.e.player = Some(Arc::downgrade(&l.shown));
+    l.master(engine.comp.master);
+    if engine.player.as_ref().and_then(|p| p.upgrade()).is_none_or(|p| !Arc::ptr_eq(&p, &l.shown)) {
+        engine.player = Some(Arc::downgrade(&l.shown));
     }
     let now = l.shown.now();
     if let Some(out) = o.how.output() {
-        let hears = v.e.listens_to(out);
+        let hears = engine.listens_to(out);
         l.shown.heard_by_kickline.store(hears != Hears::Nothing, Ordering::Relaxed);
         l.shown.comparable.store(hears == Hears::All, Ordering::Relaxed);
-        if now.playing && refused(v, out).is_some() {
+        if now.playing && refused(engine, out).is_some() {
             l.shown.stop.store(true, Ordering::Relaxed);
         }
     }
@@ -584,13 +584,13 @@ fn keep_listening(v: &mut View, o: &mut Open, parts: &TrackParts) -> Now {
 }
 
 /// The row under the waveform: play, round and round, where it plays and how loud.
-fn player(v: &mut View, ui: &mut egui::Ui, o: &mut Open, parts: &TrackParts, now: &Now, space: bool) {
+fn player(engine: &mut Engine, ui: &mut egui::Ui, o: &mut Open, parts: &TrackParts, now: &Now, space: bool) {
     let t = theme::current();
     if now.playing {
         ui.ctx().request_repaint();
     }
     let out = o.how.output().cloned();
-    let no = out.as_ref().and_then(|out| refused(v, out));
+    let no = out.as_ref().and_then(|out| refused(engine, out));
     ui.horizontal(|ui| {
         ui.set_min_height(34.0);
         let can = o.listening.is_some() && no.is_none();
@@ -644,7 +644,7 @@ fn player(v: &mut View, ui: &mut egui::Ui, o: &mut Open, parts: &TrackParts, now
             util::drop_menu(ui, &short, t.text_size, Vec2::new(150.0, 34.0), |ui| {
                 ui.set_width(300.0);
                 for one in all.get().into_iter().flatten() {
-                    let why = refused(v, one);
+                    let why = refused(engine, one);
                     let on = out.as_ref() == Some(one);
                     let b = egui::Button::new(RichText::new(&one.name).color(if on { t.on_accent } else { t.text })).fill(if on { t.accent } else { Color32::TRANSPARENT }).min_size(Vec2::new(300.0, 32.0)).truncate();
                     if ui.add(b).on_hover_text(why.map_or(one.name.clone(), |_| "Your set is on these speakers".into())).clicked() {
@@ -660,7 +660,7 @@ fn player(v: &mut View, ui: &mut egui::Ui, o: &mut Open, parts: &TrackParts, now
             .on_hover_text(name);
             if let Some(one) = pick {
                 if let Some(l) = &o.listening {
-                    if refused(v, &one).is_some() {
+                    if refused(engine, &one).is_some() {
                         l.play(false);
                     }
                     l.on(one.id.clone());
@@ -688,7 +688,7 @@ fn pencil(p: &egui::Painter, c: Pos2, colour: Color32) {
 }
 
 /// The stretch marked: what it is, and where it starts and ends. Some: what is said of the track now.
-fn stretch(v: &mut View, ui: &mut egui::Ui, o: &mut Open, own: &TrackParts, parts: &TrackParts, mine: &[Mine], bars: Range<usize>) -> Option<Vec<Mine>> {
+fn stretch(engine: &mut Engine, ui: &mut egui::Ui, o: &mut Open, own: &TrackParts, parts: &TrackParts, mine: &[Mine], bars: Range<usize>) -> Option<Vec<Mine>> {
     let t = theme::current();
     let mut now = None;
     let (from_s, to_s) = (parts.bar_s(bars.start), parts.bar_s(bars.end));
@@ -738,9 +738,9 @@ fn stretch(v: &mut View, ui: &mut egui::Ui, o: &mut Open, own: &TrackParts, part
     ui.horizontal(|ui| {
         let show = ui.add_enabled(is.is_some(), egui::Button::new("Show it on the lights").min_size(Vec2::new(0.0, 30.0)));
         if show.on_hover_text("Plays one of this part's looks now, until Auto's next change. Again for another").on_disabled_hover_text("There is more than one part in this stretch").clicked() {
-            if let Some(id) = is.and_then(|p| look_for(v, p, o.tried)) {
+            if let Some(id) = is.and_then(|p| look_for(engine, p, o.tried)) {
                 o.tried += 1;
-                crate::auto::try_on_the_lights(v, &id);
+                crate::auto::try_on_the_lights(engine, &id);
             }
         }
         let was: Vec<Section> = own.bars[bars.clone()].iter().map(|b| b.1).collect();
@@ -758,8 +758,8 @@ fn stretch(v: &mut View, ui: &mut egui::Ui, o: &mut Open, own: &TrackParts, part
 }
 
 /// One of the looks that Auto may play in this part: the stage's own first.
-fn look_for(v: &View, part: Section, n: usize) -> Option<String> {
-    let d = &v.e.comp.director;
+fn look_for(engine: &Engine, part: Section, n: usize) -> Option<String> {
+    let d = &engine.comp.director;
     let own = d.stage_looks.iter().filter(|l| l.on && l.section == part && !(d.flash_safe && l.strobe())).map(|l| l.engine_id());
     let theirs = playbook::looks_for(part).filter(|l| !d.off_looks.iter().any(|o| o == l.id) && !(d.flash_safe && l.strobe())).map(|l| l.id.to_string());
     let all: Vec<String> = own.chain(theirs).collect();
@@ -767,25 +767,25 @@ fn look_for(v: &View, part: Section, n: usize) -> Option<String> {
 }
 
 /// What the lights do around the stretch marked, in words.
-fn lights(v: &View, ui: &mut egui::Ui, o: &Open, parts: &TrackParts, bars: Range<usize>, now: &Now, high: f32) {
+fn lights(engine: &Engine, backdrop: &crate::backdrop::State, ui: &mut egui::Ui, o: &Open, parts: &TrackParts, bars: Range<usize>, now: &Now, high: f32) {
     let room = ui.available_width();
     let stage_w = STAGE_W.min(room * 0.62);
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(Vec2::new(room - stage_w - 12.0, high), egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.set_width(room - stage_w - 12.0);
-            in_words(v, ui, parts, bars);
+            in_words(engine, ui, parts, bars);
         });
         ui.allocate_ui_with_layout(Vec2::new(stage_w, high), egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.set_width(stage_w);
-            on_the_stage(v, ui, o, now, Vec2::new(stage_w, high - 32.0));
+            on_the_stage(engine, backdrop, ui, o, now, Vec2::new(stage_w, high - 32.0));
         });
     });
 }
 
 /// The stage with the lights as they would be at the place heard.
-fn on_the_stage(v: &View, ui: &mut egui::Ui, o: &Open, now: &Now, size: Vec2) {
+fn on_the_stage(engine: &Engine, backdrop: &crate::backdrop::State, ui: &mut egui::Ui, o: &Open, now: &Now, size: Vec2) {
     let t = theme::current();
-    let r = stage::paint_close_up(ui, v, &now.lights, size);
+    let r = stage::paint_close_up(ui, engine, backdrop, &now.lights, size);
     if let Some(p) = now.section {
         // (On its own ground: there may be lights behind it.)
         let g = ui.painter().layout_no_wrap(p.name().into(), theme::bold(t.text_size), crate::theme::section_color(p));
@@ -794,7 +794,7 @@ fn on_the_stage(v: &View, ui: &mut egui::Ui, o: &Open, now: &Now, size: Vec2) {
         ui.painter().galley(tag.min + Vec2::new(6.0, 3.0), g, t.text);
     }
     let Some(l) = &o.listening else { return };
-    if v.e.set_playing().is_some() {
+    if engine.set_playing().is_some() {
         ui.label(RichText::new("Only here. The real lights stay with your set.").color(t.weak).size(t.text_size - 1.0));
     } else {
         let mut follow = l.shown.follow.load(Ordering::Relaxed);
@@ -804,12 +804,12 @@ fn on_the_stage(v: &View, ui: &mut egui::Ui, o: &Open, now: &Now, size: Vec2) {
     }
 }
 
-fn in_words(v: &View, ui: &mut egui::Ui, parts: &TrackParts, bars: Range<usize>) {
+fn in_words(engine: &Engine, ui: &mut egui::Ui, parts: &TrackParts, bars: Range<usize>) {
     let t = theme::current();
     ui.label(RichText::new("What the lights do").font(theme::bold(t.text_size + 2.0))).on_hover_text("With Auto on. A change to the part that is playing shows at once.");
     ui.add_space(6.0);
-    let d = &v.e.comp.director;
-    let eyes = !v.e.output.roles.direct(StageRole::Eyes, &v.e.output.group_names()).is_empty();
+    let d = &engine.comp.director;
+    let eyes = !engine.output.roles.direct(StageRole::Eyes, &engine.output.group_names()).is_empty();
     let before = match d.before_drop {
         BeforeDrop::Nothing => None,
         BeforeDrop::Eyes if eyes => Some("Only the eyes"),

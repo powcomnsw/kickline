@@ -2,7 +2,8 @@
 //! of a set: another show, and DMX off. Only while there is something to lose;
 //! with no music and nothing sent they do it at once, as always.
 
-use crate::{project, theme, View};
+use crate::engine::Engine;
+use crate::{shows, theme, View};
 use eframe::egui::{self, vec2, RichText};
 use std::path::PathBuf;
 
@@ -16,15 +17,15 @@ pub enum Ask {
 }
 
 /// Music is being heard now.
-fn music(v: &View) -> bool {
-    v.e.sound_is_on() && v.e.comp.sections.listening() && !v.e.comp.idle
+fn music(engine: &Engine) -> bool {
+    engine.sound_is_on() && engine.comp.sections.listening() && !engine.comp.idle
 }
 
 /// Do it, or ask first when it would be seen on the dance floor.
 pub fn first(v: &mut View, what: Ask) {
     let matters = match what {
-        Ask::DmxOff { on } => on && music(v),
-        Ask::NewShow | Ask::Open(_) => music(v) || v.e.hand.sending(),
+        Ask::DmxOff { on } => on && music(v.e),
+        Ask::NewShow | Ask::Open(_) => music(v.e) || v.e.hand.sending(),
     };
     if matters {
         v.s.asking = Some(what);
@@ -37,11 +38,10 @@ fn go(v: &mut View, what: Ask) {
     match what {
         Ask::DmxOff { on } => v.e.hand.send(!on),
         Ask::NewShow => {
-            project::new_show(v);
+            shows::new(v);
             v.s.guide.open();
         }
-        Ask::Open(None) => project::open_dialog(v),
-        Ask::Open(Some(p)) => project::open_path(v, p),
+        Ask::Open(path) => shows::open(v, path),
     }
 }
 

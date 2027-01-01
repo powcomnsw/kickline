@@ -1,8 +1,9 @@
 //! Looks that belong to the stage in the show: making and changing one
 //! (Looks › This stage › New look for this stage, or Edit).
 
+use crate::engine::Engine;
 use crate::modifiers_ui::{self, Opens};
-use crate::{stage, theme, View};
+use crate::{stage, theme};
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::fx::registry;
 use lumen_core::stage_look::{self, Piece, StageLook};
@@ -50,16 +51,16 @@ pub fn made_of(l: &StageLook) -> String {
 }
 
 /// Start a new one, for the part of the song the page is showing.
-pub fn start_new(v: &mut View, part: Option<usize>) {
-    let list = &v.e.comp.director.stage_looks;
+pub fn start_new(engine: &mut Engine, editing: &mut Option<Editing>, part: Option<usize>) {
+    let list = &engine.comp.director.stage_looks;
     let id = stage_look::free_id(list);
     let section = part.map_or(Section::Drop, |p| Section::ALL[p]);
-    v.s.looks.editing = Some(Editing::of(StageLook::new(&id, "New look", section, &[]), true));
+    *editing = Some(Editing::of(StageLook::new(&id, "New look", section, &[]), true));
 }
 
-pub fn start_editing(v: &mut View, id: &str) {
-    if let Some(l) = v.e.comp.director.stage_looks.iter().find(|l| l.id == id) {
-        v.s.looks.editing = Some(Editing::of(l.clone(), false));
+pub fn start_editing(engine: &mut Engine, editing: &mut Option<Editing>, id: &str) {
+    if let Some(l) = engine.comp.director.stage_looks.iter().find(|l| l.id == id) {
+        *editing = Some(Editing::of(l.clone(), false));
     }
 }
 
@@ -93,8 +94,9 @@ const LEVEL_W: f32 = 136.0;
 const MODIFIERS_W: f32 = 104.0;
 
 /// The page while one is being made or changed.
-pub fn page(v: &mut View, ui: &mut egui::Ui) {
-    let Some(mut ed) = v.s.looks.editing.take() else { return };
+/// `picked`: the look picked on the Looks page, for one that is kept.
+pub fn page(engine: &mut Engine, editing: &mut Option<Editing>, picked: &mut Option<String>, backdrop: &crate::backdrop::State, ui: &mut egui::Ui) {
+    let Some(mut ed) = editing.take() else { return };
     let t = theme::current();
     ui.label(RichText::new(if ed.new { "New look for this stage" } else { "Edit look" }).font(theme::bold(t.text_size + 6.0)));
     ui.label(RichText::new("Say what each part of the stage does. Leave a part on \"Nothing\" to keep it dark.").color(t.weak));
@@ -122,19 +124,19 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
                 }
             });
             egui::ScrollArea::vertical().id_salt("stage_look_groups").max_height((height - 195.0).max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
-                for (i, g) in v.e.output.group_names().iter().enumerate() {
-                    group_row(v, ui, &mut ed, i, g);
+                for (i, g) in engine.output.group_names().iter().enumerate() {
+                    group_row(engine, ui, &mut ed, i, g);
                 }
             });
             ui.label(RichText::new("The colours are the four of the palette that is playing, so the look changes with it.").color(t.weak).size(t.text_size - 2.0));
             ui.add_space(6.0);
-            stay = buttons(v, ui, &mut ed);
+            stay = buttons(engine, picked, ui, &mut ed);
         });
         ui.add_space(8.0);
-        ui.allocate_ui_with_layout(Vec2::new(ui.available_width().max(PICTURE_W), height), egui::Layout::top_down(egui::Align::Min), |ui| picture(v, ui, &mut ed));
+        ui.allocate_ui_with_layout(Vec2::new(ui.available_width().max(PICTURE_W), height), egui::Layout::top_down(egui::Align::Min), |ui| picture(engine, backdrop, ui, &mut ed));
     });
     if stay {
-        v.s.looks.editing = Some(ed);
+        *editing = Some(ed);
     }
 }
 
@@ -147,7 +149,7 @@ fn column(ui: &mut egui::Ui, width: f32, text: RichText) {
 }
 
 /// One group: what it does, in which colour, how bright.
-fn group_row(v: &View, ui: &mut egui::Ui, ed: &mut Editing, i: usize, group: &str) {
+fn group_row(engine: &Engine, ui: &mut egui::Ui, ed: &mut Editing, i: usize, group: &str) {
     let t = theme::current();
     let chosen = ed.group.as_deref() == Some(group);
     let mut touched = false;
@@ -185,7 +187,7 @@ fn group_row(v: &View, ui: &mut egui::Ui, ed: &mut Editing, i: usize, group: &st
                 }
             });
             let Some(p) = ed.look.pieces.iter_mut().find(|p| p.group == group) else { return };
-            let pal = v.e.comp.palettes.current(v.e.comp.beat);
+            let pal = engine.comp.palettes.current(engine.comp.beat);
             for (s, c) in pal.iter().enumerate() {
                 let (rect, r) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
                 let c = Color32::from_rgb((c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8);
@@ -218,7 +220,7 @@ fn group_row(v: &View, ui: &mut egui::Ui, ed: &mut Editing, i: usize, group: &st
 }
 
 /// Save, Cancel, Delete. False when the page is done with.
-fn buttons(v: &mut View, ui: &mut egui::Ui, ed: &mut Editing) -> bool {
+fn buttons(engine: &mut Engine, picked: &mut Option<String>, ui: &mut egui::Ui, ed: &mut Editing) -> bool {
     let t = theme::current();
     let mut stay = true;
     ui.horizontal(|ui| {
@@ -226,8 +228,8 @@ fn buttons(v: &mut View, ui: &mut egui::Ui, ed: &mut Editing) -> bool {
         let text = RichText::new("Save").font(theme::bold(t.text_size)).color(if dark { t.weak } else { t.on_accent });
         let b = egui::Button::new(text).fill(if dark { t.raised } else { t.accent }).min_size(Vec2::new(70.0, 30.0));
         if ui.add_enabled(!dark, b).on_disabled_hover_text("Give at least one part of the stage something to do").clicked() {
-            save(&mut v.e.comp.director.stage_looks, ed.look.clone());
-            v.s.looks.selected = Some(ed.look.engine_id());
+            save(&mut engine.comp.director.stage_looks, ed.look.clone());
+            *picked = Some(ed.look.engine_id());
             stay = false;
         }
         if ui.add(egui::Button::new("Cancel").min_size(Vec2::new(70.0, 30.0))).clicked() {
@@ -238,8 +240,8 @@ fn buttons(v: &mut View, ui: &mut egui::Ui, ed: &mut Editing) -> bool {
                 let says = if ed.sure { "Really delete it?" } else { "Delete this look" };
                 if ui.add(egui::Button::new(RichText::new(says).color(t.err)).min_size(Vec2::new(0.0, 30.0))).clicked() {
                     if ed.sure {
-                        v.e.comp.director.stage_looks.retain(|l| l.id != ed.look.id);
-                        v.e.comp.director.look_modifiers.remove(&ed.look.engine_id());
+                        engine.comp.director.stage_looks.retain(|l| l.id != ed.look.id);
+                        engine.comp.director.look_modifiers.remove(&ed.look.engine_id());
                         stay = false;
                     }
                     ed.sure = true;
@@ -250,26 +252,26 @@ fn buttons(v: &mut View, ui: &mut egui::Ui, ed: &mut Editing) -> bool {
     stay
 }
 
-fn picture(v: &mut View, ui: &mut egui::Ui, ed: &mut Editing) {
+fn picture(engine: &mut Engine, backdrop: &crate::backdrop::State, ui: &mut egui::Ui, ed: &mut Editing) {
     let t = theme::current();
     egui::Frame::new().fill(t.panel).stroke(crate::theme::edge()).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let time = ui.input(|i| i.time);
-        if time - ed.lights.0 > 0.032 || ed.lights.1.len() != v.e.output.fixtures.len() {
-            ed.lights = (time, v.e.lights_of_look(&ed.look, 0.0));
+        if time - ed.lights.0 > 0.032 || ed.lights.1.len() != engine.output.fixtures.len() {
+            ed.lights = (time, engine.lights_of_look(&ed.look, 0.0));
         }
         let w = ui.available_width();
-        let on: Vec<bool> = v.e.output.fixtures.iter().map(|f| ed.group.as_ref().is_some_and(|g| f.groups.contains(g))).collect();
-        stage::paint_close_up_outlined(ui, v, &ed.lights.1, Vec2::new(w, w), &|i| on.get(i).copied().unwrap_or(false).then_some(t.accent));
+        let on: Vec<bool> = engine.output.fixtures.iter().map(|f| ed.group.as_ref().is_some_and(|g| f.groups.contains(g))).collect();
+        stage::paint_close_up_outlined(ui, engine, backdrop, &ed.lights.1, Vec2::new(w, w), &|i| on.get(i).copied().unwrap_or(false).then_some(t.accent));
         ui.add_space(4.0);
         ui.label(RichText::new("Moving on your own stage as you change it. The group you are on is outlined.").color(t.weak).size(t.text_size - 2.0));
         ui.add_space(4.0);
-        let flash = v.e.comp.director.flash_safe && ed.look.strobe();
+        let flash = engine.comp.director.flash_safe && ed.look.strobe();
         let why = if flash { "It strobes, and Flash-safe is on. Switch Flash-safe off to try it." } else { "Plays it on your lights now, until Auto's next change. It needn't be saved first." };
         let b = egui::Button::new("Try it on the lights now").min_size(Vec2::new(ui.available_width(), 30.0));
         if ui.add_enabled(!flash && !ed.look.pieces.is_empty(), b).on_hover_text(why).on_disabled_hover_text(why).clicked() {
-            v.e.comp.director_rt.draft = Some(ed.look.clone());
-            crate::auto::try_on_the_lights(v, &ed.look.engine_id());
+            engine.comp.director_rt.draft = Some(ed.look.clone());
+            crate::auto::try_on_the_lights(engine, &ed.look.engine_id());
         }
     });
 }

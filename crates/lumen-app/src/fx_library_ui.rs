@@ -1,11 +1,12 @@
 //! The Effects library page under Set up: what there is, one effect up
 //! close, and what came of getting it.
 
+use crate::engine::Engine;
 use crate::engine::AudioSource;
-use crate::clips::{paint_edit, paint_thumb, thumb_effect};
+use crate::fx_bits::{self, main_button, new_badge, notice, paint_edit, paint_thumb, thumb_effect, wide};
 use crate::fx_library::{visible, Ask, Filter, Item, Status, Which, SHOW_MODE};
-use crate::places::Page;
-use crate::{paths, theme, Mode, View};
+use crate::places::{Go, Nav, Page};
+use crate::{paths, theme, Mode};
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::fx::{Colour, EffectFile, Player};
 use lumen_core::{AudioBands, Frame, Paint, Section, StripPixel};
@@ -28,29 +29,26 @@ pub struct State {
 
 /// Notice the page being opened and left: opening it looks for new effects,
 /// leaving it means the new ones have been seen.
-pub fn watch_page(v: &mut View) {
-    let show_mode = v.e.comp.director.show_mode;
-    v.s.fx.set_show_mode(show_mode);
-    let open = v.s.mode == Mode::Setup && v.s.page == Page::Effects;
-    if open != v.s.fx_page.open {
-        v.s.fx_page.open = open;
-        v.s.fx.ask(if open { Ask::Open } else { Ask::Saw });
+pub fn watch_page(engine: &mut Engine, fx: &crate::fx_library::Handle, page: &mut State, nav: &mut Nav) {
+    let show_mode = engine.comp.director.show_mode;
+    fx.set_show_mode(show_mode);
+    let open = nav.mode == Mode::Setup && nav.page == Page::Effects;
+    if open != page.open {
+        page.open = open;
+        fx.ask(if open { Ask::Open } else { Ask::Saw });
         if !open {
-            v.s.fx.ask(Ask::ForgetNote);
+            fx.ask(Ask::ForgetNote);
         }
     }
 }
 
-pub fn open(v: &mut View, effect: Option<String>) {
-    v.s.mode = Mode::Setup;
-    v.s.page = Page::Effects;
-    look_at(&mut v.s.fx_page, effect);
-}
-
-fn look_at(st: &mut State, effect: Option<String>) {
-    st.detail = effect;
-    st.settings.clear();
-    st.paint = None;
+impl State {
+    /// This effect's own page, or (none) the list.
+    pub fn look_at(&mut self, effect: Option<String>) {
+        self.detail = effect;
+        self.settings.clear();
+        self.paint = None;
+    }
 }
 
 /// "Groove", "Drop"... with their colours.
@@ -72,18 +70,6 @@ fn strobes(ui: &mut egui::Ui) {
     egui::Frame::new().stroke(Stroke::new(1.0, t.warn)).corner_radius(CornerRadius::same(9)).inner_margin(egui::Margin::symmetric(7, 1)).show(ui, |ui| {
         ui.label(RichText::new("Strobes").font(theme::bold(t.text_size - 3.0)).color(t.warn));
     });
-}
-
-/// A button filled with the accent colour.
-pub fn main_button(ui: &mut egui::Ui, text: &str, width: f32, on: bool) -> egui::Response {
-    let t = theme::current();
-    let b = egui::Button::new(RichText::new(text).font(theme::bold(t.text_size)).color(if on { t.on_accent } else { t.weak }))
-        .fill(if on { t.accent } else { t.raised });
-    wide(ui, width, on, b)
-}
-
-fn wide(ui: &mut egui::Ui, width: f32, on: bool, b: egui::Button) -> egui::Response {
-    ui.add_enabled_ui(on, |ui| ui.add_sized(Vec2::new(width, 28.0), b)).inner
 }
 
 /// Get, Update available, Got: whichever it is.
@@ -116,16 +102,6 @@ fn get_button(ui: &mut egui::Ui, i: &Item, width: f32, may: bool, asks: &mut Vec
     }
 }
 
-/// A coloured box with a line or two in it.
-pub fn notice(ui: &mut egui::Ui, color: Color32, add: impl FnOnce(&mut egui::Ui)) {
-    let t = theme::current();
-    egui::Frame::new().fill(t.panel).stroke(Stroke::new(1.0, color)).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        add(ui);
-    });
-    ui.add_space(6.0);
-}
-
 fn ago(then: u64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let s = |n: u64, what: &str| format!("Checked {n} {what}{} ago", if n == 1 { "" } else { "s" });
@@ -138,30 +114,30 @@ fn ago(then: u64) -> String {
     }
 }
 
-pub fn ui(v: &mut View, ui: &mut egui::Ui) {
+pub fn ui(engine: &mut Engine, fx: &crate::fx_library::Handle, page: &mut State, nav: &mut Nav, ui: &mut egui::Ui) {
     let t = theme::current();
-    let shown = v.s.fx.shown();
-    let beat = v.e.comp.beat;
+    let shown = fx.shown();
+    let beat = engine.comp.beat;
     // With no music playing, previews move to a made-up beat instead of sitting dark.
-    let audio = if matches!(v.e.audio, AudioSource::Off) { lumen_core::fx::check::sound(beat) } else { v.e.comp.audio };
-    let palette = v.e.comp.palettes.current(beat);
-    let may = !v.s.fx.in_show_mode();
+    let audio = if matches!(engine.audio, AudioSource::Off) { lumen_core::fx::check::sound(beat) } else { engine.comp.audio };
+    let palette = engine.comp.palettes.current(beat);
+    let may = !fx.in_show_mode();
     let mut asks: Vec<Ask> = Vec::new();
     ui.add_space(6.0);
-    let detail = v.s.fx_page.detail.clone().and_then(|id| shown.items.iter().find(|i| i.id == id && i.effect.is_some()).cloned());
+    let detail = page.detail.clone().and_then(|id| shown.items.iter().find(|i| i.id == id && i.effect.is_some()).cloned());
     if let Some(i) = detail {
-        effect_page(v, ui, &i, may, beat, &audio, &palette, &mut asks);
+        effect_page(engine, fx, page, nav, ui, &i, may, beat, &audio, &palette, &mut asks);
         note(ui, &shown.note, &mut asks);
-        asks.into_iter().for_each(|a| v.s.fx.ask(a));
+        asks.into_iter().for_each(|a| fx.ask(a));
         return;
     }
     ui.horizontal(|ui| {
         ui.label(RichText::new("Effects library").font(theme::bold(t.text_size + 6.0)));
         new_badge(ui, shown.new_ones());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            crate::util::search_box(ui, &mut v.s.fx_page.query, "Search effects: name or what it does");
-            if crate::maker_ui::make_your_own(ui, 150.0) {
-                crate::maker_ui::open(v, None);
+            crate::util::search_box(ui, &mut page.query, "Search effects: name or what it does");
+            if fx_bits::make_your_own(ui, 150.0) {
+                nav.go(Go::Maker(None));
             }
         });
     });
@@ -183,7 +159,7 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
         });
     }
     note(ui, &shown.note, &mut asks);
-    let st = &mut v.s.fx_page;
+    let st = &mut *page;
     ui.horizontal(|ui| {
         for (w, name) in Which::ALL {
             let n = shown.items.iter().filter(|i| w.holds(i.status)).count();
@@ -231,7 +207,7 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
         }
     });
     if look.is_some() {
-        look_at(st, look);
+        st.look_at(look);
     }
     ui.separator();
     ui.horizontal(|ui| {
@@ -247,7 +223,7 @@ pub fn ui(v: &mut View, ui: &mut egui::Ui) {
     for (f, why) in shown.errors.iter().take(3) {
         ui.label(RichText::new(format!("{f} wasn't loaded. {why}")).color(t.err).size(t.text_size - 2.0));
     }
-    asks.into_iter().for_each(|a| v.s.fx.ask(a));
+    asks.into_iter().for_each(|a| fx.ask(a));
 }
 
 /// What came of the last button or dropped file.
@@ -268,15 +244,6 @@ pub fn note(ui: &mut egui::Ui, note: &Option<Result<String, String>>, asks: &mut
             });
         });
     });
-}
-
-pub fn new_badge(ui: &mut egui::Ui, n: usize) {
-    let t = theme::current();
-    if n > 0 {
-        egui::Frame::new().fill(t.accent).corner_radius(CornerRadius::same(9)).inner_margin(egui::Margin::symmetric(8, 1)).show(ui, |ui| {
-            ui.label(RichText::new(format!("{n} new")).font(theme::bold(t.text_size - 3.0)).color(t.on_accent));
-        });
-    }
 }
 
 /// One effect on the page. True when it was clicked to see more.
@@ -327,7 +294,7 @@ fn tile(ui: &mut egui::Ui, i: &Item, w: f32, may: bool, beat: f64, audio: &Audio
 
 /// One effect up close: on a strip, on a panel, and across the canvas.
 #[allow(clippy::too_many_arguments)]
-fn effect_page(v: &mut View, ui: &mut egui::Ui, i: &Item, may: bool, beat: f64, audio: &AudioBands, palette: &Palette, asks: &mut Vec<Ask>) {
+fn effect_page(engine: &mut Engine, fx: &crate::fx_library::Handle, page: &mut State, nav: &mut Nav, ui: &mut egui::Ui, i: &Item, may: bool, beat: f64, audio: &AudioBands, palette: &Palette, asks: &mut Vec<Ask>) {
     let t = theme::current();
     let Some(e) = i.effect.clone() else { return };
     let mut back = false;
@@ -340,10 +307,10 @@ fn effect_page(v: &mut View, ui: &mut egui::Ui, i: &Item, may: bool, beat: f64, 
         ui.label(RichText::new(&e.about).color(t.weak));
     });
     if i.status == Status::Yours {
-        crate::maker_ui::own_buttons(v, ui, &e, i.file.as_deref());
+        fx_bits::own_buttons(engine, fx, nav, ui, &e, i.file.as_deref());
     }
     ui.add_space(4.0);
-    let st = &mut v.s.fx_page;
+    let st = &mut *page;
     let mut paint = st.paint.unwrap_or(Paint::Slot(1));
     egui::Panel::right("fx_detail").default_size(290.0).resizable(false).show(ui, |ui| {
         ui.add_space(6.0);
@@ -352,7 +319,7 @@ fn effect_page(v: &mut View, ui: &mut egui::Ui, i: &Item, may: bool, beat: f64, 
             ui.label(RichText::new("Works offline once you've got it.").color(t.weak).size(t.text_size - 2.0));
         } else if i.status != Status::NeedsNewerKickline {
             find = ui.button("Use it: go to Play").clicked();
-            let auto = &mut v.e.comp.director.library_effects;
+            let auto = &mut engine.comp.director.library_effects;
             let mut on = auto.contains(&i.id);
             if ui.checkbox(&mut on, "Let Auto use this").on_hover_text("Auto plays it now and then, in the parts it suits. Saved with this show").changed() {
                 auto.retain(|x| *x != i.id);
@@ -360,7 +327,7 @@ fn effect_page(v: &mut View, ui: &mut egui::Ui, i: &Item, may: bool, beat: f64, 
                     auto.push(i.id.clone());
                 }
             }
-            if on && e.tags.strobe && v.e.comp.director.flash_safe {
+            if on && e.tags.strobe && engine.comp.director.flash_safe {
                 ui.label(RichText::new("It strobes, so not while Flash-safe is on.").color(t.warn).size(t.text_size - 2.0));
             }
         }
@@ -418,10 +385,10 @@ fn effect_page(v: &mut View, ui: &mut egui::Ui, i: &Item, may: bool, beat: f64, 
         show(ui, "Across the whole canvas", &if e.is_strip() { on_strips(&p, 64, 9) } else { on_canvas(&p, 64, 36) }, Vec2::new(h / 0.5625, h));
     });
     if back {
-        look_at(&mut v.s.fx_page, None);
+        page.look_at(None);
     }
     if find {
-        v.s.mode = Mode::Play;
+        nav.mode = Mode::Play;
     }
 }
 
@@ -445,21 +412,4 @@ fn on_strips(p: &Player, w: usize, n: usize) -> Frame {
         }
     }
     f
-}
-
-/// Used by the Play page: why a clip's effect isn't showing, and what to do.
-pub enum Trouble {
-    Missing,
-    Off(String),
-}
-
-pub fn trouble_with(g: &lumen_core::Generator) -> Option<Trouble> {
-    let lumen_core::Generator::Library(c) = g else { return None };
-    match lumen_core::fx::registry::get(&c.id) {
-        lumen_core::fx::State::Missing => Some(Trouble::Missing),
-        lumen_core::fx::State::Off { why, .. } => Some(Trouble::Off(why)),
-        // The file is another kind of effect now.
-        lumen_core::fx::State::Ready(e) if e.is_strip() != c.strip => Some(Trouble::Missing),
-        _ => None,
-    }
 }

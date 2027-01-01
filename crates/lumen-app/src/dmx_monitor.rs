@@ -1,6 +1,6 @@
 //! Live view of the 512 channels of one universe.
 
-use crate::View;
+use crate::engine::Engine;
 use eframe::egui::{self, Color32, Rect, Sense, Stroke, Vec2};
 
 #[derive(Default)]
@@ -8,18 +8,16 @@ pub struct State {
     pub key: Option<(usize, u16)>,
 }
 
-pub fn ui(view: &mut View, ui: &mut egui::Ui) {
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| crate::widgets::section_box(ui, "What each channel gets", |ui| values(view, ui)));
+pub fn ui(engine: &Engine, st: &mut State, ui: &mut egui::Ui) {
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| crate::widgets::section_box(ui, "What each channel gets", |ui| values(engine, st, ui)));
 }
 
-fn values(view: &mut View, ui: &mut egui::Ui) {
-    let View { e: app, s } = view;
+fn values(app: &Engine, st: &mut State, ui: &mut egui::Ui) {
     let keys: Vec<(usize, u16)> = app.dmx.keys().copied().collect();
     if keys.is_empty() {
         ui.label("Nothing patched yet.");
         return;
     }
-    let st = &mut s.dmx_view;
     if st.key.is_none_or(|k| !keys.contains(&k)) {
         st.key = Some(keys[0]);
     }

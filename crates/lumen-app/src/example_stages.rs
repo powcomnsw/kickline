@@ -3,7 +3,6 @@
 //! stress what the DJ stage doesn't: a closed outline, focal points, and a
 //! long chain of strips that an effect has to run along as one line.
 
-use crate::project;
 use lumen_core::stage_look::StageLook;
 use lumen_core::{Composition, Looks, Section, StageRole};
 use lumen_fixtures::{AdvancedOutput, Fixture, FixtureType, Lumiverse};
@@ -73,7 +72,7 @@ impl Builder {
         self.put(name, t, out, x, y, w, h, 0.0, groups)
     }
 
-    fn finish(mut self, roles: &[(&str, StageRole)], stage_looks: Vec<StageLook>) -> project::Project {
+    fn finish(mut self, roles: &[(&str, StageRole)], stage_looks: Vec<StageLook>) -> crate::show::Project {
         self.o.groups = self.o.group_names();
         for (g, r) in roles {
             self.o.roles.set(g, Some(*r));
@@ -84,12 +83,12 @@ impl Builder {
         c.director.stage_looks = stage_looks;
         c.looks = Looks { auto: true, palette: [Some(0), Some(1), Some(2), None, Some(0)], level: [0.8, 0.6, 0.9, 0.1, 1.0] };
         c.apply_look(Section::Groove);
-        project::Project { composition: c, output: self.o }
+        crate::show::Project { composition: c, output: self.o }
     }
 }
 
 /// A face: a closed head outline, two eyes, brows, a mouth and a nose.
-pub fn face_show() -> project::Project {
+pub fn face_show() -> crate::show::Project {
     let mut b = Builder::new();
     let asp = b.o.aspect;
     // Head: ten strips round an oval, in one closed loop.
@@ -157,7 +156,7 @@ pub fn looks_for_an_example(o: &AdvancedOutput) -> Vec<StageLook> {
 
 /// A dragon: a long spine that has to be run as one line, wings, a head,
 /// two eyes and a belly.
-pub fn dragon_show() -> project::Project {
+pub fn dragon_show() -> crate::show::Project {
     let mut b = Builder::new();
     // Spine: two rows of four strips, the second row wired back the other way.
     for k in 0..4 {
@@ -184,7 +183,7 @@ pub fn dragon_show() -> project::Project {
 mod tests {
     use super::*;
 
-    fn stages() -> Vec<(&'static str, project::Project)> {
+    fn stages() -> Vec<(&'static str, crate::show::Project)> {
         vec![("face", face_show()), ("dragon", dragon_show())]
     }
 
@@ -294,7 +293,7 @@ mod tests {
 
     /// Plays every look of every lit section on a stage and returns, per look,
     /// the share of fixtures that lit at some point.
-    fn coverage(p: &project::Project) -> Vec<(&'static str, lumen_core::Section, f32)> {
+    fn coverage(p: &crate::show::Project) -> Vec<(&'static str, lumen_core::Section, f32)> {
         let mut e = Engine::new(p.composition.clone(), p.output.clone());
         e.comp.director.on = true;
         e.start_demo_audio();
@@ -320,13 +319,13 @@ mod tests {
         out
     }
 
-    fn without_roles(mut p: project::Project) -> project::Project {
+    fn without_roles(mut p: crate::show::Project) -> crate::show::Project {
         p.output.roles = Default::default();
         p
     }
 
     /// A made-up stage: a few strips and panels scattered about, in a few groups.
-    fn random_stage(seed: u64, with_roles: bool) -> project::Project {
+    fn random_stage(seed: u64, with_roles: bool) -> crate::show::Project {
         let mut s = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut r = move || {
             s ^= s << 13;
@@ -467,7 +466,7 @@ mod tests {
     #[test]
     fn example_stages_are_read_as_the_shapes_they_are() {
         use lumen_core::shape::Shape;
-        let of = |p: &crate::project::Project, g: &str| crate::engine::group_shapes(&p.output).into_iter().find(|(n, _)| n == g).map(|(_, s)| s);
+        let of = |p: &crate::show::Project, g: &str| crate::engine::group_shapes(&p.output).into_iter().find(|(n, _)| n == g).map(|(_, s)| s);
         let dj = crate::stage::example_show();
         assert_eq!(of(&dj, "Triangle"), Some(Shape::Loop));
         assert_eq!(of(&dj, "Square"), Some(Shape::Loop));
@@ -478,7 +477,7 @@ mod tests {
         assert!(matches!(of(&dragon_show(), "Spine"), Some(Shape::Line { .. })));
         // A rig from a user report, if one is lying around.
         if let Ok(text) = std::fs::read_to_string("/tmp/user_rig.json") {
-            let p: crate::project::Project = serde_json::from_str(&text).unwrap();
+            let p: crate::show::Project = serde_json::from_str(&text).unwrap();
             eprintln!("user rig: {:?}", crate::engine::group_shapes(&p.output).iter().map(|(g, s)| format!("{g}={}", s.name())).collect::<Vec<_>>());
         }
     }

@@ -2,7 +2,8 @@
 //! corners, and show it under the fixtures so they can be placed against the
 //! real thing. The photo is only a guide; nothing is recognised from it.
 
-use crate::{theme, View};
+use crate::engine::Engine;
+use crate::{theme};
 use eframe::egui::{self, Color32, RichText, Vec2};
 use image::RgbaImage;
 use lumen_fixtures::{full_photo, Backdrop};
@@ -81,15 +82,15 @@ fn key(b: &Backdrop, aspect: f32) -> u64 {
 
 /// Keep the picture in step with the show: load it when the path changes,
 /// redraw it when the corners move, drop it when the show has none.
-pub fn sync(v: &mut View, ctx: &egui::Context) {
-    let Some(b) = v.e.output.backdrop.clone() else {
-        v.s.backdrop.src = None;
-        v.s.backdrop.tex = None;
-        v.s.backdrop.plain = None;
-        v.s.backdrop.editing = false;
+pub fn sync(engine: &mut Engine, backdrop: &mut State, ctx: &egui::Context) {
+    let Some(b) = engine.output.backdrop.clone() else {
+        backdrop.src = None;
+        backdrop.tex = None;
+        backdrop.plain = None;
+        backdrop.editing = false;
         return;
     };
-    let st = &mut v.s.backdrop;
+    let st = backdrop;
     if st.src.as_ref().is_none_or(|(p, _)| *p != b.path) {
         match load(&b.path) {
             Ok(img) => {
@@ -104,7 +105,7 @@ pub fn sync(v: &mut View, ctx: &egui::Context) {
             }
         }
     }
-    let aspect = v.e.output.aspect.max(0.1);
+    let aspect = engine.output.aspect.max(0.1);
     let k = key(&b, aspect);
     if st.tex.as_ref().is_some_and(|(old, _)| *old == k) {
         return;
@@ -118,67 +119,67 @@ pub fn sync(v: &mut View, ctx: &egui::Context) {
 }
 
 /// Paint the photo into `rect`, under whatever is drawn next.
-pub fn paint(painter: &egui::Painter, rect: egui::Rect, v: &View) {
-    let (Some(b), Some((_, tex))) = (&v.e.output.backdrop, &v.s.backdrop.tex) else { return };
+pub fn paint(painter: &egui::Painter, rect: egui::Rect, engine: &Engine, backdrop: &State) {
+    let (Some(b), Some((_, tex))) = (&engine.output.backdrop, &backdrop.tex) else { return };
     let a = (b.opacity.clamp(0.0, 1.0) * 255.0) as u8;
     painter.image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::from_white_alpha(a));
 }
 
 /// Buttons above the stage: choose, remove, fade, straighten.
-pub fn controls(v: &mut View, ui: &mut egui::Ui) {
+pub fn controls(engine: &mut Engine, backdrop: &mut State, ui: &mut egui::Ui) {
     let t = theme::current();
     ui.horizontal(|ui| {
-        let has = v.e.output.backdrop.is_some();
+        let has = engine.output.backdrop.is_some();
         if ui.button(if has { "Change photo…" } else { "Add photo of the rig…" }).on_hover_text("Shows a photo behind the stage so you can place fixtures against the real rig. It is only a guide.").clicked() {
             if let Some(p) = rfd::FileDialog::new().set_title("Photo of the rig").add_filter("Photo", &["jpg", "jpeg", "png"]).pick_file() {
                 let path = p.to_string_lossy().to_string();
                 match load(&path) {
                     Ok(_) => {
-                        v.e.output.backdrop = Some(Backdrop::new(path));
-                        v.s.backdrop.error = None;
+                        engine.output.backdrop = Some(Backdrop::new(path));
+                        backdrop.error = None;
                     }
-                    Err(e) => v.s.backdrop.error = Some(e),
+                    Err(e) => backdrop.error = Some(e),
                 }
             }
         }
-        if let Some(b) = &mut v.e.output.backdrop {
+        if let Some(b) = &mut engine.output.backdrop {
             ui.spacing_mut().slider_width = 90.0;
             ui.label(RichText::new("Photo").color(t.weak));
             ui.add(egui::Slider::new(&mut b.opacity, 0.0..=1.0).show_value(false)).on_hover_text("How visible the photo is");
-            let edit = v.s.backdrop.editing;
+            let edit = backdrop.editing;
             if ui.selectable_label(edit, "Straighten").on_hover_text("Drag the four corners onto the corners of your stage in the photo").clicked() {
-                v.s.backdrop.editing = !edit;
+                backdrop.editing = !edit;
             }
             if ui.small_button("Reset corners").clicked() {
                 b.corners = full_photo();
             }
             if ui.small_button("Remove").clicked() {
-                v.e.output.backdrop = None;
-                v.s.backdrop.editing = false;
+                engine.output.backdrop = None;
+                backdrop.editing = false;
             }
         }
     });
-    if let Some(e) = &v.s.backdrop.error {
+    if let Some(e) = &backdrop.error {
         ui.colored_label(t.err, e);
     }
 }
 
 /// The photo as taken, with four handles to drag onto the stage's corners.
-pub fn edit(v: &mut View, ui: &mut egui::Ui, size: Vec2) {
+pub fn edit(engine: &mut Engine, backdrop: &mut State, ui: &mut egui::Ui, size: Vec2) {
     let t = theme::current();
-    let Some((path, img)) = &v.s.backdrop.src else { return };
+    let Some((path, img)) = &backdrop.src else { return };
     let (iw, ih) = (img.width() as f32, img.height() as f32);
-    if v.s.backdrop.plain.as_ref().is_none_or(|(p, _)| p != path) {
+    if backdrop.plain.as_ref().is_none_or(|(p, _)| p != path) {
         let ci = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
         let tex = ui.ctx().load_texture("backdrop_plain", ci, egui::TextureOptions::LINEAR);
-        v.s.backdrop.plain = Some((path.clone(), tex));
+        backdrop.plain = Some((path.clone(), tex));
     }
-    let Some((_, tex)) = &v.s.backdrop.plain else { return };
+    let Some((_, tex)) = &backdrop.plain else { return };
     let k = (size.x / iw).min(size.y / ih).min(1.0e3);
     let (resp, painter) = ui.allocate_painter(Vec2::new(iw * k, ih * k), egui::Sense::click_and_drag());
     let r = resp.rect;
     painter.image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
-    let Some(b) = &mut v.e.output.backdrop else { return };
+    let Some(b) = &mut engine.output.backdrop else { return };
     let to_screen = |c: [f32; 2]| egui::pos2(r.left() + c[0] * r.width(), r.top() + c[1] * r.height());
     let pts: Vec<egui::Pos2> = b.corners.iter().map(|c| to_screen(*c)).collect();
     for i in 0..4 {
@@ -186,14 +187,14 @@ pub fn edit(v: &mut View, ui: &mut egui::Ui, size: Vec2) {
     }
     if let Some(pos) = resp.interact_pointer_pos() {
         if resp.drag_started() {
-            v.s.backdrop.drag = pts.iter().enumerate().map(|(i, p)| (i, p.distance(pos))).filter(|(_, d)| *d < 30.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i);
+            backdrop.drag = pts.iter().enumerate().map(|(i, p)| (i, p.distance(pos))).filter(|(_, d)| *d < 30.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i);
         }
-        if let Some(i) = v.s.backdrop.drag {
+        if let Some(i) = backdrop.drag {
             b.corners[i] = [((pos.x - r.left()) / r.width()).clamp(0.0, 1.0), ((pos.y - r.top()) / r.height()).clamp(0.0, 1.0)];
         }
     }
     if resp.drag_stopped() {
-        v.s.backdrop.drag = None;
+        backdrop.drag = None;
     }
     for (i, p) in pts.iter().enumerate() {
         painter.circle_filled(*p, 7.0, t.accent);

@@ -14,7 +14,7 @@ use crate::engine::Engine;
 use crate::auto::try_on_the_lights;
 use crate::names::{engine_id, look_name, named, SLOW_BREATHE};
 use crate::widgets::{choice, paint_often};
-use crate::{auto, clips, stage, stage_look_ui, theme, View};
+use crate::{auto, fx_bits, stage, stage_look_ui, theme};
 use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use lumen_core::fx::registry;
 use lumen_core::stage_look::{self, StageLook};
@@ -234,10 +234,10 @@ fn file_inside(e: &lumen_core::fx::EffectFile) -> String {
     format!("{} ({})", e.about, e.tags.role.name().to_lowercase())
 }
 
-fn items(v: &View) -> Vec<Item> {
-    let d = &v.e.comp.director;
+fn items(engine: &Engine) -> Vec<Item> {
+    let d = &engine.comp.director;
     // (The stage's own come first: there are few, and they are this stage's.)
-    let groups = v.e.output.group_names();
+    let groups = engine.output.group_names();
     let own = d.stage_looks.iter().filter(|l| l.fits(&groups)).map(|l| Item {
         id: l.engine_id(),
         title: l.name.clone(),
@@ -321,7 +321,7 @@ fn frame_of(id: &str, beat: f64, audio: &lumen_core::AudioBands, pal: &[[f32; 3]
     }
     let file = id.strip_prefix("fx:")?;
     let e = registry::ready(file)?;
-    Some(clips::thumb_effect(&e, &BTreeMap::new(), Paint::Slot(1), beat, audio, pal))
+    Some(fx_bits::thumb_effect(&e, &BTreeMap::new(), Paint::Slot(1), beat, audio, pal))
 }
 
 /// A small on/off switch. True when clicked.
@@ -344,26 +344,26 @@ fn switch(ui: &mut egui::Ui, rect: Rect, id: egui::Id, item: &Item, blocked: boo
 
 /// The song's next part, once it is near, or when no other look comes before
 /// it: only while the lights follow the track, whose own parts say so.
-pub fn part_soon(v: &View) -> Option<Coming> {
-    match v.e.sight(std::time::Instant::now()) {
-        Sight::Track(a) if !v.e.comp.idle => ahead::coming(&a.parts, a.pos_s, a.end_s()).first().copied().filter(|c| c.bars <= ahead::SOON_BARS || v.e.comp.director_rt.next_in_bars.is_none()),
+pub fn part_soon(engine: &Engine) -> Option<Coming> {
+    match engine.sight(std::time::Instant::now()) {
+        Sight::Track(a) if !engine.comp.idle => ahead::coming(&a.parts, a.pos_s, a.end_s()).first().copied().filter(|c| c.bars <= ahead::SOON_BARS || engine.comp.director_rt.next_in_bars.is_none()),
         _ => None,
     }
 }
 
 /// What comes next, in a line: when the look changes, or why it stays.
-pub fn next_words(v: &View) -> String {
-    let (idle, listening, held) = (v.e.comp.idle, v.e.comp.sections.listening(), v.e.comp.director_rt.hold);
-    let next = v.e.comp.director_rt.next_in_bars.filter(|_| !idle && listening);
+pub fn next_words(engine: &Engine) -> String {
+    let (idle, listening, held) = (engine.comp.idle, engine.comp.sections.listening(), engine.comp.director_rt.hold);
+    let next = engine.comp.director_rt.next_in_bars.filter(|_| !idle && listening);
     match (held, next) {
         (true, _) => "Held: this look stays until you release it".to_string(),
-        _ if idle && Director::calm_now(&v.e.comp.director).len() > 1 => format!("Another calm look about every {CALM_BARS} bars, until the music is back"),
+        _ if idle && Director::calm_now(&engine.comp.director).len() > 1 => format!("Another calm look about every {CALM_BARS} bars, until the music is back"),
         _ if idle => "Until the music is back".to_string(),
-        _ if v.e.comp.bass_out > 0.5 && listening => "Bass out: a hit when it comes back".to_string(),
-        _ if live(&v.e.comp).is_none() && listening => "Switch something on for this part on the Looks page".to_string(),
-        (_, Some(n)) if v.e.comp.director_rt.trying() => format!("Trying it: Auto goes on in {n} bar{}, or with the next part", if n == 1 { "" } else { "s" }),
-        (_, Some(n)) if v.e.comp.director_rt.next_change(&v.e.comp.director).is_some() => {
-            let what = v.e.comp.director_rt.next_change(&v.e.comp.director).unwrap_or_default();
+        _ if engine.comp.bass_out > 0.5 && listening => "Bass out: a hit when it comes back".to_string(),
+        _ if live(&engine.comp).is_none() && listening => "Switch something on for this part on the Looks page".to_string(),
+        (_, Some(n)) if engine.comp.director_rt.trying() => format!("Trying it: Auto goes on in {n} bar{}, or with the next part", if n == 1 { "" } else { "s" }),
+        (_, Some(n)) if engine.comp.director_rt.next_change(&engine.comp.director).is_some() => {
+            let what = engine.comp.director_rt.next_change(&engine.comp.director).unwrap_or_default();
             format!("{what} in {n} bar{}", if n == 1 { "" } else { "s" })
         }
         (_, Some(1)) => "Next look in 1 bar".to_string(),
@@ -374,29 +374,29 @@ pub fn next_words(v: &View) -> String {
 
 /// What is playing now, with Hold, Skip and Never use. The same on Play and
 /// here; its height never changes, so nothing under it moves about.
-pub fn live_bar(v: &mut View, ui: &mut egui::Ui) {
+pub fn live_bar(engine: &mut Engine, ui: &mut egui::Ui) {
     let t = theme::current();
-    let on = v.e.comp.director.on;
-    let now = live(&v.e.comp);
-    let sec = v.e.comp.sections.current();
-    let listening = v.e.comp.sections.listening();
-    let held = v.e.comp.director_rt.hold;
-    let idle = v.e.comp.idle;
+    let on = engine.comp.director.on;
+    let now = live(&engine.comp);
+    let sec = engine.comp.sections.current();
+    let listening = engine.comp.sections.listening();
+    let held = engine.comp.director_rt.hold;
+    let idle = engine.comp.idle;
     egui::Frame::new().fill(t.panel).stroke(crate::theme::edge()).corner_radius(t.radius).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.set_min_height(50.0);
         // In a narrow panel (the Play screen) the buttons get a line of their own.
         let narrow = ui.available_width() < 520.0;
-        let buttons = |v: &mut View, ui: &mut egui::Ui| {
+        let buttons = |engine: &mut Engine, ui: &mut egui::Ui| {
             let can = on && now.is_some() && !idle;
             if ui.add_enabled(on, egui::Button::new(if held { "Release hold" } else { "Hold" })).on_hover_text("Keep this look until you release it (H)").clicked() {
-                v.e.set_hold(!held);
+                engine.set_hold(!held);
             }
             if ui.add_enabled(can && !held, egui::Button::new("Skip")).on_hover_text("Move on to another look for this part now").clicked() {
-                v.e.skip_look();
+                engine.skip_look();
             }
             if ui.add_enabled(can, egui::Button::new("Never use")).on_hover_text("Switch this off for good: Auto moves on now and never picks it again. Undo brings it back.").clicked() {
-                never_use_live(&mut v.e);
+                never_use_live(engine);
             }
         };
         ui.horizontal(|ui| {
@@ -418,21 +418,21 @@ pub fn live_bar(v: &mut View, ui: &mut egui::Ui) {
             if !narrow {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // (Laid out from the right, so in the same order as when on their own line.)
-                    ui.allocate_ui_with_layout(Vec2::new(250.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| buttons(v, ui));
+                    ui.allocate_ui_with_layout(Vec2::new(250.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| buttons(engine, ui));
                 });
             }
         });
         if narrow {
-            ui.horizontal(|ui| buttons(v, ui));
+            ui.horizontal(|ui| buttons(engine, ui));
         }
         ui.horizontal(|ui| {
-            if let Some((_, title, _)) = v.e.switched_off.clone() {
+            if let Some((_, title, _)) = engine.switched_off.clone() {
                 ui.label(RichText::new(format!("Switched off: {title}")).color(t.warn).size(t.text_size - 2.0));
                 if ui.small_button("Undo").clicked() {
-                    undo_never(&mut v.e);
+                    undo_never(engine);
                 }
             } else if on {
-                let words = next_words(v);
+                let words = next_words(engine);
                 ui.label(RichText::new(words).color(t.weak).size(t.text_size - 2.0));
             } else {
                 ui.label(RichText::new(" ").size(t.text_size - 2.0));
@@ -513,30 +513,30 @@ fn not_to_try(item: &Item, flash_safe: bool) -> Option<&'static str> {
 }
 
 /// The Looks page.
-pub fn page(v: &mut View, ui: &mut egui::Ui) {
-    if v.s.looks.editing.is_some() {
-        stage_look_ui::page(v, ui);
+pub fn page(engine: &mut Engine, page: &mut State, moves: &mut crate::heads_ui::State, backdrop: &crate::backdrop::State, ui: &mut egui::Ui) {
+    if page.editing.is_some() {
+        stage_look_ui::page(engine, &mut page.editing, &mut page.selected, backdrop, ui);
         return;
     }
     let t = theme::current();
     // (With moving heads on the stage the page has a second half: their moves.)
-    let heads = v.e.heads.any();
-    if heads && v.s.heads.moves_open {
-        crate::heads_ui::moves_page(v, ui);
+    let heads = engine.heads.any();
+    if heads && moves.moves_open {
+        crate::heads_ui::moves_page(engine, moves, backdrop, ui);
         return;
     }
-    let items = items(v);
-    let flash_safe = v.e.comp.director.flash_safe;
+    let items = items(engine);
+    let flash_safe = engine.comp.director.flash_safe;
     ui.horizontal(|ui| {
         ui.label(RichText::new("Looks").font(theme::bold(t.text_size + 6.0)));
         if heads {
-            crate::heads_ui::halves(v, ui);
+            crate::heads_ui::halves(moves, ui);
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| crate::util::search_box(ui, &mut v.s.looks.search, "Search looks: name, effect or part"));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| crate::util::search_box(ui, &mut page.search, "Search looks: name, effect or part"));
     });
     // One part is picked, and Auto goes by the DJ's own order in it.
-    let part = v.s.looks.part.filter(|_| !v.s.looks.between).map(|p| Section::ALL[p]);
-    let order = part.filter(|p| v.e.comp.director.own_order[p.index()].on).map(|p| (p, numbered(&items, &v.e.comp.director.in_order(p), p, flash_safe)));
+    let part = page.part.filter(|_| !page.between).map(|p| Section::ALL[p]);
+    let order = part.filter(|p| engine.comp.director.own_order[p.index()].on).map(|p| (p, numbered(&items, &engine.comp.director.in_order(p), p, flash_safe)));
     let last = order.as_ref().and_then(|(_, o)| o.iter().rev().find_map(|x| x.1)).filter(|n| *n > 1);
     let words = match (&order, last) {
         (Some((p, _)), Some(n)) => format!("{} Auto plays these from 1 to {n}, then round again. Drag a card to move it.", in_the(*p)),
@@ -544,7 +544,7 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
     };
     ui.label(RichText::new(words).color(t.weak));
     ui.add_space(6.0);
-    live_bar(v, ui);
+    live_bar(engine, ui);
     ui.add_space(4.0);
 
     // Always one line high, so the page doesn't jump when the warning comes and goes.
@@ -559,43 +559,43 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
 
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Part of the song").color(t.weak));
-        if ui.selectable_label(!v.s.looks.between && v.s.looks.part.is_none(), "Any").clicked() {
-            (v.s.looks.part, v.s.looks.between) = (None, false);
+        if ui.selectable_label(!page.between && page.part.is_none(), "Any").clicked() {
+            (page.part, page.between) = (None, false);
         }
         for (p, sec) in Section::ALL.iter().enumerate() {
             let n = items.iter().filter(|i| i.suits[p] && usable(i, flash_safe)).count();
-            let chosen = !v.s.looks.between && v.s.looks.part == Some(p);
+            let chosen = !page.between && page.part == Some(p);
             let text = RichText::new(format!("{} ({n})", sec.name()));
             let text = if n == 0 && !chosen { text.color(t.warn) } else { text };
             if ui.selectable_label(chosen, text).on_hover_text(sec.note()).clicked() {
-                (v.s.looks.part, v.s.looks.between) = (Some(p), false);
+                (page.part, page.between) = (Some(p), false);
             }
         }
         // (Its own colour only while it isn't chosen: it can't be read on the chosen one's fill.)
         let text = RichText::new("Between tracks");
-        let text = if v.s.looks.between { text } else { text.color(BETWEEN) };
-        if ui.selectable_label(v.s.looks.between, text).on_hover_text("What plays when the music has stopped").clicked() {
-            v.s.looks.between = true;
+        let text = if page.between { text } else { text.color(BETWEEN) };
+        if ui.selectable_label(page.between, text).on_hover_text("What plays when the music has stopped").clicked() {
+            page.between = true;
         }
     });
-    if v.s.looks.between {
-        between_tracks(v, ui);
+    if page.between {
+        between_tracks(engine, page, backdrop, ui);
         return;
     }
     let mut bulk = None;
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Show").color(t.weak));
         for (show, name) in [(Show::All, "All"), (Show::On, "Only on"), (Show::More, "More"), (Show::Yours, "Library and yours")] {
-            ui.selectable_value(&mut v.s.looks.show, show, name);
+            ui.selectable_value(&mut page.show, show, name);
         }
         let own = items.iter().filter(|i| i.own).count();
-        ui.selectable_value(&mut v.s.looks.show, Show::Stage, format!("This stage ({own})")).on_hover_text("Looks made for this stage. They are saved in its stage profile.");
-        if v.s.looks.show == Show::Stage {
+        ui.selectable_value(&mut page.show, Show::Stage, format!("This stage ({own})")).on_hover_text("Looks made for this stage. They are saved in its stage profile.");
+        if page.show == Show::Stage {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let some = !v.e.output.group_names().is_empty();
+                let some = !engine.output.group_names().is_empty();
                 let b = ui.add_enabled(some, egui::Button::new("+ New look for this stage"));
                 if b.on_disabled_hover_text("This stage has no groups yet. Make them under Design first.").clicked() {
-                    stage_look_ui::start_new(v, v.s.looks.part);
+                    stage_look_ui::start_new(engine, &mut page.editing, page.part);
                 }
             });
             return;
@@ -610,71 +610,71 @@ pub fn page(v: &mut View, ui: &mut egui::Ui) {
         if let Some(p) = part {
             ui.separator();
             ui.label(RichText::new("Order").color(t.weak));
-            let mine = &mut v.e.comp.director.own_order[p.index()].on;
+            let mine = &mut engine.comp.director.own_order[p.index()].on;
             let was = *mine;
             ui.selectable_value(mine, false, "Mixed up").on_hover_text("Auto deals them like cards: each has its turn, in another order each time");
             ui.selectable_value(mine, true, "In my order").on_hover_text("Auto plays them one after another, in the order of the cards. Skip goes to the next one.");
             if *mine != was {
                 let what = if *mine { "own order" } else { "mixed up" };
-                v.e.pressed(what, p.name());
+                engine.pressed(what, p.name());
             }
         }
     });
     ui.add_space(6.0);
 
-    let mut shown: Vec<&Item> = items.iter().filter(|i| matches(&v.s.looks, i)).collect();
+    let mut shown: Vec<&Item> = items.iter().filter(|i| matches(page, i)).collect();
     if let Some((_, order)) = &order {
         shown.sort_by_key(|i| order.iter().position(|x| x.0 == i.id));
     }
     if let Some(on) = bulk {
         for i in shown.iter().filter(|i| i.on != on) {
-            allow(&mut v.e.comp.director, &i.id, on);
+            allow(&mut engine.comp.director, &i.id, on);
         }
     }
-    let picked = v.s.looks.selected.clone();
+    let picked = page.selected.clone();
     let part = order.as_ref().map(|o| o.0);
-    let clicked = cards_and_detail(v, ui, &items, &shown, picked, order.map(|o| o.1));
+    let clicked = cards_and_detail(engine, page, backdrop, ui, &items, &shown, picked, order.map(|o| o.1));
     if let Some(id) = clicked.select {
-        v.s.looks.selected = Some(id);
+        page.selected = Some(id);
     }
     if let Some((part, (what, before))) = part.zip(clicked.moved) {
-        v.e.comp.director.move_before(part, engine_id(&what), before.as_deref().map(engine_id));
+        engine.comp.director.move_before(part, engine_id(&what), before.as_deref().map(engine_id));
     }
     if let Some((id, on)) = clicked.flip {
-        if v.e.switched_off.as_ref().is_some_and(|r| r.0 == id) {
-            v.e.switched_off = None;
+        if engine.switched_off.as_ref().is_some_and(|r| r.0 == id) {
+            engine.switched_off = None;
         }
-        v.e.pressed(if on { "allow" } else { "never use" }, &id);
-        allow(&mut v.e.comp.director, &id, on);
+        engine.pressed(if on { "allow" } else { "never use" }, &id);
+        allow(&mut engine.comp.director, &id, on);
     }
     if let Some((id, often)) = clicked.often {
-        set_often(&mut v.e.comp.director, &id, often);
+        set_often(&mut engine.comp.director, &id, often);
     }
     if let Some((id, drops)) = clicked.drops {
-        set_drops(&mut v.e.comp.director, &id, drops);
+        set_drops(&mut engine.comp.director, &id, drops);
     }
     if let Some((id, m)) = clicked.modifiers {
-        set_modifiers(&mut v.e.comp.director, &id, m);
+        set_modifiers(&mut engine.comp.director, &id, m);
     }
     if let Some(id) = clicked.try_it {
-        try_on_the_lights(v, &id);
+        try_on_the_lights(engine, &id);
     }
     if let Some(own) = clicked.edit.as_deref().and_then(|id| id.strip_prefix(stage_look::PREFIX)) {
-        stage_look_ui::start_editing(v, own);
+        stage_look_ui::start_editing(engine, &mut page.editing, own);
     }
 }
 
 /// The cards of `shown` in a grid, and the one picked (or live, or the first) large beside them.
-fn cards_and_detail(v: &mut View, ui: &mut egui::Ui, all: &[Item], shown: &[&Item], picked: Option<String>, order: Option<Vec<(String, Option<usize>)>>) -> Clicked {
+fn cards_and_detail(engine: &mut Engine, page: &mut State, backdrop: &crate::backdrop::State, ui: &mut egui::Ui, all: &[Item], shown: &[&Item], picked: Option<String>, order: Option<Vec<(String, Option<usize>)>>) -> Clicked {
     let t = theme::current();
     let mut clicked = Clicked::default();
-    let live = live(&v.e.comp).map(|l| l.0);
+    let live = live(&engine.comp).map(|l| l.0);
     let there = |id: &String| all.iter().any(|i| &i.id == id);
     let selected = picked.filter(there).or_else(|| live.clone().filter(there)).or_else(|| shown.first().map(|i| i.id.clone()));
-    let beat = v.e.comp.beat;
-    let now = Moment { beat, audio: v.e.bands, pal: v.e.comp.palettes.current(beat), flash_safe: v.e.comp.director.flash_safe, live, selected, order };
+    let beat = engine.comp.beat;
+    let now = Moment { beat, audio: engine.bands, pal: engine.comp.palettes.current(beat), flash_safe: engine.comp.director.flash_safe, live, selected, order };
     let height = ui.available_height();
-    let places = (stage::mini_places(&v.e.output), stage::lights_shape(v));
+    let places = (stage::mini_places(&engine.output), stage::lights_shape(engine));
     // As many cards across as fit beside it (with room for the scroll bar), so no strip is left empty.
     let across = ((ui.available_width() - DETAIL_W - 20.0) / (CARD.x + GAP)).floor().max(1.0);
     let grid_w = across * (CARD.x + GAP) + 8.0;
@@ -682,7 +682,7 @@ fn cards_and_detail(v: &mut View, ui: &mut egui::Ui, all: &[Item], shown: &[&Ite
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(Vec2::new(grid_w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
             if shown.is_empty() {
-                let none = v.s.looks.show == Show::Stage && !all.iter().any(|i| i.own);
+                let none = page.show == Show::Stage && !all.iter().any(|i| i.own);
                 ui.label(RichText::new(if none { "This stage has no looks of its own yet. Press \"New look for this stage\" to make one." } else { "Nothing matches. Clear the search or the filters." }).color(t.weak));
             }
             egui::ScrollArea::vertical().id_salt("looks_grid").auto_shrink([false, false]).show(ui, |ui| {
@@ -691,13 +691,13 @@ fn cards_and_detail(v: &mut View, ui: &mut egui::Ui, all: &[Item], shown: &[&Ite
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::splat(GAP);
                     for item in shown {
-                        cards.push(card(v, ui, item, &now, &places, held.as_ref().is_some_and(|h| h.0 == item.id), &mut clicked));
+                        cards.push(card(engine, page, ui, item, &now, &places, held.as_ref().is_some_and(|h| h.0 == item.id), &mut clicked));
                     }
                 });
                 if let (Some(held), Some(order)) = (held, &now.order) {
-                    clicked.moved = carry(v, ui, shown, &cards, order, &held.0, &now, &places);
+                    clicked.moved = carry(engine, page, ui, shown, &cards, order, &held.0, &now, &places);
                 }
-                if v.s.looks.show == Show::Stage && !shown.is_empty() {
+                if page.show == Show::Stage && !shown.is_empty() {
                     ui.label(RichText::new("Auto plays these only on this stage, about every third look in their part. They are saved in the stage profile: load another stage and they go with this one.").color(t.weak).size(t.text_size - 2.0));
                 }
             });
@@ -706,7 +706,7 @@ fn cards_and_detail(v: &mut View, ui: &mut egui::Ui, all: &[Item], shown: &[&Ite
         ui.allocate_ui_with_layout(Vec2::new(detail_w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
             if let Some(item) = now.selected.as_ref().and_then(|s| all.iter().find(|i| &i.id == s)) {
                 // (In the smallest window it is taller than its room.)
-                egui::ScrollArea::vertical().id_salt("look_detail").show(ui, |ui| detail(v, ui, item, &now, height, &mut clicked));
+                egui::ScrollArea::vertical().id_salt("look_detail").show(ui, |ui| detail(engine, page, backdrop, ui, item, &now, height, &mut clicked));
             }
         });
     });
@@ -714,9 +714,9 @@ fn cards_and_detail(v: &mut View, ui: &mut egui::Ui, all: &[Item], shown: &[&Ite
 }
 
 /// The stage, small, with one of its own looks on it: worked out ten times a second.
-fn small_picture<'a>(v: &'a mut View, id: &str, section: Section, time: f64) -> &'a Rig {
-    let lights = v.s.looks.small.get(id).is_none_or(|r| time - r.at > 0.1 || r.lights.len() != v.e.output.fixtures.len()).then(|| v.e.lights_of(id, section, 0.0));
-    let rig = v.s.looks.small.entry(id.to_string()).or_default();
+fn small_picture<'a>(engine: &Engine, page: &'a mut State, id: &str, section: Section, time: f64) -> &'a Rig {
+    let lights = page.small.get(id).is_none_or(|r| time - r.at > 0.1 || r.lights.len() != engine.output.fixtures.len()).then(|| engine.lights_of(id, section, 0.0));
+    let rig = page.small.entry(id.to_string()).or_default();
     if let Some(lights) = lights {
         *rig = Rig { at: time, of: id.to_string(), lights };
     }
@@ -724,7 +724,7 @@ fn small_picture<'a>(v: &'a mut View, id: &str, section: Section, time: f64) -> 
 }
 
 /// A card: its picture, its name and what it is for. `held`: it is being dragged, and this is where it was.
-fn card(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, places: &(Vec<Vec<(f32, f32)>>, f32), held: bool, clicked: &mut Clicked) -> Rect {
+fn card(engine: &mut Engine, page: &mut State, ui: &mut egui::Ui, item: &Item, now: &Moment, places: &(Vec<Vec<(f32, f32)>>, f32), held: bool, clicked: &mut Clicked) -> Rect {
     let t = theme::current();
     let (rect, r) = ui.allocate_exact_size(CARD, if now.order.is_some() { Sense::click_and_drag() } else { Sense::click() });
     if !ui.is_rect_visible(rect) {
@@ -735,7 +735,7 @@ fn card(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, places: &(Ve
     }
     let blocked = now.flash_safe && item.strobes;
     let time = ui.input(|i| i.time);
-    face(v, &ui.painter_at(rect), rect, item, now, places, time);
+    face(engine, page, &ui.painter_at(rect), rect, item, now, places, time);
     let left = rect.left() + 8.0;
     // The switch and the bars have their own clicks; the rest of the card selects.
     let sw = Rect::from_min_size(egui::pos2(left, rect.bottom() - 24.0), Vec2::new(34.0, 18.0));
@@ -750,7 +750,7 @@ fn card(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, places: &(Ve
     };
     let word = p.layout_no_wrap(word.to_string(), FontId::proportional(t.text_size - 3.5), colour);
     p.with_clip_rect(Rect::from_min_max(rect.min, egui::pos2(rect.right() - 26.0, rect.bottom()))).galley(egui::pos2(sw.right() + 6.0, sw.center().y - 7.0), word, colour);
-    if item.has_say() && !ordered(&v.e.comp.director, item) {
+    if item.has_say() && !ordered(&engine.comp.director, item) {
         let st = Rect::from_center_size(egui::pos2(rect.right() - 16.0, sw.center().y), Vec2::splat(20.0));
         let sr = ui.interact(st, ui.scope_id().with(("often", &item.id)), Sense::click());
         paint_often(ui.painter(), st.center(), item.often);
@@ -777,7 +777,7 @@ fn card(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, places: &(Ve
 }
 
 /// What can be seen on a card but for its switch.
-fn face(v: &mut View, p: &egui::Painter, rect: Rect, item: &Item, now: &Moment, places: &(Vec<Vec<(f32, f32)>>, f32), time: f64) {
+fn face(engine: &Engine, page: &mut State, p: &egui::Painter, rect: Rect, item: &Item, now: &Moment, places: &(Vec<Vec<(f32, f32)>>, f32), time: f64) {
     let t = theme::current();
     let blocked = now.flash_safe && item.strobes;
     p.rect_filled(rect, t.radius, t.panel);
@@ -785,9 +785,9 @@ fn face(v: &mut View, p: &egui::Painter, rect: Rect, item: &Item, now: &Moment, 
     p.rect_filled(pic, 3.0, Color32::BLACK);
     if item.own {
         let section = shown_in(item, None, Section::Drop);
-        stage::paint_mini(p, pic, places.1, &places.0, &small_picture(v, &item.id, section, time).lights);
+        stage::paint_mini(p, pic, places.1, &places.0, &small_picture(engine, page, &item.id, section, time).lights);
     } else if let Some(f) = frame_of(&item.id, now.beat, &now.audio, &now.pal) {
-        clips::paint_thumb(p, pic, &f);
+        fx_bits::paint_thumb(p, pic, &f);
     }
     if !item.on || blocked {
         p.rect_filled(pic, 3.0, Color32::from_black_alpha(120));
@@ -810,7 +810,7 @@ fn face(v: &mut View, p: &egui::Painter, rect: Rect, item: &Item, now: &Moment, 
     }
     let title = p.layout_no_wrap(item.title.clone(), theme::bold(t.text_size - 1.0), if item.on { t.text } else { t.weak });
     p.with_clip_rect(p.clip_rect().intersect(rect.shrink(6.0))).galley(egui::pos2(left, pic.bottom() + 4.0), title, t.text);
-    let found = found_by(item, &v.s.looks.search);
+    let found = found_by(item, &page.search);
     let under = match (item.yours, item.calm) {
         _ if found.is_some() => format!("{} · {}", item.parts(), found.unwrap_or_default()),
         (true, _) => format!("Library · {}", item.parts()),
@@ -839,7 +839,7 @@ fn beside(cards: &[Rect], at: egui::Pos2) -> Option<(usize, bool)> {
 /// A card is being dragged: it is seen under the mouse, and a line where it
 /// would go. Let go, it is that move: what, and before which card.
 #[allow(clippy::too_many_arguments)]
-fn carry(v: &mut View, ui: &mut egui::Ui, shown: &[&Item], cards: &[Rect], order: &[(String, Option<usize>)], held: &str, now: &Moment, places: &(Vec<Vec<(f32, f32)>>, f32)) -> Option<(String, Option<String>)> {
+fn carry(engine: &Engine, page: &mut State, ui: &mut egui::Ui, shown: &[&Item], cards: &[Rect], order: &[(String, Option<usize>)], held: &str, now: &Moment, places: &(Vec<Vec<(f32, f32)>>, f32)) -> Option<(String, Option<String>)> {
     let t = theme::current();
     let at = ui.input(|i| i.pointer.interact_pos())?;
     let room = ui.clip_rect();
@@ -852,7 +852,7 @@ fn carry(v: &mut View, ui: &mut egui::Ui, shown: &[&Item], cards: &[Rect], order
     if let Some(item) = shown.iter().find(|i| i.id == held) {
         let rect = Rect::from_min_size(at + Vec2::new(8.0, 8.0), Vec2::new(CARD.x, 112.0));
         over.add(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(190) }.as_shape(rect, t.radius));
-        face(v, &over, rect, item, now, places, ui.input(|i| i.time));
+        face(engine, page, &over, rect, item, now, places, ui.input(|i| i.time));
         over.rect_stroke(rect, t.radius, Stroke::new(1.0, t.line), StrokeKind::Inside);
     }
     // Near the edge the cards move on under it.
@@ -881,27 +881,27 @@ fn shown_in(item: &Item, picked: Option<usize>, playing: Section) -> Section {
     picked.filter(suits).or(Some(playing).filter(suits)).or_else(|| Section::ALL.into_iter().find(suits)).unwrap_or(Section::Pause)
 }
 
-fn detail(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, height: f32, clicked: &mut Clicked) {
+fn detail(engine: &mut Engine, page: &mut State, backdrop: &crate::backdrop::State, ui: &mut egui::Ui, item: &Item, now: &Moment, height: f32, clicked: &mut Clicked) {
     let t = theme::current();
     egui::Frame::new().fill(t.panel).stroke(crate::theme::edge()).corner_radius(t.radius + 2).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         // Large, on the stage itself. Thirty times a second is plenty, and leaves the engine alone.
-        let section = shown_in(item, v.s.looks.part, v.e.comp.sections.current());
+        let section = shown_in(item, page.part, engine.comp.sections.current());
         let time = ui.input(|i| i.time);
-        let rig = &v.s.looks.rig;
-        if time - rig.at > 0.032 || rig.of != item.id || rig.lights.len() != v.e.output.fixtures.len() {
-            let lights = v.e.lights_of(engine_id(&item.id), section, 0.0);
-            v.s.looks.rig = Rig { at: time, of: item.id.clone(), lights };
+        let rig = &page.rig;
+        if time - rig.at > 0.032 || rig.of != item.id || rig.lights.len() != engine.output.fixtures.len() {
+            let lights = engine.lights_of(engine_id(&item.id), section, 0.0);
+            page.rig = Rig { at: time, of: item.id.clone(), lights };
         }
         let w = ui.available_width();
         // As tall as leaves the words and buttons under it on the page.
         let inside = ui.painter().layout(item.inside.clone(), FontId::proportional(t.text_size - 2.0), t.weak, w).size().y;
         let drops = item.has_say() && item.suits[4];
         // (In an order of the DJ's own each has one turn a round.)
-        let often = item.has_say() && !ordered(&v.e.comp.director, item);
+        let often = item.has_say() && !ordered(&engine.comp.director, item);
         let rows = [often, drops].iter().filter(|r| **r).count() as f32;
         let size = Vec2::new(w, (height - 230.0 - inside - rows * 62.0).clamp(96.0, w));
-        stage::paint_close_up(ui, v, &v.s.looks.rig.lights, size);
+        stage::paint_close_up(ui, engine, backdrop, &page.rig.lights, size);
         ui.add_space(4.0);
         ui.label(RichText::new(&item.title).font(theme::bold(t.text_size + 3.0)));
         let what = match (item.yours, item.parts()) {
@@ -922,7 +922,7 @@ fn detail(v: &mut View, ui: &mut egui::Ui, item: &Item, now: &Moment, height: f3
             if item.own && ui.add(egui::Button::new("Edit").min_size(Vec2::new(0.0, 28.0))).clicked() {
                 clicked.edit = Some(item.id.clone());
             }
-            let d = &v.e.comp.director;
+            let d = &engine.comp.director;
             let mut m = d.look_modifiers.get(engine_id(&item.id)).copied().unwrap_or_default();
             // (One of the stage's own can have them on its groups instead.)
             let by_group = item.own && d.stage_looks.iter().any(|l| l.engine_id() == item.id && l.pieces.iter().any(|p| !p.modifiers.is_none()));
@@ -983,8 +983,8 @@ fn allow_calm(d: &mut DirectorSettings, id: &str, on: bool) {
 }
 
 /// What can be chosen for between tracks.
-fn calm_items(v: &View) -> Vec<Item> {
-    let on = Director::calm_now(&v.e.comp.director);
+fn calm_items(engine: &Engine) -> Vec<Item> {
+    let on = Director::calm_now(&engine.comp.director);
     let item = |id: String, title: String, suits: [bool; 5], yours: bool, inside: String| {
         let is_on = on.contains(&engine_id(&id));
         Item { title, yours, own: false, suits, strobes: false, on: is_on, often: Often::Normal, drops: Drops::Any, calm: true, stays_on: is_on && on.len() == 1, inside, id }
@@ -1000,25 +1000,25 @@ fn calm_items(v: &View) -> Vec<Item> {
 }
 
 /// What plays when the music stops.
-fn between_tracks(v: &mut View, ui: &mut egui::Ui) {
+fn between_tracks(engine: &mut Engine, page: &mut State, backdrop: &crate::backdrop::State, ui: &mut egui::Ui) {
     let t = theme::current();
-    let items = calm_items(v);
+    let items = calm_items(engine);
     let n = items.iter().filter(|i| i.on).count();
     let turns = if n > 1 { format!("The {n} that are on take turns, a new one about every {} bars.", CALM_BARS) } else { "Switch on more and they take turns.".to_string() };
     ui.label(RichText::new(format!("When the music has stopped for 12 seconds, the lights go to a calm look until it is back. {turns}")).color(t.weak));
     ui.label(RichText::new("Only calm ones that need no beat and no sound are here. These switches are separate from the other tabs'.").color(t.weak).size(t.text_size - 2.0));
     ui.add_space(6.0);
     let shown: Vec<&Item> = items.iter().collect();
-    let picked = v.s.looks.calm_selected.clone();
-    let clicked = cards_and_detail(v, ui, &items, &shown, picked, None);
+    let picked = page.calm_selected.clone();
+    let clicked = cards_and_detail(engine, page, backdrop, ui, &items, &shown, picked, None);
     if let Some(id) = clicked.select {
-        v.s.looks.calm_selected = Some(id);
+        page.calm_selected = Some(id);
     }
     if let Some((id, on)) = clicked.flip {
-        allow_calm(&mut v.e.comp.director, &id, on);
+        allow_calm(&mut engine.comp.director, &id, on);
     }
     if let Some(id) = clicked.try_it {
-        try_on_the_lights(v, &id);
+        try_on_the_lights(engine, &id);
     }
 }
 

@@ -6,9 +6,11 @@
 //! and nothing is drawn there. During a mix that side is shared: the track
 //! playing above, the next one, as soon as it is heard, below it.
 
+use crate::places::Nav;
+use crate::engine::Engine;
 use crate::ahead::{self, Coming, Sight};
 use crate::widgets::column;
-use crate::{theme, View};
+use crate::{theme};
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use lumen_core::{AudioBand, Section};
 use std::collections::VecDeque;
@@ -120,14 +122,14 @@ enum Kind {
 }
 
 /// The strip at the top of the Live page.
-pub fn strip(v: &mut View, ui: &mut egui::Ui) {
-    draw(v, ui, Kind::Live);
+pub fn strip(engine: &mut Engine, history: &mut History, updates: &mut crate::updates_ui::State, nav: &mut Nav, ui: &mut egui::Ui) {
+    draw(engine, history, updates, nav, ui, Kind::Live);
     ui.add_space(8.0);
 }
 
 /// The strip of Performance mode, with the track's name on the part already played.
-pub fn perform_strip(v: &mut View, ui: &mut egui::Ui) {
-    draw(v, ui, Kind::Perform);
+pub fn perform_strip(engine: &mut Engine, history: &mut History, updates: &mut crate::updates_ui::State, nav: &mut Nav, ui: &mut egui::Ui) {
+    draw(engine, history, updates, nav, ui, Kind::Perform);
 }
 
 /// Which of the tags over the coming parts have room for their words: each
@@ -138,39 +140,39 @@ fn tags_that_fit(tags: &[(f32, f32)]) -> Vec<bool> {
     (0..tags.len()).map(|i| tags.get(i + 1).is_none_or(|next| tags[i].0 + tags[i].1 + 2.0 <= next.0)).collect()
 }
 
-fn draw(v: &mut View, ui: &mut egui::Ui, kind: Kind) {
+fn draw(engine: &mut Engine, history: &mut History, updates: &mut crate::updates_ui::State, nav: &mut Nav, ui: &mut egui::Ui, kind: Kind) {
     let t = theme::current();
     let now = ui.input(|i| i.time);
-    let bands = v.e.bands;
+    let bands = engine.bands;
     let sample = Sample {
         t: now,
         low: bands.get(AudioBand::Sub).max(bands.get(AudioBand::Bass)),
         mid: bands.get(AudioBand::LowMid).max(bands.get(AudioBand::HighMid)),
         high: bands.get(AudioBand::High),
-        section: v.e.comp.sections.current(),
-        beat: v.e.comp.beat,
+        section: engine.comp.sections.current(),
+        beat: engine.comp.beat,
     };
-    v.s.wave.push(sample);
+    history.push(sample);
 
     let height = if kind == Kind::Live { 88.0 } else { 78.0 };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), if kind == Kind::Live { Sense::click() } else { Sense::hover() });
     let p = ui.painter_at(rect);
     theme::card(&p, rect, t.radius + 2);
-    let at = Place::new(rect, v.e.comp.bpm);
+    let at = Place::new(rect, engine.comp.bpm);
 
-    behind(v, &p, &at, now);
-    ahead(v, ui, &p, &at, kind);
-    missing(v, ui, &p, &at);
+    behind(history, &p, &at, now);
+    ahead(engine, ui, &p, &at, kind);
+    missing(engine, nav, ui, &p, &at);
     if kind == Kind::Perform {
-        name(v, ui, &p, &at);
+        name(engine, ui, &p, &at);
     }
     p.rect_stroke(rect, t.radius + 2, theme::edge(), egui::StrokeKind::Inside);
     // Now.
     p.rect_filled(Rect::from_min_max(Pos2::new(at.now_x - 1.0, rect.top()), Pos2::new(at.now_x + 2.0, rect.bottom() - 3.0)), 0.0, Color32::WHITE);
     if kind == Kind::Live {
-        crate::updates_ui::notice(v, ui, &p, at.rect, at.now_x);
-        readouts(v, ui, &p, &at);
-        resp.context_menu(|ui| crate::parts_ui::menu(v, ui));
+        crate::updates_ui::notice(engine, updates, nav, ui, &p, at.rect, at.now_x);
+        readouts(engine, ui, &p, &at);
+        resp.context_menu(|ui| crate::parts_ui::menu(engine, nav, ui));
     }
     let right = if kind == Kind::Live { " Right-click to correct the track's parts." } else { "" };
     resp.on_hover_text(format!("Left of the white line: the last {BEHIND:.0} bars, as Kickline heard them. Right of it: the next {AHEAD:.0}, from the track's own file, while the lights follow the track; in a mix the next track is under it. Blue is bass, orange the mids, white the highs; the line underneath is the song's parts.{right}"));
@@ -178,8 +180,8 @@ fn draw(v: &mut View, ui: &mut egui::Ui, kind: Kind) {
 
 /// The music source that isn't there, where the music would be. At a gig
 /// nobody looks in Setup › Music to find out why the lights don't move.
-fn missing(v: &mut View, ui: &mut egui::Ui, p: &egui::Painter, at: &Place) {
-    let Some(name) = v.e.missing.clone() else { return };
+fn missing(engine: &mut Engine, nav: &mut Nav, ui: &mut egui::Ui, p: &egui::Painter, at: &Place) {
+    let Some(name) = engine.missing.clone() else { return };
     let t = theme::current();
     let (x, mid) = (at.now_x + 24.0, at.area.center().y);
     // (The words first, then what to do about it; a long name is cut short to leave it room.)
@@ -195,8 +197,7 @@ fn missing(v: &mut View, ui: &mut egui::Ui, p: &egui::Painter, at: &Place) {
     let mut place = ui.new_child(egui::UiBuilder::new().max_rect(button));
     let word = egui::RichText::new("Choose another").font(theme::bold(t.text_size - 1.0));
     if place.add_sized(button.size(), egui::Button::new(word)).clicked() {
-        v.s.mode = crate::places::Mode::Setup;
-        v.s.page = crate::places::Page::Music;
+        nav.setup(crate::places::Page::Music);
     }
 }
 
@@ -206,11 +207,11 @@ fn reach(before: Option<f32>, x: f32, step: f32) -> f32 {
 }
 
 /// What has been heard, and the parts the lights played.
-fn behind(v: &View, p: &egui::Painter, at: &Place, now: f64) {
+fn behind(history: &History, p: &egui::Painter, at: &Place, now: f64) {
     let step = (at.second * 0.033).max(1.5);
     let mut before: Option<&Sample> = None;
     let mut stretch: Option<(Section, f32, f32)> = None;
-    for s in &v.s.wave.samples {
+    for s in &history.samples {
         let x = at.x(s.t - now);
         if x < at.rect.left() - 2.0 {
             continue;
@@ -239,20 +240,20 @@ fn behind(v: &View, p: &egui::Painter, at: &Place, now: f64) {
 }
 
 /// What is still to come, as far as it is known.
-fn ahead(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place, kind: Kind) {
+fn ahead(engine: &Engine, ui: &egui::Ui, p: &egui::Painter, at: &Place, kind: Kind) {
     let t = theme::current();
     // (The past is drawn a little over the line: this side of it is clean.)
     let side = Rect::from_min_max(Pos2::new(at.now_x, at.rect.top()), at.rect.max);
     p.rect_filled(side, t.radius + 2, t.panel);
-    let off = matches!(v.e.audio, crate::engine::AudioSource::Off);
-    let listening = v.e.comp.sections.listening() && !v.e.comp.idle;
+    let off = matches!(engine.audio, crate::engine::AudioSource::Off);
+    let listening = engine.comp.sections.listening() && !engine.comp.idle;
     let note = |words: &str| {
         let size = if kind == Kind::Live { 16.0 } else { 18.0 };
         p.text(Pos2::new(at.now_x + 24.0, at.area.center().y), egui::Align2::LEFT_CENTER, words, egui::FontId::proportional(size), t.weak);
     };
-    let a = match v.e.sight(std::time::Instant::now()) {
+    let a = match engine.sight(std::time::Instant::now()) {
         // (Which one, and a way to choose another: `missing`.)
-        _ if v.e.missing.is_some() => return,
+        _ if engine.missing.is_some() => return,
         _ if off => return note("Pick an audio source to see the music here"),
         Sight::Track(a) => a,
         Sight::Checking => {
@@ -279,10 +280,10 @@ fn ahead(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place, kind: Kind) {
         p.rect_filled(place, t.radius, t.panel.gamma_multiply(0.86));
         p.galley(place.min + Vec2::new(6.0, 0.0), words, t.text);
     };
-    let Some((next, b)) = v.e.next_sight(std::time::Instant::now()) else {
+    let Some((next, b)) = engine.next_sight(std::time::Instant::now()) else {
         to_come(ui, p, at, &a, if big { (18.0, 28.0) } else { (14.0, 22.0) }, 8.0);
         // (Ready on the other deck, and not to be heard yet: its name is all.)
-        if let Some(next) = &v.e.mix.next_waits {
+        if let Some(next) = &engine.mix.next_waits {
             name(next, at.area.bottom(), None);
         }
         return;
@@ -349,11 +350,11 @@ fn to_come(ui: &egui::Ui, p: &egui::Painter, at: &Place, a: &ahead::Ahead, (size
 }
 
 /// The track's name, the time and how far it is followed, over the part already played.
-fn name(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
+fn name(engine: &Engine, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
     let t = theme::current();
     p.rect_filled(Rect::from_min_max(at.rect.min, Pos2::new(at.now_x - 1.0, at.rect.bottom() - LINE_ROOM)), t.radius + 2, t.panel.gamma_multiply(0.8));
-    let (track, time) = v.e.now_playing(std::time::Instant::now()).map(|l| crate::play::track_and_time(&l)).unwrap_or(("No track recognised".into(), String::new()));
-    let heard = v.e.track.lock.is_some();
+    let (track, time) = engine.now_playing(std::time::Instant::now()).map(|l| crate::names::track_and_time(&l)).unwrap_or(("No track recognised".into(), String::new()));
+    let heard = engine.track.lock.is_some();
     let time = p.layout_no_wrap(time, egui::FontId::proportional(20.0), theme::mix(t.weak, t.text, 0.5));
     // (The time keeps its room: a long title is cut short.)
     let room = at.now_x - at.rect.left() - 28.0 - if time.size().x > 0.0 { time.size().x + 10.0 } else { 0.0 };
@@ -362,7 +363,7 @@ fn name(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
     let (wide, base) = (title.size().x, at.rect.top() + 8.0 + title.size().y);
     p.galley(Pos2::new(left, at.rect.top() + 8.0), title, t.text);
     p.galley(Pos2::new(left + wide + 10.0, base - time.size().y - 1.0), time, t.text);
-    let (word, colour, _) = crate::auto::trust(v);
+    let (word, colour, _) = crate::auto::trust(engine);
     p.text(Pos2::new(left, at.rect.top() + 38.0), egui::Align2::LEFT_TOP, word, theme::bold(16.0), colour);
 }
 
@@ -375,16 +376,16 @@ fn beats_line(beats: u32, sure: Option<f32>) -> String {
 }
 
 /// The tempo and the part, big, over what has been: never over what is to come.
-fn readouts(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
+fn readouts(engine: &Engine, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
     let t = theme::current();
-    let src = v.e.clock_out.source;
+    let src = engine.clock_out.source;
     let synced = src != lumen_core::ClockSource::Manual;
     let big = theme::bold(34.0);
     let small = egui::FontId::proportional(t.text_size - 3.0);
     let back = t.panel.gamma_multiply(0.93);
     let bpm_box = Rect::from_min_size(at.rect.min + Vec2::new(8.0, 8.0), Vec2::new(128.0, 62.0));
     p.rect_filled(bpm_box, t.radius, back);
-    p.text(bpm_box.min + Vec2::new(10.0, 4.0), egui::Align2::LEFT_TOP, format!("{:.1}", v.e.comp.bpm), big.clone(), t.text);
+    p.text(bpm_box.min + Vec2::new(10.0, 4.0), egui::Align2::LEFT_TOP, format!("{:.1}", engine.comp.bpm), big.clone(), t.text);
     p.text(bpm_box.min + Vec2::new(10.0, 43.0), egui::Align2::LEFT_TOP, match src {
         lumen_core::ClockSource::Audio => "BPM · MUSIC",
         lumen_core::ClockSource::Link => "BPM · LINK",
@@ -392,10 +393,10 @@ fn readouts(v: &View, ui: &egui::Ui, p: &egui::Painter, at: &Place) {
         lumen_core::ClockSource::Manual => "BPM",
     }, small.clone(), if synced { t.ok } else { t.weak });
 
-    let sec = v.e.comp.sections.current();
-    let listening = v.e.comp.sections.listening() && !matches!(v.e.audio, crate::engine::AudioSource::Off);
-    let (name, col) = if listening { (sec.name().to_uppercase(), crate::theme::section_color(sec)) } else { (if v.e.missing.is_some() { "NO MUSIC" } else { "LISTENING" }.to_string(), t.weak) };
-    let sub = if listening { beats_line(v.e.comp.sections.beats_in, (!v.e.comp.sections.following_map() && !v.e.comp.quiet).then_some(v.e.comp.sections.reading.confidence)) } else { if v.e.missing.is_some() { "" } else { "waiting for music" }.to_string() };
+    let sec = engine.comp.sections.current();
+    let listening = engine.comp.sections.listening() && !matches!(engine.audio, crate::engine::AudioSource::Off);
+    let (name, col) = if listening { (sec.name().to_uppercase(), crate::theme::section_color(sec)) } else { (if engine.missing.is_some() { "NO MUSIC" } else { "LISTENING" }.to_string(), t.weak) };
+    let sub = if listening { beats_line(engine.comp.sections.beats_in, (!engine.comp.sections.following_map() && !engine.comp.quiet).then_some(engine.comp.sections.reading.confidence)) } else { if engine.missing.is_some() { "" } else { "waiting for music" }.to_string() };
     let left = bpm_box.right() + 10.0;
     let sec_box = Rect::from_min_size(Pos2::new(left, bpm_box.top()), Vec2::new((at.now_x - 6.0 - left).min(200.0), 62.0));
     p.rect_filled(sec_box, t.radius, back);

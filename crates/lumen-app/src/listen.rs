@@ -7,7 +7,7 @@
 //! thread of its own too, behind the lights' in the queue.
 
 use crate::engine::{AudioSource, Engine};
-use crate::project::Project;
+use crate::show::Project;
 use crate::rekordbox::{Loaded, Lock};
 use crate::shown::Shown;
 use lumen_audio::player::{Player, Reader};

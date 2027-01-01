@@ -442,7 +442,7 @@ fn a_track_on_the_face(settings: impl Fn(&mut lumen_core::DirectorSettings), eac
 }
 
 /// The same on another stage.
-fn a_track_on(p: crate::project::Project, settings: impl Fn(&mut lumen_core::DirectorSettings), mut each: impl FnMut(&Engine, f64)) {
+fn a_track_on(p: crate::show::Project, settings: impl Fn(&mut lumen_core::DirectorSettings), mut each: impl FnMut(&Engine, f64)) {
     use lumen_core::anlz::{Analysis, GridBeat};
     use lumen_core::trackparts::{DropSize, TrackParts};
     use lumen_core::{AudioBand as B, Section as S};

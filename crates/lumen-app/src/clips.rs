@@ -1,60 +1,17 @@
+use crate::engine::Engine;
 use crate::drive_ui::{self, Moves};
 use crate::util::band_combo;
-use crate::fx_library_ui::{self, trouble_with, Trouble};
-use crate::{theme, View};
+use crate::fx_bits::{self, c32, paint_edit, paint_thumb, rgb_button, thumb, trouble_with, Trouble};
+use crate::places::{Go, Nav};
+use crate::{theme};
 use eframe::egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
-use lumen_core::{fx, AudioBands, Frame};
+use lumen_core::{fx, AudioBands};
 use eframe::egui;
 use lumen_core::drive::{effect_id, Drives, LEVEL, SPEED, SPEEDS};
 use lumen_core::palette::Rgb;
 use lumen_core::params::Param;
 use lumen_core::scenes::shown;
-use lumen_core::{AudioBand, AudioLink, BlendMode, Clip, Effect, Generator, LayerLook, Paint, Palette, Section, Transport, StripClip, StripEffect, StripPixel};
-
-fn c32(c: Rgb) -> Color32 {
-    Color32::from_rgb((c[0].clamp(0.0, 1.0) * 255.0) as u8, (c[1].clamp(0.0, 1.0) * 255.0) as u8, (c[2].clamp(0.0, 1.0) * 255.0) as u8)
-}
-
-/// Colour button that treats the values as the 0..1 levels sent to the LEDs
-/// (egui's own rgb button assumes linear light and shows them too bright).
-fn rgb_button(ui: &mut egui::Ui, c: &mut Rgb) -> egui::Response {
-    let mut b = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-    let r = ui.color_edit_button_srgb(&mut b);
-    if r.changed() {
-        *c = b.map(|v| v as f32 / 255.0);
-    }
-    r
-}
-
-fn swatch(ui: &mut egui::Ui, c: Rgb, size: Vec2, selected: bool) -> egui::Response {
-    let t = theme::current();
-    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
-    ui.painter().rect_filled(r, 3.0, c32(c));
-    let stroke = if selected { Stroke::new(2.5, t.text) } else if resp.hovered() { Stroke::new(1.5, t.weak) } else { Stroke::new(1.0, t.line) };
-    ui.painter().rect_stroke(r, 3.0, stroke, StrokeKind::Outside);
-    resp
-}
-
-/// Colour picker for a clip: one of the four palette colours, or a fixed colour.
-pub fn paint_edit(ui: &mut egui::Ui, paint: &mut Paint, palette: &[Rgb; 4]) {
-    ui.horizontal(|ui| {
-        ui.label("Colour");
-        for i in 0..4u8 {
-            let sel = *paint == Paint::Slot(i);
-            if swatch(ui, palette[i as usize], Vec2::new(22.0, 22.0), sel).on_hover_text(format!("Palette colour {} (follows palette changes)", i + 1)).clicked() {
-                *paint = Paint::Slot(i);
-            }
-        }
-        ui.separator();
-        let mut fixed = paint.resolve(palette);
-        let was_fixed = matches!(paint, Paint::Rgb(_));
-        let r = rgb_button(ui, &mut fixed).on_hover_text("A fixed colour that ignores the palette");
-        if r.changed() || (r.clicked() && !was_fixed) {
-            *paint = Paint::Rgb(fixed);
-        }
-        ui.label(RichText::new(if was_fixed { "fixed" } else { "palette" }).color(theme::current().weak));
-    });
-}
+use lumen_core::{AudioBand, AudioLink, BlendMode, Clip, Effect, Generator, LayerLook, Paint, Palette, Section, Transport, StripClip, StripEffect};
 
 /// One of a layer's effects: its name, and its numbers. The one that matters
 /// most can move by itself. Whether it is to be taken off.
@@ -78,108 +35,6 @@ fn effect_row(ui: &mut egui::Ui, m: &mut Moves, (li, ei): (usize, usize), e: &mu
         ui.add(egui::Slider::new(per_beat, 0.25..=8.0).text("per beat"));
     }
     off
-}
-
-/// One clip slot: a live mini-preview of the clip with its name on top.
-/// An effect drawn small (32 × 18), for thumbnails. Strip effects run along
-/// four little strips so you can see them move.
-pub fn thumb(g: &Generator, beat: f64, audio: &AudioBands, palette: &[Rgb; 4]) -> Frame {
-    match g {
-        Generator::Strip(sc) => thumb_strips(&|px| sc.shade(px, beat, audio, palette)),
-        Generator::Library(c) if c.strip => match c.player(beat, audio, palette) {
-            Some(p) => thumb_strips(&|px| p.shade(px)),
-            None => Frame::transparent(32, 18),
-        },
-        _ => {
-            let mut f = Frame::transparent(32, 18);
-            g.render(&mut f, beat, audio, palette);
-            f
-        }
-    }
-}
-
-/// The same, but never a black square: under what it shows now lies, dimmer,
-/// the moment it has most to show. (Between two kicks a kick effect is dark,
-/// and nothing told it from the others.)
-pub fn thumb_lit(g: &Generator, beat: f64, audio: &AudioBands, palette: &[Rgb; 4], under: f32) -> Frame {
-    let mut f = thumb(g, beat, audio, palette);
-    let still = fullest(g, palette);
-    for (now, most) in f.pixels.iter_mut().zip(&still.pixels) {
-        // (As they come out on the black under them.)
-        let up = |a: f32, b: f32| (a * now.a).max(b * most.a * under);
-        *now = lumen_core::Rgba { r: up(now.r, most.r), g: up(now.g, most.g), b: up(now.b, most.b), a: 1.0 };
-    }
-    f
-}
-
-/// The moment of a bar in which an effect has most to show, with everything in the music at its height.
-/// Worked out once for each effect as it is set, in these colours.
-fn fullest(g: &Generator, palette: &[Rgb; 4]) -> std::rc::Rc<Frame> {
-    use std::hash::{Hash, Hasher};
-    thread_local!(static KEPT: std::cell::RefCell<std::collections::HashMap<u64, std::rc::Rc<Frame>>> = Default::default());
-    let mut h = std::hash::DefaultHasher::new();
-    format!("{g:?}{palette:?}").hash(&mut h);
-    let key = h.finish();
-    if let Some(f) = KEPT.with_borrow(|k| k.get(&key).cloned()) {
-        return f;
-    }
-    let bright = |f: &Frame| f.pixels.iter().map(|p| p.a * p.r.max(p.g).max(p.b)).sum::<f32>();
-    let loud = AudioBands { values: [1.0; 11], hits: [1; 5], raw: [1.0; 6] };
-    let best = (0..16).map(|k| thumb(g, k as f64 * 0.25 + 0.05, &loud, palette)).max_by(|a, b| bright(a).total_cmp(&bright(b))).expect("sixteen of them");
-    let best = std::rc::Rc::new(best);
-    KEPT.with_borrow_mut(|k| {
-        // (Dragging a slider makes a new one each time.)
-        if k.len() > 200 {
-            k.clear();
-        }
-        k.insert(key, best.clone());
-    });
-    best
-}
-
-fn thumb_strips(shade: &dyn Fn(StripPixel) -> lumen_core::Rgba) -> Frame {
-    let mut f = Frame::transparent(32, 18);
-    for (k, row) in [2usize, 6, 10, 14].into_iter().enumerate() {
-        for x in 0..32 {
-            let col = shade(StripPixel { fixture: k, fixtures: 4, index: x, count: 32, x: x as f32 / 31.0, y: 0.0 });
-            f.pixels[row * 32 + x] = col;
-            f.pixels[(row + 1) * 32 + x] = col;
-        }
-    }
-    f
-}
-
-/// The same for an effect file, got or not.
-pub fn thumb_effect(e: &std::sync::Arc<fx::EffectFile>, settings: &std::collections::BTreeMap<String, f32>, paint: Paint, beat: f64, audio: &AudioBands, palette: &[Rgb; 4]) -> Frame {
-    let p = fx::Player::new(e.clone(), settings, paint, beat, audio, palette);
-    if e.is_strip() {
-        return thumb_strips(&|px| p.shade(px));
-    }
-    let mut f = Frame::transparent(32, 18);
-    p.draw(&mut f);
-    f
-}
-
-/// Paint a thumbnail frame into `inner`.
-pub fn paint_thumb(p: &egui::Painter, inner: Rect, f: &Frame) {
-    let (cw, ch) = (inner.width() / f.width as f32, inner.height() / f.height as f32);
-    let painter = p.with_clip_rect(inner.shrink(1.0));
-    for y in 0..f.height {
-        for x in 0..f.width {
-            let px = f.get(x, y);
-            if px.a <= 0.0 {
-                continue;
-            }
-            let k = px.a.clamp(0.0, 1.0);
-            let col = Color32::from_rgb(
-                (px.r.clamp(0.0, 1.0) * k * 255.0) as u8,
-                (px.g.clamp(0.0, 1.0) * k * 255.0) as u8,
-                (px.b.clamp(0.0, 1.0) * k * 255.0) as u8,
-            );
-            let r = Rect::from_min_size(inner.min + Vec2::new(x as f32 * cw, y as f32 * ch), Vec2::new(cw + 0.5, ch + 0.5));
-            painter.rect_filled(r, 0.0, col);
-        }
-    }
 }
 
 fn clip_cell(ui: &mut egui::Ui, size: Vec2, clip: Option<&Clip>, active: bool, color: Color32, beat: f64, audio: &AudioBands, palette: &[Rgb; 4]) -> egui::Response {
@@ -338,10 +193,10 @@ const CHANGE_LABEL: &str = "Change";
 
 /// The palettes, Next, when it changes, and Edit, along one line. The
 /// swatches take the width the buttons leave, so all of them stay in sight.
-pub fn palette_row(app: &mut View, ui: &mut egui::Ui) {
+pub fn palette_row(engine: &mut Engine, play: &mut State, ui: &mut egui::Ui) {
     let t = theme::current();
-    let beat = app.e.comp.beat;
-    let pals = &mut app.e.comp.palettes;
+    let beat = engine.comp.beat;
+    let pals = &mut engine.comp.palettes;
     let mut pick = None;
     let mut edit = false;
     let size = t.text_size - 2.0;
@@ -395,7 +250,7 @@ pub fn palette_row(app: &mut View, ui: &mut egui::Ui) {
         pals.select(i, beat);
     }
     if edit {
-        app.s.play.inspect = Some(Inspect::Palette);
+        play.inspect = Some(Inspect::Palette);
     }
 }
 
@@ -415,14 +270,14 @@ pub fn palette_chip(ui: &mut egui::Ui, p: &Palette, active: bool, size: Vec2) ->
 
 /// The right-hand panel on the Play screen when something is selected.
 /// Returns false when it should close.
-pub fn inspector(app: &mut View, ui: &mut egui::Ui, groups: &[String]) -> bool {
+pub fn inspector(engine: &mut Engine, play: &mut State, fx: &crate::fx_library::Handle, nav: &mut Nav, ui: &mut egui::Ui, groups: &[String]) -> bool {
     let t = theme::current();
-    let Some(what) = app.s.play.inspect else { return false };
+    let Some(what) = play.inspect else { return false };
     let mut open = true;
     let title = match what {
-        Inspect::Layer(l) => app.e.comp.layers.get(l).map(|l| l.name.clone()).unwrap_or_default(),
-        Inspect::Clip(l, c) => match app.e.comp.layers.get(l).and_then(|x| x.clips.get(c)) {
-            Some(Some(clip)) if !app.s.play.browsing => shown(&clip.name).into_owned(),
+        Inspect::Layer(l) => engine.comp.layers.get(l).map(|l| l.name.clone()).unwrap_or_default(),
+        Inspect::Clip(l, c) => match engine.comp.layers.get(l).and_then(|x| x.clips.get(c)) {
+            Some(Some(clip)) if !play.browsing => shown(&clip.name).into_owned(),
             Some(_) => "Add an effect".into(),
             None => String::new(),
         },
@@ -439,9 +294,9 @@ pub fn inspector(app: &mut View, ui: &mut egui::Ui, groups: &[String]) -> bool {
     });
     ui.separator();
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match what {
-        Inspect::Layer(l) if l < app.e.comp.layers.len() => layer_inspector(app, ui, l, groups),
-        Inspect::Clip(l, c) if l < app.e.comp.layers.len() && c < app.e.comp.columns => clip_inspector(app, ui, l, c),
-        Inspect::Palette => palette_editor(app, ui),
+        Inspect::Layer(l) if l < engine.comp.layers.len() => layer_inspector(engine, play, ui, l, groups),
+        Inspect::Clip(l, c) if l < engine.comp.layers.len() && c < engine.comp.columns => clip_inspector(engine, play, fx, nav, ui, l, c),
+        Inspect::Palette => palette_editor(engine, ui),
         _ => open = false,
     });
     open
@@ -453,14 +308,14 @@ fn section_label(ui: &mut egui::Ui, s: &str) {
     ui.label(RichText::new(s).font(theme::bold(t.text_size - 1.0)).color(t.weak));
 }
 
-fn layer_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, groups: &[String]) {
+fn layer_inspector(engine: &mut Engine, play: &mut State, ui: &mut egui::Ui, li: usize, groups: &[String]) {
     let t = theme::current();
     let mut remove = false;
     let mut stop = false;
-    let cols = app.e.comp.columns;
+    let cols = engine.comp.columns;
     let side = ui.max_rect().left();
-    let now = app.e.comp.moment();
-    let comp = &mut app.e.comp;
+    let now = engine.comp.moment();
+    let comp = &mut engine.comp;
     let layer = &mut comp.layers[li];
     let mut moves = Moves { now: &now, controls: &mut comp.controls, left_of: side, of: "" };
     egui::Grid::new(("layer_grid", li)).num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
@@ -607,58 +462,58 @@ fn layer_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, groups: &[Strin
         }
     });
     if stop {
-        app.e.comp.stop(li);
+        engine.comp.stop(li);
     }
     if remove {
-        app.e.comp.layers.remove(li);
-        app.s.play.inspect = None;
+        engine.comp.layers.remove(li);
+        play.inspect = None;
     }
 }
 
-fn clip_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, ci: usize) {
+fn clip_inspector(engine: &mut Engine, play: &mut State, fx: &crate::fx_library::Handle, nav: &mut Nav, ui: &mut egui::Ui, li: usize, ci: usize) {
     let t = theme::current();
-    let beat = app.e.comp.beat;
-    let audio = app.e.comp.audio;
-    let palette = app.e.comp.palettes.current(beat);
-    let empty = app.e.comp.layers[li].clips[ci].is_none();
-    if empty || app.s.play.browsing {
-        let shown = app.s.fx.shown();
+    let beat = engine.comp.beat;
+    let audio = engine.comp.audio;
+    let palette = engine.comp.palettes.current(beat);
+    let empty = engine.comp.layers[li].clips[ci].is_none();
+    if empty || play.browsing {
+        let shown = fx.shown();
         let mut library = false;
         egui::Frame::new().stroke(Stroke::new(1.0, t.accent)).corner_radius(t.radius).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Effects library").font(theme::bold(t.text_size)));
-                fx_library_ui::new_badge(ui, shown.new_ones());
+                fx_bits::new_badge(ui, shown.new_ones());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     library = ui.button("Open").on_hover_text("More effects, without updating Kickline").clicked();
                 });
             });
         });
         if library {
-            fx_library_ui::open(app, None);
+            nav.go(Go::Effects(None));
         }
-        if crate::maker_ui::make_your_own(ui, ui.available_width()) {
-            crate::maker_ui::open(app, empty.then_some((li, ci)));
+        if fx_bits::make_your_own(ui, ui.available_width()) {
+            nav.go(Go::Maker(empty.then_some((li, ci))));
         }
         let own: Vec<_> = shown.items.iter().filter(|i| i.status == crate::fx_library::Status::Yours).cloned().collect();
-        let picked = browser(ui, app, beat, &audio, &palette, &own);
+        let picked = browser(ui, engine, play, fx, nav, beat, &audio, &palette, &own);
         if let Some((name, g)) = picked {
-            app.e.comp.layers[li].clips[ci] = Some(Clip::new(name, g));
-            app.e.comp.trigger(li, ci);
-            app.s.play.browsing = false;
+            engine.comp.layers[li].clips[ci] = Some(Clip::new(name, g));
+            engine.comp.trigger(li, ci);
+            play.browsing = false;
         }
         if !empty && ui.button("Back to settings").clicked() {
-            app.s.play.browsing = false;
+            play.browsing = false;
         }
         return;
     }
-    if let Some(g) = app.e.comp.layers[li].clips[ci].as_ref().map(|c| c.generator.clone()) {
-        effect_trouble(app, ui, &g);
+    if let Some(g) = engine.comp.layers[li].clips[ci].as_ref().map(|c| c.generator.clone()) {
+        effect_trouble(fx, nav, ui, &g);
     }
     let mut clear = false;
-    let mut play = false;
-    let now = app.e.comp.moment();
-    let comp = &mut app.e.comp;
+    let mut start = false;
+    let now = engine.comp.moment();
+    let comp = &mut engine.comp;
     let slot = &mut comp.layers[li].clips[ci];
     let Some(clip) = slot else { return };
     let mut moves = Moves { now: &now, controls: &mut comp.controls, left_of: ui.max_rect().left(), of: "" };
@@ -669,7 +524,7 @@ fn clip_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, ci: usize) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(format!("Effect: {}", generator_name(&clip.generator))).color(t.weak));
         if ui.button("Change…").clicked() {
-            app.s.play.browsing = true;
+            play.browsing = true;
         }
     });
     if let Some(paint) = clip.generator.paint_mut() {
@@ -683,7 +538,7 @@ fn clip_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, ci: usize) {
     ui.add_space(12.0);
     ui.horizontal(|ui| {
         if ui.button("Play").clicked() {
-            play = true;
+            start = true;
         }
         if ui.button(RichText::new("Clear slot").color(t.err)).clicked() {
             clear = true;
@@ -691,45 +546,45 @@ fn clip_inspector(app: &mut View, ui: &mut egui::Ui, li: usize, ci: usize) {
     });
     if clear {
         *slot = None;
-        if app.e.comp.layers[li].active == Some(ci) {
-            app.e.comp.stop(li);
+        if engine.comp.layers[li].active == Some(ci) {
+            engine.comp.stop(li);
         }
-        app.s.play.inspect = None;
+        play.inspect = None;
     }
-    if play {
-        app.e.comp.trigger(li, ci);
+    if start {
+        engine.comp.trigger(li, ci);
     }
 }
 
 /// A clip whose effect is missing or switched off: why, and the way out.
-fn effect_trouble(app: &mut View, ui: &mut egui::Ui, g: &Generator) {
+fn effect_trouble(fx: &crate::fx_library::Handle, nav: &mut Nav, ui: &mut egui::Ui, g: &Generator) {
     let t = theme::current();
     let Generator::Library(c) = g else { return };
     let Some(bad) = trouble_with(g) else { return };
-    let shown = app.s.fx.shown();
+    let shown = fx.shown();
     let item = shown.items.iter().find(|i| i.id == c.id && i.status == crate::fx_library::Status::New);
     let listed = item.is_some();
     match bad {
         Trouble::Missing => {
-            fx_library_ui::notice(ui, t.err, |ui| {
+            fx_bits::notice(ui, t.err, |ui| {
                 ui.label(RichText::new("This clip is dark: its effect is missing").font(theme::bold(t.text_size)).color(t.err));
                 ui.label(missing_note(&c.name, listed));
                 ui.label(RichText::new("The other clips play as usual, and this one's settings are kept.").color(t.weak).size(t.text_size - 2.0));
             });
             if listed {
-                let may = !app.s.fx.in_show_mode() || item.is_some_and(|i| i.effect.is_some());
-                if fx_library_ui::main_button(ui, &format!("Get {}", c.name), ui.available_width(), may).on_disabled_hover_text(crate::fx_library::SHOW_MODE).clicked() {
-                    app.s.fx.ask(crate::fx_library::Ask::Get(c.id.clone()));
+                let may = !fx.in_show_mode() || item.is_some_and(|i| i.effect.is_some());
+                if fx_bits::main_button(ui, &format!("Get {}", c.name), ui.available_width(), may).on_disabled_hover_text(crate::fx_library::SHOW_MODE).clicked() {
+                    fx.ask(crate::fx_library::Ask::Get(c.id.clone()));
                 }
             } else if ui.button("Open the Effects library").clicked() {
-                fx_library_ui::open(app, None);
+                nav.go(Go::Effects(None));
             }
             if let Some(Err(e)) = &shown.note {
                 ui.colored_label(t.err, e);
             }
         }
         Trouble::Off(why) => {
-            fx_library_ui::notice(ui, t.warn, |ui| {
+            fx_bits::notice(ui, t.warn, |ui| {
                 ui.label(RichText::new(format!("{} is switched off", c.name)).font(theme::bold(t.text_size)).color(t.warn));
                 ui.label(format!("{why}. The rest of the show carried on."));
                 if ui.button("Try again").clicked() {
@@ -826,7 +681,7 @@ fn gen_edit(ui: &mut egui::Ui, m: &mut Moves, id: (usize, usize), clip: &mut Cli
 }
 
 /// Pick an effect: categories of live tiles, colour chosen on its own.
-fn browser(ui: &mut egui::Ui, app: &mut View, beat: f64, audio: &AudioBands, palette: &[Rgb; 4], own: &[crate::fx_library::Item]) -> Option<(String, Generator)> {
+fn browser(ui: &mut egui::Ui, engine: &mut Engine, play: &mut State, fx: &crate::fx_library::Handle, nav: &mut Nav, beat: f64, audio: &AudioBands, palette: &[Rgb; 4], own: &[crate::fx_library::Item]) -> Option<(String, Generator)> {
     let t = theme::current();
     let mut cat = catalog();
     // The user's own have a place of their own, last.
@@ -837,7 +692,7 @@ fn browser(ui: &mut egui::Ui, app: &mut View, beat: f64, audio: &AudioBands, pal
     }
     let mut picked = None;
     ui.add_space(4.0);
-    let st = &mut app.s.play;
+    let st = play;
     paint_edit(ui, &mut st.paint, palette);
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
@@ -863,7 +718,7 @@ fn browser(ui: &mut egui::Ui, app: &mut View, beat: f64, audio: &AudioBands, pal
             let clip = Clip::new(name.clone(), g.clone());
             let r = clip_cell(ui, size, Some(&clip), false, t.accent, beat, audio, palette);
             if let Generator::Library(c) = &g {
-                crate::maker_ui::mark(ui, r.rect, if own.iter().any(|i| i.id == c.id) { "Yours" } else { "Library" });
+                fx_bits::mark(ui, r.rect, if own.iter().any(|i| i.id == c.id) { "Yours" } else { "Library" });
             }
             if r.on_hover_text("Use this effect").clicked() {
                 picked = Some((name, g.clone()));
@@ -875,7 +730,7 @@ fn browser(ui: &mut egui::Ui, app: &mut View, beat: f64, audio: &AudioBands, pal
                     ui.set_width(w);
                     if let Some((i, e)) = item.and_then(|i| Some((i, i.effect.clone()?))) {
                         ui.label(RichText::new(&e.about).color(t.weak).size(t.text_size - 3.0));
-                        crate::maker_ui::own_buttons(app, ui, &e, i.file.as_deref());
+                        fx_bits::own_buttons(engine, fx, nav, ui, &e, i.file.as_deref());
                     }
                 });
             }
@@ -884,10 +739,10 @@ fn browser(ui: &mut egui::Ui, app: &mut View, beat: f64, audio: &AudioBands, pal
     picked
 }
 
-fn palette_editor(app: &mut View, ui: &mut egui::Ui) {
+fn palette_editor(engine: &mut Engine, ui: &mut egui::Ui) {
     let t = theme::current();
-    let beat = app.e.comp.beat;
-    let pals = &mut app.e.comp.palettes;
+    let beat = engine.comp.beat;
+    let pals = &mut engine.comp.palettes;
     let mut pick = None;
     ui.horizontal_wrapped(|ui| {
         for (i, p) in pals.list.iter().enumerate() {
@@ -955,7 +810,7 @@ mod tests {
     fn no_clip_is_a_black_square_between_the_beats() {
         let quiet = AudioBands::default();
         let colours = lumen_core::palette::presets()[0].colors;
-        let light = |f: &Frame| f.pixels.iter().map(|p| p.a * p.r.max(p.g).max(p.b)).fold(0.0, f32::max);
+        let light = |f: &lumen_core::Frame| f.pixels.iter().map(|p| p.a * p.r.max(p.g).max(p.b)).fold(0.0, f32::max);
         let (mut seen, mut dark) = (0, 0);
         for l in lumen_core::playbook::LOOKS {
             for m in [l.wash, l.motion, l.accent].into_iter().flatten() {
@@ -964,7 +819,7 @@ mod tests {
                     seen += 1;
                     dark += (light(&thumb(&g, beat, &quiet, &colours)) < 0.05) as u32;
                     for (under, least) in [(0.7, 0.25), (0.3, 0.1)] {
-                        let now = light(&thumb_lit(&g, beat, &quiet, &colours, under));
+                        let now = light(&crate::fx_bits::thumb_lit(&g, beat, &quiet, &colours, under));
                         assert!(now > least, "{g:?} at {beat}: {now}");
                     }
                 }

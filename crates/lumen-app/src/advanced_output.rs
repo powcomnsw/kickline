@@ -1,10 +1,11 @@
 //! Advanced Output window: lumiverses on the left, the composition with
 //! fixtures drawn on it in the middle, the selected fixture's settings below.
 
-use crate::engine::ByHand;
+use crate::engine::{ByHand, Engine};
+use crate::layout::Layout;
 use crate::node_status::{node_status, NodeStatus};
 use crate::util::{paint_frame, to_canvas, to_color, to_screen};
-use crate::View;
+use crate::places::{Go, Nav, Page};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use lumen_fixtures::{AdvancedOutput, Fixture, Lumiverse, Protocol};
 use lumen_output::SeenNode;
@@ -38,6 +39,16 @@ pub struct State {
 }
 
 impl State {
+    /// The show is another than it was: what was picked may point past its end.
+    pub fn keep_within(&mut self, o: &AdvancedOutput) {
+        if self.selected.is_some_and(|i| i >= o.fixtures.len()) {
+            self.selected = None;
+        }
+        if self.lumiverse >= o.lumiverses.len() {
+            self.lumiverse = o.lumiverses.len().saturating_sub(1);
+        }
+    }
+
     fn zoom(&self) -> f32 {
         if self.zoom > 0.0 { self.zoom } else { 1.0 }
     }
@@ -990,14 +1001,12 @@ fn pixel_shown(lights: &[Vec<[u8; 3]>], fixture: usize, pixel: usize) -> Option<
     lights.get(fixture)?.get(pixel).map(|c| Color32::from_rgb(c[0], c[1], c[2]))
 }
 
-pub fn ui(app: &mut View, ui: &mut egui::Ui) {
+pub fn ui(e: &mut Engine, st: &mut State, fe: &mut crate::fixture_editor::State, nodes: &lumen_output::NodeWatcher, layout: &mut Layout, nav: &mut Nav, ui: &mut egui::Ui) {
     crate::theme::tinted_picks(ui);
-    let View { e, s } = app;
-    let (output, frame, lights, st, routes, dmx) = (&mut e.output, &e.frame, &e.lights, &mut s.ao, &e.routes, &e.dmx);
+    let (output, frame, lights, routes, dmx) = (&mut e.output, &e.frame, &e.lights, &e.routes, &e.dmx);
     let ears = &e.ears;
-    let (windows, fe, layout) = (&mut s.windows, &mut s.fe, &mut s.layout);
     let hand = &mut e.hand;
-    let watcher = s.nodes.clone();
+    let watcher = nodes.clone();
     let nodes = watcher.nodes();
     let mut edit_type = None;
     let aspect = output.aspect;
@@ -1251,7 +1260,7 @@ pub fn ui(app: &mut View, ui: &mut egui::Ui) {
 
     }));
     if let Some(t) = edit_type {
-        windows.fixture_editor = true;
+        nav.go(Go::To(Page::Library));
         fe.selected = t;
         fe.browsing = false;
     }
