@@ -56,6 +56,15 @@ menu to open the folder, then open a backup with **Open…**.
 A show that can't be read is never overwritten. It's renamed
 *"… (couldn't open).json"* and kept.
 
+## A show from a newer Kickline
+
+From 0.15.7 each show says which Kickline saved it. If a newer one did, on your other
+computer say, and there are settings in it that this one doesn't know, it opens
+**a copy** ("Club night (copy)") and says so. The show itself stays as it was.
+If it can't be read at all it stays where it is too: update this Kickline to open it.
+
+(0.15.6 and older don't look for this yet. Update both computers before you take a show across.)
+
 ## Where shows live
 
 Your shows are `.json` files in **Documents › Kickline**. Easy to back up, copy to

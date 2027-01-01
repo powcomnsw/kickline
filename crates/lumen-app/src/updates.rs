@@ -97,7 +97,7 @@ fn number(version: &str) -> Option<(u32, u32, u32)> {
     n.next().is_none().then_some(all)
 }
 
-fn is_newer(version: &str, than: &str) -> bool {
+pub(crate) fn is_newer(version: &str, than: &str) -> bool {
     number(version).zip(number(than)).is_some_and(|(a, b)| a > b)
 }
 

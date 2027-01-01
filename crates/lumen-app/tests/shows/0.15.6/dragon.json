@@ -1,0 +1,838 @@
+{
+  "composition": {
+    "width": 64,
+    "height": 36,
+    "columns": 6,
+    "layers": [],
+    "master": 1.0,
+    "crossfade": 0.5,
+    "launch": "AtOnce",
+    "gains": {
+      "left": 1.0,
+      "centre": 1.0,
+      "right": 1.0
+    },
+    "controls": {
+      "bindings": []
+    },
+    "bpm": 120.0,
+    "palettes": {
+      "list": [
+        {
+          "name": "Fire",
+          "colors": [
+            [
+              1.0,
+              0.1254902,
+              0.0
+            ],
+            [
+              1.0,
+              0.47843137,
+              0.0
+            ],
+            [
+              1.0,
+              0.76862746,
+              0.0
+            ],
+            [
+              1.0,
+              0.0,
+              0.2509804
+            ]
+          ]
+        },
+        {
+          "name": "Ice",
+          "colors": [
+            [
+              0.0,
+              0.7058824,
+              1.0
+            ],
+            [
+              0.0,
+              0.2509804,
+              1.0
+            ],
+            [
+              0.5019608,
+              0.9411765,
+              1.0
+            ],
+            [
+              1.0,
+              1.0,
+              1.0
+            ]
+          ]
+        },
+        {
+          "name": "Acid",
+          "colors": [
+            [
+              0.5019608,
+              1.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.3764706
+            ],
+            [
+              1.0,
+              0.93333334,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.8156863
+            ]
+          ]
+        },
+        {
+          "name": "Sunset",
+          "colors": [
+            [
+              1.0,
+              0.1882353,
+              0.3764706
+            ],
+            [
+              1.0,
+              0.5411765,
+              0.0
+            ],
+            [
+              0.5019608,
+              0.1254902,
+              1.0
+            ],
+            [
+              1.0,
+              0.0,
+              0.627451
+            ]
+          ]
+        },
+        {
+          "name": "Police",
+          "colors": [
+            [
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.1882353,
+              1.0
+            ],
+            [
+              1.0,
+              1.0,
+              1.0
+            ],
+            [
+              1.0,
+              0.0,
+              0.0
+            ]
+          ]
+        },
+        {
+          "name": "UV",
+          "colors": [
+            [
+              0.3764706,
+              0.0,
+              1.0
+            ],
+            [
+              0.7529412,
+              0.0,
+              1.0
+            ],
+            [
+              0.1254902,
+              0.0,
+              0.627451
+            ],
+            [
+              1.0,
+              0.0,
+              1.0
+            ]
+          ]
+        },
+        {
+          "name": "Ocean",
+          "colors": [
+            [
+              0.0,
+              1.0,
+              0.6901961
+            ],
+            [
+              0.0,
+              0.5647059,
+              1.0
+            ],
+            [
+              0.0,
+              0.1254902,
+              0.627451
+            ],
+            [
+              0.0,
+              1.0,
+              1.0
+            ]
+          ]
+        },
+        {
+          "name": "Warm white",
+          "colors": [
+            [
+              1.0,
+              0.7529412,
+              0.4392157
+            ],
+            [
+              1.0,
+              0.627451,
+              0.2509804
+            ],
+            [
+              1.0,
+              0.8784314,
+              0.6901961
+            ],
+            [
+              1.0,
+              0.5019608,
+              0.1254902
+            ]
+          ]
+        }
+      ],
+      "active": 0,
+      "advance_on": null,
+      "every": 1,
+      "fade_beats": 0.5
+    },
+    "looks": {
+      "auto": true,
+      "palette": [
+        0,
+        1,
+        2,
+        null,
+        0
+      ],
+      "level": [
+        0.8,
+        0.6,
+        0.9,
+        0.1,
+        1.0
+      ]
+    },
+    "director": {
+      "on": true,
+      "mix": "Alone",
+      "genre": "House",
+      "auto_style": true,
+      "energy": 0.5,
+      "change_bars": 4,
+      "flash_safe": true,
+      "bass_knob": true,
+      "before_drop": "eyes",
+      "before_drop_beats": 2,
+      "drops_develop": true,
+      "track_theme": true,
+      "palettes": true,
+      "under_manual": 0.4,
+      "off_effects": [],
+      "library_effects": [],
+      "off_looks": [],
+      "fav_looks": [],
+      "calm_looks": [
+        "idle"
+      ],
+      "stage_looks": [
+        {
+          "id": "fire-breath",
+          "name": "Fire breath",
+          "section": "Drop",
+          "on": true,
+          "fav": false,
+          "pieces": [
+            {
+              "group": "Head",
+              "effect": "Bass bloom",
+              "slot": 0,
+              "level": 1.0
+            },
+            {
+              "group": "Belly",
+              "effect": "Kick burst",
+              "slot": 1,
+              "level": 0.9
+            },
+            {
+              "group": "Spine",
+              "effect": "Meteor",
+              "slot": 0,
+              "level": 0.9
+            },
+            {
+              "group": "Wing left",
+              "effect": "Bass throb",
+              "slot": 2,
+              "level": 0.8
+            },
+            {
+              "group": "Wing right",
+              "effect": "Bass throb",
+              "slot": 2,
+              "level": 0.8
+            },
+            {
+              "group": "Eye left",
+              "effect": "Kick flash",
+              "slot": 3,
+              "level": 1.0
+            },
+            {
+              "group": "Eye right",
+              "effect": "Kick flash",
+              "slot": 3,
+              "level": 1.0
+            }
+          ]
+        },
+        {
+          "id": "wing-beat",
+          "name": "Wing beat",
+          "section": "Groove",
+          "on": true,
+          "fav": false,
+          "pieces": [
+            {
+              "group": "Wing left",
+              "effect": "Wipe",
+              "slot": 0,
+              "level": 1.0
+            },
+            {
+              "group": "Wing right",
+              "effect": "Wipe",
+              "slot": 0,
+              "level": 1.0
+            },
+            {
+              "group": "Spine",
+              "effect": "Meteor",
+              "slot": 2,
+              "level": 0.9
+            },
+            {
+              "group": "Head",
+              "effect": "Breathe",
+              "slot": 1,
+              "level": 0.4
+            },
+            {
+              "group": "Belly",
+              "effect": "Breathe",
+              "slot": 1,
+              "level": 0.4
+            },
+            {
+              "group": "Eye left",
+              "effect": "Solid",
+              "slot": 3,
+              "level": 0.8
+            },
+            {
+              "group": "Eye right",
+              "effect": "Solid",
+              "slot": 3,
+              "level": 0.8
+            }
+          ]
+        },
+        {
+          "id": "waking-up",
+          "name": "Waking up",
+          "section": "BuildUp",
+          "on": true,
+          "fav": false,
+          "pieces": [
+            {
+              "group": "Spine",
+              "effect": "Fill to the bar",
+              "slot": 1,
+              "level": 1.0
+            },
+            {
+              "group": "Wing left",
+              "effect": "Fill to the bar",
+              "slot": 0,
+              "level": 0.8
+            },
+            {
+              "group": "Wing right",
+              "effect": "Fill to the bar",
+              "slot": 0,
+              "level": 0.8
+            },
+            {
+              "group": "Eye left",
+              "effect": "Beat pulse",
+              "slot": 2,
+              "level": 1.0
+            },
+            {
+              "group": "Eye right",
+              "effect": "Beat pulse",
+              "slot": 2,
+              "level": 1.0
+            }
+          ]
+        },
+        {
+          "id": "asleep",
+          "name": "Asleep",
+          "section": "Melodic",
+          "on": true,
+          "fav": false,
+          "pieces": [
+            {
+              "group": "Belly",
+              "effect": "Breathe",
+              "slot": 0,
+              "level": 1.0
+            },
+            {
+              "group": "Spine",
+              "effect": "Wave across strips",
+              "slot": 1,
+              "level": 0.5
+            },
+            {
+              "group": "Wing left",
+              "effect": "Plasma",
+              "slot": 1,
+              "level": 0.35
+            },
+            {
+              "group": "Wing right",
+              "effect": "Plasma",
+              "slot": 1,
+              "level": 0.35
+            },
+            {
+              "group": "Head",
+              "effect": "Breathe",
+              "slot": 1,
+              "level": 0.3
+            }
+          ]
+        },
+        {
+          "id": "only-the-eyes",
+          "name": "Only the eyes",
+          "section": "Pause",
+          "on": true,
+          "fav": false,
+          "pieces": [
+            {
+              "group": "Eye left",
+              "effect": "Solid",
+              "slot": 0,
+              "level": 1.0
+            },
+            {
+              "group": "Eye right",
+              "effect": "Solid",
+              "slot": 0,
+              "level": 1.0
+            }
+          ]
+        }
+      ],
+      "off_palettes": [],
+      "off_groups": [],
+      "show_mode": false
+    }
+  },
+  "output": {
+    "aspect": 1.7777778,
+    "lumiverses": [
+      {
+        "name": "H807SA",
+        "protocol": "ArtNet",
+        "target": "255.255.255.255",
+        "universe": 0,
+        "enabled": true,
+        "sync": true
+      }
+    ],
+    "types": [
+      {
+        "name": "Pixel strip 60 RGB",
+        "columns": 60,
+        "rows": 1,
+        "pixel": [
+          "Red",
+          "Green",
+          "Blue"
+        ],
+        "header": []
+      },
+      {
+        "name": "LED matrix 16x16",
+        "columns": 16,
+        "rows": 16,
+        "pixel": [
+          "Red",
+          "Green",
+          "Blue"
+        ],
+        "header": []
+      },
+      {
+        "name": "LED matrix 16x8",
+        "columns": 16,
+        "rows": 8,
+        "pixel": [
+          "Red",
+          "Green",
+          "Blue"
+        ],
+        "header": []
+      },
+      {
+        "name": "LED matrix 8x8",
+        "columns": 8,
+        "rows": 8,
+        "pixel": [
+          "Red",
+          "Green",
+          "Blue"
+        ],
+        "header": []
+      }
+    ],
+    "fixtures": [
+      {
+        "name": "Spine 1",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.3125,
+        "y": 0.74,
+        "w": 0.125,
+        "h": 0.018,
+        "rotation": 0.0,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 0,
+        "white": "WhiteOnly",
+        "path_order": 1,
+        "groups": [
+          "Spine"
+        ]
+      },
+      {
+        "name": "Spine 2",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 181,
+        "x": 0.4375,
+        "y": 0.74,
+        "w": 0.125,
+        "h": 0.018,
+        "rotation": 0.0,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 0,
+        "white": "WhiteOnly",
+        "path_order": 2,
+        "groups": [
+          "Spine"
+        ]
+      },
+      {
+        "name": "Spine 3",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 361,
+        "x": 0.5625,
+        "y": 0.74,
+        "w": 0.125,
+        "h": 0.018,
+        "rotation": 0.0,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 0,
+        "white": "WhiteOnly",
+        "path_order": 3,
+        "groups": [
+          "Spine"
+        ]
+      },
+      {
+        "name": "Spine 4",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 31,
+        "x": 0.6875,
+        "y": 0.74,
+        "w": 0.125,
+        "h": 0.018,
+        "rotation": 0.0,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 1,
+        "white": "WhiteOnly",
+        "path_order": 4,
+        "groups": [
+          "Spine"
+        ]
+      },
+      {
+        "name": "Spine 5",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 211,
+        "x": 0.6875,
+        "y": 0.84,
+        "w": 0.125,
+        "h": 0.018,
+        "rotation": 0.0,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 1,
+        "white": "WhiteOnly",
+        "path_order": 5,
+        "path_reverse": true,
+        "groups": [
+          "Spine"
+        ]
+      },
+      {
+        "name": "Spine 6",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 391,
+        "x": 0.5625,
+        "y": 0.84,
+        "w": 0.125,
+        "h": 0.018,
+        "rotation": 0.0,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 1,
+        "white": "WhiteOnly",
+        "path_order": 6,
+        "path_reverse": true,
+        "groups": [
+          "Spine"
+        ]
+      },
+      {
+        "name": "Spine 7",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 61,
+        "x": 0.4375,
+        "y": 0.84,
+        "w": 0.125,
+        "h": 0.018,
+        "rotation": 0.0,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 2,
+        "white": "WhiteOnly",
+        "path_order": 7,
+        "path_reverse": true,
+        "groups": [
+          "Spine"
+        ]
+      },
+      {
+        "name": "Spine 8",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 241,
+        "x": 0.3125,
+        "y": 0.84,
+        "w": 0.125,
+        "h": 0.018,
+        "rotation": 0.0,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 2,
+        "white": "WhiteOnly",
+        "path_order": 8,
+        "path_reverse": true,
+        "groups": [
+          "Spine"
+        ]
+      },
+      {
+        "name": "Wing left",
+        "type_id": 1,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.14,
+        "y": 0.38,
+        "w": 0.2,
+        "h": 0.62,
+        "rotation": 0.0,
+        "snake": true,
+        "reverse": false,
+        "universe_offset": 4,
+        "white": "WhiteOnly",
+        "groups": [
+          "Wing left"
+        ]
+      },
+      {
+        "name": "Wing right",
+        "type_id": 1,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.86,
+        "y": 0.38,
+        "w": 0.2,
+        "h": 0.62,
+        "rotation": 0.0,
+        "snake": true,
+        "reverse": false,
+        "universe_offset": 8,
+        "white": "WhiteOnly",
+        "groups": [
+          "Wing right"
+        ]
+      },
+      {
+        "name": "Head",
+        "type_id": 2,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.5,
+        "y": 0.3,
+        "w": 0.2,
+        "h": 0.3,
+        "rotation": 0.0,
+        "snake": true,
+        "reverse": false,
+        "universe_offset": 12,
+        "white": "WhiteOnly",
+        "groups": [
+          "Head"
+        ]
+      },
+      {
+        "name": "Eye left",
+        "type_id": 3,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.44,
+        "y": 0.2,
+        "w": 0.05,
+        "h": 0.09,
+        "rotation": 0.0,
+        "snake": true,
+        "reverse": false,
+        "universe_offset": 16,
+        "white": "WhiteOnly",
+        "groups": [
+          "Eye left"
+        ]
+      },
+      {
+        "name": "Eye right",
+        "type_id": 3,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.56,
+        "y": 0.2,
+        "w": 0.05,
+        "h": 0.09,
+        "rotation": 0.0,
+        "snake": true,
+        "reverse": false,
+        "universe_offset": 20,
+        "white": "WhiteOnly",
+        "groups": [
+          "Eye right"
+        ]
+      },
+      {
+        "name": "Belly",
+        "type_id": 2,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.5,
+        "y": 0.56,
+        "w": 0.24,
+        "h": 0.2,
+        "rotation": 0.0,
+        "snake": true,
+        "reverse": false,
+        "universe_offset": 24,
+        "white": "WhiteOnly",
+        "groups": [
+          "Belly"
+        ]
+      }
+    ],
+    "groups": [
+      "Spine",
+      "Wing left",
+      "Wing right",
+      "Head",
+      "Eye left",
+      "Eye right",
+      "Belly"
+    ],
+    "roles": [
+      [
+        "Spine",
+        "Path"
+      ],
+      [
+        "Wing left",
+        "Left"
+      ],
+      [
+        "Wing right",
+        "Right"
+      ],
+      [
+        "Head",
+        "Centre"
+      ],
+      [
+        "Eye left",
+        "Eyes"
+      ],
+      [
+        "Eye right",
+        "Eyes"
+      ],
+      [
+        "Belly",
+        "Fill"
+      ]
+    ]
+  }
+}

@@ -1,0 +1,684 @@
+{
+  "composition": {
+    "width": 64,
+    "height": 36,
+    "columns": 6,
+    "layers": [],
+    "master": 1.0,
+    "crossfade": 0.5,
+    "gains": {
+      "left": 1.0,
+      "centre": 1.0,
+      "right": 1.0
+    },
+    "controls": {
+      "bindings": []
+    },
+    "bpm": 120.0,
+    "palettes": {
+      "list": [
+        {
+          "name": "Fire",
+          "colors": [
+            [
+              1.0,
+              0.1254902,
+              0.0
+            ],
+            [
+              1.0,
+              0.47843137,
+              0.0
+            ],
+            [
+              1.0,
+              0.76862746,
+              0.0
+            ],
+            [
+              1.0,
+              0.0,
+              0.2509804
+            ]
+          ]
+        },
+        {
+          "name": "Ice",
+          "colors": [
+            [
+              0.0,
+              0.7058824,
+              1.0
+            ],
+            [
+              0.0,
+              0.2509804,
+              1.0
+            ],
+            [
+              0.5019608,
+              0.9411765,
+              1.0
+            ],
+            [
+              1.0,
+              1.0,
+              1.0
+            ]
+          ]
+        },
+        {
+          "name": "Acid",
+          "colors": [
+            [
+              0.5019608,
+              1.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.3764706
+            ],
+            [
+              1.0,
+              0.93333334,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.8156863
+            ]
+          ]
+        },
+        {
+          "name": "Sunset",
+          "colors": [
+            [
+              1.0,
+              0.1882353,
+              0.3764706
+            ],
+            [
+              1.0,
+              0.5411765,
+              0.0
+            ],
+            [
+              0.5019608,
+              0.1254902,
+              1.0
+            ],
+            [
+              1.0,
+              0.0,
+              0.627451
+            ]
+          ]
+        },
+        {
+          "name": "Police",
+          "colors": [
+            [
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.1882353,
+              1.0
+            ],
+            [
+              1.0,
+              1.0,
+              1.0
+            ],
+            [
+              1.0,
+              0.0,
+              0.0
+            ]
+          ]
+        },
+        {
+          "name": "UV",
+          "colors": [
+            [
+              0.3764706,
+              0.0,
+              1.0
+            ],
+            [
+              0.7529412,
+              0.0,
+              1.0
+            ],
+            [
+              0.1254902,
+              0.0,
+              0.627451
+            ],
+            [
+              1.0,
+              0.0,
+              1.0
+            ]
+          ]
+        },
+        {
+          "name": "Ocean",
+          "colors": [
+            [
+              0.0,
+              1.0,
+              0.6901961
+            ],
+            [
+              0.0,
+              0.5647059,
+              1.0
+            ],
+            [
+              0.0,
+              0.1254902,
+              0.627451
+            ],
+            [
+              0.0,
+              1.0,
+              1.0
+            ]
+          ]
+        },
+        {
+          "name": "Warm white",
+          "colors": [
+            [
+              1.0,
+              0.7529412,
+              0.4392157
+            ],
+            [
+              1.0,
+              0.627451,
+              0.2509804
+            ],
+            [
+              1.0,
+              0.8784314,
+              0.6901961
+            ],
+            [
+              1.0,
+              0.5019608,
+              0.1254902
+            ]
+          ]
+        }
+      ],
+      "active": 0,
+      "advance_on": null,
+      "every": 1,
+      "fade_beats": 0.5
+    },
+    "looks": {
+      "auto": true,
+      "palette": [
+        0,
+        1,
+        2,
+        null,
+        0
+      ],
+      "level": [
+        0.8,
+        0.6,
+        0.9,
+        0.1,
+        1.0
+      ]
+    },
+    "director": {
+      "on": true,
+      "mix": "Alone",
+      "genre": "House",
+      "auto_style": true,
+      "energy": 0.5,
+      "change_bars": 4,
+      "flash_safe": true,
+      "palettes": true,
+      "under_manual": 0.4,
+      "off_effects": [],
+      "off_looks": [],
+      "off_palettes": [],
+      "off_groups": [],
+      "show_mode": false
+    }
+  },
+  "output": {
+    "aspect": 1.7777778,
+    "lumiverses": [
+      {
+        "name": "H807SA",
+        "protocol": "ArtNet",
+        "target": "255.255.255.255",
+        "universe": 0,
+        "enabled": true,
+        "sync": true
+      }
+    ],
+    "types": [
+      {
+        "name": "Pixel strip 30 RGB",
+        "columns": 30,
+        "rows": 1,
+        "pixel": [
+          "Red",
+          "Green",
+          "Blue"
+        ],
+        "header": []
+      },
+      {
+        "name": "LED matrix 8x8",
+        "columns": 8,
+        "rows": 8,
+        "pixel": [
+          "Red",
+          "Green",
+          "Blue"
+        ],
+        "header": []
+      }
+    ],
+    "fixtures": [
+      {
+        "name": "Head 1",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.5429818,
+        "y": 0.102016255,
+        "w": 0.09810215,
+        "h": 0.018,
+        "rotation": 28.804808,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 0,
+        "white": "WhiteOnly",
+        "groups": [
+          "Head"
+        ]
+      },
+      {
+        "name": "Head 2",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 91,
+        "x": 0.61252785,
+        "y": 0.2540325,
+        "w": 0.13467254,
+        "h": 0.018,
+        "rotation": 66.76515,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 0,
+        "white": "WhiteOnly",
+        "groups": [
+          "Head"
+        ]
+      },
+      {
+        "name": "Head 3",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 181,
+        "x": 0.639092,
+        "y": 0.5,
+        "w": 0.15296343,
+        "h": 0.018,
+        "rotation": 90.0,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 0,
+        "white": "WhiteOnly",
+        "groups": [
+          "Head"
+        ]
+      },
+      {
+        "name": "Head 4",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 271,
+        "x": 0.61252785,
+        "y": 0.7459675,
+        "w": 0.13467255,
+        "h": 0.018,
+        "rotation": 113.23484,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 0,
+        "white": "WhiteOnly",
+        "groups": [
+          "Head"
+        ]
+      },
+      {
+        "name": "Head 5",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 361,
+        "x": 0.5429818,
+        "y": 0.8979838,
+        "w": 0.098102145,
+        "h": 0.018,
+        "rotation": 151.1952,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 0,
+        "white": "WhiteOnly",
+        "groups": [
+          "Head"
+        ]
+      },
+      {
+        "name": "Head 6",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 451,
+        "x": 0.4570182,
+        "y": 0.8979838,
+        "w": 0.09810212,
+        "h": 0.018,
+        "rotation": -151.1952,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 0,
+        "white": "WhiteOnly",
+        "groups": [
+          "Head"
+        ]
+      },
+      {
+        "name": "Head 7",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 541,
+        "x": 0.3874722,
+        "y": 0.7459675,
+        "w": 0.13467255,
+        "h": 0.018,
+        "rotation": -113.234856,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 0,
+        "white": "WhiteOnly",
+        "groups": [
+          "Head"
+        ]
+      },
+      {
+        "name": "Head 8",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 631,
+        "x": 0.36090797,
+        "y": 0.5,
+        "w": 0.15296341,
+        "h": 0.018,
+        "rotation": -90.0,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 0,
+        "white": "WhiteOnly",
+        "groups": [
+          "Head"
+        ]
+      },
+      {
+        "name": "Head 9",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 721,
+        "x": 0.38747218,
+        "y": 0.25403255,
+        "w": 0.1346725,
+        "h": 0.018,
+        "rotation": -66.76515,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 0,
+        "white": "WhiteOnly",
+        "groups": [
+          "Head"
+        ]
+      },
+      {
+        "name": "Head 10",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 811,
+        "x": 0.4570182,
+        "y": 0.1020163,
+        "w": 0.09810218,
+        "h": 0.018,
+        "rotation": -28.80483,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 0,
+        "white": "WhiteOnly",
+        "groups": [
+          "Head"
+        ]
+      },
+      {
+        "name": "Eye left",
+        "type_id": 1,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.43,
+        "y": 0.38,
+        "w": 0.06,
+        "h": 0.11,
+        "rotation": 0.0,
+        "snake": true,
+        "reverse": false,
+        "universe_offset": 4,
+        "white": "WhiteOnly",
+        "groups": [
+          "Eye left"
+        ]
+      },
+      {
+        "name": "Eye right",
+        "type_id": 1,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.57,
+        "y": 0.38,
+        "w": 0.06,
+        "h": 0.11,
+        "rotation": 0.0,
+        "snake": true,
+        "reverse": false,
+        "universe_offset": 8,
+        "white": "WhiteOnly",
+        "groups": [
+          "Eye right"
+        ]
+      },
+      {
+        "name": "Brow left",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.43,
+        "y": 0.26,
+        "w": 0.08078715,
+        "h": 0.018,
+        "rotation": -8.004732,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 12,
+        "white": "WhiteOnly",
+        "groups": [
+          "Brow left"
+        ]
+      },
+      {
+        "name": "Brow right",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 91,
+        "x": 0.57,
+        "y": 0.26,
+        "w": 0.08078719,
+        "h": 0.018,
+        "rotation": 8.004729,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 12,
+        "white": "WhiteOnly",
+        "groups": [
+          "Brow right"
+        ]
+      },
+      {
+        "name": "Nose",
+        "type_id": 1,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.5,
+        "y": 0.5,
+        "w": 0.05,
+        "h": 0.1,
+        "rotation": 0.0,
+        "snake": true,
+        "reverse": false,
+        "universe_offset": 16,
+        "white": "WhiteOnly",
+        "groups": [
+          "Nose"
+        ]
+      },
+      {
+        "name": "Mouth 1",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.43,
+        "y": 0.645,
+        "w": 0.04889801,
+        "h": 0.018,
+        "rotation": 35.112022,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 20,
+        "white": "WhiteOnly",
+        "path_order": 1,
+        "groups": [
+          "Mouth"
+        ]
+      },
+      {
+        "name": "Mouth 2",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 91,
+        "x": 0.475,
+        "y": 0.68,
+        "w": 0.05125001,
+        "h": 0.018,
+        "rotation": 12.680368,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 20,
+        "white": "WhiteOnly",
+        "path_order": 2,
+        "groups": [
+          "Mouth"
+        ]
+      },
+      {
+        "name": "Mouth 3",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 181,
+        "x": 0.525,
+        "y": 0.68,
+        "w": 0.05125001,
+        "h": 0.018,
+        "rotation": -12.680368,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 20,
+        "white": "WhiteOnly",
+        "path_order": 3,
+        "groups": [
+          "Mouth"
+        ]
+      },
+      {
+        "name": "Mouth 4",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 271,
+        "x": 0.57,
+        "y": 0.645,
+        "w": 0.048897985,
+        "h": 0.018,
+        "rotation": -35.11204,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 20,
+        "white": "WhiteOnly",
+        "path_order": 4,
+        "groups": [
+          "Mouth"
+        ]
+      }
+    ],
+    "groups": [
+      "Head",
+      "Eye left",
+      "Eye right",
+      "Brow left",
+      "Brow right",
+      "Nose",
+      "Mouth"
+    ],
+    "roles": [
+      [
+        "Head",
+        "Outline"
+      ],
+      [
+        "Eye left",
+        "Eyes"
+      ],
+      [
+        "Eye right",
+        "Eyes"
+      ],
+      [
+        "Brow left",
+        "Left"
+      ],
+      [
+        "Brow right",
+        "Right"
+      ],
+      [
+        "Nose",
+        "Centre"
+      ],
+      [
+        "Mouth",
+        "Path"
+      ]
+    ]
+  }
+}

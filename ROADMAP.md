@@ -71,6 +71,13 @@ is for lights, not video screens.
 
 ## Done
 
+### On the way: v0.15.7
+
+- [x] A show says which Kickline saved it. One from a newer Kickline with settings this one doesn't know opens as a copy, and its own file stays as it is
+- [x] Real shows saved by seven versions, from v0.9.0 to v0.15.6, open in the tests with everything that is in them
+- [x] The tests run on Linux, Windows and the Mac with every push, without an installer; each test has a folder of its own for settings
+- [x] Looks for a new version each time it is opened, and every hour
+
 ### v0.15.6: easier through a set, and steadier underneath
 
 Not played with yet on the Mac, nor tried on real lights.

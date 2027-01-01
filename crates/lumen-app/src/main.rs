@@ -55,6 +55,8 @@ mod mishap;
 mod mixxx;
 mod rekordbox;
 #[cfg(test)]
+mod old_shows_tests;
+#[cfg(test)]
 mod rings;
 mod rules_ui;
 mod stage;
@@ -66,6 +68,7 @@ mod tiles;
 mod modifiers_ui;
 mod monitor;
 mod record_ui;
+mod saved_by;
 mod set_recording;
 mod settings;
 mod settings_note;
@@ -225,7 +228,7 @@ impl DerefMut for View<'_> {
 
 impl LumenApp {
     fn new(gpu: String) -> Self {
-        let (path, show, first_run) = project::startup();
+        let project::Startup { path, show, first_run, caution } = project::startup();
         // The show's effect files first, so its clips are lit from the first tick.
         let fx = fx_library::start(show.composition.director.show_mode);
         let updates = updates::start(first_run, show.composition.director.show_mode);
@@ -250,11 +253,15 @@ impl LumenApp {
             e.alerts_dir = Some(monitor::alerts_dir());
             music_saved = audio_panel::restore_settings(&mut e);
         }
+        let mut session = project::Session::new(path, first_run);
+        if let Some(c) = caution {
+            session.caution(c);
+        }
         LumenApp {
             engine_thread,
             diag: diagnostics::State::new(gpu),
             sound: audio_panel::State::beginning(music_saved),
-            ..LumenApp::over(engine, project::Session::new(path, first_run), guide::Guide::starting(first_run), Behind { nodes: lumen_output::NodeWatcher::start(), rekordbox: rekordbox_status, control: control_io, fx, updates })
+            ..LumenApp::over(engine, session, guide::Guide::starting(first_run), Behind { nodes: lumen_output::NodeWatcher::start(), rekordbox: rekordbox_status, control: control_io, fx, updates })
         }
     }
 
@@ -1008,10 +1015,20 @@ impl eframe::App for LumenApp {
 fn opened_note(v: &mut View, ctx: &egui::Context) {
     let Some(until) = v.s.session.opened_note_until else { return };
     if std::time::Instant::now() > until || v.s.guide.is_open {
-        v.s.session.opened_note_until = None;
+        (v.s.session.opened_note_until, v.s.session.caution) = (None, None);
         return;
     }
     let t = theme::current();
+    if let Some(c) = &v.s.session.caution {
+        util::bottom_note(ctx, "opened_note", |ui| {
+            util::dot(ui, t.warn);
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new(&c.what).font(theme::bold(t.text_size)));
+                ui.label(egui::RichText::new(&c.why).color(t.weak).size(t.text_size - 1.0));
+            });
+        });
+        return;
+    }
     util::bottom_note(ctx, "opened_note", |ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
         util::tick(ui.painter(), r.center(), 12.0, t.ok);

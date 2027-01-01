@@ -1,0 +1,50 @@
+# The tests, on Linux, Windows and the Mac, with every push to a branch and
+# every pull request. Nothing is built for anyone to install and nothing is
+# published: that is windows.yml's and macos.yml's. (A test that only failed on
+# the Mac used to come out in the middle of a release.)
+name: Tests
+
+on:
+  workflow_dispatch:
+  push:
+    # (main only gets what was on a branch before, and macos.yml tests it again.)
+    branches-ignore: [main]
+    paths-ignore: ["README.md", "docs/wiki/**", "docs/design/**", "ROADMAP.md", "effects/**", ".github/workflows/effects.yml"]
+  pull_request:
+    paths-ignore: ["README.md", "docs/wiki/**", "docs/design/**", "ROADMAP.md", "effects/**", ".github/workflows/effects.yml"]
+
+permissions:
+  contents: read
+
+# Only the newest push counts: the one before it stops.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    strategy:
+      # (One failing doesn't hide what the others would have said.)
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      # (Without what only a debugger needs: smaller to keep for the next run, and quicker.)
+      CARGO_PROFILE_DEV_DEBUG: 0
+      # As the installer is built: see windows.yml. (Nothing on the others.)
+      RUSTFLAGS: ${{ matrix.os == 'windows-latest' && '-C target-feature=+crt-static' || '' }}
+    steps:
+      - uses: actions/checkout@v5
+      # (The one compiler version the builds have: see windows.yml.)
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libssl-dev
+      - if: runner.os == 'Windows'
+        uses: ilammy/setup-nasm@v1
+      - name: Test
+        run: cargo test --workspace --no-fail-fast --locked

@@ -113,6 +113,9 @@ Kickline never overwrites a show it can't read. It renames it *"… (couldn't
 open).json"* and keeps it. Open a backup instead: show menu › **Show backups**.
 See [Saving](11-Saving.md#backups).
 
+"It was saved by a newer Kickline" means just that: the show is fine, and opens once this
+Kickline is updated. See [A show from a newer Kickline](11-Saving.md#a-show-from-a-newer-kickline).
+
 ---
 
 ## "That page hit an error, so it was closed"

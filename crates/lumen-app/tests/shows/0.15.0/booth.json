@@ -1,0 +1,935 @@
+{
+  "composition": {
+    "width": 64,
+    "height": 36,
+    "columns": 6,
+    "layers": [
+      {
+        "name": "Shapes",
+        "clips": [
+          {
+            "name": "Meteor",
+            "generator": {
+              "Strip": {
+                "effect": {
+                  "Meteor": {
+                    "color": 0,
+                    "beats": 2.0,
+                    "tail": 0.35,
+                    "bounce": false
+                  }
+                },
+                "reverse": false,
+                "mirror": false,
+                "stagger": 0.0
+              }
+            },
+            "speed": 1.0,
+            "transport": "Loop",
+            "length_beats": 8.0,
+            "fade_in": 0.0,
+            "fade_out": 0.0
+          },
+          {
+            "name": "Fill to the bar",
+            "generator": {
+              "Strip": {
+                "effect": {
+                  "Fill": {
+                    "color": 2,
+                    "beats": 4.0
+                  }
+                },
+                "reverse": false,
+                "mirror": false,
+                "stagger": 0.0
+              }
+            },
+            "speed": 1.0,
+            "transport": "Loop",
+            "length_beats": 8.0,
+            "fade_in": 0.0,
+            "fade_out": 0.0
+          },
+          {
+            "name": "Hi-hat sparkle",
+            "generator": {
+              "Strip": {
+                "effect": {
+                  "Sparkle": {
+                    "color": [
+                      1.0,
+                      1.0,
+                      1.0
+                    ],
+                    "density": 0.5,
+                    "band": "HiHat"
+                  }
+                },
+                "reverse": false,
+                "mirror": false,
+                "stagger": 0.0
+              }
+            },
+            "speed": 1.0,
+            "transport": "Loop",
+            "length_beats": 8.0,
+            "fade_in": 0.0,
+            "fade_out": 0.0
+          },
+          {
+            "name": "Kick burst",
+            "generator": {
+              "Strip": {
+                "effect": {
+                  "Burst": {
+                    "color": [
+                      1.0,
+                      1.0,
+                      1.0
+                    ],
+                    "band": "Kick"
+                  }
+                },
+                "reverse": false,
+                "mirror": false,
+                "stagger": 0.0
+              }
+            },
+            "speed": 1.0,
+            "transport": "Loop",
+            "length_beats": 8.0,
+            "fade_in": 0.0,
+            "fade_out": 0.0
+          },
+          null,
+          null
+        ],
+        "active": 0,
+        "opacity": 1.0,
+        "blend": "Add",
+        "effects": [],
+        "bypass": false,
+        "audio_opacity": null,
+        "advance_on": null,
+        "target": "Shapes",
+        "looks": [
+          {
+            "Play": 0
+          },
+          {
+            "Play": 1
+          },
+          {
+            "Play": 2
+          },
+          "Stop",
+          {
+            "Play": 3
+          }
+        ],
+        "deck": "Both"
+      },
+      {
+        "name": "Centre",
+        "clips": [
+          {
+            "name": "Radar",
+            "generator": {
+              "Radar": {
+                "color": 2,
+                "beats_per_turn": 4.0,
+                "tail": 0.3
+              }
+            },
+            "speed": 1.0,
+            "transport": "Loop",
+            "length_beats": 8.0,
+            "fade_in": 0.0,
+            "fade_out": 0.0
+          },
+          {
+            "name": "Plasma",
+            "generator": {
+              "Plasma": {
+                "scale": 1.0,
+                "speed": 0.5
+              }
+            },
+            "speed": 1.0,
+            "transport": "Loop",
+            "length_beats": 8.0,
+            "fade_in": 0.0,
+            "fade_out": 0.0
+          },
+          {
+            "name": "Up / down",
+            "generator": {
+              "Scanner": {
+                "color": 1,
+                "beats": 2.0,
+                "width": 0.2
+              }
+            },
+            "speed": 1.0,
+            "transport": "Loop",
+            "length_beats": 8.0,
+            "fade_in": 0.0,
+            "fade_out": 0.0
+          },
+          {
+            "name": "Kick flash",
+            "generator": {
+              "AudioFlash": {
+                "band": "Kick",
+                "color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ]
+              }
+            },
+            "speed": 1.0,
+            "transport": "Loop",
+            "length_beats": 8.0,
+            "fade_in": 0.0,
+            "fade_out": 0.0
+          },
+          null,
+          null
+        ],
+        "active": 0,
+        "opacity": 1.0,
+        "blend": "Add",
+        "effects": [],
+        "bypass": false,
+        "audio_opacity": null,
+        "advance_on": null,
+        "target": "Centre matrix",
+        "looks": [
+          {
+            "Play": 0
+          },
+          {
+            "Play": 1
+          },
+          {
+            "Play": 2
+          },
+          "Stop",
+          {
+            "Play": 3
+          }
+        ],
+        "deck": "Both"
+      },
+      {
+        "name": "Panels",
+        "clips": [
+          {
+            "name": "Left / right",
+            "generator": {
+              "LeftRight": {
+                "color": 0,
+                "beats": 4.0,
+                "width": 0.3
+              }
+            },
+            "speed": 1.0,
+            "transport": "Loop",
+            "length_beats": 8.0,
+            "fade_in": 0.0,
+            "fade_out": 0.0
+          },
+          {
+            "name": "Twinkle",
+            "generator": {
+              "Twinkle": {
+                "color": 3,
+                "density": 0.3,
+                "per_beat": 1.0
+              }
+            },
+            "speed": 1.0,
+            "transport": "Loop",
+            "length_beats": 8.0,
+            "fade_in": 0.0,
+            "fade_out": 0.0
+          },
+          {
+            "name": "Sweep in",
+            "generator": {
+              "Sweep": {
+                "color": 1,
+                "beats": 1.0,
+                "width": 0.2,
+                "inward": true
+              }
+            },
+            "speed": 1.0,
+            "transport": "Loop",
+            "length_beats": 8.0,
+            "fade_in": 0.0,
+            "fade_out": 0.0
+          },
+          {
+            "name": "Beat pulse",
+            "generator": {
+              "BeatPulse": {
+                "color": 0,
+                "per_beat": 1.0,
+                "fade": 0.5
+              }
+            },
+            "speed": 1.0,
+            "transport": "Loop",
+            "length_beats": 8.0,
+            "fade_in": 0.0,
+            "fade_out": 0.0
+          },
+          {
+            "name": "Wipe",
+            "generator": {
+              "Wipe": {
+                "color": 2,
+                "beats": 4.0
+              }
+            },
+            "speed": 1.0,
+            "transport": "Loop",
+            "length_beats": 8.0,
+            "fade_in": 0.0,
+            "fade_out": 0.0
+          },
+          null
+        ],
+        "active": 0,
+        "opacity": 1.0,
+        "blend": "Add",
+        "effects": [],
+        "bypass": false,
+        "audio_opacity": null,
+        "advance_on": null,
+        "target": "Panels",
+        "looks": [
+          {
+            "Play": 0
+          },
+          {
+            "Play": 1
+          },
+          {
+            "Play": 2
+          },
+          "Stop",
+          {
+            "Play": 3
+          }
+        ],
+        "deck": "Both"
+      },
+      {
+        "name": "Background",
+        "clips": [
+          {
+            "name": "Palette wash",
+            "generator": {
+              "PaletteWash": {
+                "beats_per_cycle": 16.0
+              }
+            },
+            "speed": 1.0,
+            "transport": "Loop",
+            "length_beats": 8.0,
+            "fade_in": 0.0,
+            "fade_out": 0.0
+          },
+          {
+            "name": "Deep colour",
+            "generator": {
+              "Solid": {
+                "color": 3
+              }
+            },
+            "speed": 1.0,
+            "transport": "Loop",
+            "length_beats": 8.0,
+            "fade_in": 0.0,
+            "fade_out": 0.0
+          },
+          null,
+          null,
+          null,
+          null
+        ],
+        "active": 0,
+        "opacity": 0.35,
+        "blend": "Normal",
+        "effects": [],
+        "bypass": false,
+        "audio_opacity": null,
+        "advance_on": null,
+        "looks": [
+          {
+            "Play": 0
+          },
+          {
+            "Play": 1
+          },
+          "Stop",
+          "Stop",
+          {
+            "Play": 1
+          }
+        ],
+        "deck": "Both"
+      }
+    ],
+    "master": 1.0,
+    "crossfade": 0.5,
+    "gains": {
+      "left": 1.0,
+      "centre": 1.0,
+      "right": 1.0
+    },
+    "controls": {
+      "bindings": []
+    },
+    "bpm": 120.0,
+    "palettes": {
+      "list": [
+        {
+          "name": "Fire",
+          "colors": [
+            [
+              1.0,
+              0.1254902,
+              0.0
+            ],
+            [
+              1.0,
+              0.47843137,
+              0.0
+            ],
+            [
+              1.0,
+              0.76862746,
+              0.0
+            ],
+            [
+              1.0,
+              0.0,
+              0.2509804
+            ]
+          ]
+        },
+        {
+          "name": "Ice",
+          "colors": [
+            [
+              0.0,
+              0.7058824,
+              1.0
+            ],
+            [
+              0.0,
+              0.2509804,
+              1.0
+            ],
+            [
+              0.5019608,
+              0.9411765,
+              1.0
+            ],
+            [
+              1.0,
+              1.0,
+              1.0
+            ]
+          ]
+        },
+        {
+          "name": "Acid",
+          "colors": [
+            [
+              0.5019608,
+              1.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.3764706
+            ],
+            [
+              1.0,
+              0.93333334,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.8156863
+            ]
+          ]
+        },
+        {
+          "name": "Sunset",
+          "colors": [
+            [
+              1.0,
+              0.1882353,
+              0.3764706
+            ],
+            [
+              1.0,
+              0.5411765,
+              0.0
+            ],
+            [
+              0.5019608,
+              0.1254902,
+              1.0
+            ],
+            [
+              1.0,
+              0.0,
+              0.627451
+            ]
+          ]
+        },
+        {
+          "name": "Police",
+          "colors": [
+            [
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.1882353,
+              1.0
+            ],
+            [
+              1.0,
+              1.0,
+              1.0
+            ],
+            [
+              1.0,
+              0.0,
+              0.0
+            ]
+          ]
+        },
+        {
+          "name": "UV",
+          "colors": [
+            [
+              0.3764706,
+              0.0,
+              1.0
+            ],
+            [
+              0.7529412,
+              0.0,
+              1.0
+            ],
+            [
+              0.1254902,
+              0.0,
+              0.627451
+            ],
+            [
+              1.0,
+              0.0,
+              1.0
+            ]
+          ]
+        },
+        {
+          "name": "Ocean",
+          "colors": [
+            [
+              0.0,
+              1.0,
+              0.6901961
+            ],
+            [
+              0.0,
+              0.5647059,
+              1.0
+            ],
+            [
+              0.0,
+              0.1254902,
+              0.627451
+            ],
+            [
+              0.0,
+              1.0,
+              1.0
+            ]
+          ]
+        },
+        {
+          "name": "Warm white",
+          "colors": [
+            [
+              1.0,
+              0.7529412,
+              0.4392157
+            ],
+            [
+              1.0,
+              0.627451,
+              0.2509804
+            ],
+            [
+              1.0,
+              0.8784314,
+              0.6901961
+            ],
+            [
+              1.0,
+              0.5019608,
+              0.1254902
+            ]
+          ]
+        }
+      ],
+      "active": 0,
+      "advance_on": null,
+      "every": 1,
+      "fade_beats": 0.5
+    },
+    "looks": {
+      "auto": true,
+      "palette": [
+        0,
+        1,
+        2,
+        null,
+        0
+      ],
+      "level": [
+        0.8,
+        0.6,
+        0.9,
+        0.1,
+        1.0
+      ]
+    },
+    "director": {
+      "on": false,
+      "mix": "Alone",
+      "genre": "House",
+      "auto_style": true,
+      "energy": 0.5,
+      "change_bars": 4,
+      "flash_safe": true,
+      "palettes": true,
+      "under_manual": 0.4,
+      "off_effects": [],
+      "library_effects": [],
+      "off_looks": [],
+      "fav_looks": [],
+      "calm_looks": [
+        "idle"
+      ],
+      "off_palettes": [],
+      "off_groups": [],
+      "show_mode": false
+    }
+  },
+  "output": {
+    "aspect": 1.7777778,
+    "lumiverses": [
+      {
+        "name": "H807SA",
+        "protocol": "ArtNet",
+        "target": "255.255.255.255",
+        "universe": 0,
+        "enabled": true,
+        "sync": true
+      }
+    ],
+    "types": [
+      {
+        "name": "LED panel 16x32",
+        "columns": 16,
+        "rows": 32,
+        "pixel": [
+          "Red",
+          "Green",
+          "Blue"
+        ],
+        "header": []
+      },
+      {
+        "name": "LED matrix 32x16",
+        "columns": 32,
+        "rows": 16,
+        "pixel": [
+          "Red",
+          "Green",
+          "Blue"
+        ],
+        "header": []
+      },
+      {
+        "name": "Pixel strip 60 RGB",
+        "columns": 60,
+        "rows": 1,
+        "pixel": [
+          "Red",
+          "Green",
+          "Blue"
+        ],
+        "header": []
+      },
+      {
+        "name": "Pixel strip 30 RGB",
+        "columns": 30,
+        "rows": 1,
+        "pixel": [
+          "Red",
+          "Green",
+          "Blue"
+        ],
+        "header": []
+      }
+    ],
+    "fixtures": [
+      {
+        "name": "Left panel",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.09,
+        "y": 0.5,
+        "w": 0.11,
+        "h": 0.8,
+        "rotation": 0.0,
+        "snake": true,
+        "reverse": false,
+        "universe_offset": 0,
+        "white": "WhiteOnly",
+        "groups": [
+          "Left panel",
+          "Panels"
+        ]
+      },
+      {
+        "name": "Right panel",
+        "type_id": 0,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.91,
+        "y": 0.5,
+        "w": 0.11,
+        "h": 0.8,
+        "rotation": 0.0,
+        "snake": true,
+        "reverse": false,
+        "universe_offset": 4,
+        "white": "WhiteOnly",
+        "groups": [
+          "Right panel",
+          "Panels"
+        ]
+      },
+      {
+        "name": "Centre matrix",
+        "type_id": 1,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.5,
+        "y": 0.3,
+        "w": 0.36,
+        "h": 0.36,
+        "rotation": 0.0,
+        "snake": true,
+        "reverse": false,
+        "universe_offset": 8,
+        "white": "WhiteOnly",
+        "groups": [
+          "Centre matrix"
+        ]
+      },
+      {
+        "name": "Triangle 1",
+        "type_id": 2,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.37871397,
+        "y": 0.68000007,
+        "w": 0.1948557,
+        "h": 0.018,
+        "rotation": 60.000004,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 12,
+        "white": "WhiteOnly",
+        "groups": [
+          "Triangle",
+          "Shapes"
+        ]
+      },
+      {
+        "name": "Triangle 2",
+        "type_id": 2,
+        "lumiverse": 0,
+        "address": 181,
+        "x": 0.33,
+        "y": 0.83000004,
+        "w": 0.1948557,
+        "h": 0.018,
+        "rotation": 180.0,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 12,
+        "white": "WhiteOnly",
+        "groups": [
+          "Triangle",
+          "Shapes"
+        ]
+      },
+      {
+        "name": "Triangle 3",
+        "type_id": 2,
+        "lumiverse": 0,
+        "address": 361,
+        "x": 0.28128606,
+        "y": 0.68000007,
+        "w": 0.1948557,
+        "h": 0.018,
+        "rotation": -60.000004,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 12,
+        "white": "WhiteOnly",
+        "groups": [
+          "Triangle",
+          "Shapes"
+        ]
+      },
+      {
+        "name": "Square 1",
+        "type_id": 3,
+        "lumiverse": 0,
+        "address": 1,
+        "x": 0.7455721,
+        "y": 0.73,
+        "w": 0.15114409,
+        "h": 0.018,
+        "rotation": 90.0,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 16,
+        "white": "WhiteOnly",
+        "groups": [
+          "Square",
+          "Shapes"
+        ]
+      },
+      {
+        "name": "Square 2",
+        "type_id": 3,
+        "lumiverse": 0,
+        "address": 91,
+        "x": 0.6700001,
+        "y": 0.8643503,
+        "w": 0.15114409,
+        "h": 0.018,
+        "rotation": 180.0,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 16,
+        "white": "WhiteOnly",
+        "groups": [
+          "Square",
+          "Shapes"
+        ]
+      },
+      {
+        "name": "Square 3",
+        "type_id": 3,
+        "lumiverse": 0,
+        "address": 181,
+        "x": 0.594428,
+        "y": 0.73,
+        "w": 0.15114409,
+        "h": 0.018,
+        "rotation": -90.0,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 16,
+        "white": "WhiteOnly",
+        "groups": [
+          "Square",
+          "Shapes"
+        ]
+      },
+      {
+        "name": "Square 4",
+        "type_id": 3,
+        "lumiverse": 0,
+        "address": 271,
+        "x": 0.6700001,
+        "y": 0.5956497,
+        "w": 0.15114409,
+        "h": 0.018,
+        "rotation": 0.0,
+        "snake": false,
+        "reverse": false,
+        "universe_offset": 16,
+        "white": "WhiteOnly",
+        "groups": [
+          "Square",
+          "Shapes"
+        ]
+      }
+    ],
+    "groups": [
+      "Panels",
+      "Left panel",
+      "Right panel",
+      "Centre matrix",
+      "Shapes",
+      "Triangle",
+      "Square"
+    ],
+    "roles": [
+      [
+        "Panels",
+        "Fill"
+      ],
+      [
+        "Left panel",
+        "Left"
+      ],
+      [
+        "Right panel",
+        "Right"
+      ],
+      [
+        "Centre matrix",
+        "Centre"
+      ],
+      [
+        "Shapes",
+        "Outline"
+      ],
+      [
+        "Triangle",
+        "Outline"
+      ],
+      [
+        "Square",
+        "Outline"
+      ]
+    ]
+  }
+}

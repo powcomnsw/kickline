@@ -234,7 +234,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::LazyLock;
 
-    /// One for this run of the tests; those of runs long over are cleared away.
+    /// For this run of the tests; those of runs long over are cleared away.
     static HOME: LazyLock<PathBuf> = LazyLock::new(|| {
         let ours = |n: &str| n.starts_with("kickline-tests-");
         for old in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten().filter(|e| ours(&e.file_name().to_string_lossy())) {
@@ -246,8 +246,14 @@ mod tests {
         std::env::temp_dir().join(format!("kickline-tests-{}", std::process::id()))
     });
 
+    /// Each test has one of its own: they run side by side, and what one left
+    /// (a wide list of lights) was there for the next on the Mac, where they
+    /// came in another order. A test's thread has the test's name; what it
+    /// starts in the background hasn't, and has the one they all share.
     pub fn home() -> PathBuf {
-        HOME.clone()
+        let me = std::thread::current();
+        let name = me.name().filter(|n| n.contains("::")).map_or("background".into(), |n| n.replace("::", "."));
+        HOME.join(name)
     }
 
     #[test]
@@ -255,6 +261,8 @@ mod tests {
         for d in [super::data_dir(), super::projects_dir(), super::fixtures_dir(), super::logs_dir()] {
             assert!(d.starts_with(home()), "{} is somebody's", d.display());
         }
+        let other = std::thread::Builder::new().name("paths::tests::another".into()).spawn(super::data_dir).unwrap().join().unwrap();
+        assert!(!other.starts_with(home()), "another test has another");
     }
 
     #[test]
