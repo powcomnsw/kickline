@@ -270,8 +270,10 @@ fn instant_send_on_hit_from_live_audio() {
         e.set_audio(AudioSource::Live(feed.clone()));
         let eng = Arc::new(Mutex::new(e));
         let h = spawn(eng.clone());
-        // Feed 3 s of demo beat in real time, 5 ms chunks.
-        let mut beat = DemoBeat::new(48000.0, 120.0);
+        // Feed 3 s of demo beat in real time, 5 ms chunks. (Not at 120 BPM: with a
+        // kick each 500 ms and a frame each 50, all came at one place between two
+        // frames, and by luck that was just before the next: 6 ms, once on the Mac.)
+        let mut beat = DemoBeat::new(48000.0, 130.0);
         let mut buf = vec![0.0; 240];
         let start = Instant::now();
         for i in 0..600u32 {
